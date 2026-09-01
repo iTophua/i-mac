@@ -1,0 +1,127 @@
+import Foundation
+
+/// OpenAI 兼容 API 客户端（GLM 等）：流式 SSE 聊天补全。
+/// 翻译模块与终端 LLM 助手共用。
+final class LLMClient {
+    struct Config: Codable, Equatable {
+        var baseURL: String = "https://open.bigmodel.cn/api/paas/v4"
+        var apiKey: String = ""
+        var model: String = "glm-4.6"
+    }
+
+    struct Message: Codable {
+        var role: String
+        var content: String
+    }
+
+    var config: Config
+
+    init(config: Config? = nil) {
+        if let stored = UserDefaults.standard.data(forKey: "llm.config"),
+           let decoded = try? JSONDecoder().decode(Config.self, from: stored) {
+            self.config = decoded
+        } else {
+            self.config = config ?? Config()
+        }
+    }
+
+    func saveConfig() {
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: "llm.config")
+        }
+    }
+
+    var isConfigured: Bool {
+        !config.apiKey.isEmpty && !config.baseURL.isEmpty
+    }
+
+    /// 流式聊天补全，逐段产出增量文本
+    func streamChat(messages: [Message], system: String?) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                do {
+                    var allMessages: [Message] = []
+                    if let system {
+                        allMessages.append(Message(role: "system", content: system))
+                    }
+                    allMessages.append(contentsOf: messages)
+
+                    var urlComponents = URLComponents(string: config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))
+                    if urlComponents?.path.hasSuffix("/chat/completions") == false {
+                        let existingPath = urlComponents?.path ?? ""
+                        urlComponents?.path = existingPath + "/chat/completions"
+                    }
+                    guard let url = urlComponents?.url else {
+                        throw LLMError.invalidBaseURL
+                    }
+
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "POST"
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+                    request.timeoutInterval = 120
+
+                    let body: [String: Any] = [
+                        "model": config.model,
+                        "messages": allMessages.map { ["role": $0.role, "content": $0.content] },
+                        "stream": true,
+                    ]
+                    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    guard let httpResponse = response as? HTTPURLResponse else {
+                        throw LLMError.invalidResponse
+                    }
+                    guard (200...299).contains(httpResponse.statusCode) else {
+                        // 读取错误正文
+                        var errorText = ""
+                        for try await line in bytes.lines {
+                            errorText += line
+                            if errorText.count > 500 { break }
+                        }
+                        throw LLMError.httpError(httpResponse.statusCode, String(errorText.prefix(300)))
+                    }
+
+                    for try await line in bytes.lines {
+                        guard line.hasPrefix("data: ") else { continue }
+                        let payload = String(line.dropFirst(6))
+                        guard payload != "[DONE]" else { break }
+                        if let data = payload.data(using: .utf8),
+                           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           let choices = json["choices"] as? [[String: Any]],
+                           let delta = choices.first?["delta"] as? [String: Any],
+                           let content = delta["content"] as? String {
+                            continuation.yield(content)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// 非流式（拼接全部）
+    func chat(messages: [Message], system: String?) async throws -> String {
+        var result = ""
+        for try await chunk in streamChat(messages: messages, system: system) {
+            result += chunk
+        }
+        return result
+    }
+
+    enum LLMError: LocalizedError {
+        case invalidBaseURL
+        case invalidResponse
+        case httpError(Int, String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidBaseURL: return "无效的 API 地址"
+            case .invalidResponse: return "无效响应"
+            case .httpError(let code, let text): return "API 错误 (\(code)): \(text)"
+            }
+        }
+    }
+}
