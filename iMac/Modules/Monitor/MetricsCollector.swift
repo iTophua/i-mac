@@ -34,6 +34,8 @@ struct MetricsSnapshot: Codable, Equatable {
     // SMC（温度/风扇；0 或空 = 无传感器）
     var cpuTemperature: Double = 0      // °C
     var fanSpeeds: [Int] = []           // rpm
+    // 蓝牙外设电量（HID）
+    var bluetoothBatteries: [String: Int] = [:]
     // 时间
     var timestamp: Date = Date()
     // 差分基线（内部使用，UI 忽略）
@@ -322,6 +324,12 @@ final class MetricsCollector: ObservableObject {
             snapshot.cpuTemperature = temperature
         }
         snapshot.fanSpeeds = SMCSensors.fans().map(\.rpm)
+        // 蓝牙 HID 电量（IORegistry 读取，轻量）
+        var batteries: [String: Int] = [:]
+        for reading in BluetoothBatteryReader.batteries() {
+            batteries[reading.name] = reading.percent
+        }
+        snapshot.bluetoothBatteries = batteries
 
         snapshot.timestamp = Date()
         return (snapshot, snapshot.cpuTotalTicks, snapshot.cpuIdleTicks, newCores, (totalDown, totalUp))

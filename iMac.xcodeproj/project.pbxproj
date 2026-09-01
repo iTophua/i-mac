@@ -46,6 +46,7 @@
 		81ED6928CF93235E952184A8 /* AnnotationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */; };
 		83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */; };
 		8992784CF669C803AA515401 /* SMC.swift in Sources */ = {isa = PBXBuildFile; fileRef = F28804269521EFEFB9BFD46A /* SMC.swift */; };
+		92EF6E28928B35F96A14316E /* BluetoothBatteryReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */; };
 		9399AF833C842E4E25505CF9 /* ClipboardPanelViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A53196FF92DDB04CA8E7FB2 /* ClipboardPanelViewModel.swift */; };
 		984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */; };
 		994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */; };
@@ -146,6 +147,7 @@
 		D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMCSensors.swift; sourceTree = "<group>"; };
 		E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanModels.swift; sourceTree = "<group>"; };
+		F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothBatteryReader.swift; sourceTree = "<group>"; };
 		F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherPanelView.swift; sourceTree = "<group>"; };
 		F25241BD121399DF82CE15DB /* PinyinConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinyinConverter.swift; sourceTree = "<group>"; };
 		F28804269521EFEFB9BFD46A /* SMC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMC.swift; sourceTree = "<group>"; };
@@ -270,6 +272,7 @@
 		779DAE295C2246C0DAA55573 /* Monitor */ = {
 			isa = PBXGroup;
 			children = (
+				F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */,
 				20D4556D9755451B8E6BD667 /* MetricsCollector.swift */,
 				74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */,
 				6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */,
@@ -547,6 +550,7 @@
 				81ED6928CF93235E952184A8 /* AnnotationModels.swift in Sources */,
 				7A06EE091BCC0228AD3E9D32 /* AppIndex.swift in Sources */,
 				55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */,
+				92EF6E28928B35F96A14316E /* BluetoothBatteryReader.swift in Sources */,
 				53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */,
 				2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */,
 				02BFAD66C8C47CD82F16C221 /* CleanModels.swift in Sources */,

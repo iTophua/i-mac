@@ -234,8 +234,7 @@ struct MonitorPanelView: View {
             gradient: GradientTile.bluetooth,
             value: "\(connectedBluetoothDevices.count) 台在线",
             sparkline: [],
-            secondary: connectedBluetoothDevices.prefix(2)
-                .map(\.displayName).joined(separator: " · ")
+            secondary: bluetoothSummary
         ) {
             subpanel = .bluetooth
         } action: {
@@ -456,6 +455,11 @@ struct MonitorPanelView: View {
                         .frame(width: 8, height: 8)
                     Text(device.displayName)
                         .font(.caption)
+                    if let battery = batteryPercent(matching: device.displayName) {
+                        Text("\(battery)%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(battery <= 20 ? .orange : .secondary)
+                    }
                     Spacer()
                     Button(device.isConnected ? "断开" : "连接") {
                         if device.isConnected {
@@ -590,8 +594,32 @@ struct MonitorPanelView: View {
         bluetoothDevices
     }
 
+    /// 设备名 → HID 电量（前缀匹配，如 "Magic Mouse" ~ "Magic Mouse"）
+    private func batteryPercent(matching name: String) -> Int? {
+        let batteries = collector.latest.bluetoothBatteries
+        if let exact = batteries[name] { return exact }
+        return batteries.first { key, _ in
+            key.localizedCaseInsensitiveContains(name) || name.localizedCaseInsensitiveContains(key)
+        }?.value
+    }
+
     private var connectedBluetoothDevices: [BluetoothDeviceInfo] {
         bluetoothDevices.filter(\.isConnected)
+    }
+
+    /// 蓝牙卡次级信息：在线设备名 + HID 电量
+    private var bluetoothSummary: String {
+        var parts: [String] = connectedBluetoothDevices.prefix(2).map(\.displayName)
+        let batteries = collector.latest.bluetoothBatteries
+        if !batteries.isEmpty {
+            parts.append(
+                batteries.sorted(by: { $0.key < $1.key })
+                    .prefix(2)
+                    .map { "\($0.key) \($0.value)%" }
+                    .joined(separator: " ")
+            )
+        }
+        return parts.isEmpty ? "无在线设备" : parts.joined(separator: " · ")
     }
 
     private func statBlock(_ title: String, _ value: String) -> some View {
