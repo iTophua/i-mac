@@ -25,10 +25,12 @@
 		3F0C1C849946F45CA8CF6B5B /* MonitorModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A51320905570C703FDE4B2E /* MonitorModule.swift */; };
 		4380FE24683B1B8AF3103805 /* TerminalHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7930FB99A7B634137BA851F6 /* TerminalHostView.swift */; };
 		464A929BFAB263BD9A31F7B0 /* MonitorPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */; };
+		46D135131E4CA5B8B555CA90 /* ScrollCaptureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8FFE51169B5856802630CD /* ScrollCaptureController.swift */; };
 		48DFE984B6435E27FD4ED948 /* TranslateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D73EE82E224718D0785ED05 /* TranslateStore.swift */; };
 		50D7891EBB9222E17A557A48 /* SelectionOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37F15423F72E0312117FF6FC /* SelectionOverlayView.swift */; };
 		529C2F47C7D4BE76B8F2E4CD /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */; };
 		52E6B32B3653C383640688E5 /* iMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811EFB668AC93AB6B489A924 /* iMacApp.swift */; };
+		5379262AA9EBC019E51B243D /* ScrollCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CEACE9DD422508EFCAA4946 /* ScrollCaptureEngine.swift */; };
 		53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */; };
 		55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FF5A227C910952829F62B3D /* AppModule.swift */; };
 		55ABA7124B44A89F28B024B8 /* SpaceLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F8B056C0958D8B26512347 /* SpaceLens.swift */; };
@@ -102,6 +104,7 @@
 		3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorPanelView.swift; sourceTree = "<group>"; };
 		33F8B056C0958D8B26512347 /* SpaceLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceLens.swift; sourceTree = "<group>"; };
 		37F15423F72E0312117FF6FC /* SelectionOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionOverlayView.swift; sourceTree = "<group>"; };
+		3CEACE9DD422508EFCAA4946 /* ScrollCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollCaptureEngine.swift; sourceTree = "<group>"; };
 		3D73EE82E224718D0785ED05 /* TranslateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateStore.swift; sourceTree = "<group>"; };
 		3FF5A227C910952829F62B3D /* AppModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModule.swift; sourceTree = "<group>"; };
 		41C613DDDB990BA1963E2E67 /* TranslationEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationEngines.swift; sourceTree = "<group>"; };
@@ -144,6 +147,7 @@
 		B2C1EAD3B69D061A2354A893 /* CleanModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanModule.swift; sourceTree = "<group>"; };
 		B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockPolicyManager.swift; sourceTree = "<group>"; };
 		B9E2CA4C0EC636FB624924B7 /* GeneralSettingsPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsPageView.swift; sourceTree = "<group>"; };
+		BC8FFE51169B5856802630CD /* ScrollCaptureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollCaptureController.swift; sourceTree = "<group>"; };
 		BD43922CA9404888ADA9DCA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C319A13E8AAA623474D4A62F /* PasteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteService.swift; sourceTree = "<group>"; };
 		C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyCenter.swift; sourceTree = "<group>"; };
@@ -197,6 +201,8 @@
 				8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */,
 				FA58B2EAB3EFD22D181E965A /* ScreenshotEditorView.swift */,
 				5BC145A23C3BE20B1CE3A532 /* ScreenshotModule.swift */,
+				BC8FFE51169B5856802630CD /* ScrollCaptureController.swift */,
+				3CEACE9DD422508EFCAA4946 /* ScrollCaptureEngine.swift */,
 				A487CEFD833AE6F0E0257531 /* SelectionController.swift */,
 				37F15423F72E0312117FF6FC /* SelectionOverlayView.swift */,
 			);
@@ -610,6 +616,8 @@
 				79A7B7996636ADC361D45AA4 /* SSHStore.swift in Sources */,
 				0B0AC79B230A5CFE80F49534 /* ScreenshotEditorView.swift in Sources */,
 				F08A8209C73469EA10FFFC78 /* ScreenshotModule.swift in Sources */,
+				46D135131E4CA5B8B555CA90 /* ScrollCaptureController.swift in Sources */,
+				5379262AA9EBC019E51B243D /* ScrollCaptureEngine.swift in Sources */,
 				3439696421AE027E096EB57C /* SelectionController.swift in Sources */,
 				50D7891EBB9222E17A557A48 /* SelectionOverlayView.swift in Sources */,
 				994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */,

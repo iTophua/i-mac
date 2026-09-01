@@ -25,6 +25,17 @@ final class ScreenshotModule: AppModule {
         }
         CommandRegistry.shared.register(
             CommandRegistry.Command(
+                id: "screenshot.scroll",
+                title: "滚动长截图",
+                subtitle: "截图模块 · 选区后自动滚动拼接",
+                symbolName: "arrow.down.doc",
+                keywords: ["scroll", "changjt", "长截图", "scrolling"]
+            ) { [weak self] in
+                self?.startScrollCapture()
+            }
+        )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
                 id: "screenshot.start",
                 title: "截图",
                 subtitle: "截图模块 · ⌘⇧A",
@@ -65,6 +76,13 @@ final class ScreenshotModule: AppModule {
             keyEquivalent: ""
         )
         captureItem.target = self
+
+        let scrollItem = NSMenuItem(
+            title: "滚动长截图…",
+            action: #selector(startScrollCaptureFromMenu),
+            keyEquivalent: ""
+        )
+        scrollItem.target = self
 
         let pinItem = NSMenuItem(
             title: "关闭全部贴图（\(PinWindowManager.shared.count)）",
@@ -129,6 +147,27 @@ final class ScreenshotModule: AppModule {
 
     @objc private func startCaptureFromMenu() {
         startCapture()
+    }
+
+    // MARK: - 滚动长截图
+
+    func startScrollCapture() {
+        guard PermissionManager.shared.ensure([.screenRecording]) else {
+            NSSound.beep()
+            return
+        }
+        selectionController.begin { [weak self] result in
+            guard case .success(let shot) = result else { return }
+            ScrollCaptureController.shared.start(rect: shot.rect) { finalImage in
+                self?.openEditor(
+                    shot: SelectionController.CapturedShot(image: finalImage, rect: shot.rect)
+                )
+            }
+        }
+    }
+
+    @objc private func startScrollCaptureFromMenu() {
+        startScrollCapture()
     }
 
     @objc private func closePins() {
