@@ -26,6 +26,10 @@ struct MonitorPanelView: View {
     @State private var speedTestHistory: [SpeedTestService.Result] = []
     @State private var showEmptyTrashConfirm = false
     @State private var publicIP: String?
+    /// 蓝牙设备（异步加载——IOBluetooth 首次访问触发系统权限弹窗，不能放视图 body）
+    @State private var bluetoothDevices: [BluetoothDeviceInfo] = []
+    /// 废纸篓大小（异步加载，避免主线程 IO）
+    @State private var trashSize: Int64 = 0
 
     var body: some View {
         Group {
@@ -39,6 +43,17 @@ struct MonitorPanelView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .onAppear {
             speedTestHistory = SpeedTestStore.shared.recent()
+        }
+        .task {
+            // 后台加载重 IO（蓝牙权限弹窗在首次访问时出现）
+            let devices: [BluetoothDeviceInfo] = await Task.detached(priority: .utility) {
+                (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? [])
+                    .map { BluetoothDeviceInfo(device: $0) }
+            }.value
+            bluetoothDevices = devices
+            trashSize = await Task.detached(priority: .utility) {
+                CleanExecutor.trashSize()
+            }.value
         }
     }
 
@@ -519,8 +534,7 @@ struct MonitorPanelView: View {
     }
 
     private var trashSizeText: String {
-        let size = CleanExecutor.trashSize()
-        return size > 0 ? ByteCountFormatter.string(fromByteCount: size, countStyle: .file) : "空"
+        trashSize > 0 ? ByteCountFormatter.string(fromByteCount: trashSize, countStyle: .file) : "空"
     }
 
     private var localIPs: [String] {
@@ -558,13 +572,11 @@ struct MonitorPanelView: View {
     }
 
     private var pairedBluetoothDevices: [BluetoothDeviceInfo] {
-        (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).map {
-            BluetoothDeviceInfo(device: $0)
-        }
+        bluetoothDevices
     }
 
     private var connectedBluetoothDevices: [BluetoothDeviceInfo] {
-        pairedBluetoothDevices.filter(\.isConnected)
+        bluetoothDevices.filter(\.isConnected)
     }
 
     private func statBlock(_ title: String, _ value: String) -> some View {
