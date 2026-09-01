@@ -8,15 +8,35 @@
 
 /* Begin PBXBuildFile section */
 		52E6B32B3653C383640688E5 /* iMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811EFB668AC93AB6B489A924 /* iMacApp.swift */; };
+		55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FF5A227C910952829F62B3D /* AppModule.swift */; };
+		5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */; };
+		83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */; };
+		984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */; };
+		994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */; };
+		CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleRegistry.swift; sourceTree = "<group>"; };
+		3FF5A227C910952829F62B3D /* AppModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModule.swift; sourceTree = "<group>"; };
+		7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		811EFB668AC93AB6B489A924 /* iMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iMacApp.swift; sourceTree = "<group>"; };
 		AA132BE948DAF0C0DE206FD8 /* iMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BD43922CA9404888ADA9DCA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyCenter.swift; sourceTree = "<group>"; };
+		CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionManager.swift; sourceTree = "<group>"; };
+		E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		15F202C4F73BD58E1EE46518 /* Permissions */ = {
+			isa = PBXGroup;
+			children = (
+				CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */,
+			);
+			path = Permissions;
+			sourceTree = "<group>";
+		};
 		32B021F4DB21EEFDFDE7B72C /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -33,6 +53,14 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		BA61C9586AD2A202E3B58E6E /* Hotkey */ = {
+			isa = PBXGroup;
+			children = (
+				C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */,
+			);
+			path = Hotkey;
+			sourceTree = "<group>";
+		};
 		BAF92B323FD26992F707D12B = {
 			isa = PBXGroup;
 			children = (
@@ -41,13 +69,43 @@
 			);
 			sourceTree = "<group>";
 		};
+		C49E938B2D28D45D9114B3B4 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */,
+				7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
 		D8D1491578A7E1F386E6BACE /* iMac */ = {
 			isa = PBXGroup;
 			children = (
 				BD43922CA9404888ADA9DCA0 /* Info.plist */,
 				A1B240EE933372445B119B22 /* App */,
+				F480FF848876D7AA6DAF203F /* CoreKit */,
 			);
 			path = iMac;
+			sourceTree = "<group>";
+		};
+		F480FF848876D7AA6DAF203F /* CoreKit */ = {
+			isa = PBXGroup;
+			children = (
+				BA61C9586AD2A202E3B58E6E /* Hotkey */,
+				FD3BA1D28924A5A2662C57A1 /* ModuleSystem */,
+				15F202C4F73BD58E1EE46518 /* Permissions */,
+				C49E938B2D28D45D9114B3B4 /* Settings */,
+			);
+			path = CoreKit;
+			sourceTree = "<group>";
+		};
+		FD3BA1D28924A5A2662C57A1 /* ModuleSystem */ = {
+			isa = PBXGroup;
+			children = (
+				3FF5A227C910952829F62B3D /* AppModule.swift */,
+				1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */,
+			);
+			path = ModuleSystem;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -108,6 +166,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */,
+				5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */,
+				CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */,
+				83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */,
+				994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */,
+				984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */,
 				52E6B32B3653C383640688E5 /* iMacApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

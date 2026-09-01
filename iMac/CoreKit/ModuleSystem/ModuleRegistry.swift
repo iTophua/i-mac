@@ -1,0 +1,58 @@
+import AppKit
+import Combine
+
+/// 模块注册中心：管理所有 AppModule 的生命周期，并向菜单栏/设置/命令面板提供查询。
+@MainActor
+final class ModuleRegistry: ObservableObject {
+    static let shared = ModuleRegistry()
+
+    /// 已注册模块（按注册顺序）
+    @Published private(set) var modules: [AppModule] = []
+
+    /// 模块启用状态（id -> enabled），持久化到 UserDefaults
+    private var enabledStates: [String: Bool] {
+        get {
+            UserDefaults.standard.dictionary(forKey: "ModuleRegistry.enabledStates") as? [String: Bool] ?? [:]
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "ModuleRegistry.enabledStates")
+        }
+    }
+
+    func isEnabled(_ id: String) -> Bool {
+        enabledStates[id] ?? true
+    }
+
+    func setEnabled(_ id: String, _ enabled: Bool) {
+        var states = enabledStates
+        states[id] = enabled
+        enabledStates = states
+        if enabled {
+            module(id: id)?.activate()
+        } else {
+            module(id: id)?.deactivate()
+        }
+        objectWillChange.send()
+    }
+
+    /// 注册并激活模块（默认激活；被用户禁用的模块只注册不激活）
+    func register(_ newModule: AppModule) {
+        guard module(id: newModule.id) == nil else {
+            assertionFailure("模块重复注册: \(newModule.id)")
+            return
+        }
+        modules.append(newModule)
+        if isEnabled(newModule.id) {
+            newModule.activate()
+        }
+    }
+
+    func module(id: String) -> AppModule? {
+        modules.first { $0.id == id }
+    }
+
+    /// 菜单栏菜单用：所有已启用模块的菜单项
+    var activeMenuItems: [NSMenuItem] {
+        modules.filter { isEnabled($0.id) }.flatMap { $0.menuItems() }
+    }
+}
