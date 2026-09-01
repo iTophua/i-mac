@@ -7,25 +7,39 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		291CE647770994007EF062C1 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */; };
+		375E5D3907A4B9420670D71B /* ClipboardModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */; };
+		529C2F47C7D4BE76B8F2E4CD /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */; };
 		52E6B32B3653C383640688E5 /* iMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811EFB668AC93AB6B489A924 /* iMacApp.swift */; };
+		53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */; };
 		55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FF5A227C910952829F62B3D /* AppModule.swift */; };
 		5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */; };
 		83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */; };
 		984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */; };
 		994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */; };
+		B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */; };
 		CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */; };
+		CCDD38E8CD694FACEC226C88 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCA81221BB14C45448A5703 /* ClipboardItem.swift */; };
+		D6FD75DBDE12A1B3002D294D /* ClipboardBlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleRegistry.swift; sourceTree = "<group>"; };
+		28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBlobStore.swift; sourceTree = "<group>"; };
 		3FF5A227C910952829F62B3D /* AppModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModule.swift; sourceTree = "<group>"; };
 		7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
+		7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteDatabase.swift; sourceTree = "<group>"; };
 		811EFB668AC93AB6B489A924 /* iMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iMacApp.swift; sourceTree = "<group>"; };
+		87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
 		AA132BE948DAF0C0DE206FD8 /* iMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardModule.swift; sourceTree = "<group>"; };
 		BD43922CA9404888ADA9DCA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyCenter.swift; sourceTree = "<group>"; };
+		C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomDrawerController.swift; sourceTree = "<group>"; };
 		CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionManager.swift; sourceTree = "<group>"; };
 		E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
+		FDCA81221BB14C45448A5703 /* ClipboardItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardItem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -45,12 +59,36 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		7F4763811260010442001BB7 /* Modules */ = {
+			isa = PBXGroup;
+			children = (
+				DF016C16DBA4F40F7A3D6466 /* Clipboard */,
+			);
+			path = Modules;
+			sourceTree = "<group>";
+		};
+		7F63B06FA0B6ECD4F316C7FE /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
 		A1B240EE933372445B119B22 /* App */ = {
 			isa = PBXGroup;
 			children = (
 				811EFB668AC93AB6B489A924 /* iMacApp.swift */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		A95A3CD7BA2E943127B86C9F /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */,
+			);
+			path = UI;
 			sourceTree = "<group>";
 		};
 		BA61C9586AD2A202E3B58E6E /* Hotkey */ = {
@@ -84,8 +122,21 @@
 				BD43922CA9404888ADA9DCA0 /* Info.plist */,
 				A1B240EE933372445B119B22 /* App */,
 				F480FF848876D7AA6DAF203F /* CoreKit */,
+				7F4763811260010442001BB7 /* Modules */,
 			);
 			path = iMac;
+			sourceTree = "<group>";
+		};
+		DF016C16DBA4F40F7A3D6466 /* Clipboard */ = {
+			isa = PBXGroup;
+			children = (
+				28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */,
+				FDCA81221BB14C45448A5703 /* ClipboardItem.swift */,
+				AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */,
+				87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */,
+				F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */,
+			);
+			path = Clipboard;
 			sourceTree = "<group>";
 		};
 		F480FF848876D7AA6DAF203F /* CoreKit */ = {
@@ -95,6 +146,8 @@
 				FD3BA1D28924A5A2662C57A1 /* ModuleSystem */,
 				15F202C4F73BD58E1EE46518 /* Permissions */,
 				C49E938B2D28D45D9114B3B4 /* Settings */,
+				7F63B06FA0B6ECD4F316C7FE /* Storage */,
+				A95A3CD7BA2E943127B86C9F /* UI */,
 			);
 			path = CoreKit;
 			sourceTree = "<group>";
@@ -167,9 +220,16 @@
 			buildActionMask = 2147483647;
 			files = (
 				55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */,
+				53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */,
+				D6FD75DBDE12A1B3002D294D /* ClipboardBlobStore.swift in Sources */,
+				CCDD38E8CD694FACEC226C88 /* ClipboardItem.swift in Sources */,
+				375E5D3907A4B9420670D71B /* ClipboardModule.swift in Sources */,
+				291CE647770994007EF062C1 /* ClipboardMonitor.swift in Sources */,
+				529C2F47C7D4BE76B8F2E4CD /* ClipboardStore.swift in Sources */,
 				5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */,
 				CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */,
 				83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */,
+				B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */,
 				994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */,
 				984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */,
 				52E6B32B3653C383640688E5 /* iMacApp.swift in Sources */,
@@ -253,6 +313,7 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_NAME = iMac;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -313,6 +374,7 @@
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_NAME = iMac;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;

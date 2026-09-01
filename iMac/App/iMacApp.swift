@@ -20,7 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 各功能模块在此注册（WP4+ 陆续接入：剪贴板/清洁/启动台/截图/翻译/终端/监控…）
+        // 各功能模块在此注册（WP4+ 陆续接入：清洁/启动台/截图/翻译/终端/监控…）
+        ModuleRegistry.shared.register(ClipboardModule.shared)
         statusItemController = StatusItemController()
         statusItemController?.start()
     }

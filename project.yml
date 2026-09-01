@@ -12,6 +12,7 @@ settings:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: false
+    OTHER_LDFLAGS: "-lsqlite3"
 targets:
   iMac:
     type: application

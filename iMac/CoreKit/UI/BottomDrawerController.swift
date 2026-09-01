@@ -1,0 +1,137 @@
+import AppKit
+import Foundation
+
+/// 底部抽屉容器：从屏幕底部滑入、悬于 Dock 上方、居中；
+/// 点击外部或按 Esc 关闭（Esc 全局监听依赖辅助功能权限）。
+/// 剪贴板面板 / 终端热键窗 / 历史画廊共用此容器形态。
+@MainActor
+final class BottomDrawerController: NSObject {
+    let panel: DrawerPanel
+    private var eventMonitors: [Any] = []
+    private let widthFraction: CGFloat
+    private let drawerHeight: CGFloat
+
+    /// 内容视图需自带背景（如 .background(.ultraThinMaterial, in: RoundedRectangle(...))）
+    init(content: NSView, widthFraction: CGFloat = 0.7, height: CGFloat = 320) {
+        self.widthFraction = widthFraction
+        self.drawerHeight = height
+
+        let panel = DrawerPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: height),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.contentView = content
+        self.panel = panel
+        super.init()
+    }
+
+    var isVisible: Bool { panel.isVisible }
+
+    func toggle() {
+        isVisible ? hide() : show()
+    }
+
+    func show() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let visible = screen.visibleFrame
+        let width = min(visible.width * widthFraction, visible.width - 32)
+        let target = NSRect(
+            x: visible.midX - width / 2,
+            y: visible.minY + 16, // Dock 上方 16px
+            width: width,
+            height: min(drawerHeight, visible.height * 0.8)
+        )
+        var start = target
+        start.origin.y = target.minY - 36
+
+        panel.setFrame(start, display: false)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+            panel.animator().alphaValue = 1
+        }
+        installMonitors()
+    }
+
+    func hide() {
+        removeMonitors()
+        let panel = self.panel
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            panel.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            panel.orderOut(nil)
+        }
+    }
+
+    // MARK: - 点击外部 / Esc 关闭
+
+    private func installMonitors() {
+        let mouseMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+
+        // 全局（点击其他 app 时；非激活面板不会激活我们的 app）
+        eventMonitors.append(
+            NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] _ in
+                DispatchQueue.main.async { self?.hideIfClickedOutside() }
+            }
+        )
+        // 本地（点击我们自己的窗口时）
+        eventMonitors.append(
+            NSEvent.addLocalMonitorForEvents(matching: mouseMask) { [weak self] event in
+                self?.hideIfClickedOutside()
+                return event
+            }
+        )
+        // Esc（依赖辅助功能权限的全局键盘监听）
+        eventMonitors.append(
+            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53 else { return } // VK.escape
+                DispatchQueue.main.async { self?.hide() }
+            }
+        )
+        eventMonitors.append(
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                if event.keyCode == 53 {
+                    self?.hide()
+                    return nil
+                }
+                return event
+            }
+        )
+    }
+
+    private func removeMonitors() {
+        for monitor in eventMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        eventMonitors.removeAll()
+    }
+
+    private func hideIfClickedOutside() {
+        guard panel.isVisible else { return }
+        let location = NSEvent.mouseLocation
+        // 面板坐标即屏幕坐标（borderless），直接比较
+        if !panel.frame.insetBy(dx: -8, dy: -8).contains(location) {
+            hide()
+        }
+    }
+}
+
+/// 面板本体：非激活但可成为 key（接收键盘事件而不抢当前 app 焦点）
+final class DrawerPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
