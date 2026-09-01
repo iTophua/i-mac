@@ -74,7 +74,6 @@ final class TerminalModule: NSObject, AppModule {
         drawer?.hide()
         normalWindows.forEach { $0.close() }
         normalWindows.removeAll()
-        updateDockPolicy()
     }
 
     func menuItems() -> [NSMenuItem] {
@@ -148,17 +147,7 @@ final class TerminalModule: NSObject, AppModule {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         normalWindows.append(window)
-        updateDockPolicy()
-    }
-
-    // MARK: - Dock 动态显隐
-
-    /// 有普通窗口 → 显示 Dock；全部关闭 → 隐藏（LSUIElement 默认形态）
-    private func updateDockPolicy() {
-        let hasVisibleWindows = !normalWindows.filter(\.isVisible).isEmpty
-        let target: NSApplication.ActivationPolicy = hasVisibleWindows ? .regular : .accessory
-        guard NSApp.activationPolicy() != target else { return }
-        NSApp.setActivationPolicy(target)
+        DockPolicyManager.shared.push()
     }
 
     // MARK: - SSH 直连
@@ -241,7 +230,7 @@ extension TerminalModule: NSWindowDelegate {
         guard let window = notification.object as? NSWindow else { return }
         Task { @MainActor in
             self.normalWindows.removeAll { $0 === window }
-            self.updateDockPolicy()
+            DockPolicyManager.shared.pop()
         }
     }
 }

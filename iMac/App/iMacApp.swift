@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ModuleRegistry.shared.register(TranslateModule.shared)
         ModuleRegistry.shared.register(TerminalModule.shared)
         ModuleRegistry.shared.register(MonitorModule.shared)
+        ModuleRegistry.shared.register(ConsoleModule.shared)
 
         // 唯一菜单栏图标：左键监控面板，右键功能菜单
         MenuBarCoordinator.shared.start()
