@@ -118,6 +118,16 @@ final class MetricsCollector: ObservableObject {
         backgroundTimer?.invalidate(); backgroundTimer = nil
     }
 
+    /// 模块启动即进入后台低速采集（保历史曲线与告警监控连续）
+    func startBackground() {
+        guard backgroundTimer == nil, timer == nil else { return }
+        let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sample() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        backgroundTimer = t
+    }
+
     // MARK: - 采样（重活放后台线程）
 
     func sample() {
@@ -142,6 +152,8 @@ final class MetricsCollector: ObservableObject {
                 if self.history.count > self.maxHistory {
                     self.history.removeFirst(self.history.count - self.maxHistory)
                 }
+                // 告警评估（含节流）
+                MonitorAlerts.shared.evaluate(snapshot: result.snapshot)
             }
         }
     }

@@ -68,6 +68,11 @@ final class CleanModule: AppModule {
 
     // MARK: - 智能扫描窗口
 
+    /// 公开入口（监控面板等模块调用）
+    func openScanWindowPublic() {
+        openScanWindow()
+    }
+
     @objc private func openScanWindow() {
         if scanWindow == nil {
             let window = NSWindow(

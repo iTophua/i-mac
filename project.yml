@@ -24,6 +24,7 @@ targets:
       - path: iMac
     dependencies:
       - package: SwiftTerm
+      - sdk: IOBluetooth.framework
     info:
       path: iMac/Info.plist
       properties:
