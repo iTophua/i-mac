@@ -165,6 +165,15 @@ struct ClipboardPanelView: View {
                                             viewModel.onDismiss?()
                                         }
                                     }
+                                    if item.type == .image, let ocrText = item.ocrText {
+                                        Button("复制识别文字（OCR）") {
+                                            ClipboardMonitor.shared.performProgrammaticWrite {
+                                                let pasteboard = NSPasteboard.general
+                                                pasteboard.clearContents()
+                                                pasteboard.setString(ocrText, forType: .string)
+                                            }
+                                        }
+                                    }
                                     Button(item.pinned ? "取消收藏" : "收藏（置顶）") { viewModel.togglePin() }
                                     Divider()
                                     Button("删除", role: .destructive) {
@@ -303,7 +312,18 @@ struct ClipboardCardView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case .image:
-            ClipboardImagePreview(item: item)
+            ZStack(alignment: .bottomLeading) {
+                ClipboardImagePreview(item: item)
+                if item.ocrText != nil {
+                    // 含可识别文字角标
+                    Label("文字", systemImage: "text.viewfinder")
+                        .font(.caption2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(.ultraThinMaterial))
+                        .padding(4)
+                }
+            }
         case .files:
             VStack(alignment: .leading, spacing: 4) {
                 let paths = (item.text ?? "").split(separator: "\n")

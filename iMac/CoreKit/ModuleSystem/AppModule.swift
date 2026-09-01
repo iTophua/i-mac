@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// 功能模块协议——iMac 的每个功能（剪贴板/截图/翻译/终端/启动台/清洁/监控…）都是一个 AppModule。
 /// 模块由 ModuleRegistry 统一注册，向菜单栏、设置窗口、启动台命令面板暴露自身。
@@ -14,12 +15,14 @@ protocol AppModule: AnyObject {
     var requiresAccessibility: Bool { get }
     /// 模块是否需要屏幕录制权限（截图/菜单栏预览等）
     var requiresScreenRecording: Bool { get }
-    /// 模块向菜单栏菜单提供的菜单项（返回空数组则不展示）
+    /// 模块菜单项（返回空数组则不展示）
     func menuItems() -> [NSMenuItem]
     /// 模块启动时执行（注册热键、开启采集等）
     func activate()
     /// 模块停用（注销热键、停止采集）
     func deactivate()
+    /// 模块专属设置页（nil 则设置窗口不显示该模块的分页）
+    var settingsView: AnyView? { get }
 }
 
 extension AppModule {
@@ -28,4 +31,5 @@ extension AppModule {
     func menuItems() -> [NSMenuItem] { [] }
     func activate() {}
     func deactivate() {}
+    var settingsView: AnyView? { nil }
 }

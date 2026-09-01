@@ -12,6 +12,10 @@ final class ClipboardModule: AppModule {
     let symbolName = "doc.on.clipboard"
     var requiresAccessibility: Bool { true } // 回贴需合成 ⌘V
 
+    var settingsView: AnyView? {
+        AnyView(ClipboardSettingsView())
+    }
+
     private var hotkeyID: UInt32?
     private var drawer: BottomDrawerController?
     private var panelViewModel: ClipboardPanelViewModel?

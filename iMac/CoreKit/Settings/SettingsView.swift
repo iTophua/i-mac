@@ -5,15 +5,22 @@ import SwiftUI
 /// 各功能模块的专属设置页后续在「模块」页内以子页形式挂载。
 @MainActor
 struct SettingsView: View {
-    enum Page: String, Hashable {
-        case general = "通用"
-        case permissions = "权限"
-        case modules = "模块"
+    enum Page: Hashable {
+        case general
+        case permissions
+        case modules
+        /// 模块专属设置页（module id）
+        case moduleSettings(String)
     }
 
     @ObservedObject private var registry: ModuleRegistry
     @ObservedObject private var permissions: PermissionManager
-    @State private var selection: Page = .general
+    @State private var selection: Page?
+
+    /// 提供专属设置页的模块
+    private var settingsModules: [AppModule] {
+        registry.modules.filter { $0.settingsView != nil }
+    }
 
     init(
         registry: ModuleRegistry? = nil,
@@ -27,12 +34,21 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                Label(Page.general.rawValue, systemImage: "gearshape")
+                Label("通用", systemImage: "gearshape")
                     .tag(Page.general)
-                Label(Page.permissions.rawValue, systemImage: "lock.shield")
+                Label("权限", systemImage: "lock.shield")
                     .tag(Page.permissions)
-                Label(Page.modules.rawValue, systemImage: "puzzlepiece.extension")
+                Label("模块", systemImage: "puzzlepiece.extension")
                     .tag(Page.modules)
+
+                if !settingsModules.isEmpty {
+                    Section("模块设置") {
+                        ForEach(settingsModules, id: \.id) { module in
+                            Label(module.displayName, systemImage: module.symbolName)
+                                .tag(Page.moduleSettings(module.id))
+                        }
+                    }
+                }
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 180)
         } detail: {
@@ -43,6 +59,12 @@ struct SettingsView: View {
                 PermissionsSettingsPage(permissions: permissions)
             case .modules:
                 ModulesSettingsPage(registry: registry)
+            case .moduleSettings(let id):
+                ModuleRegistry.shared.module(id: id)?.settingsView
+                    ?? AnyView(ContentUnavailableView("模块未启用", systemImage: "puzzlepiece"))
+            case nil:
+                Text("选择一个分页")
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(minWidth: 680, minHeight: 440)

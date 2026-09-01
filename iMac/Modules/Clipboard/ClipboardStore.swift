@@ -26,8 +26,24 @@ final class ClipboardStore {
         let dbPath = support.appendingPathComponent("iMac/clipboard.sqlite").path
         self.database = (try? SQLiteDatabase(path: dbPath))
             ?? (try! SQLiteDatabase(path: NSTemporaryDirectory() + "iMac-clipboard-fallback.sqlite"))
-        self.blobStore = blobStore ?? ClipboardBlobStore()
+        self.blobStore = blobStore ?? ClipboardBlobStore.shared
+        // 设置持久化（ClipboardSettingsView 写 @AppStorage，此处启动时读取）
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "clipboard.maxItems") != nil {
+            config.maxItems = defaults.integer(forKey: "clipboard.maxItems")
+        }
+        if defaults.object(forKey: "clipboard.expiryDays") != nil {
+            config.expiryDays = defaults.integer(forKey: "clipboard.expiryDays")
+        }
         migrateIfNeeded()
+    }
+
+    /// 手动触发治理（设置页"立即清理"按钮）
+    func trimNow() {
+        queue.sync {
+            enforceExpiry()
+            enforceLimits()
+        }
     }
 
     // MARK: - Schema

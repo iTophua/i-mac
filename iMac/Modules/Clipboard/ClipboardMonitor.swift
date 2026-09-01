@@ -77,7 +77,12 @@ final class ClipboardMonitor: ObservableObject {
 
         workQueue.async { [weak self] in
             guard let self, let draft = Self.readDraft(from: pasteboard) else { return }
-            _ = self.store.insert(draft, sourceApp: sourceBundle)
+            let (rowID, _) = self.store.insert(draft, sourceApp: sourceBundle)
+            // 图片条目异步 OCR（识别文本进搜索索引）
+            if draft.type == .image, rowID > 0 {
+                let imagePath = self.store.item(id: rowID)?.imagePath
+                ClipboardOCRProcessor.shared.process(id: rowID, imagePath: imagePath)
+            }
             let total = self.store.totalCount()
             Task { @MainActor in
                 self.capturedCount = total
