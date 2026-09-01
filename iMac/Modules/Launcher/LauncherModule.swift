@@ -1,0 +1,170 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+/// 启动台模块：⌥Space 全局呼出居中面板；应用索引 + 命令面板统一入口。
+@MainActor
+final class LauncherModule: AppModule {
+    static let shared = LauncherModule()
+
+    let id = "launcher"
+    let displayName = "启动台"
+    let symbolName = "square.grid.2x2"
+
+    private var hotkeyID: UInt32?
+    private var panel: NSPanel?
+    private var viewModel: LauncherViewModel?
+    private let appIndex = AppIndex.shared
+
+    private init() {}
+
+    func activate() {
+        appIndex.start()
+        hotkeyID = HotkeyCenter.shared.register(
+            KeyCombo(keyCode: VK.space, modifiers: [.option])
+        ) { [weak self] in
+            self?.toggle()
+        }
+    }
+
+    func deactivate() {
+        if let hotkeyID {
+            HotkeyCenter.shared.unregister(hotkeyID)
+        }
+        hotkeyID = nil
+        hide()
+    }
+
+    func menuItems() -> [NSMenuItem] {
+        let item = NSMenuItem(
+            title: "打开启动台  ⌥Space",
+            action: #selector(toggleFromMenu),
+            keyEquivalent: ""
+        )
+        item.target = self
+        return [item]
+    }
+
+    // MARK: - 面板
+
+    func toggle() {
+        if panel?.isVisible == true {
+            hide()
+        } else {
+            show()
+        }
+    }
+
+    func show() {
+        if panel == nil {
+            let viewModel = LauncherViewModel(appIndex: appIndex)
+            viewModel.onDismiss = { [weak self] in
+                self?.hide()
+            }
+            self.viewModel = viewModel
+
+            let panel = LauncherPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.isReleasedWhenClosed = false
+            panel.hidesOnDeactivate = false
+            let hosting = NSHostingView(rootView: LauncherPanelView(viewModel: viewModel))
+            panel.contentView = hosting
+            self.panel = panel
+        }
+
+        // 屏幕上部 1/3 居中
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            let frame = screen.visibleFrame
+            let size = panel?.contentView?.fittingSize ?? CGSize(width: 640, height: 420)
+            let x = frame.midX - size.width / 2
+            let y = frame.maxY - frame.height / 3 - size.height / 2
+            panel?.setFrame(NSRect(origin: CGPoint(x: x, y: max(y, frame.minY + 40)), size: size), display: false)
+        }
+
+        viewModel?.query = ""
+        panel?.alphaValue = 0
+        panel?.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.08 // <100ms 淡入
+            panel?.animator().alphaValue = 1
+        }
+        installOutsideClickMonitor()
+    }
+
+    func hide() {
+        removeOutsideClickMonitor()
+        let panel = self.panel
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.1
+            panel?.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            panel?.orderOut(nil)
+        }
+    }
+
+    // MARK: - 点击外部关闭
+
+    private var outsideMonitors: [Any] = []
+
+    private func installOutsideClickMonitor() {
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        outsideMonitors.append(
+            NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+                DispatchQueue.main.async { self?.hideIfClickedOutside() }
+            }
+        )
+        outsideMonitors.append(
+            NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                self?.hideIfClickedOutside()
+                return event
+            }
+        )
+        outsideMonitors.append(
+            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53 else { return }
+                DispatchQueue.main.async { self?.hide() }
+            }
+        )
+        outsideMonitors.append(
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                if event.keyCode == 53 {
+                    self?.hide()
+                    return nil
+                }
+                return event
+            }
+        )
+    }
+
+    private func removeOutsideClickMonitor() {
+        outsideMonitors.forEach { NSEvent.removeMonitor($0) }
+        outsideMonitors.removeAll()
+    }
+
+    private func hideIfClickedOutside() {
+        guard let panel, panel.isVisible else { return }
+        if !panel.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) {
+            hide()
+        }
+    }
+
+    @objc private func toggleFromMenu() {
+        toggle()
+    }
+}
+
+/// 启动台面板：非激活但可成为 key
+final class LauncherPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}

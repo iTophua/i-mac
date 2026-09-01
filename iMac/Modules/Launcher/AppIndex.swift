@@ -1,0 +1,186 @@
+import AppKit
+import Foundation
+
+/// 应用索引：扫描固定目录、后台重建、目录变更监听、frecency 使用统计。
+@MainActor
+final class AppIndex: ObservableObject {
+    static let shared = AppIndex()
+
+    struct Entry: Identifiable, Hashable {
+        var id: String { bundleID }
+        let name: String
+        let bundleID: String
+        let url: URL
+        let pinyinFull: String
+        let pinyinInitials: String
+
+        static func == (lhs: Entry, rhs: Entry) -> Bool { lhs.bundleID == rhs.bundleID }
+        func hash(into hasher: inout Hasher) { hasher.combine(bundleID) }
+    }
+
+    @Published private(set) var entries: [Entry] = []
+
+    private static let scanDirectories = [
+        "/Applications",
+        "/System/Applications",
+        "/System/Applications/Utilities",
+        "/Applications/Utilities",
+        "/Applications/Adobe",
+    ]
+
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var rebuildTask: Task<Void, Never>?
+    /// 图标缓存（图标不属于 Entry 以保持值语义轻量）
+    static let iconCache = NSCache<NSString, NSImage>()
+
+    func start() {
+        rebuild()
+        startWatching()
+    }
+
+    func rebuild() {
+        rebuildTask?.cancel()
+        let directories = Self.scanDirectories
+        rebuildTask = Task { [weak self] in
+            let apps = await Task.detached(priority: .userInitiated) {
+                Self.scanApps(in: directories)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.entries = apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    /// 取 app 图标（带缓存）
+    static func icon(for entry: Entry) -> NSImage? {
+        if let cached = iconCache.object(forKey: entry.bundleID as NSString) {
+            return cached
+        }
+        let icon = NSWorkspace.shared.icon(forFile: entry.url.path)
+        iconCache.setObject(icon, forKey: entry.bundleID as NSString)
+        return icon
+    }
+
+    // MARK: - 扫描（后台）
+
+    nonisolated private static func scanApps(in directories: [String]) -> [Entry] {
+        var seen = Set<String>()
+        var apps: [Entry] = []
+        let fileManager = FileManager.default
+
+        for directory in directories {
+            guard let children = try? fileManager.contentsOfDirectory(
+                at: URL(fileURLWithPath: directory),
+                includingPropertiesForKeys: [.isDirectoryKey]
+            ) else { continue }
+
+            for child in children where child.pathExtension.lowercased() == "app" {
+                guard let bundle = Bundle(url: child),
+                      let bundleID = bundle.bundleIdentifier,
+                      seen.insert(bundleID).inserted
+                else { continue }
+
+                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? child.deletingPathExtension().lastPathComponent
+
+                apps.append(
+                    Entry(
+                        name: name,
+                        bundleID: bundleID,
+                        url: child,
+                        pinyinFull: PinyinConverter.fullPinyin(name),
+                        pinyinInitials: PinyinConverter.initials(name)
+                    )
+                )
+            }
+        }
+        return apps
+    }
+
+    // MARK: - 目录监听（增删 app 自动重建）
+
+    private func startWatching() {
+        watchers.forEach { $0.cancel() }
+        watchers.removeAll()
+
+        for path in Self.scanDirectories {
+            let fd = open(path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write],
+                queue: DispatchQueue.main
+            )
+            // 目录内容变化 → 防抖重建
+            source.setEventHandler { [weak self] in
+                self?.scheduleRebuild()
+            }
+            source.setCancelHandler {
+                close(fd)
+            }
+            source.resume()
+            watchers.append(source)
+        }
+    }
+
+    private var rebuildDebounceTask: Task<Void, Never>?
+
+    private func scheduleRebuild() {
+        rebuildDebounceTask?.cancel()
+        rebuildDebounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.rebuild()
+        }
+    }
+}
+
+/// frecency 使用统计：频率 × 新近度衰减
+@MainActor
+final class FrecencyStore {
+    static let shared = FrecencyStore()
+
+    private struct Stat: Codable {
+        var count: Int
+        var lastUsed: Date
+    }
+
+    private var stats: [String: Stat]
+    private let storageKey = "launcher.frecency"
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([String: Stat].self, from: data) {
+            stats = decoded
+        } else {
+            stats = [:]
+        }
+    }
+
+    func record(id: String) {
+        stats[id] = Stat(count: (stats[id]?.count ?? 0) + 1, lastUsed: Date())
+        persist()
+    }
+
+    /// 分数：次数 × 半衰期（3 天）新近度加权，上限封顶避免霸榜
+    func score(id: String) -> Double {
+        guard let stat = stats[id] else { return 0 }
+        let age = Date().timeIntervalSince(stat.lastUsed)
+        let recency = pow(0.5, age / (3 * 86400))
+        return min(Double(stat.count), 20) * recency
+    }
+
+    /// 最近使用的 id（空查询时的默认排序列表）
+    func recentIDs(limit: Int) -> [String] {
+        stats
+            .sorted { $0.value.lastUsed > $1.value.lastUsed }
+            .prefix(limit)
+            .map(\.key)
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(stats) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+    }
+}

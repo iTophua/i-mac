@@ -30,6 +30,29 @@ final class ClipboardModule: AppModule {
         ) { [weak self] in
             self?.togglePanel()
         }
+        // 启动台命令面板注册
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "clipboard.openPanel",
+                title: "打开剪贴板",
+                subtitle: "剪贴板模块",
+                symbolName: "doc.on.clipboard",
+                keywords: ["clipboard", "jtb", "剪贴板", "paste", "history"]
+            ) { [weak self] in
+                self?.togglePanel()
+            }
+        )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "clipboard.togglePause",
+                title: monitor.isPaused ? "恢复剪贴板记录" : "暂停剪贴板记录",
+                subtitle: "剪贴板模块 · 隐身模式",
+                symbolName: monitor.isPaused ? "eye" : "eye.slash",
+                keywords: ["pause", "隐身", "隐私", "jtb"]
+            ) { [weak self] in
+                self?.togglePause()
+            }
+        )
     }
 
     func deactivate() {
@@ -39,6 +62,8 @@ final class ClipboardModule: AppModule {
         }
         hotkeyID = nil
         drawer?.hide()
+        CommandRegistry.shared.unregister(id: "clipboard.openPanel")
+        CommandRegistry.shared.unregister(id: "clipboard.togglePause")
     }
 
     func menuItems() -> [NSMenuItem] {

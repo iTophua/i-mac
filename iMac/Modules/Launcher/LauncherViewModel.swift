@@ -1,0 +1,222 @@
+import AppKit
+import Combine
+import Foundation
+
+/// 启动台视图模型：统一搜索应用 + 命令，拼音/首字母匹配，frecency 排序。
+@MainActor
+final class LauncherViewModel: ObservableObject {
+    /// 统一结果条目
+    enum Item: Identifiable, Hashable {
+        case app(AppIndex.Entry)
+        case command(CommandRegistry.Command)
+
+        var id: String {
+            switch self {
+            case .app(let entry): return "app:" + entry.bundleID
+            case .command(let command): return "cmd:" + command.id
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .app(let entry): return entry.name
+            case .command(let command): return command.title
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .app: return "应用"
+            case .command(let command): return command.subtitle
+            }
+        }
+    }
+
+    @Published var query = ""
+    @Published private(set) var results: [Item] = []
+    @Published var selectedIndex = 0
+
+    /// 空查询时每行卡片数（网格列数，导航 ↑↓ 步进用）
+    static let columnsPerRow = 5
+
+    private let appIndex: AppIndex
+    private let commands: CommandRegistry
+    private let frecency: FrecencyStore
+    private var cancellables: Set<AnyCancellable> = []
+
+    var onDismiss: (() -> Void)?
+
+    init(
+        appIndex: AppIndex,
+        commands: CommandRegistry? = nil,
+        frecency: FrecencyStore? = nil
+    ) {
+        self.appIndex = appIndex
+        // 默认参数不能引用 MainActor 单例，用 nil 兜底在隔离体内解析
+        let registry = commands ?? CommandRegistry.shared
+        self.commands = registry
+        self.frecency = frecency ?? FrecencyStore.shared
+
+        appIndex.$entries
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+
+        registry.$commands
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+
+        refresh()
+    }
+
+    func refresh() {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            results = defaultItems()
+        } else {
+            results = search(trimmed.lowercased())
+        }
+        selectedIndex = min(selectedIndex, max(results.count - 1, 0))
+    }
+
+    // MARK: - 空态：最近常用 app + 全部命令
+
+    private func defaultItems() -> [Item] {
+        let recent = frecency.recentIDs(limit: 10)
+        let byID = Dictionary(uniqueKeysWithValues: appIndex.entries.map { ($0.bundleID, $0) })
+        var items: [Item] = recent.compactMap { byID[$0].map(Item.app) }
+        if items.count < 10 {
+            let rest = appIndex.entries
+                .filter { entry in !recent.contains(entry.bundleID) }
+                .sorted { frecency.score(id: $0.bundleID) > frecency.score(id: $1.bundleID) }
+            items.append(contentsOf: rest.prefix(10 - items.count).map(Item.app))
+        }
+        items.append(contentsOf: commands.commands.map(Item.command))
+        return items
+    }
+
+    // MARK: - 搜索与打分
+
+    private func search(_ query: String) -> [Item] {
+        struct Scored {
+            let item: Item
+            let score: Double
+        }
+        var scored: [Scored] = []
+
+        for entry in appIndex.entries {
+            let score = matchScore(
+                query: query,
+                name: entry.name,
+                pinyinFull: entry.pinyinFull,
+                pinyinInitials: entry.pinyinInitials,
+                keywords: []
+            ) + frecency.score(id: entry.bundleID)
+            if score > 0 {
+                scored.append(Scored(item: .app(entry), score: score))
+            }
+        }
+
+        for command in commands.commands {
+            let score = matchScore(
+                query: query,
+                name: command.title,
+                pinyinFull: PinyinConverter.fullPinyin(command.title),
+                pinyinInitials: PinyinConverter.initials(command.title),
+                keywords: command.keywords
+            )
+            if score > 0 {
+                scored.append(Scored(item: .command(command), score: score))
+            }
+        }
+
+        return scored
+            .sorted { $0.score > $1.score }
+            .prefix(30)
+            .map(\.item)
+    }
+
+    private func matchScore(
+        query: String,
+        name: String,
+        pinyinFull: String,
+        pinyinInitials: String,
+        keywords: [String]
+    ) -> Double {
+        let lowerName = name.lowercased()
+        var score = 0.0
+
+        if lowerName.hasPrefix(query) {
+            score = max(score, 100)
+        } else if lowerName.contains(query) {
+            score = max(score, 60)
+        }
+
+        if pinyinInitials.hasPrefix(query) {
+            score = max(score, 90) // wx → 微信
+        } else if pinyinInitials.contains(query) {
+            score = max(score, 50)
+        }
+
+        if pinyinFull.contains(query) {
+            score = max(score, 55) // weixin → 微信
+        }
+
+        for keyword in keywords where keyword.lowercased().hasPrefix(query) {
+            score = max(score, 70)
+        }
+
+        return score
+    }
+
+    // MARK: - 动作
+
+    var selectedItem: Item? {
+        guard results.indices.contains(selectedIndex) else { return nil }
+        return results[selectedIndex]
+    }
+
+    func move(_ delta: Int) {
+        guard !results.isEmpty else { return }
+        selectedIndex = (selectedIndex + delta + results.count) % results.count
+    }
+
+    func moveVertically(_ delta: Int) {
+        let target = selectedIndex + delta * Self.columnsPerRow
+        if results.indices.contains(target) {
+            selectedIndex = target
+        }
+    }
+
+    func openSelected() {
+        guard let item = selectedItem else { return }
+        switch item {
+        case .app(let entry):
+            frecency.record(id: entry.bundleID)
+            let configuration = NSWorkspace.OpenConfiguration()
+            Task {
+                _ = try? await NSWorkspace.shared.openApplication(
+                    at: entry.url,
+                    configuration: configuration
+                )
+            }
+        case .command(let command):
+            command.action()
+        }
+        onDismiss?()
+    }
+
+    /// ⌘回车：在 Finder 中显示（应用）
+    func revealSelectedInFinder() {
+        guard case .app(let entry) = selectedItem else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+        onDismiss?()
+    }
+
+    // MARK: - 键盘处理（与剪贴板面板同思路）
+
+    func handleEnter(command: Bool) {
+        command ? revealSelectedInFinder() : openSelected()
+    }
+}

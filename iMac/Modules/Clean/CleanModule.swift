@@ -23,6 +23,26 @@ final class CleanModule: AppModule {
                 self.trashSizeCache = size
             }
         }
+        // 启动台命令面板注册
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "clean.smartScan",
+                title: "智能扫描",
+                subtitle: "系统清理模块",
+                symbolName: "sparkles",
+                keywords: ["clean", "qingli", "清理", "扫描", "垃圾"]
+            ) { [weak self] in
+                self?.openScanWindowFromCommand()
+            }
+        )
+    }
+
+    func deactivate() {
+        CommandRegistry.shared.unregister(id: "clean.smartScan")
+    }
+
+    @objc private func openScanWindowFromCommand() {
+        openScanWindow()
     }
 
     func menuItems() -> [NSMenuItem] {
