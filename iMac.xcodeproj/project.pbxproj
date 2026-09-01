@@ -58,6 +58,7 @@
 		B5FA95631C3F7E6E7F271100 /* TerminalModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2A4E89A7D7F3578BF67450 /* TerminalModule.swift */; };
 		B9278103DF3EEC551E6557C6 /* ConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9940913DC6F578C4EF90537 /* ConsoleView.swift */; };
 		BB9C920F07EA3AEB73331E3B /* PasteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C319A13E8AAA623474D4A62F /* PasteService.swift */; };
+		C2890EA13A19BC9E45034998 /* GeneralSettingsPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9E2CA4C0EC636FB624924B7 /* GeneralSettingsPageView.swift */; };
 		C5C9896A7F734A1E8F85AFD7 /* ClipboardPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6278FBBFCD4F85BE52086A4A /* ClipboardPanelView.swift */; };
 		C69002EF17E447AE320285D0 /* NotchRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B41289CA6D06FB1A2A05050 /* NotchRootView.swift */; };
 		C6FFCD4EE9B3E40EDBBC0943 /* TerminalAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD086D8296D083BCD8CEFD7 /* TerminalAssistantView.swift */; };
@@ -133,6 +134,7 @@
 		AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardModule.swift; sourceTree = "<group>"; };
 		B2C1EAD3B69D061A2354A893 /* CleanModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanModule.swift; sourceTree = "<group>"; };
 		B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockPolicyManager.swift; sourceTree = "<group>"; };
+		B9E2CA4C0EC636FB624924B7 /* GeneralSettingsPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsPageView.swift; sourceTree = "<group>"; };
 		BD43922CA9404888ADA9DCA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C319A13E8AAA623474D4A62F /* PasteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteService.swift; sourceTree = "<group>"; };
 		C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyCenter.swift; sourceTree = "<group>"; };
@@ -362,6 +364,7 @@
 		C49E938B2D28D45D9114B3B4 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				B9E2CA4C0EC636FB624924B7 /* GeneralSettingsPageView.swift */,
 				E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */,
 				7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */,
 			);
@@ -550,6 +553,7 @@
 				B9278103DF3EEC551E6557C6 /* ConsoleView.swift in Sources */,
 				F4B7E77058A48092A9EB6B14 /* DesignSystem.swift in Sources */,
 				DBB6E3ECB8C56D277227CB49 /* DockPolicyManager.swift in Sources */,
+				C2890EA13A19BC9E45034998 /* GeneralSettingsPageView.swift in Sources */,
 				5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */,
 				ED04BC113F31B61A3E94278A /* LLMClient.swift in Sources */,
 				5700B69046768F3088B076FF /* LauncherModule.swift in Sources */,

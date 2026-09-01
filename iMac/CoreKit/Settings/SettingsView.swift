@@ -54,7 +54,7 @@ struct SettingsView: View {
         } detail: {
             switch selection {
             case .general:
-                GeneralSettingsPage()
+                GeneralSettingsPageView()
             case .permissions:
                 PermissionsSettingsPage(permissions: permissions)
             case .modules:
@@ -68,21 +68,6 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 440)
-    }
-}
-
-// MARK: - 通用（占位，后续：开机启动/语言/数据路径）
-
-private struct GeneralSettingsPage: View {
-    var body: some View {
-        Form {
-            LabeledContent("应用") {
-                Text("iMac 0.1.0")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("通用")
     }
 }
 
