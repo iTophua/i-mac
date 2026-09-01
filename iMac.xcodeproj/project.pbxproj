@@ -39,6 +39,7 @@
 		994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */; };
 		99AA2633CB1FB4F5ED29C839 /* ClipboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC67157A3C2ED8213F43F0DE /* ClipboardSettingsView.swift */; };
 		9B9E017CB9B4F312C57B25DB /* PinWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */; };
+		A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D4556D9755451B8E6BD667 /* MetricsCollector.swift */; };
 		AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E2AD74E7A3DA1552445CB6 /* LauncherViewModel.swift */; };
 		B09D72BCC64C6B45A2A3C061 /* ClipboardOCRProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */; };
 		B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */; };
@@ -67,6 +68,7 @@
 		1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleRegistry.swift; sourceTree = "<group>"; };
 		1E7A88F01288F41E190501A5 /* OCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRService.swift; sourceTree = "<group>"; };
 		1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanExecutor.swift; sourceTree = "<group>"; };
+		20D4556D9755451B8E6BD667 /* MetricsCollector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsCollector.swift; sourceTree = "<group>"; };
 		218A5571EC8255BEF70C2E13 /* AnnotationExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationExporter.swift; sourceTree = "<group>"; };
 		28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBlobStore.swift; sourceTree = "<group>"; };
 		37F15423F72E0312117FF6FC /* SelectionOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionOverlayView.swift; sourceTree = "<group>"; };
@@ -216,12 +218,21 @@
 			path = Terminal;
 			sourceTree = "<group>";
 		};
+		779DAE295C2246C0DAA55573 /* Monitor */ = {
+			isa = PBXGroup;
+			children = (
+				20D4556D9755451B8E6BD667 /* MetricsCollector.swift */,
+			);
+			path = Monitor;
+			sourceTree = "<group>";
+		};
 		7F4763811260010442001BB7 /* Modules */ = {
 			isa = PBXGroup;
 			children = (
 				0D62235E57E4EC3522C6435B /* Clean */,
 				DF016C16DBA4F40F7A3D6466 /* Clipboard */,
 				2156052A8452482F73D8D70A /* Launcher */,
+				779DAE295C2246C0DAA55573 /* Monitor */,
 				0D6A9CB1B9A6EEBB682C516B /* Screenshot */,
 				68D33E33FAB5150780684434 /* Terminal */,
 				97548C303E092F4ACDB0048B /* Translate */,
@@ -456,6 +467,7 @@
 				5700B69046768F3088B076FF /* LauncherModule.swift in Sources */,
 				FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */,
 				AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */,
+				A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */,
 				CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */,
 				350EBD9687D34D26A8CD1D36 /* OCRService.swift in Sources */,
 				BB9C920F07EA3AEB73331E3B /* PasteService.swift in Sources */,
