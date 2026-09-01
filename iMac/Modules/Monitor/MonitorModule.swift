@@ -2,7 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 系统监控模块：菜单栏图标+弹出卡片面板；标题栏实时显示 CPU 占用。
+/// 系统监控模块：监控面板（由 MenuBarCoordinator 左键唤出）+ 告警 + 启动台命令。
+/// 不拥有菜单栏图标（图标归 MenuBarCoordinator 统一管理）。
 @MainActor
 final class MonitorModule: NSObject, AppModule {
     static let shared = MonitorModule()
@@ -11,9 +12,7 @@ final class MonitorModule: NSObject, AppModule {
     let displayName = "系统监控"
     let symbolName = "gauge.with.dots.needle.50percent"
 
-    private var statusItem: NSStatusItem?
     private let popover = NSPopover()
-    private var cancellables: Set<AnyCancellable> = []
     private let collector = MetricsCollector.shared
 
     private override init() {
@@ -21,13 +20,6 @@ final class MonitorModule: NSObject, AppModule {
     }
 
     func activate() {
-        // 菜单栏图标
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: "iMac 监控")
-        item.button?.action = #selector(togglePopover)
-        item.button?.target = self
-        statusItem = item
-
         // 弹出面板
         popover.contentViewController = NSHostingController(rootView: MonitorPanelView(collector: collector))
         popover.behavior = .transient // 点击外部自动关闭
@@ -35,16 +27,7 @@ final class MonitorModule: NSObject, AppModule {
         popover.contentSize = CGSize(width: 400, height: 520)
         popover.delegate = self
 
-        // 标题栏实时 CPU%（按钮标题）
-        collector.$latest
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] snapshot in
-                let text = Int(snapshot.cpuUsage * 100).description + "%"
-                self?.statusItem?.button?.title = text
-            }
-            .store(in: &cancellables)
-
-        // 后台采样启动（15s 低速）+ 告警评估
+        // 后台采样启动（15s 低速，保历史曲线与告警）
         collector.sample()
         collector.startBackground()
 
@@ -56,45 +39,33 @@ final class MonitorModule: NSObject, AppModule {
                 symbolName: "gauge.with.dots.needle.50percent",
                 keywords: ["monitor", "cpu", "battery", "jk", "监控", "电池", "内存"]
             ) { [weak self] in
-                self?.showPopover()
+                self?.presentPanel(from: MenuBarCoordinator.shared.statusBarButton)
             }
         )
     }
 
     func deactivate() {
         collector.shutdown()
-        if let statusItem {
-            NSStatusBar.system.removeStatusItem(statusItem)
-        }
-        statusItem = nil
-        cancellables.removeAll()
+        popover.performClose(nil)
         CommandRegistry.shared.unregister(id: "monitor.panel")
     }
 
     func menuItems() -> [NSMenuItem] {
-        let panelItem = NSMenuItem(
-            title: "系统监控面板",
-            action: #selector(togglePopover),
-            keyEquivalent: ""
-        )
-        panelItem.target = self
-        return [panelItem]
+        // 面板入口由协调器菜单置顶提供，此处无需额外项
+        []
     }
 
-    // MARK: - 弹出面板
+    // MARK: - 面板呈现（协调器/启动台调用）
 
-    @objc private func togglePopover() {
+    func presentPanel(from button: NSStatusBarButton?) {
         if popover.isShown {
             popover.performClose(nil)
-        } else {
-            showPopover()
+            return
         }
-    }
-
-    private func showPopover() {
-        guard let button = statusItem?.button else { return }
         collector.addConsumer() // 可见 → 2s 高频采样
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if let button {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
     }
 }
 
