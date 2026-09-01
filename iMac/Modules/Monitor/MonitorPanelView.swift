@@ -99,7 +99,7 @@ struct MonitorPanelView: View {
             gradient: GradientTile.cpu,
             value: "\(Int(collector.latest.cpuUsage * 100))%",
             sparkline: collector.history.suffix(30).map(\.cpuUsage),
-            secondary: "\(collector.latest.perCoreUsage.count) 核 · \(String(format: "%.1f", collector.latest.cpuUsage * 100))%"
+            secondary: "\(collector.latest.perCoreUsage.count) 核 · \(collector.latest.cpuTemperature > 0 ? String(format: "%.0f°C", collector.latest.cpuTemperature) : String(format: "%.1f%%", collector.latest.cpuUsage * 100))"
         ) {
             subpanel = .cpu
         } action: {
@@ -289,6 +289,15 @@ struct MonitorPanelView: View {
                         .fill(usage > 0.8 ? .red : usage > 0.5 ? .orange : .accentColor)
                         .frame(height: 26 * max(0.08, usage))
                         .frame(maxHeight: 26, alignment: .bottom)
+                }
+            }
+            Divider()
+            HStack {
+                detailRow("CPU 温度", collector.latest.cpuTemperature > 0 ? String(format: "%.1f °C", collector.latest.cpuTemperature) : "—")
+            }
+            if !collector.latest.fanSpeeds.isEmpty {
+                HStack {
+                    detailRow("风扇", collector.latest.fanSpeeds.map { "\($0) rpm" }.joined(separator: " · "))
                 }
             }
             Divider()

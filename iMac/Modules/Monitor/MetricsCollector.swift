@@ -31,6 +31,9 @@ struct MetricsSnapshot: Codable, Equatable {
     var batteryDesignCapacity: Int = 0
     var batteryTemperature: Double = -1 // °C
     var batteryWatts: Double = 0        // 正=放电, 负=充电
+    // SMC（温度/风扇；0 或空 = 无传感器）
+    var cpuTemperature: Double = 0      // °C
+    var fanSpeeds: [Int] = []           // rpm
     // 时间
     var timestamp: Date = Date()
     // 差分基线（内部使用，UI 忽略）
@@ -313,6 +316,12 @@ final class MetricsCollector: ObservableObject {
         // ---- 电池 ----
         snapshot.batteryPercent = Self.batteryPercent(charging: &snapshot.batteryCharging, source: &snapshot.batteryPowerSource)
         Self.fillBatteryDetails(&snapshot)
+
+        // ---- SMC：CPU 温度 + 风扇（IOKit 直读，微秒级）----
+        if let temperature = SMCSensors.cpuTemperature() {
+            snapshot.cpuTemperature = temperature
+        }
+        snapshot.fanSpeeds = SMCSensors.fans().map(\.rpm)
 
         snapshot.timestamp = Date()
         return (snapshot, snapshot.cpuTotalTicks, snapshot.cpuIdleTicks, newCores, (totalDown, totalUp))
