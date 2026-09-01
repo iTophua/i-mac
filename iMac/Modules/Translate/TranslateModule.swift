@@ -303,7 +303,10 @@ struct TranslateHistoryView: View {
             }
             .listStyle(.plain)
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .panelChrome()
+        .overlay {
+            grabHandle()
+        }
         .onAppear { reload("") }
     }
 

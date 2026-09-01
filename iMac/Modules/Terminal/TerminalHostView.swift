@@ -83,6 +83,9 @@ struct TerminalDrawerView: View {
             Divider().opacity(0.4)
             TerminalHostView()
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .panelChrome()
+        .overlay {
+            grabHandle()
+        }
     }
 }

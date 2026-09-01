@@ -16,7 +16,10 @@ struct ClipboardPanelView: View {
             footerBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .panelChrome()
+        .overlay {
+            grabHandle()
+        }
         .onAppear {
             viewModel.reload()
             searchFocused = true
@@ -114,17 +117,21 @@ struct ClipboardPanelView: View {
     private func chip(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption)
-                .padding(.horizontal, 8)
+                .font(.caption.weight(isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? Color.white : Color.primary)
+                .padding(.horizontal, DS.Space.s2)
                 .padding(.vertical, 3)
                 .background(
-                    isActive
-                        ? AnyShapeStyle(.primary.opacity(0.15))
-                        : AnyShapeStyle(.quaternary.opacity(0.5)),
-                    in: Capsule()
+                    Capsule().fill(isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.06)))
                 )
+                .overlay {
+                    if !isActive {
+                        Capsule().strokeBorder(DS.hairline, lineWidth: 0.8)
+                    }
+                }
         }
         .buttonStyle(.plain)
+        .animation(.easeInOut(duration: 0.12), value: isActive)
     }
 
     // MARK: - 中部：横向卡片架
@@ -200,16 +207,17 @@ struct ClipboardPanelView: View {
 
     private var footerBar: some View {
         HStack {
-            Text("←→ 选择  ⏎ 回贴  ⇧⏎ 纯文本  ⌘⏎ 仅复制  Space 多选  ⌘1-9 快选  ⌘P 收藏  ⌫ 删除")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            HintRow(pairs: [
+                ("←→", "选择"), ("⏎", "回贴"), ("⇧⏎", "纯文本"),
+                ("⌘⏎", "复制"), ("Space", "多选"), ("⌘P", "收藏"),
+            ])
             Spacer()
             Text(viewModel.footerCountText)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Space.s3)
+        .padding(.vertical, DS.Space.s2)
     }
 }
 
@@ -231,20 +239,9 @@ struct ClipboardCardView: View {
                 .frame(maxHeight: .infinity)
             footer
         }
-        .padding(10)
-        .frame(width: 220, height: 148)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(.primary.opacity(isSelected ? 0.08 : 0.03))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(
-                    isMultiSelected ? Color.accentColor
-                        : isSelected ? Color.primary.opacity(0.4) : Color.primary.opacity(0.08),
-                    lineWidth: isMultiSelected || isSelected ? 1.5 : 1
-                )
-        }
+        .padding(DS.Space.s2)
+        .frame(width: 224, height: 150)
+        .cardChrome(selected: isSelected || isMultiSelected)
         .overlay(alignment: .topTrailing) {
             if hover {
                 HStack(spacing: 4) {
@@ -259,8 +256,8 @@ struct ClipboardCardView: View {
             }
         }
         .onHover { hover = $0 }
-        .scaleEffect(isSelected ? 1.02 : 1.0)
-        .animation(.spring(duration: 0.2), value: isSelected)
+        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isSelected)
+        .animation(.easeInOut(duration: 0.12), value: hover)
     }
 
     private var header: some View {

@@ -213,89 +213,106 @@ struct ScreenshotEditorView: View {
     // MARK: - 工具条
 
     private var toolbar: some View {
-        HStack(spacing: 6) {
-            // 标注工具
-            ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
-                toolButton(tool)
+        HStack(spacing: DS.Space.s2) {
+            // 标注工具组
+            toolGroup {
+                ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
+                    toolButton(tool)
+                }
             }
 
-            Divider().frame(height: 20)
+            groupDivider
 
-            Button {
-                viewModel.undo()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
+            // 撤销重做组
+            toolGroup {
+                toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
+                    .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
+                toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
+                    .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
             }
-            .disabled(!viewModel.canUndo)
-            .help("撤销")
 
-            Button {
-                viewModel.redo()
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
+            groupDivider
+
+            // 颜色粗细组
+            toolGroup {
+                ColorPicker("", selection: Binding(
+                    get: { Color(nsColor: viewModel.color) },
+                    set: { viewModel.color = NSColor($0) }
+                ))
+                .labelsHidden()
+                .frame(width: 22)
+
+                Slider(value: $viewModel.lineWidth, in: 2...12)
+                    .frame(width: 64)
+                    .help("粗细")
             }
-            .disabled(!viewModel.canRedo)
-            .help("重做")
 
-            ColorPicker("", selection: Binding(
-                get: { Color(nsColor: viewModel.color) },
-                set: { viewModel.color = NSColor($0) }
-            ))
-            .labelsHidden()
-            .frame(width: 24)
+            groupDivider
 
-            Slider(value: $viewModel.lineWidth, in: 2...12)
-                .frame(width: 70)
-                .help("粗细")
+            // 动作组
+            toolGroup {
+                Button {
+                    copyAction()
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, DS.Space.s2)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.accentColor))
+                }
+                .buttonStyle(.plain)
+                .help("⌘↩")
 
-            Divider().frame(height: 20)
-
-            // 动作区
-            Button {
-                copyAction()
-            } label: {
-                Label("复制", systemImage: "doc.on.doc")
+                toolbarIcon("square.and.arrow.down", help: "保存") { saveAction() }
+                toolbarIcon("pin", help: "贴图") { pinAction() }
+                toolbarIcon("text.viewfinder", help: "OCR 识别文字", disabled: ocrRunning) { ocrAction() }
+                toolbarIcon("xmark", help: "放弃 (Esc)", tint: .red) { onDismiss() }
             }
-            .buttonStyle(.borderedProminent)
-            .help("⌘↩")
-
-            Button {
-                saveAction()
-            } label: {
-                Image(systemName: "square.and.arrow.down")
-            }
-            .help("保存")
-
-            Button {
-                pinAction()
-            } label: {
-                Image(systemName: "pin")
-            }
-            .help("贴图")
-
-            Button {
-                ocrAction()
-            } label: {
-                Image(systemName: "text.viewfinder")
-            }
-            .disabled(ocrRunning)
-            .help("OCR 识别文字")
-
-            Button(role: .destructive) {
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .help("放弃 (Esc)")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
+        .padding(.horizontal, DS.Space.s3)
+        .padding(.vertical, DS.Space.s2)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .strokeBorder(DS.hairline, lineWidth: 1)
+        }
+        .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+    }
+
+    private var groupDivider: some View {
+        Capsule()
+            .fill(DS.hairline)
+            .frame(width: 1, height: 20)
+    }
+
+    private func toolGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: DS.Space.s1) {
+            content()
+        }
+        .padding(.horizontal, DS.Space.s1)
+        .padding(.vertical, 2)
+        .background(
+            Capsule().fill(Color.primary.opacity(0.045))
+        )
+    }
+
+    private func toolbarIcon(_ icon: String, help: String, disabled: Bool = false, tint: Color = .primary, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
     }
 
     private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
-        Button {
+        let isSelected = viewModel.currentTool == tool
+        return Button {
             viewModel.currentTool = tool
         } label: {
             Group {
@@ -303,20 +320,23 @@ struct ScreenshotEditorView: View {
                     Text("\(viewModel.nextNumber)")
                         .font(.caption.bold())
                         .frame(width: 18, height: 18)
-                        .background(Circle().fill(.red))
-                        .foregroundStyle(.white)
+                        .background(Circle().fill(isSelected ? Color.white : Color(nsColor: viewModel.color)))
+                        .foregroundStyle(isSelected ? Color(nsColor: viewModel.color) : .white)
                 } else {
                     Image(systemName: tool.symbolName)
+                        .font(.system(size: 13))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
                 }
             }
-            .frame(width: 26, height: 26)
+            .frame(width: 28, height: 26)
             .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(viewModel.currentTool == tool ? Color.accentColor.opacity(0.25) : .clear)
+                RoundedRectangle(cornerRadius: DS.Radius.control)
+                    .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
             )
         }
         .buttonStyle(.plain)
         .help(tool.rawValue)
+        .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 
     // MARK: - 文本输入浮层

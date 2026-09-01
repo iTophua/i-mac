@@ -6,6 +6,7 @@ import SwiftUI
 struct MonitorCard<ActionButton: View>: View {
     let title: String
     let symbol: String
+    let gradient: [Color]
     let value: String
     let sparkline: [Double]
     let secondary: String
@@ -39,10 +40,8 @@ struct MonitorCard<ActionButton: View>: View {
 
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.caption)
-                    .foregroundStyle(.tint)
+            HStack(spacing: DS.Space.s2) {
+                GradientTile(systemImage: symbol, colors: gradient, size: 34)
                 Text(title)
                     .font(.caption.bold())
                 Spacer()
@@ -54,9 +53,11 @@ struct MonitorCard<ActionButton: View>: View {
                 .font(.system(.title3, design: .rounded).weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .contentTransition(.numericText())
+                .animation(.default, value: value)
             if !sparkline.isEmpty {
                 Sparkline(values: Array(sparkline))
-                    .frame(height: 22)
+                    .frame(height: 24)
             }
             Text(secondary)
                 .font(.caption2)
@@ -66,26 +67,54 @@ struct MonitorCard<ActionButton: View>: View {
     }
 }
 
-/// 迷你曲线（sparkline）
+/// 迷你曲线（渐变面积填充 + 1.5pt 描边）
 struct Sparkline: View {
     let values: [Double]
 
     var body: some View {
         Canvas { context, size in
-            guard !values.isEmpty else { return }
-            let barWidth = size.width / CGFloat(values.count)
-            for (index, value) in values.enumerated() {
-                let clamped = max(0.02, min(1, value))
-                let barHeight = size.height * clamped
-                let rect = CGRect(
-                    x: CGFloat(index) * barWidth + barWidth * 0.15,
-                    y: size.height - barHeight,
-                    width: barWidth * 0.7,
-                    height: barHeight
+            guard values.count > 1 else { return }
+            let stepX = size.width / CGFloat(values.count - 1)
+            func point(_ index: Int) -> CGPoint {
+                CGPoint(
+                    x: CGFloat(index) * stepX,
+                    y: size.height * (1 - max(0.02, min(1, values[index])))
                 )
-                let path = Path(roundedRect: rect, cornerRadius: barWidth * 0.25)
-                context.fill(path, with: .color(Color.accentColor.opacity(0.65)))
             }
+
+            // 面积
+            var area = Path()
+            area.move(to: CGPoint(x: 0, y: size.height))
+            for index in 0..<values.count {
+                area.addLine(to: point(index))
+            }
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.closeSubpath()
+
+            // 曲线
+            var line = Path()
+            line.move(to: point(0))
+            for index in 1..<values.count {
+                line.addLine(to: point(index))
+            }
+
+            context.stroke(
+                line,
+                with: .linearGradient(
+                    Gradient(colors: [Color.accentColor, Color.accentColor.opacity(0.55)]),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: size.width, y: 0)
+                ),
+                lineWidth: 1.5
+            )
+            context.fill(
+                area,
+                with: .linearGradient(
+                    Gradient(colors: [Color.accentColor.opacity(0.35), Color.accentColor.opacity(0.02)]),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: 0, y: size.height)
+                )
+            )
         }
     }
 }

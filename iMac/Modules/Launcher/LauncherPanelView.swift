@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 启动台面板：居中上部、uTools 式横向卡片流（图标+名称，左到右换行）。
+/// 视觉对标 Raycast：大字号居中搜索、squircle 图标、选中描边+浮起、kbd 键帽提示。
 struct LauncherPanelView: View {
     @ObservedObject var viewModel: LauncherViewModel
     @ObservedObject private var appIndex: AppIndex
@@ -14,14 +15,14 @@ struct LauncherPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
-            Divider().opacity(0.5)
+            searchBar
+            Divider().opacity(0.35)
             cardGrid
-            Divider().opacity(0.5)
+            Divider().opacity(0.35)
             footerBar
         }
-        .frame(width: 640)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .frame(width: 680)
+        .panelChrome()
         .onAppear {
             viewModel.refresh()
             searchFocused = true
@@ -31,13 +32,15 @@ struct LauncherPanelView: View {
         }
     }
 
-    // MARK: - 搜索框（键盘路由同剪贴板面板）
+    // MARK: - 搜索区（Raycast 式大字号居中）
 
-    private var searchField: some View {
-        HStack(spacing: 10) {
+    private var searchBar: some View {
+        HStack {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.tertiary)
             TextField("搜索应用或命令…", text: $viewModel.query)
+                .font(.system(size: 19, weight: .semibold))
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onKeyPress { press in
@@ -48,13 +51,15 @@ struct LauncherPanelView: View {
                     viewModel.query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .help("清空")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, DS.Space.s4)
+        .padding(.vertical, DS.Space.s3)
     }
 
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
@@ -90,28 +95,28 @@ struct LauncherPanelView: View {
         return .ignored // 可打印字符进入搜索框
     }
 
-    // MARK: - 卡片流（自适应列网格 = 自动从左到右换行）
+    // MARK: - 卡片流
 
     private var cardGrid: some View {
         Group {
             if viewModel.results.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: DS.Space.s2) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 28))
+                        .font(.system(size: 30))
                         .foregroundStyle(.tertiary)
                     Text("没有匹配的应用或命令")
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 44)
+                .padding(.vertical, 48)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVGrid(
                             columns: Array(
-                                repeating: GridItem(.flexible(), spacing: 8),
+                                repeating: GridItem(.flexible(), spacing: DS.Space.s2),
                                 count: LauncherViewModel.columnsPerRow
                             ),
-                            spacing: 10
+                            spacing: DS.Space.s3
                         ) {
                             ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
                                 LauncherCardView(
@@ -136,63 +141,81 @@ struct LauncherPanelView: View {
                                 }
                             }
                         }
-                        .padding(14)
+                        .padding(DS.Space.s4)
                     }
-                    .frame(maxHeight: 320)
+                    .frame(maxHeight: 330)
                     .onChange(of: viewModel.selectedIndex) { _, newIndex in
                         guard viewModel.results.indices.contains(newIndex) else { return }
-                        proxy.scrollTo(viewModel.results[newIndex].id, anchor: .center)
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            proxy.scrollTo(viewModel.results[newIndex].id, anchor: .center)
+                        }
                     }
                 }
             }
         }
     }
 
+    // MARK: - 底部提示（kbd 键帽）
+
     private var footerBar: some View {
         HStack {
-            Text("←→↑↓ 移动  ⏎ 打开  ⌘⏎ Finder显示  ⌘1-9 快开  Esc 关闭")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            HintRow(pairs: [
+                ("←→↑↓", "移动"),
+                ("⏎", "打开"),
+                ("⌘⏎", "Finder"),
+                ("⌘1-9", "快开"),
+                ("esc", "关闭"),
+            ])
             Spacer()
             Text("\(viewModel.results.count) 个结果")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Space.s4)
+        .padding(.vertical, DS.Space.s2)
     }
 }
 
-// MARK: - 卡片（图标 + 名称，两样而已）
+// MARK: - 卡片（图标 + 名称；选中描边+浮起+微投影）
 
 struct LauncherCardView: View {
     let item: LauncherViewModel.Item
     let isSelected: Bool
 
+    @State private var hover = false
+
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: DS.Space.s2) {
             iconView
-                .frame(width: 52, height: 52)
+                .frame(width: 56, height: 56)
             Text(item.title)
                 .font(.caption)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(.primary.opacity(isSelected ? 0.08 : 0))
-        )
+        .padding(.vertical, DS.Space.s3)
+        .padding(.horizontal, DS.Space.s1)
+        .cardChrome(selected: isSelected)
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(
-                    isSelected ? Color.primary.opacity(0.4) : Color.clear,
-                    lineWidth: 1.5
-                )
+            // 命令卡：所属模块微标
+            if case .command(let command) = item {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Text(command.subtitle.components(separatedBy: " ·").first ?? "")
+                            .font(.system(size: 8))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 3)
+                    }
+                }
+                .padding(4)
+            }
         }
-        .scaleEffect(isSelected ? 1.03 : 1.0)
-        .animation(.spring(duration: 0.18), value: isSelected)
+        .scaleEffect(isSelected ? 1.04 : hover ? 1.02 : 1.0)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isSelected)
+        .animation(.easeInOut(duration: 0.12), value: hover)
+        .onHover { hover = $0 }
     }
 
     @ViewBuilder
@@ -200,16 +223,21 @@ struct LauncherCardView: View {
         switch item {
         case .app(let entry):
             if let icon = AppIndex.icon(for: entry) {
-                Image(nsImage: icon).resizable().scaledToFit()
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 2)
             } else {
                 Image(systemName: "app.dashed")
                     .font(.title)
                     .foregroundStyle(.secondary)
             }
         case .command(let command):
-            Image(systemName: command.symbolName)
-                .font(.system(size: 28))
-                .foregroundStyle(.tint)
+            GradientTile(
+                systemImage: command.symbolName,
+                colors: GradientTile.gradient(.indigo, .purple),
+                size: 56
+            )
         }
     }
 }

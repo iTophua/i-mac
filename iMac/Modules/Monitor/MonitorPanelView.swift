@@ -96,6 +96,7 @@ struct MonitorPanelView: View {
         MonitorCard(
             title: "CPU",
             symbol: "cpu",
+            gradient: GradientTile.cpu,
             value: "\(Int(collector.latest.cpuUsage * 100))%",
             sparkline: collector.history.suffix(30).map(\.cpuUsage),
             secondary: "\(collector.latest.perCoreUsage.count) 核 · \(String(format: "%.1f", collector.latest.cpuUsage * 100))%"
@@ -139,6 +140,7 @@ struct MonitorPanelView: View {
         MonitorCard(
             title: "内存",
             symbol: "brain",
+            gradient: GradientTile.memory,
             value: "\(ByteCountFormatter.string(fromByteCount: collector.latest.memoryUsed, countStyle: .memory))",
             sparkline: collector.history.suffix(30).map { Double($0.memoryUsed) / Double(max(1, $0.memoryTotal)) },
             secondary: "压力 \(pressureText) · Swap \(ByteCountFormatter.string(fromByteCount: collector.latest.swapUsed, countStyle: .memory))"
@@ -160,6 +162,7 @@ struct MonitorPanelView: View {
         MonitorCard(
             title: "网络",
             symbol: "network",
+            gradient: GradientTile.network,
             value: "↓\(formatRate(collector.latest.networkDownBytesPerSec)) ↑\(formatRate(collector.latest.networkUpBytesPerSec))",
             sparkline: collector.history.suffix(30).map { min(1, $0.networkDownBytesPerSec / 10_000_000) },
             secondary: speedTestResult.map {
@@ -181,6 +184,7 @@ struct MonitorPanelView: View {
         MonitorCard(
             title: "存储",
             symbol: "internaldrive",
+            gradient: GradientTile.storage,
             value: "\(ByteCountFormatter.string(fromByteCount: collector.latest.diskFree, countStyle: .file)) 可用",
             sparkline: [],
             secondary: "共 \(ByteCountFormatter.string(fromByteCount: collector.latest.diskTotal, countStyle: .file)) · 废纸篓 \(trashSizeText)"
@@ -207,6 +211,7 @@ struct MonitorPanelView: View {
         MonitorCard(
             title: "电池",
             symbol: collector.latest.batteryCharging ? "bolt.batteryblock.fill" : "battery.100",
+            gradient: GradientTile.battery,
             value: collector.latest.batteryPercent >= 0
                 ? "\(Int(collector.latest.batteryPercent))%" : "无电池",
             sparkline: collector.history.suffix(30).map { max(0, min(1, $0.batteryPercent / 100)) },
@@ -226,6 +231,7 @@ struct MonitorPanelView: View {
         MonitorCard(
             title: "蓝牙",
             symbol: "antenna.radiowaves.left.and.right",
+            gradient: GradientTile.bluetooth,
             value: "\(connectedBluetoothDevices.count) 台在线",
             sparkline: [],
             secondary: connectedBluetoothDevices.prefix(2)

@@ -64,7 +64,7 @@ final class LauncherModule: AppModule {
             self.viewModel = viewModel
 
             let panel = LauncherPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                contentRect: NSRect(x: 0, y: 0, width: 680, height: 480),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -74,28 +74,43 @@ final class LauncherModule: AppModule {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            panel.hasShadow = true
+            panel.hasShadow = true // panelChrome 内含阴影，窗口阴影关闭避免叠加
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = false
             let hosting = NSHostingView(rootView: LauncherPanelView(viewModel: viewModel))
+            hosting.wantsLayer = true
             panel.contentView = hosting
+            panel.hasShadow = false
             self.panel = panel
         }
 
         // 屏幕上部 1/3 居中
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let frame = screen.visibleFrame
-            let size = panel?.contentView?.fittingSize ?? CGSize(width: 640, height: 420)
+            let size = panel?.contentView?.fittingSize ?? CGSize(width: 680, height: 420)
             let x = frame.midX - size.width / 2
             let y = frame.maxY - frame.height / 3 - size.height / 2
             panel?.setFrame(NSRect(origin: CGPoint(x: x, y: max(y, frame.minY + 40)), size: size), display: false)
         }
 
         viewModel?.query = ""
+        // 出现动效：fade + scale 弹出（0.97→1 spring）
         panel?.alphaValue = 0
         panel?.makeKeyAndOrderFront(nil)
+        if let layer = panel?.contentView?.layer {
+            layer.transform = CATransform3DMakeScale(0.97, 0.97, 1)
+            let pop = CASpringAnimation(keyPath: "transform.scale")
+            pop.fromValue = 0.97
+            pop.toValue = 1.0
+            pop.damping = 20
+            pop.stiffness = 220
+            pop.mass = 1.0
+            pop.duration = 0.3
+            layer.add(pop, forKey: "launcherPop")
+            layer.transform = CATransform3DIdentity
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.08 // <100ms 淡入
+            context.duration = 0.1
             panel?.animator().alphaValue = 1
         }
         installOutsideClickMonitor()

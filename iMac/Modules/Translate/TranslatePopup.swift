@@ -249,17 +249,33 @@ final class TranslatePopupViewModel: ObservableObject {
 
 // MARK: - 弹窗视图
 
+private extension TranslatePopupView {
+    var engineColor: Color {
+        viewModel.currentEngineName.contains("DeepL") ? .blue : .purple
+    }
+}
+
 struct TranslatePopupView: View {
     @ObservedObject var viewModel: TranslatePopupViewModel
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // 顶部：引擎 + 动作
-            HStack {
-                Text(viewModel.currentEngineName)
-                    .font(.caption.bold())
-                    .foregroundStyle(.tint)
+        VStack(alignment: .leading, spacing: DS.Space.s2) {
+            // 顶部：引擎 chip + 动作
+            HStack(spacing: DS.Space.s2) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(engineColor)
+                        .frame(width: 6, height: 6)
+                    Text(viewModel.currentEngineName)
+                        .font(.caption.bold())
+                }
+                .padding(.horizontal, DS.Space.s2)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(engineColor.opacity(0.14)))
+                .overlay(Capsule().strokeBorder(engineColor.opacity(0.35), lineWidth: 0.8))
+                .foregroundStyle(engineColor)
+
                 Button {
                     viewModel.switchEngine()
                 } label: {
@@ -308,20 +324,23 @@ struct TranslatePopupView: View {
                 .help("关闭 (Esc)")
             }
 
-            Divider()
-
-            // 原文
+            // 原文（灰块层次）
             ScrollView(.vertical) {
                 Text(viewModel.sourceText)
                     .font(.callout)
+                    .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(DS.Space.s2)
             }
-            .frame(maxHeight: 80)
+            .frame(maxHeight: 84)
+            .scrollIndicators(.never)
+            .background(
+                RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
 
-            Divider()
-
-            // 译文
+            // 译文（白底层次）
             ScrollView(.vertical) {
                 switch viewModel.phase {
                 case .translating:
@@ -345,9 +364,8 @@ struct TranslatePopupView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(DS.Space.s3)
         .frame(minWidth: 360, minHeight: 220, alignment: .topLeading)
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
+        .panelChrome()
     }
 }
