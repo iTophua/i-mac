@@ -1,0 +1,143 @@
+import AppKit
+import SwiftUI
+
+/// 截图模块：⌘⇧A 选区截图 → 编辑器（标注工具条）→ 复制/保存/贴图/OCR。
+@MainActor
+final class ScreenshotModule: AppModule {
+    static let shared = ScreenshotModule()
+
+    let id = "screenshot"
+    let displayName = "截图"
+    let symbolName = "camera.viewfinder"
+    var requiresScreenRecording: Bool { true }
+
+    private var hotkeyID: UInt32?
+    private let selectionController = SelectionController()
+    private var editorWindow: NSWindow?
+
+    private init() {}
+
+    func activate() {
+        hotkeyID = HotkeyCenter.shared.register(
+            KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])
+        ) { [weak self] in
+            self?.startCapture()
+        }
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "screenshot.start",
+                title: "截图",
+                subtitle: "截图模块 · ⌘⇧A",
+                symbolName: "camera.viewfinder",
+                keywords: ["screenshot", "jt", "截图", "capture", "shot"]
+            ) { [weak self] in
+                self?.startCapture()
+            }
+        )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "screenshot.closePins",
+                title: "关闭全部贴图",
+                subtitle: "截图模块 · 当前 \(PinWindowManager.shared.count) 张",
+                symbolName: "pin.slash",
+                keywords: ["pin", "tie tu", "贴图", "关闭"]
+            ) {
+                PinWindowManager.shared.closeAll()
+            }
+        )
+    }
+
+    func deactivate() {
+        if let hotkeyID {
+            HotkeyCenter.shared.unregister(hotkeyID)
+        }
+        hotkeyID = nil
+        selectionController.cancel()
+        editorWindow?.close()
+        CommandRegistry.shared.unregister(id: "screenshot.start")
+        CommandRegistry.shared.unregister(id: "screenshot.closePins")
+    }
+
+    func menuItems() -> [NSMenuItem] {
+        let captureItem = NSMenuItem(
+            title: "截图  ⌘⇧A",
+            action: #selector(startCaptureFromMenu),
+            keyEquivalent: ""
+        )
+        captureItem.target = self
+
+        let pinItem = NSMenuItem(
+            title: "关闭全部贴图（\(PinWindowManager.shared.count)）",
+            action: #selector(closePins),
+            keyEquivalent: ""
+        )
+        pinItem.target = self
+        return [captureItem, pinItem]
+    }
+
+    // MARK: - 截图流程
+
+    func startCapture() {
+        guard PermissionManager.shared.ensure([.screenRecording]) else {
+            NSSound.beep()
+            return
+        }
+        selectionController.begin { [weak self] result in
+            switch result {
+            case .success(let shot):
+                self?.openEditor(shot: shot)
+            case .failure(let error):
+                if case .cancelled = error { return }
+                let alert = NSAlert()
+                alert.messageText = "截图失败"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
+    private func openEditor(shot: SelectionController.CapturedShot) {
+        editorWindow?.close()
+
+        let window = NSWindow(
+            contentRect: shot.rect,
+            styleMask: [.borderless, .resizable, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.isReleasedWhenClosed = false
+
+        let contentView = ScreenshotEditorView(
+            shot: shot,
+            onDismiss: { [weak window] in
+                window?.orderOut(nil)
+                self.editorWindow = nil
+            },
+            onPin: { image in
+                PinWindowManager.shared.pin(image: image, at: shot.rect.center)
+            }
+        )
+        window.contentView = NSHostingView(rootView: contentView)
+        window.makeKeyAndOrderFront(nil)
+        editorWindow = window
+    }
+
+    @objc private func startCaptureFromMenu() {
+        startCapture()
+    }
+
+    @objc private func closePins() {
+        PinWindowManager.shared.closeAll()
+    }
+}
+
+private extension CGRect {
+    var center: CGPoint {
+        CGPoint(x: midX, y: midY)
+    }
+}

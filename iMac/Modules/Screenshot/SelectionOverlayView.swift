@@ -1,0 +1,246 @@
+import AppKit
+import SwiftUI
+
+/// 选区覆盖视图：全屏变暗、拖拽选区、悬停窗口高亮、尺寸标签、操作提示。
+/// 本屏内的拖拽坐标转换到全局。
+struct SelectionOverlayView: View {
+    let screen: NSScreen
+    @ObservedObject var state: SelectionState
+    let controller: SelectionController
+    let completion: (Result<SelectionController.CapturedShot, SelectionController.SelectionError>) -> Void
+
+    @State private var isDragging = false
+
+    /// 本视图局部坐标 → 全局
+    private func toGlobal(_ point: CGPoint) -> NSPoint {
+        NSPoint(
+            x: screen.frame.minX + point.x,
+            y: screen.frame.minY + point.y
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            // 变暗遮罩（选区/悬停窗口挖空）
+            dimMask
+
+            // 边框 + 尺寸标签
+            if let rect = highlightedRect {
+                selectionBorder(rect)
+            }
+
+            // 底部提示
+            VStack {
+                Spacer()
+                Text("拖拽选区 · 悬停后点按截取窗口 · 空格全屏 · ↩ 确认 · Esc 取消")
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(.ultraThinMaterial))
+                    .padding(.bottom, 48)
+            }
+            .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { value in
+                    isDragging = true
+                    state.fullScreenFrame = nil
+                    let start = state.dragStart ?? toGlobal(value.startLocation)
+                    state.dragStart = start
+                    let current = toGlobal(value.location)
+                    state.selectionRect = CGRect(
+                        x: min(start.x, current.x),
+                        y: min(start.y, current.y),
+                        width: abs(current.x - start.x),
+                        height: abs(current.y - start.y)
+                    )
+                }
+                .onEnded { _ in
+                    isDragging = false
+                    state.dragStart = nil
+                }
+        )
+        .onHover { hovering in
+            guard hovering else {
+                state.hoveredWindowFrame = nil
+                return
+            }
+        }
+        .onTapGesture(count: 2) {
+            // 双击 → 全屏
+            captureFullScreen()
+        }
+        .onTapGesture {
+            // 单击：悬停窗口 → 截窗口；否则忽略（需拖拽）
+            if let frame = state.hoveredWindowFrame {
+                Task { await complete(rect: frame) }
+            }
+        }
+        .onChange(of: state.selectionRect) { _, _ in
+            updateHover()
+        }
+        .background {
+            HoverTrackerRepresentable(screen: screen, state: state, controller: controller)
+        }
+        .onKeyPress(.space) {
+            captureFullScreen()
+            return .handled
+        }
+        .onKeyPress(.return) {
+            if let rect = state.effectiveRect {
+                Task { await complete(rect: rect) }
+            }
+            return .handled
+        }
+    }
+
+    // MARK: - 遮罩
+
+    /// 当前高亮区域（本屏局部坐标）
+    private var highlightedRect: CGRect? {
+        guard let global = state.effectiveRect else { return nil }
+        let local = CGRect(
+            x: global.minX - screen.frame.minX,
+            y: global.minY - screen.frame.minY,
+            width: global.width,
+            height: global.height
+        )
+        guard local.intersects(CGRect(origin: .zero, size: screen.frame.size)) else { return nil }
+        return local
+    }
+
+    @ViewBuilder
+    private var dimMask: some View {
+        if let rect = highlightedRect {
+            // 选区外变暗
+            Rectangle()
+                .fill(.black.opacity(0.35))
+                .reverseMask {
+                    RoundedRectangle(cornerRadius: 2).path(in: rect).fill(.white)
+                }
+        } else if let hovered = state.hoveredWindowFrame?.offsetBy(
+            dx: -screen.frame.minX,
+            dy: -screen.frame.minY
+        ) {
+            Rectangle()
+                .fill(.black.opacity(0.35))
+                .reverseMask {
+                    RoundedRectangle(cornerRadius: 4).path(in: hovered).fill(.white)
+                }
+        } else {
+            Rectangle().fill(.black.opacity(0.2))
+        }
+    }
+
+    private func selectionBorder(_ rect: CGRect) -> some View {
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 2)
+                .strokeBorder(.white, lineWidth: 1.5)
+            Text("\(Int(rect.width)) × \(Int(rect.height))")
+                .font(.caption2.monospacedDigit())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(.black.opacity(0.6)))
+                .foregroundStyle(.white)
+                .offset(y: -24)
+        }
+        .frame(width: rect.width, height: rect.height)
+        .position(x: rect.midX, y: rect.midY)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - 动作
+
+    private func captureFullScreen() {
+        state.fullScreenFrame = screen.frame
+    }
+
+    private func updateHover() {
+        // 拖拽中不更新悬停
+        guard !isDragging, state.fullScreenFrame == nil else { return }
+        let mouse = NSEvent.mouseLocation
+        let local = CGPoint(x: mouse.x - screen.frame.minX, y: mouse.y - screen.frame.minY)
+        guard local.x >= 0, local.y >= 0,
+              local.x <= screen.frame.width, local.y <= screen.frame.height
+        else { return }
+        state.hoveredWindowFrame = controller.windowFrame(at: mouse)
+    }
+
+    private func complete(rect: CGRect) async {
+        let result = await controller.capture(rect: rect)
+        completion(result)
+    }
+}
+
+// MARK: - 反向遮罩（挖洞）
+
+extension View {
+    /// 在视图上挖出 content 形状的透明区
+    func reverseMask<Mask: View>(@ViewBuilder _ content: () -> Mask) -> some View {
+        self.mask {
+            ZStack {
+                Rectangle().fill(.white)
+                content().blendMode(.destinationOut)
+            }
+            .compositingGroup()
+        }
+    }
+}
+
+// MARK: - 悬停跟踪（NSView 层，SwiftUI onHover 在全屏窗口不可靠）
+
+private final class HoverTracker: NSView {
+    let screen: NSScreen
+    let state: SelectionState
+    let controller: SelectionController
+    var trackingArea: NSTrackingArea?
+
+    init(screen: NSScreen, state: SelectionState, controller: SelectionController) {
+        self.screen = screen
+        self.state = state
+        self.controller = controller
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .activeAlways],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let global = NSPoint(
+            x: screen.frame.minX + event.locationInWindow.x,
+            y: screen.frame.minY + event.locationInWindow.y
+        )
+        state.hoveredWindowFrame = controller.windowFrame(at: global)
+    }
+}
+
+/// HoverTracker 的 SwiftUI 包装
+private struct HoverTrackerRepresentable: NSViewRepresentable {
+    let screen: NSScreen
+    let state: SelectionState
+    let controller: SelectionController
+
+    func makeNSView(context: Context) -> HoverTracker {
+        HoverTracker(screen: screen, state: state, controller: controller)
+    }
+
+    func updateNSView(_ nsView: HoverTracker, context: Context) {}
+}

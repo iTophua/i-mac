@@ -1,0 +1,184 @@
+import Foundation
+import SwiftUI
+
+/// 标注类型
+enum AnnotationKind: Equatable {
+    case rectangle
+    case ellipse
+    case arrow
+    case pen([CGPoint])   // 归一化坐标（0–1，相对图片）
+    case text(String)
+    case mosaic
+    case number(Int)
+}
+
+/// 单个标注（归一化到 0–1 图片坐标系，导出时按图片像素还原）
+struct Annotation: Identifiable, Equatable {
+    let id = UUID()
+    var kind: AnnotationKind
+    var color: NSColor
+    var lineWidth: CGFloat
+    /// 包围盒（归一化）
+    var rect: CGRect
+
+    static func == (lhs: Annotation, rhs: Annotation) -> Bool { lhs.id == rhs.id }
+}
+
+/// 标注编辑器视图模型
+@MainActor
+final class AnnotationViewModel: ObservableObject {
+    enum Tool: String, CaseIterable {
+        case rectangle = "矩形"
+        case ellipse = "椭圆"
+        case arrow = "箭头"
+        case pen = "画笔"
+        case text = "文字"
+        case mosaic = "马赛克"
+        case number = "序号"
+
+        var symbolName: String {
+            switch self {
+            case .rectangle: return "rectangle"
+            case .ellipse: return "circle"
+            case .arrow: return "arrow.up.right"
+            case .pen: return "scribble"
+            case .text: return "textformat"
+            case .mosaic: return "checkerboard.rectangle"
+            case .number: return "badge.123.fill" // fallback 由视图处理
+            }
+        }
+    }
+
+    @Published var annotations: [Annotation] = []
+    @Published var redoStack: [Annotation] = []
+    @Published var currentTool: Tool = .rectangle
+    @Published var color: NSColor = .systemRed
+    @Published var lineWidth: CGFloat = 4
+    /// 下一个序号（number 工具自动递增）
+    @Published private(set) var nextNumber = 1
+
+    // 拖拽中的预览
+    @Published var draftAnnotation: Annotation?
+    var draftStart: CGPoint?
+
+    var canUndo: Bool { !annotations.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    func undo() {
+        guard let last = annotations.popLast() else { return }
+        if case .number = last.kind {
+            nextNumber = max(1, nextNumber - 1)
+        }
+        redoStack.append(last)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        if case .number = next.kind {
+            nextNumber += 1
+        }
+        annotations.append(next)
+    }
+
+    /// 开始拖拽（归一化点）
+    func beginDraft(at point: CGPoint) {
+        draftStart = point
+        let kind: AnnotationKind
+        switch currentTool {
+        case .pen: kind = .pen([point])
+        case .text: kind = .text("")
+        case .number: kind = .number(nextNumber)
+        default: kind = penKindForTool
+        }
+        draftAnnotation = Annotation(
+            kind: kind,
+            color: color,
+            lineWidth: lineWidth,
+            rect: CGRect(origin: point, size: .zero)
+        )
+    }
+
+    private var penKindForTool: AnnotationKind {
+        switch currentTool {
+        case .rectangle: return .rectangle
+        case .ellipse: return .ellipse
+        case .arrow: return .arrow
+        case .mosaic: return .mosaic
+        default: return .rectangle
+        }
+    }
+
+    /// 拖拽更新
+    func updateDraft(to point: CGPoint) {
+        guard var draft = draftAnnotation else { return }
+        if case .pen(var points) = draft.kind {
+            points.append(point)
+            draft.kind = .pen(points)
+            // 包围盒
+            let minX = points.map(\.x).min() ?? 0
+            let maxX = points.map(\.x).max() ?? 0
+            let minY = points.map(\.y).min() ?? 0
+            let maxY = points.map(\.y).max() ?? 0
+            draft.rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        } else if let start = draftStart {
+            draft.rect = CGRect(
+                x: min(start.x, point.x),
+                y: min(start.y, point.y),
+                width: abs(point.x - start.x),
+                height: abs(point.y - start.y)
+            )
+        }
+        draftAnnotation = draft
+    }
+
+    /// 结束：文本工具弹输入，其余直接提交
+    func endDraft() -> Bool {
+        defer { draftAnnotation = nil; draftStart = nil }
+        guard let draft = draftAnnotation else { return false }
+
+        if case .text = draft.kind {
+            return false // 文本由视图的输入框流程处理
+        }
+
+        // 过滤误触的小框
+        if case .pen = draft.kind {
+            commit(draft)
+            return true
+        }
+        guard draft.rect.width > 0.005, draft.rect.height > 0.005 else { return false }
+        commit(draft)
+        return true
+    }
+
+    func commit(_ annotation: Annotation) {
+        if case .number = annotation.kind {
+            nextNumber += 1
+        }
+        annotations.append(annotation)
+        redoStack.removeAll()
+    }
+
+    /// 添加文本标注（视图输入完成后调用）
+    func addText(_ text: String, at point: CGPoint) {
+        guard !text.isEmpty else { return }
+        let estimate = CGRect(
+            x: point.x, y: point.y,
+            width: CGFloat(text.count) * 0.014,
+            height: 0.045
+        )
+        commit(
+            Annotation(
+                kind: .text(text),
+                color: color,
+                lineWidth: lineWidth,
+                rect: estimate
+            )
+        )
+    }
+
+    func clearAll() {
+        annotations.removeAll()
+        redoStack.removeAll()
+        nextNumber = 1
+    }
+}
