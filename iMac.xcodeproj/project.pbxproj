@@ -7,7 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		02BFAD66C8C47CD82F16C221 /* CleanModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */; };
 		291CE647770994007EF062C1 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */; };
+		2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */; };
 		350EBD9687D34D26A8CD1D36 /* OCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E7A88F01288F41E190501A5 /* OCRService.swift */; };
 		375E5D3907A4B9420670D71B /* ClipboardModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */; };
 		529C2F47C7D4BE76B8F2E4CD /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */; };
@@ -15,6 +17,8 @@
 		53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */; };
 		55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FF5A227C910952829F62B3D /* AppModule.swift */; };
 		5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */; };
+		595746431337C16F9101783D /* CleanModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C1EAD3B69D061A2354A893 /* CleanModule.swift */; };
+		70F4E7F5C618C685175E55B9 /* CleanScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */; };
 		83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */; };
 		9399AF833C842E4E25505CF9 /* ClipboardPanelViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A53196FF92DDB04CA8E7FB2 /* ClipboardPanelViewModel.swift */; };
 		984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */; };
@@ -27,34 +31,52 @@
 		CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */; };
 		CCDD38E8CD694FACEC226C88 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCA81221BB14C45448A5703 /* ClipboardItem.swift */; };
 		D6FD75DBDE12A1B3002D294D /* ClipboardBlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */; };
+		F8179731294FFD8F80B0FF9A /* CleanScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanScanView.swift; sourceTree = "<group>"; };
 		055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardOCRProcessor.swift; sourceTree = "<group>"; };
 		1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleRegistry.swift; sourceTree = "<group>"; };
 		1E7A88F01288F41E190501A5 /* OCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRService.swift; sourceTree = "<group>"; };
+		1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanExecutor.swift; sourceTree = "<group>"; };
 		28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBlobStore.swift; sourceTree = "<group>"; };
 		3FF5A227C910952829F62B3D /* AppModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModule.swift; sourceTree = "<group>"; };
 		4A53196FF92DDB04CA8E7FB2 /* ClipboardPanelViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPanelViewModel.swift; sourceTree = "<group>"; };
 		6278FBBFCD4F85BE52086A4A /* ClipboardPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPanelView.swift; sourceTree = "<group>"; };
+		70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanScanner.swift; sourceTree = "<group>"; };
 		7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteDatabase.swift; sourceTree = "<group>"; };
 		811EFB668AC93AB6B489A924 /* iMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iMacApp.swift; sourceTree = "<group>"; };
 		87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
 		AA132BE948DAF0C0DE206FD8 /* iMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardModule.swift; sourceTree = "<group>"; };
+		B2C1EAD3B69D061A2354A893 /* CleanModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanModule.swift; sourceTree = "<group>"; };
 		BD43922CA9404888ADA9DCA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C319A13E8AAA623474D4A62F /* PasteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteService.swift; sourceTree = "<group>"; };
 		C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyCenter.swift; sourceTree = "<group>"; };
 		C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomDrawerController.swift; sourceTree = "<group>"; };
 		CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionManager.swift; sourceTree = "<group>"; };
 		E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanModels.swift; sourceTree = "<group>"; };
 		F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
 		FC67157A3C2ED8213F43F0DE /* ClipboardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardSettingsView.swift; sourceTree = "<group>"; };
 		FDCA81221BB14C45448A5703 /* ClipboardItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardItem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		0D62235E57E4EC3522C6435B /* Clean */ = {
+			isa = PBXGroup;
+			children = (
+				1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */,
+				EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */,
+				B2C1EAD3B69D061A2354A893 /* CleanModule.swift */,
+				70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */,
+				03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */,
+			);
+			path = Clean;
+			sourceTree = "<group>";
+		};
 		15F202C4F73BD58E1EE46518 /* Permissions */ = {
 			isa = PBXGroup;
 			children = (
@@ -84,6 +106,7 @@
 		7F4763811260010442001BB7 /* Modules */ = {
 			isa = PBXGroup;
 			children = (
+				0D62235E57E4EC3522C6435B /* Clean */,
 				DF016C16DBA4F40F7A3D6466 /* Clipboard */,
 			);
 			path = Modules;
@@ -255,6 +278,11 @@
 			files = (
 				55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */,
 				53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */,
+				2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */,
+				02BFAD66C8C47CD82F16C221 /* CleanModels.swift in Sources */,
+				595746431337C16F9101783D /* CleanModule.swift in Sources */,
+				F8179731294FFD8F80B0FF9A /* CleanScanView.swift in Sources */,
+				70F4E7F5C618C685175E55B9 /* CleanScanner.swift in Sources */,
 				D6FD75DBDE12A1B3002D294D /* ClipboardBlobStore.swift in Sources */,
 				CCDD38E8CD694FACEC226C88 /* ClipboardItem.swift in Sources */,
 				375E5D3907A4B9420670D71B /* ClipboardModule.swift in Sources */,
