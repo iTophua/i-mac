@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ModuleRegistry.shared.register(LauncherModule.shared)
         ModuleRegistry.shared.register(ScreenshotModule.shared)
         ModuleRegistry.shared.register(TranslateModule.shared)
+        ModuleRegistry.shared.register(TerminalModule.shared)
         statusItemController = StatusItemController()
         statusItemController?.start()
     }
