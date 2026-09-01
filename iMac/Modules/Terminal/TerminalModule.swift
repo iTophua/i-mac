@@ -13,8 +13,8 @@ final class TerminalModule: NSObject, AppModule {
 
     private var hotkeyID: UInt32?
     private var drawer: BottomDrawerController?
-    /// 抽屉里的终端视图引用（SSH 直连/命令注入用）
-    private var drawerTerminal: LocalProcessTerminalView?
+    /// 抽屉会话管理（SSH 直连/命令注入用）
+    private var drawerSessions = TerminalSessionsViewModel()
     /// 普通终端窗口
     private var normalWindows: [NSWindow] = []
 
@@ -76,6 +76,10 @@ final class TerminalModule: NSObject, AppModule {
         normalWindows.removeAll()
     }
 
+    deinit {
+        // 抽屉会话随模块释放
+    }
+
     func menuItems() -> [NSMenuItem] {
         let drawerItem = NSMenuItem(
             title: "打开终端  ⌥⇧Space",
@@ -109,25 +113,11 @@ final class TerminalModule: NSObject, AppModule {
 
     func toggleDrawer() {
         if drawer == nil {
-            let hosting = NSHostingView(rootView: TerminalDrawerView())
+            let hosting = NSHostingView(rootView: TerminalDrawerView(viewModel: drawerSessions))
             hosting.autoresizingMask = [.width, .height]
             drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 420)
-            // 取出实际终端视图引用（hosting 层级里找 LocalProcessTerminalView）
-            drawerTerminal = findTerminalView(in: hosting)
         }
         drawer?.toggle()
-    }
-
-    private func findTerminalView(in view: NSView) -> LocalProcessTerminalView? {
-        if let terminal = view as? LocalProcessTerminalView {
-            return terminal
-        }
-        for subview in view.subviews {
-            if let found = findTerminalView(in: subview) {
-                return found
-            }
-        }
-        return nil
     }
 
     // MARK: - 普通窗口
@@ -140,7 +130,12 @@ final class TerminalModule: NSObject, AppModule {
             defer: false
         )
         window.title = "终端"
-        window.contentView = NSHostingView(rootView: TerminalHostView())
+        // 每个普通窗口独立一套标签会话
+        let windowSessions = TerminalSessionsViewModel()
+        window.contentView = NSHostingView(
+            rootView: TerminalTabsView(viewModel: windowSessions).padding(8)
+        )
+        windowSessionsMetadata[ObjectIdentifier(window)] = windowSessions
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("iMacTerminalWindow")
         window.delegate = self
@@ -149,6 +144,9 @@ final class TerminalModule: NSObject, AppModule {
         normalWindows.append(window)
         DockPolicyManager.shared.push()
     }
+
+    /// 窗口 → 会话映射（关闭窗口时终止其全部会话）
+    private var windowSessionsMetadata: [ObjectIdentifier: TerminalSessionsViewModel] = [:]
 
     // MARK: - SSH 直连
 
@@ -159,7 +157,6 @@ final class TerminalModule: NSObject, AppModule {
 
     private func connectSSH(_ host: SSHHost) {
         toggleDrawer() // 确保抽屉可见
-        guard let terminal = drawerTerminal else { return }
         var command = "ssh \(host.user)@\(host.host)"
         if host.port != 22 {
             command += " -p \(host.port)"
@@ -167,7 +164,7 @@ final class TerminalModule: NSObject, AppModule {
         if !host.keyPath.isEmpty {
             command += " -i \(host.keyPath.replacingOccurrences(of: " ", with: "\\ "))"
         }
-        terminal.send(txt: command + "\n")
+        drawerSessions.send(txt: command + "\n")
     }
 
     // MARK: - AI 命令助手
@@ -205,7 +202,7 @@ final class TerminalModule: NSObject, AppModule {
     /// 把命令插入终端（回车由用户检查后自行按，避免误执行）
     func insertCommandToTerminal(_ command: String) {
         toggleDrawer()
-        drawerTerminal?.send(txt: command)
+        drawerSessions.send(txt: command)
     }
 
     // MARK: - 菜单触发
@@ -230,6 +227,12 @@ extension TerminalModule: NSWindowDelegate {
         guard let window = notification.object as? NSWindow else { return }
         Task { @MainActor in
             self.normalWindows.removeAll { $0 === window }
+            // 终止该窗口全部终端会话
+            if let sessions = self.windowSessionsMetadata.removeValue(forKey: ObjectIdentifier(window)) {
+                for session in sessions.sessions {
+                    session.view.process?.terminate()
+                }
+            }
             DockPolicyManager.shared.pop()
         }
     }

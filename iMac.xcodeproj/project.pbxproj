@@ -21,6 +21,7 @@
 		3439696421AE027E096EB57C /* SelectionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A487CEFD833AE6F0E0257531 /* SelectionController.swift */; };
 		350EBD9687D34D26A8CD1D36 /* OCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E7A88F01288F41E190501A5 /* OCRService.swift */; };
 		375E5D3907A4B9420670D71B /* ClipboardModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */; };
+		3C6F3EF3AD326868FB9DDE74 /* TerminalSessionsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99399ED33CC8E56B712AE0F9 /* TerminalSessionsViewModel.swift */; };
 		3F0C1C849946F45CA8CF6B5B /* MonitorModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A51320905570C703FDE4B2E /* MonitorModule.swift */; };
 		4380FE24683B1B8AF3103805 /* TerminalHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7930FB99A7B634137BA851F6 /* TerminalHostView.swift */; };
 		464A929BFAB263BD9A31F7B0 /* MonitorPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */; };
@@ -126,6 +127,7 @@
 		8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowController.swift; sourceTree = "<group>"; };
 		9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationModels.swift; sourceTree = "<group>"; };
 		9556DF1A46F882A6D53021A6 /* MenuBarCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarCoordinator.swift; sourceTree = "<group>"; };
+		99399ED33CC8E56B712AE0F9 /* TerminalSessionsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSessionsViewModel.swift; sourceTree = "<group>"; };
 		9D2825364F002E35839858F9 /* NotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWindowController.swift; sourceTree = "<group>"; };
 		A487CEFD833AE6F0E0257531 /* SelectionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionController.swift; sourceTree = "<group>"; };
 		A74A00D8397BA913D5ADE3AB /* MenuBarModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarModule.swift; sourceTree = "<group>"; };
@@ -265,6 +267,7 @@
 				4CD086D8296D083BCD8CEFD7 /* TerminalAssistantView.swift */,
 				7930FB99A7B634137BA851F6 /* TerminalHostView.swift */,
 				0C2A4E89A7D7F3578BF67450 /* TerminalModule.swift */,
+				99399ED33CC8E56B712AE0F9 /* TerminalSessionsViewModel.swift */,
 			);
 			path = Terminal;
 			sourceTree = "<group>";
@@ -608,6 +611,7 @@
 				C6FFCD4EE9B3E40EDBBC0943 /* TerminalAssistantView.swift in Sources */,
 				4380FE24683B1B8AF3103805 /* TerminalHostView.swift in Sources */,
 				B5FA95631C3F7E6E7F271100 /* TerminalModule.swift in Sources */,
+				3C6F3EF3AD326868FB9DDE74 /* TerminalSessionsViewModel.swift in Sources */,
 				65D1EAE572B7894A6FD5268C /* TextFetcher.swift in Sources */,
 				0CF5262862DE92D1D967F9B8 /* TranslateModule.swift in Sources */,
 				CF1969D8DE7444E2398EAA47 /* TranslatePopup.swift in Sources */,
