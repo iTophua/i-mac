@@ -14,6 +14,7 @@ final class ClipboardModule: AppModule {
 
     private var hotkeyID: UInt32?
     private var drawer: BottomDrawerController?
+    private var panelViewModel: ClipboardPanelViewModel?
     private let monitor = ClipboardMonitor.shared
 
     private init() {}
@@ -65,10 +66,16 @@ final class ClipboardModule: AppModule {
 
     func togglePanel() {
         if drawer == nil {
-            let hosting = NSHostingView(
-                rootView: ClipboardPanelPlaceholder(monitor: monitor, store: ClipboardStore.shared)
-            )
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 320)
+            let viewModel = ClipboardPanelViewModel()
+            viewModel.onDismiss = { [weak self] in
+                self?.drawer?.hide()
+            }
+            panelViewModel = viewModel
+            let hosting = NSHostingView(rootView: ClipboardPanelView(viewModel: viewModel))
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 300)
+        }
+        if drawer?.isVisible == false {
+            panelViewModel?.reload()
         }
         drawer?.toggle()
     }
@@ -84,35 +91,13 @@ final class ClipboardModule: AppModule {
     @objc private func clearHistory() {
         let alert = NSAlert()
         alert.messageText = "清空剪贴板历史"
-        alert.informativeText = "将删除全部未收藏的历史条目，此操作会把文件移到废纸篓之外（不可恢复）。确定继续吗？"
+        alert.informativeText = "将删除全部未收藏的历史条目（图片等数据文件将一并删除），此操作不可恢复。确定继续吗？"
         alert.addButton(withTitle: "清空")
         alert.addButton(withTitle: "取消")
         alert.buttons[0].hasDestructiveAction = true
         if alert.runModal() == .alertFirstButtonReturn {
             ClipboardStore.shared.clearAll(keepPinned: true)
+            panelViewModel?.reload()
         }
-    }
-}
-
-// MARK: - 面板占位视图（WP5 替换为横向卡片架）
-
-private struct ClipboardPanelPlaceholder: View {
-    @ObservedObject var monitor: ClipboardMonitor
-    let store: ClipboardStore
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Label("剪贴板历史", systemImage: "doc.on.clipboard")
-                .font(.headline)
-            Text("已采集 \(monitor.capturedCount) 条")
-                .font(.title2.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Text("卡片架界面将在 WP5 实现")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 }

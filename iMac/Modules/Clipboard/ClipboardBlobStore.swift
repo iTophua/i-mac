@@ -3,6 +3,8 @@ import Foundation
 /// 剪贴板二进制仓：图片 / 富文本数据落 Application Support/iMac/ClipboardData/<hash前2位>/<hash>。
 /// 同 hash 只存一份；删除条目时若无其他引用则清理文件。
 final class ClipboardBlobStore {
+    static let shared = ClipboardBlobStore()
+
     private let rootURL: URL
     private let fileManager = FileManager.default
 

@@ -56,7 +56,8 @@ final class BottomDrawerController: NSObject {
 
         panel.setFrame(start, display: false)
         panel.alphaValue = 0
-        panel.orderFrontRegardless()
+        // 非激活面板可成为 key 窗口：接收键盘而不抢当前 app 焦点
+        panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
