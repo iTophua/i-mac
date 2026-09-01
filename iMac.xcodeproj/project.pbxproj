@@ -11,6 +11,7 @@
 		064E3FC9246BBDE98A38F631 /* TranslationEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41C613DDDB990BA1963E2E67 /* TranslationEngines.swift */; };
 		0B0AC79B230A5CFE80F49534 /* ScreenshotEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA58B2EAB3EFD22D181E965A /* ScreenshotEditorView.swift */; };
 		0CF5262862DE92D1D967F9B8 /* TranslateModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7726C1712497A04095B7ED9 /* TranslateModule.swift */; };
+		1C6F90A99B0DC101B21A4D57 /* MenuBarModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74A00D8397BA913D5ADE3AB /* MenuBarModule.swift */; };
 		291CE647770994007EF062C1 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */; };
 		2AD15AF6B7B880AEB3DC9755 /* MonitorComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */; };
 		2ADF78859E4D0C549459559F /* IOBluetooth.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 152A3E1C349CA260DDBAD805 /* IOBluetooth.framework */; };
@@ -123,6 +124,7 @@
 		9556DF1A46F882A6D53021A6 /* MenuBarCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarCoordinator.swift; sourceTree = "<group>"; };
 		9D2825364F002E35839858F9 /* NotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWindowController.swift; sourceTree = "<group>"; };
 		A487CEFD833AE6F0E0257531 /* SelectionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionController.swift; sourceTree = "<group>"; };
+		A74A00D8397BA913D5ADE3AB /* MenuBarModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarModule.swift; sourceTree = "<group>"; };
 		A7726C1712497A04095B7ED9 /* TranslateModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateModule.swift; sourceTree = "<group>"; };
 		A8C971B25A1841B6D1B94226 /* AppIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIndex.swift; sourceTree = "<group>"; };
 		A9940913DC6F578C4EF90537 /* ConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleView.swift; sourceTree = "<group>"; };
@@ -279,6 +281,7 @@
 				DF016C16DBA4F40F7A3D6466 /* Clipboard */,
 				E1F602DAE0D6621A2272D696 /* Console */,
 				2156052A8452482F73D8D70A /* Launcher */,
+				EB57C648A8940EB27B216154 /* MenuBar */,
 				779DAE295C2246C0DAA55573 /* Monitor */,
 				9E88DAABE2491C9CFD0536CF /* Notch */,
 				0D6A9CB1B9A6EEBB682C516B /* Screenshot */,
@@ -418,6 +421,14 @@
 			path = Commands;
 			sourceTree = "<group>";
 		};
+		EB57C648A8940EB27B216154 /* MenuBar */ = {
+			isa = PBXGroup;
+			children = (
+				A74A00D8397BA913D5ADE3AB /* MenuBarModule.swift */,
+			);
+			path = MenuBar;
+			sourceTree = "<group>";
+		};
 		F480FF848876D7AA6DAF203F /* CoreKit */ = {
 			isa = PBXGroup;
 			children = (
@@ -545,6 +556,7 @@
 				FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */,
 				AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */,
 				567A090386427C66982C9158 /* MenuBarCoordinator.swift in Sources */,
+				1C6F90A99B0DC101B21A4D57 /* MenuBarModule.swift in Sources */,
 				A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */,
 				CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */,
 				69F80E5FD405F214A5085F96 /* MonitorAlerts.swift in Sources */,
