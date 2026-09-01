@@ -44,6 +44,7 @@
 		7087965B791E51AEC912FFF5 /* NotchWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D2825364F002E35839858F9 /* NotchWindowController.swift */; };
 		70F4E7F5C618C685175E55B9 /* CleanScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */; };
 		725BE103D04CA1D05CD546E5 /* TranslateSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4310EA659CC21EF9FE61E9 /* TranslateSettingsView.swift */; };
+		743D60714E9F4860789A0230 /* ScreenRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF1815B1DE66D2E35FEEC029 /* ScreenRecorder.swift */; };
 		79A7B7996636ADC361D45AA4 /* SSHStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD201C30FA24FE4731F4F93 /* SSHStore.swift */; };
 		7A06EE091BCC0228AD3E9D32 /* AppIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C971B25A1841B6D1B94226 /* AppIndex.swift */; };
 		81ED6928CF93235E952184A8 /* AnnotationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */; };
@@ -74,6 +75,7 @@
 		CCDD38E8CD694FACEC226C88 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCA81221BB14C45448A5703 /* ClipboardItem.swift */; };
 		CF1969D8DE7444E2398EAA47 /* TranslatePopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B58356E07EF2D217D6F8475 /* TranslatePopup.swift */; };
 		D0C9A02B3F883F2ABB1B3722 /* PinyinConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25241BD121399DF82CE15DB /* PinyinConverter.swift */; };
+		D2A10A60209F22D2E5F01F61 /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0F6014ACBEA867F264ED01 /* RecordingController.swift */; };
 		D6FD75DBDE12A1B3002D294D /* ClipboardBlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */; };
 		DA9A4E0D6D636E05F9853CBD /* UninstallerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CAAE1A620D8A12ACE0FA364 /* UninstallerService.swift */; };
 		DBB6E3ECB8C56D277227CB49 /* DockPolicyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */; };
@@ -155,8 +157,10 @@
 		CCD201C30FA24FE4731F4F93 /* SSHStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHStore.swift; sourceTree = "<group>"; };
 		CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionManager.swift; sourceTree = "<group>"; };
 		D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMCSensors.swift; sourceTree = "<group>"; };
+		DC0F6014ACBEA867F264ED01 /* RecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
 		E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanModels.swift; sourceTree = "<group>"; };
+		EF1815B1DE66D2E35FEEC029 /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
 		F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothBatteryReader.swift; sourceTree = "<group>"; };
 		F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherPanelView.swift; sourceTree = "<group>"; };
 		F25241BD121399DF82CE15DB /* PinyinConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinyinConverter.swift; sourceTree = "<group>"; };
@@ -199,6 +203,8 @@
 				218A5571EC8255BEF70C2E13 /* AnnotationExporter.swift */,
 				9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */,
 				8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */,
+				DC0F6014ACBEA867F264ED01 /* RecordingController.swift */,
+				EF1815B1DE66D2E35FEEC029 /* ScreenRecorder.swift */,
 				FA58B2EAB3EFD22D181E965A /* ScreenshotEditorView.swift */,
 				5BC145A23C3BE20B1CE3A532 /* ScreenshotModule.swift */,
 				BC8FFE51169B5856802630CD /* ScrollCaptureController.swift */,
@@ -610,10 +616,12 @@
 				9B9E017CB9B4F312C57B25DB /* PinWindowController.swift in Sources */,
 				D0C9A02B3F883F2ABB1B3722 /* PinyinConverter.swift in Sources */,
 				C7401232721E91DD70EB988E /* ProcessTrafficStore.swift in Sources */,
+				D2A10A60209F22D2E5F01F61 /* RecordingController.swift in Sources */,
 				8992784CF669C803AA515401 /* SMC.swift in Sources */,
 				143D70D3A1506E65E2FCBF3E /* SMCSensors.swift in Sources */,
 				B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */,
 				79A7B7996636ADC361D45AA4 /* SSHStore.swift in Sources */,
+				743D60714E9F4860789A0230 /* ScreenRecorder.swift in Sources */,
 				0B0AC79B230A5CFE80F49534 /* ScreenshotEditorView.swift in Sources */,
 				F08A8209C73469EA10FFFC78 /* ScreenshotModule.swift in Sources */,
 				46D135131E4CA5B8B555CA90 /* ScrollCaptureController.swift in Sources */,

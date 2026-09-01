@@ -25,6 +25,17 @@ final class ScreenshotModule: AppModule {
         }
         CommandRegistry.shared.register(
             CommandRegistry.Command(
+                id: "screenshot.record",
+                title: "录屏",
+                subtitle: "截图模块 · 区域录制 + 系统音频/麦克风 + 裁剪",
+                symbolName: "record.circle",
+                keywords: ["record", "lp", "录屏", "screen recording", "video"]
+            ) { [weak self] in
+                self?.startRecording()
+            }
+        )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
                 id: "screenshot.scroll",
                 title: "滚动长截图",
                 subtitle: "截图模块 · 选区后自动滚动拼接",
@@ -83,6 +94,13 @@ final class ScreenshotModule: AppModule {
             keyEquivalent: ""
         )
         scrollItem.target = self
+
+        let recordItem = NSMenuItem(
+            title: "录屏…",
+            action: #selector(startRecordingFromMenu),
+            keyEquivalent: ""
+        )
+        recordItem.target = self
 
         let pinItem = NSMenuItem(
             title: "关闭全部贴图（\(PinWindowManager.shared.count)）",
@@ -168,6 +186,23 @@ final class ScreenshotModule: AppModule {
 
     @objc private func startScrollCaptureFromMenu() {
         startScrollCapture()
+    }
+
+    // MARK: - 录屏（区域选择 → 录制）
+
+    func startRecording() {
+        guard PermissionManager.shared.ensure([.screenRecording]) else {
+            NSSound.beep()
+            return
+        }
+        selectionController.begin { result in
+            guard case .success(let shot) = result else { return }
+            RecordingController.shared.start(rect: shot.rect)
+        }
+    }
+
+    @objc private func startRecordingFromMenu() {
+        startRecording()
     }
 
     @objc private func closePins() {
