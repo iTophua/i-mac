@@ -11,9 +11,12 @@ struct NotchRootView: View {
     @State private var selectedTab: NotchTab = .stats
 
     enum NotchTab: String, CaseIterable {
+        case media = "媒体"
         case stats = "监控"
         case clipboard = "剪贴板"
     }
+
+    @State private var nowPlaying: MediaRemoteBridge.NowPlaying?
 
     var body: some View {
         GeometryReader { geometry in
@@ -71,6 +74,7 @@ struct NotchRootView: View {
             ScrollView {
                 Group {
                     switch selectedTab {
+                    case .media: mediaView
                     case .stats: statsGrid
                     case .clipboard: clipboardList
                     }
@@ -83,8 +87,143 @@ struct NotchRootView: View {
                 .fill(Color.black.opacity(0.86))
                 .overlay(NotchShape().stroke(.white.opacity(0.06), lineWidth: 0.5))
         )
-        .onAppear { reloadClipboard() }
+        .onAppear {
+            reloadClipboard()
+            refreshNowPlaying()
+        }
         .onChange(of: clipboardMonitor.capturedCount) { _, _ in reloadClipboard() }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .media {
+                refreshNowPlaying()
+            }
+        }
+    }
+
+    // MARK: - 媒体控制（MediaRemote）
+
+    @ViewBuilder
+    private var mediaView: some View {
+        if MediaRemoteBridge.shared.isAvailable {
+            VStack(spacing: DS.Space.s3) {
+                if let playing = nowPlaying {
+                    // 唱片位
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [.pink.opacity(0.7), .purple.opacity(0.6)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 64, height: 64)
+                        Image(systemName: "music.note")
+                            .font(.system(size: 24))
+                            .foregroundStyle(.white)
+                    }
+                    .rotationEffect(.degrees(playing.isPlaying ? 0 : -20))
+
+                    VStack(spacing: 3) {
+                        Text(playing.title ?? "未知曲目")
+                            .font(.system(.body, design: .rounded).weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text([playing.artist, playing.album].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(1)
+                    }
+
+                    // 进度条
+                    if let elapsed = playing.elapsed, let duration = playing.duration, duration > 0 {
+                        VStack(spacing: 2) {
+                            GeometryReader { geometry in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(.white.opacity(0.15))
+                                    Capsule()
+                                        .fill(.white.opacity(0.7))
+                                        .frame(width: geometry.size.width * CGFloat(elapsed / duration))
+                                }
+                            }
+                            .frame(height: 3)
+                            HStack {
+                                Text(timeString(elapsed))
+                                Spacer()
+                                Text(timeString(duration))
+                            }
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.5))
+                        }
+                    }
+
+                    // 控制
+                    HStack(spacing: DS.Space.s4) {
+                        Button {
+                            MediaRemoteBridge.shared.send(.previous)
+                            refreshNowPlaying(after: 0.3)
+                        } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 17))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            MediaRemoteBridge.shared.send(.toggle)
+                            refreshNowPlaying(after: 0.3)
+                        } label: {
+                            Image(systemName: playing.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .background(Circle().fill(.white.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            MediaRemoteBridge.shared.send(.next)
+                            refreshNowPlaying(after: 0.3)
+                        } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 17))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    VStack(spacing: DS.Space.s2) {
+                        Image(systemName: "music.note.list")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.4))
+                        Text("没有正在播放的内容")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .padding(.vertical, 24)
+                }
+            }
+            .padding(.top, DS.Space.s2)
+        } else {
+            Text("媒体控制不可用（MediaRemote 框架加载失败）")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.5))
+                .padding(.vertical, 24)
+        }
+    }
+
+    private func refreshNowPlaying(after delay: Double = 0) {
+        Task {
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            let playing = await MediaRemoteBridge.shared.nowPlaying()
+            await MainActor.run {
+                nowPlaying = playing
+            }
+        }
+    }
+
+    private func timeString(_ interval: Double) -> String {
+        String(format: "%d:%02d", Int(interval) / 60, Int(interval) % 60)
     }
 
     // MARK: - 监控紧凑指标

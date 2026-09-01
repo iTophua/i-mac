@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		011D2852BEC73B914D40DB0F /* MediaRemoteBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91726010AB44E0CA16758DDA /* MediaRemoteBridge.swift */; };
 		02BFAD66C8C47CD82F16C221 /* CleanModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */; };
 		064E3FC9246BBDE98A38F631 /* TranslationEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41C613DDDB990BA1963E2E67 /* TranslationEngines.swift */; };
 		0B0AC79B230A5CFE80F49534 /* ScreenshotEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA58B2EAB3EFD22D181E965A /* ScreenshotEditorView.swift */; };
@@ -134,6 +135,7 @@
 		87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
 		8B58356E07EF2D217D6F8475 /* TranslatePopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslatePopup.swift; sourceTree = "<group>"; };
 		8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowController.swift; sourceTree = "<group>"; };
+		91726010AB44E0CA16758DDA /* MediaRemoteBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteBridge.swift; sourceTree = "<group>"; };
 		9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationModels.swift; sourceTree = "<group>"; };
 		9556DF1A46F882A6D53021A6 /* MenuBarCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarCoordinator.swift; sourceTree = "<group>"; };
 		99399ED33CC8E56B712AE0F9 /* TerminalSessionsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSessionsViewModel.swift; sourceTree = "<group>"; };
@@ -346,6 +348,7 @@
 		9E88DAABE2491C9CFD0536CF /* Notch */ = {
 			isa = PBXGroup;
 			children = (
+				91726010AB44E0CA16758DDA /* MediaRemoteBridge.swift */,
 				AE0C89E2001167573DC1C890 /* NotchModule.swift */,
 				0B41289CA6D06FB1A2A05050 /* NotchRootView.swift */,
 				9D2825364F002E35839858F9 /* NotchWindowController.swift */,
@@ -599,6 +602,7 @@
 				5700B69046768F3088B076FF /* LauncherModule.swift in Sources */,
 				FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */,
 				AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */,
+				011D2852BEC73B914D40DB0F /* MediaRemoteBridge.swift in Sources */,
 				567A090386427C66982C9158 /* MenuBarCoordinator.swift in Sources */,
 				1C6F90A99B0DC101B21A4D57 /* MenuBarModule.swift in Sources */,
 				A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */,
