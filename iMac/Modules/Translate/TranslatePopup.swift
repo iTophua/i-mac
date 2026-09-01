@@ -145,10 +145,11 @@ final class TranslatePopupViewModel: ObservableObject {
 
     private var task: Task<Void, Never>?
 
-    /// 引擎链：LLM → DeepL（苹果系统翻译待接入）
+    /// 引擎链：LLM → DeepL → 苹果系统翻译（离线兜底）
     private let engines: [TranslationService] = [
         LLMTranslationService(),
         DeepLTranslationService(),
+        AppleTranslationService(),
     ]
 
     var currentEngineName: String {
@@ -184,13 +185,14 @@ final class TranslatePopupViewModel: ObservableObject {
                     )
                 }
             } catch {
-                // 主引擎失败 → 自动降级到下一个引擎
+                // 当前引擎失败 → 自动降级到下一个引擎；全部失败才报错
                 guard !Task.isCancelled else { return }
                 let message = error.localizedDescription
-                if self?.engineIndex == 0, (self?.engines.count ?? 0) > 1 {
+                let nextIndex = (self?.engineIndex ?? 0) + 1
+                if let self, nextIndex < self.engines.count {
                     await MainActor.run {
-                        self?.engineIndex = 1
-                        self?.translate()
+                        self.engineIndex = nextIndex
+                        self.translate()
                     }
                 } else {
                     await MainActor.run {

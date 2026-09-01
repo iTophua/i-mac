@@ -47,6 +47,7 @@
 		81ED6928CF93235E952184A8 /* AnnotationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */; };
 		83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */; };
 		8992784CF669C803AA515401 /* SMC.swift in Sources */ = {isa = PBXBuildFile; fileRef = F28804269521EFEFB9BFD46A /* SMC.swift */; };
+		8EE5DBD372D2FE4352066D8C /* AppleTranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A63DC2C4B131FE0EDE8CB2A /* AppleTranslationService.swift */; };
 		92EF6E28928B35F96A14316E /* BluetoothBatteryReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */; };
 		9399AF833C842E4E25505CF9 /* ClipboardPanelViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A53196FF92DDB04CA8E7FB2 /* ClipboardPanelViewModel.swift */; };
 		984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */; };
@@ -119,6 +120,7 @@
 		74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorAlerts.swift; sourceTree = "<group>"; };
 		78CD7918D0123A35364EFD7A /* ProcessTrafficStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTrafficStore.swift; sourceTree = "<group>"; };
 		7930FB99A7B634137BA851F6 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalHostView.swift; sourceTree = "<group>"; };
+		7A63DC2C4B131FE0EDE8CB2A /* AppleTranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTranslationService.swift; sourceTree = "<group>"; };
 		7CAAE1A620D8A12ACE0FA364 /* UninstallerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallerService.swift; sourceTree = "<group>"; };
 		7D66A193B6C185637083F706 /* CommandRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRegistry.swift; sourceTree = "<group>"; };
 		7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
@@ -318,6 +320,7 @@
 		97548C303E092F4ACDB0048B /* Translate */ = {
 			isa = PBXGroup;
 			children = (
+				7A63DC2C4B131FE0EDE8CB2A /* AppleTranslationService.swift */,
 				0CBFE2D5F0860529B85B1DA7 /* TextFetcher.swift */,
 				A7726C1712497A04095B7ED9 /* TranslateModule.swift */,
 				8B58356E07EF2D217D6F8475 /* TranslatePopup.swift */,
@@ -556,6 +559,7 @@
 				81ED6928CF93235E952184A8 /* AnnotationModels.swift in Sources */,
 				7A06EE091BCC0228AD3E9D32 /* AppIndex.swift in Sources */,
 				55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */,
+				8EE5DBD372D2FE4352066D8C /* AppleTranslationService.swift in Sources */,
 				92EF6E28928B35F96A14316E /* BluetoothBatteryReader.swift in Sources */,
 				53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */,
 				2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */,
