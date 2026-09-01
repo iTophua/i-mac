@@ -30,6 +30,8 @@ struct MonitorPanelView: View {
     @State private var bluetoothDevices: [BluetoothDeviceInfo] = []
     /// 废纸篓大小（异步加载，避免主线程 IO）
     @State private var trashSize: Int64 = 0
+    /// 按进程流量（网络子面板可见时采样）
+    @StateObject private var traffic = ProcessTrafficStore()
 
     var body: some View {
         Group {
@@ -266,12 +268,20 @@ struct MonitorPanelView: View {
             Divider()
             ScrollView {
                 switch panel {
-                case .cpu: cpuDetail
-                case .memory: memoryDetail
-                case .network: networkDetail
-                case .battery: batteryDetail
-                case .storage: storageDetail
-                case .bluetooth: bluetoothDetail
+                case .cpu:
+                    cpuDetail
+                case .memory:
+                    memoryDetail
+                case .network:
+                    networkDetail
+                        .onAppear { traffic.startSampling() }
+                        .onDisappear { traffic.stopSampling() }
+                case .battery:
+                    batteryDetail
+                case .storage:
+                    storageDetail
+                case .bluetooth:
+                    bluetoothDetail
                 }
             }
             .padding(12)
@@ -367,6 +377,34 @@ struct MonitorPanelView: View {
                 statBlock("公网 IP", publicIP ?? "获取中…")
             }
             .task { await fetchPublicIP() }
+            Divider()
+            HStack {
+                Text("进程流量").font(.caption.bold())
+                Spacer()
+                Text("↓下行 · ↑上行")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            if traffic.entries.isEmpty {
+                Text("采样中…（10 秒后出速率）")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            } else {
+                ForEach(traffic.entries) { entry in
+                    HStack {
+                        Text(entry.name)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("↓\(Self.formatRateStatic(entry.downBytesPerSec)) ↑\(Self.formatRateStatic(entry.upBytesPerSec))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text("累计 \(ByteCountFormatter.string(fromByteCount: entry.cumulativeBytes, countStyle: .file))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
             Divider()
             Text("测速历史").font(.caption.bold())
             if speedTestHistory.isEmpty {
@@ -639,10 +677,17 @@ struct MonitorPanelView: View {
     }
 
     private func formatRate(_ bytesPerSec: Double) -> String {
+        Self.formatRateStatic(bytesPerSec)
+    }
+
+    static func formatRateStatic(_ bytesPerSec: Double) -> String {
         if bytesPerSec > 1_000_000 {
             return String(format: "%.1fMB/s", bytesPerSec / 1_000_000)
         }
-        return String(format: "%.0fKB/s", bytesPerSec / 1000)
+        if bytesPerSec > 1000 {
+            return String(format: "%.0fKB/s", bytesPerSec / 1000)
+        }
+        return String(format: "%.0fB/s", bytesPerSec)
     }
 }
 

@@ -66,6 +66,7 @@
 		C5C9896A7F734A1E8F85AFD7 /* ClipboardPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6278FBBFCD4F85BE52086A4A /* ClipboardPanelView.swift */; };
 		C69002EF17E447AE320285D0 /* NotchRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B41289CA6D06FB1A2A05050 /* NotchRootView.swift */; };
 		C6FFCD4EE9B3E40EDBBC0943 /* TerminalAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD086D8296D083BCD8CEFD7 /* TerminalAssistantView.swift */; };
+		C7401232721E91DD70EB988E /* ProcessTrafficStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CD7918D0123A35364EFD7A /* ProcessTrafficStore.swift */; };
 		CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */; };
 		CCDD38E8CD694FACEC226C88 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCA81221BB14C45448A5703 /* ClipboardItem.swift */; };
 		CF1969D8DE7444E2398EAA47 /* TranslatePopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B58356E07EF2D217D6F8475 /* TranslatePopup.swift */; };
@@ -116,6 +117,7 @@
 		6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorComponents.swift; sourceTree = "<group>"; };
 		70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanScanner.swift; sourceTree = "<group>"; };
 		74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorAlerts.swift; sourceTree = "<group>"; };
+		78CD7918D0123A35364EFD7A /* ProcessTrafficStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTrafficStore.swift; sourceTree = "<group>"; };
 		7930FB99A7B634137BA851F6 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalHostView.swift; sourceTree = "<group>"; };
 		7CAAE1A620D8A12ACE0FA364 /* UninstallerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallerService.swift; sourceTree = "<group>"; };
 		7D66A193B6C185637083F706 /* CommandRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRegistry.swift; sourceTree = "<group>"; };
@@ -281,6 +283,7 @@
 				6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */,
 				2A51320905570C703FDE4B2E /* MonitorModule.swift */,
 				3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */,
+				78CD7918D0123A35364EFD7A /* ProcessTrafficStore.swift */,
 				D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */,
 				684B78458CF27A056A86F88C /* SpeedTestService.swift */,
 			);
@@ -596,6 +599,7 @@
 				83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */,
 				9B9E017CB9B4F312C57B25DB /* PinWindowController.swift in Sources */,
 				D0C9A02B3F883F2ABB1B3722 /* PinyinConverter.swift in Sources */,
+				C7401232721E91DD70EB988E /* ProcessTrafficStore.swift in Sources */,
 				8992784CF669C803AA515401 /* SMC.swift in Sources */,
 				143D70D3A1506E65E2FCBF3E /* SMCSensors.swift in Sources */,
 				B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */,
