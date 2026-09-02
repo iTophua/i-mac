@@ -89,6 +89,11 @@ final class AtollNotchWindowController {
 
     private func setHovering(_ value: Bool) {
         hovering = value
+        guard NotchSettings.hoverToOpen else {
+            // 关闭悬停展开：仅点击切换
+            if !value { closeWorkItem?.cancel() }
+            return
+        }
         if value {
             closeWorkItem?.cancel()
             if !isOpen {

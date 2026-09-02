@@ -10,9 +10,22 @@ struct NotchSettingsPage: View {
     @State private var animationDuration: Double = NotchSettings.animationDuration
     @State private var hoverDelay: Double = NotchSettings.hoverOpenDelay
     @State private var closeDelay: Double = NotchSettings.closeDelay
+    @State private var hoverToOpen: Bool = NotchSettings.hoverToOpen
+    @State private var enableShadow: Bool = NotchSettings.enableShadow
+    @State private var defaultTab: String = NotchSettings.defaultTab
 
     var body: some View {
         Form {
+            Section("行为") {
+                Picker("默认展开", selection: $defaultTab) {
+                    Text("媒体").tag("media")
+                    Text("监控").tag("stats")
+                    Text("剪贴板").tag("clipboard")
+                }
+                Toggle("悬停展开", isOn: $hoverToOpen)
+                Toggle("展开阴影", isOn: $enableShadow)
+            }
+
             Section("尺寸") {
                 LabeledContent("展开宽度") {
                     HStack {
@@ -94,5 +107,8 @@ struct NotchSettingsPage: View {
         .onChange(of: animationDuration) { _, newValue in NotchSettings.animationDuration = newValue }
         .onChange(of: hoverDelay) { _, newValue in NotchSettings.hoverOpenDelay = newValue }
         .onChange(of: closeDelay) { _, newValue in NotchSettings.closeDelay = newValue }
+        .onChange(of: hoverToOpen) { _, newValue in NotchSettings.hoverToOpen = newValue }
+        .onChange(of: enableShadow) { _, newValue in NotchSettings.enableShadow = newValue }
+        .onChange(of: defaultTab) { _, newValue in NotchSettings.defaultTab = newValue }
     }
 }

@@ -45,6 +45,21 @@ enum NotchSettings {
         get { notchPref("openNotch.closeDelay", default: 0.6) }
         set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.closeDelay") }
     }
+    /// 悬停展开总开关（Atoll openNotchOnHover 同款）
+    static var hoverToOpen: Bool {
+        get { UserDefaults.standard.object(forKey: "openNotch.hoverToOpen") == nil ? true : UserDefaults.standard.bool(forKey: "openNotch.hoverToOpen") }
+        set { UserDefaults.standard.set(newValue, forKey: "openNotch.hoverToOpen") }
+    }
+    /// 阴影（展开态投影）
+    static var enableShadow: Bool {
+        get { UserDefaults.standard.object(forKey: "openNotch.enableShadow") == nil ? true : UserDefaults.standard.bool(forKey: "openNotch.enableShadow") }
+        set { UserDefaults.standard.set(newValue, forKey: "openNotch.enableShadow") }
+    }
+    /// 默认展开 tab（media/stats/clipboard）
+    static var defaultTab: String {
+        get { UserDefaults.standard.string(forKey: "openNotch.defaultTab") ?? "media" }
+        set { UserDefaults.standard.set(newValue, forKey: "openNotch.defaultTab") }
+    }
 }
 
 // MARK: - 几何计算

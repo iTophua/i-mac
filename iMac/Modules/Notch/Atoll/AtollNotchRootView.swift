@@ -9,7 +9,7 @@ struct NotchRootView: View {
     @ObservedObject private var collector = MetricsCollector.shared
     @ObservedObject private var clipboardMonitor = ClipboardMonitor.shared
     @State private var recentItems: [ClipboardItem] = []
-    @State private var selectedTab: NotchTab = .media
+    @State private var selectedTab: NotchTab = NotchTab(rawValue: NotchSettings.defaultTab) ?? .media
     @State private var nowPlaying: MediaRemoteBridge.NowPlaying?
 
     enum NotchTab: String, CaseIterable {
@@ -34,7 +34,7 @@ struct NotchRootView: View {
                         NotchShape(topCornerRadius: 6, bottomCornerRadius: isExpanded ? NotchSettings.bottomCornerRadius : 6)
                             .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
                     }
-                    .shadow(color: .black.opacity(isExpanded ? 0.5 : 0.25), radius: isExpanded ? 24 : 8, y: isExpanded ? 12 : 3)
+                    .shadow(color: NotchSettings.enableShadow ? .black.opacity(isExpanded ? 0.5 : 0.25) : .clear, radius: isExpanded ? 24 : 8, y: isExpanded ? 12 : 3)
 
                 if isExpanded {
                     expandedContent
