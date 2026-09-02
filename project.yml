@@ -16,6 +16,15 @@ settings:
 packages:
   SwiftTerm:
     path: vendor/SwiftTerm
+  Introspect:
+    path: vendor/swiftui-introspect
+  Defaults:
+    url: https://github.com/sindresorhus/Defaults
+    from: 8.2.0
+  Pow:
+    url: https://github.com/EmergeTools/Pow
+    from: 0.3.1
+
 targets:
   iMac:
     type: application
@@ -24,6 +33,8 @@ targets:
       - path: iMac
     dependencies:
       - package: SwiftTerm
+      - package: Introspect
+        product: SwiftUIIntrospect
       - sdk: IOBluetooth.framework
     info:
       path: iMac/Info.plist

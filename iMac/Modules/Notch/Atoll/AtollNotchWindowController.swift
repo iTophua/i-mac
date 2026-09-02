@@ -1,24 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// 刘海灵动岛窗口控制器：
-/// 物理刘海尺寸匹配（safeAreaInsets + auxiliaryTopLeft/RightArea，Atoll 同源算法）、
-/// 悬停展开/移出收起、点击切换。窗口置 statusBar 层级，贴顶部居中。
+/// 刘海灵动岛窗口控制器（WP33 Atoll 移植版）：
+/// 物理刘海匹配与展开尺寸用 AtollNotchGeometry（matters.swift 同源算法），
+/// 窗口特性对齐 Atoll DynamicIslandWindow（statusBar 层级/全屏辅助/不可移动），
+/// 开合 = 窗口 frame 在闭合/展开两种尺寸间动画，内容 NotchShape 弹性跟随。
 @MainActor
-final class NotchWindowController {
+final class AtollNotchWindowController {
     struct NotchGeometry {
         let screen: NSScreen
-        /// 物理刘海区域（屏幕全局坐标）
-        let notchRect: CGRect
-        var hasNotch: Bool { notchRect.width > 0 }
+        var hasNotch: Bool { screen.safeAreaInsets.top > 0 }
     }
 
     private let panel: NSPanel
     private let container: NotchContainerView
     private(set) var geometry: NotchGeometry?
-
-    /// 展开尺寸
-    private let expandedSize = CGSize(width: 460, height: 320)
 
     var onOpenChanged: ((Bool) -> Void)?
 
@@ -29,14 +25,24 @@ final class NotchWindowController {
             backing: .buffered,
             defer: false
         )
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        // Atoll DynamicIslandWindow 同款窗口特性
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
         panel.isOpaque = false
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.backgroundColor = .clear
+        panel.isMovable = false
         panel.hasShadow = false
         panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = false
+        panel.collectionBehavior = [
+            .fullScreenAuxiliary,
+            .canJoinAllSpaces,
+            .ignoresCycle,
+            .stationary,
+        ]
+        panel.level = .statusBar
 
         container = NotchContainerView()
         container.onHoverChanged = { [weak self] hovering in
@@ -46,16 +52,15 @@ final class NotchWindowController {
             self?.toggle()
         }
         let hosting = NSHostingView(rootView: NotchRootView(controllerHolder: Holder(controller: self)))
-        hosting.autoresizingMask = [.width, .height]
+        hosting.autoresizingMask = [NSView.AutoresizingMask.width, NSView.AutoresizingMask.height]
         container.addSubview(hosting)
         hosting.frame = CGRect(origin: .zero, size: container.bounds.size)
         panel.contentView = container
     }
 
-    /// 弱引用包装（SwiftUI 持有 controller 用）
     final class Holder: ObservableObject {
-        weak var controller: NotchWindowController?
-        init(controller: NotchWindowController?) {
+        weak var controller: AtollNotchWindowController?
+        init(controller: AtollNotchWindowController?) {
             self.controller = controller
         }
     }
@@ -63,48 +68,17 @@ final class NotchWindowController {
     // MARK: - 启动与定位
 
     func start() {
-        // NSScreen.main 可能是外接屏（无刘海）——扫描选带安全区（刘海）的屏
+        // 扫描选带刘海的内置屏（外接屏可能被解析为 main）
         let screens = NSScreen.screens ?? []
         let screen = screens.first { $0.safeAreaInsets.top > 0 } ?? screens.first
         guard let screen else { return }
-        geometry = Self.resolveNotchGeometry(on: screen)
-        guard let geometry, geometry.hasNotch else {
-            return
-        }
-        layoutClosed()
+        geometry = NotchGeometry(screen: screen)
+        layout(.closed, animate: false)
         panel.orderFrontRegardless()
     }
 
     func stop() {
         panel.orderOut(nil)
-    }
-
-    /// 物理刘海几何（Atoll sizing 算法：辅助区之间即刘海）
-    static func resolveNotchGeometry(on screen: NSScreen) -> NotchGeometry? {
-        let safeTop = screen.safeAreaInsets.top
-        guard safeTop > 0 else { return nil }
-        let frame = screen.frame
-        let left = screen.auxiliaryTopLeftArea
-        let right = screen.auxiliaryTopRightArea
-
-        var notchRect: CGRect
-        if let left, let right {
-            notchRect = CGRect(
-                x: left.maxX,
-                y: frame.maxY - safeTop,
-                width: right.minX - left.maxX,
-                height: safeTop
-            )
-        } else {
-            // 有安全区但无辅助区信息：用估算（菜单栏居中 10%）
-            notchRect = CGRect(
-                x: frame.midX - frame.width * 0.05,
-                y: frame.maxY - safeTop,
-                width: frame.width * 0.1,
-                height: safeTop
-            )
-        }
-        return NotchGeometry(screen: screen, notchRect: notchRect)
     }
 
     // MARK: - 开合状态
@@ -121,7 +95,6 @@ final class NotchWindowController {
                 open()
             }
         } else {
-            // 移出 0.6s 后收起（避免边缘抖动）
             closeWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
                 guard let self, !self.hovering else { return }
@@ -137,42 +110,51 @@ final class NotchWindowController {
     }
 
     private func open() {
-        guard let geometry, geometry.hasNotch else { return }
+        guard let geometry else { return }
         isOpen = true
         onOpenChanged?(true)
-        let notch = geometry.notchRect
-        let target = CGRect(
-            x: notch.midX - expandedSize.width / 2,
-            y: notch.maxY - expandedSize.height,
-            width: expandedSize.width,
-            height: expandedSize.height
-        )
-        animateFrame(to: target)
+        layout(.open, animate: true)
     }
 
     private func close() {
+        guard let geometry else { return }
         isOpen = false
         onOpenChanged?(false)
-        layoutClosed(animate: true)
+        layout(.closed, animate: true)
     }
 
-    private func layoutClosed(animate: Bool = false) {
+    /// 窗口 frame：闭合/展开尺寸（Atoll 算法），展开时顶边锚定刘海
+    private func layout(_ state: NotchOpenState, animate: Bool) {
         guard let geometry else { return }
-        let notch = geometry.notchRect
-        let target = notch
+        let screen = geometry.screen
+        let size = state == .closed
+            ? AtollNotchGeometry.closedSize(on: screen)
+            : AtollNotchGeometry.openSize(on: screen)
+        let frame = screen.frame
+        // Atoll：闭合贴刘海，展开以刘海为顶边中心向下
+        let x: CGFloat
+        if state == .closed, geometry.hasNotch,
+           let topLeft = screen.auxiliaryTopLeftArea,
+           let topRight = screen.auxiliaryTopRightArea {
+            x = topLeft.maxX - (size.width - (topRight.minX - topLeft.maxX)) / 2
+        } else {
+            x = frame.midX - size.width / 2
+        }
+        let target = CGRect(
+            x: x,
+            y: frame.maxY - size.height,
+            width: size.width,
+            height: size.height
+        )
         if animate {
-            animateFrame(to: target)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.45
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.15, 0.3, 1) // Atoll 弹性
+                context.allowsImplicitAnimation = true
+                panel.animator().setFrame(target, display: true)
+            }
         } else {
             panel.setFrame(target, display: false)
-        }
-    }
-
-    private func animateFrame(to target: CGRect) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.32
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.2, 0.3, 1) // 轻微过冲
-            context.allowsImplicitAnimation = true
-            panel.animator().setFrame(target, display: true)
         }
     }
 }
@@ -189,7 +171,6 @@ final class NotchContainerView: NSView {
         for area in trackingAreas {
             removeTrackingArea(area)
         }
-        // 追踪区域下探 12pt，便于悬停触发
         let area = NSTrackingArea(
             rect: bounds.insetBy(dx: -6, dy: -12),
             options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],

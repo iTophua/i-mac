@@ -12,7 +12,7 @@ final class NotchModule: AppModule {
     let displayName = "灵动岛"
     let symbolName = "rectangle.topthird.inset.filled"
 
-    private let windowController = NotchWindowController()
+    private let windowController = AtollNotchWindowController() // WP33 Atoll 移植版
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {}
