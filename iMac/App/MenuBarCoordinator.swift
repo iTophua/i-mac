@@ -3,21 +3,25 @@ import Combine
 import SwiftUI
 
 /// 菜单栏协调器：统一管理唯一的菜单栏图标。
-/// 左键 → 监控面板（若监控模块启用），右键 → 应用功能菜单。
+/// 左键 → 监控面板（监控模块启用时，iStat Menus 式直达；未启用则弹菜单）
+/// 右键 → 应用功能菜单（模块入口/设置/关于/退出）
 /// 图标归 App 层所有，模块开关不影响图标存亡。
 @MainActor
-final class MenuBarCoordinator: NSObject, NSMenuDelegate {
+final class MenuBarCoordinator: NSObject {
     static let shared = MenuBarCoordinator()
 
     private var statusItem: NSStatusItem?
+    private var menu = NSMenu()
     private var cancellables: Set<AnyCancellable> = []
 
     private override init() {
         super.init()
+        menu.delegate = self
+        menu.autoenablesItems = false
     }
 
     func start() {
-        // 设置窗口深链命令：imac://settings（自动化/自测通道）
+        // 设置窗口深链命令：imac://settings-open（自动化/自测通道）
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "settings.open",
@@ -33,16 +37,19 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
         // 多次重启/多屏坐标变化时把位置持久化到屏幕外（曾出现 x=5866 导致图标永不显示）
         item.autosaveName = "iMac.MainIcon"
         statusItem = item
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.autoenablesItems = false
         buildMenu(into: menu)
-        item.menu = menu
-        item.button?.image = NSImage(
+
+        guard let button = item.button else { return }
+        button.image = NSImage(
             systemSymbolName: "gauge.with.dots.needle.50percent",
             accessibilityDescription: "iMac"
         )
         item.isVisible = true
+
+        // 左/右键分派：不挂 item.menu（系统会拦截左键），改为按钮统一接收
+        button.target = self
+        button.action = #selector(statusItemClicked(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         // 标题实时显示 CPU%（仅监控模块启用时）
         MetricsCollector.shared.$latest
@@ -58,19 +65,26 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
             .store(in: &cancellables)
     }
 
-    /// 菜单栏按钮（监控模块定位弹窗用）
+    /// 菜单栏按钮（监控面板定位弹窗用）
     var statusBarButton: NSStatusBarButton? {
         statusItem?.button
     }
 
-    // MARK: - 菜单（点击图标弹出）
+    // MARK: - 点击分派
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        buildMenu(into: menu)
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        let isRight = NSApp.currentEvent?.type == .rightMouseUp
+        if !isRight, ModuleRegistry.shared.isEnabled("monitor") {
+            MonitorModule.shared.presentPanel(from: sender)
+        } else {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        }
     }
 
+    // MARK: - 菜单（右键弹出）
+
     private func buildMenu(into menu: NSMenu) {
+        menu.removeAllItems()
         let permissions = PermissionManager.shared
 
         // 权限缺失提醒（置顶）
@@ -85,7 +99,7 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        // 监控面板（首项直达）
+        // 监控面板（左键直达项也保留在菜单，供监控未启用习惯右键的用户）
         if ModuleRegistry.shared.isEnabled("monitor") {
             let monitorItem = NSMenuItem(
                 title: "系统监控面板",
@@ -145,5 +159,11 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
 
     @objc private func requestAccessibility() {
         PermissionManager.shared.requestAccessibility()
+    }
+}
+
+extension MenuBarCoordinator: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        buildMenu(into: menu)
     }
 }
