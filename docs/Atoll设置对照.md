@@ -11,7 +11,7 @@
 | 4 | Lock Screen 锁屏 | ⬜ | 全缺：锁屏媒体/天气/专注/提醒/计时器小组件（SkyLightWindow）→WP35 |
 | 5 | Media 媒体 | 🟡 | 有：基础播放控制。缺：完整媒体卡（封面/进度拖拽/波形 scrubber）、sneak peek、横滑切歌手势、shuffle/repeat、输出设备切换、歌词、Spotify 登录→WP34 |
 | 6 | Devices 设备 | ⬜ | 全缺：蓝牙设备管理页（耳机/鼠标电量、连接 HUD）→WP34 |
-| 7 | Extensions 扩展 | ⬜ | 全缺：AtollExtensionKit 插件系统（评估后决定移植或声明不搬，需用户确认） |
+| 7 | Extensions 扩展 | ❌ 声明不搬 | 用户定案（2026-09-02）：零生态（无第三方 app 集成 AtollExtensionKit）+ XPC/RPC 深水区成本畸高，无实际收益。音乐控制不受影响（MediaRemote 系统总线，独立机制）。将来生态出现可按本账本补 |
 | 8 | Timer 计时器 | ⬜ | 全缺：计时器功能+预设列表+HUD→WP34 |
 | 9 | Calendar 日历 | ⬜ | 全缺：日历预览（事件系统权限）+第三方日历 app→WP34 |
 | 10 | Controls (HUD/OSD) | ⬜ | 全缺：音量/亮度 OSD 自定义（位置/样式）→WP35 |
