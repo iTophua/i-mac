@@ -299,6 +299,7 @@
 		B09D72BCC64C6B45A2A3C061 /* ClipboardOCRProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */; };
 		B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */; };
 		B0DF714899680F010469536C /* AppleScriptHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEAF4023AEAAB87803D7E7BA /* AppleScriptHelper.swift */; };
+		B114C4626699FCF03E65C200 /* MenuBarItemsScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF325CBA78E242F4653548D /* MenuBarItemsScanner.swift */; };
 		B1D499375FA7019A61F0E25D /* EventModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F34C2143DABF0EBB77CD9B4 /* EventModel.swift */; };
 		B25B104EF12B6C85FC2832D7 /* YouTubeMusicAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB163CB8DF3232E85867334C /* YouTubeMusicAuthentication.swift */; };
 		B2AA9B5B922E15166421EEFD /* lowbattery.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = F95D73CED4814AF495432FA7 /* lowbattery.mp3 */; };
@@ -429,6 +430,7 @@
 		F7E0D2BEBA5C1D860240CF5B /* NotchShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31DEB97B24C98A12E74F1816 /* NotchShelfView.swift */; };
 		F80A1CE9B1170E4D9B1A42E3 /* BottomRoundedRectangle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8633CCFB59CAA5CE7E79154 /* BottomRoundedRectangle.swift */; };
 		F8179731294FFD8F80B0FF9A /* CleanScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */; };
+		F8CDFE2FAD956DE18CD1D03C /* icon.icns in Resources */ = {isa = PBXBuildFile; fileRef = D6E2FB714D495C83B6696081 /* icon.icns */; };
 		F8D9802C4F8098C2AD60ADDB /* AssociatedObject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EF0B2B6CEC47E45D21B611 /* AssociatedObject.swift */; };
 		F9CCA5B301D7A2B05CE3AE9F /* ShelfSelectionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0833CB9F95EA68F7EB4511 /* ShelfSelectionModel.swift */; };
 		FBF1813757671C4F4D0B5E22 /* ExtensionRPCService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6E40A7B5219D36598169980 /* ExtensionRPCService.swift */; };
@@ -694,6 +696,7 @@
 		9A5FD8994715B7CFC2B7A5EE /* RulerTimerPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulerTimerPicker.swift; sourceTree = "<group>"; };
 		9ADAA47EC760671556D77040 /* PrivacyIndicatorManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyIndicatorManager.swift; sourceTree = "<group>"; };
 		9B8D12B7EF0F4825BE7F3E49 /* AudioBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AudioBridge.h; sourceTree = "<group>"; };
+		9BF325CBA78E242F4653548D /* MenuBarItemsScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarItemsScanner.swift; sourceTree = "<group>"; };
 		9CF5BAB24350C41EA2B45047 /* Logger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Logger.swift; sourceTree = "<group>"; };
 		9D0628E94B955617E8B7B4E9 /* NotchShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShape.swift; sourceTree = "<group>"; };
 		9DD72C57001C4B40A491C019 /* BatteryStatusViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatteryStatusViewModel.swift; sourceTree = "<group>"; };
@@ -795,6 +798,7 @@
 		D41FE4BA8773F8ECDB5B7CE6 /* NotchSpaceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchSpaceManager.swift; sourceTree = "<group>"; };
 		D45901BA3167C4CAB59DAB87 /* airpodsPro.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = airpodsPro.mov; sourceTree = "<group>"; };
 		D5E7238196D901C4E4E00B62 /* MusicManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicManager.swift; sourceTree = "<group>"; };
+		D6E2FB714D495C83B6696081 /* icon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = icon.icns; sourceTree = "<group>"; };
 		D74430D1F93CC567B450F29C /* MemoryStatsDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryStatsDetailView.swift; sourceTree = "<group>"; };
 		D7F9862C208D8A19F5897966 /* ClipboardHistoryPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardHistoryPopover.swift; sourceTree = "<group>"; };
 		D8E004791CBF5FECF1D1A466 /* ExtensionActivityModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionActivityModels.swift; sourceTree = "<group>"; };
@@ -891,6 +895,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		079D0DA9245A241A217BAC14 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				D6E2FB714D495C83B6696081 /* icon.icns */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
 		07C158F40821098C0EA8A862 /* Shortcuts */ = {
 			isa = PBXGroup;
 			children = (
@@ -1706,6 +1718,7 @@
 				A1B240EE933372445B119B22 /* App */,
 				F480FF848876D7AA6DAF203F /* CoreKit */,
 				7F4763811260010442001BB7 /* Modules */,
+				079D0DA9245A241A217BAC14 /* Resources */,
 			);
 			path = iMac;
 			sourceTree = "<group>";
@@ -1807,6 +1820,7 @@
 		EB57C648A8940EB27B216154 /* MenuBar */ = {
 			isa = PBXGroup;
 			children = (
+				9BF325CBA78E242F4653548D /* MenuBarItemsScanner.swift */,
 				94FA1C4982FF8F48E3347C71 /* MenuBarManagementPanel.swift */,
 				A74A00D8397BA913D5ADE3AB /* MenuBarModule.swift */,
 			);
@@ -2114,6 +2128,7 @@
 				8E9B1674C02D1D6E39758D07 /* beatssolo.mov in Resources */,
 				1F00F90339FFAE33845B2393 /* beatsstudio.mov in Resources */,
 				A081CD38A021731E064979B4 /* dynamic.m4a in Resources */,
+				F8CDFE2FAD956DE18CD1D03C /* icon.icns in Resources */,
 				8115BCA9A8479F89DBA6B9D4 /* lock.mp3 in Resources */,
 				B2AA9B5B922E15166421EEFD /* lowbattery.mp3 in Resources */,
 				DDE9B0936A712DDE1AB4BB29 /* pricing.json in Resources */,
@@ -2348,6 +2363,7 @@
 				546B55DEEDBF091C58AC7994 /* MemoryStatsDetailView.swift in Sources */,
 				C3B6113D909EAFBF91B76C66 /* MemoryUsageMonitor.swift in Sources */,
 				567A090386427C66982C9158 /* MenuBarCoordinator.swift in Sources */,
+				B114C4626699FCF03E65C200 /* MenuBarItemsScanner.swift in Sources */,
 				485730698DB51DD488C1C32F /* MenuBarManagementPanel.swift in Sources */,
 				1C6F90A99B0DC101B21A4D57 /* MenuBarModule.swift in Sources */,
 				A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */,
