@@ -92,7 +92,16 @@ final class AtollNotchWindowController {
         if value {
             closeWorkItem?.cancel()
             if !isOpen {
-                open()
+                if NotchSettings.hoverOpenDelay > 0 {
+                    let item = DispatchWorkItem { [weak self] in
+                        guard let self, self.hovering, !self.isOpen else { return }
+                        self.open()
+                    }
+                    closeWorkItem = item
+                    DispatchQueue.main.asyncAfter(deadline: .now() + NotchSettings.hoverOpenDelay, execute: item)
+                } else {
+                    open()
+                }
             }
         } else {
             closeWorkItem?.cancel()
@@ -101,7 +110,7 @@ final class AtollNotchWindowController {
                 self.close()
             }
             closeWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + NotchSettings.closeDelay, execute: item)
         }
     }
 
@@ -146,9 +155,9 @@ final class AtollNotchWindowController {
             width: size.width,
             height: size.height
         )
-        if animate {
+        if animate, NotchSettings.animationDuration > 0 {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.45
+                context.duration = NotchSettings.animationDuration
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.15, 0.3, 1) // Atoll 弹性
                 context.allowsImplicitAnimation = true
                 panel.animator().setFrame(target, display: true)

@@ -92,6 +92,7 @@
 		F4B7E77058A48092A9EB6B14 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4355B2FBFDEF877A9BCF9241 /* DesignSystem.swift */; };
 		F7A0A0D016E635597C293CB9 /* AnnotationExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218A5571EC8255BEF70C2E13 /* AnnotationExporter.swift */; };
 		F8179731294FFD8F80B0FF9A /* CleanScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */; };
+		F9C06D946F2FF1F340415EC3 /* NotchSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04CF491FCAE1A0A194B328C /* NotchSettingsPage.swift */; };
 		FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */; };
 /* End PBXBuildFile section */
 
@@ -163,6 +164,7 @@
 		B9E2CA4C0EC636FB624924B7 /* GeneralSettingsPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsPageView.swift; sourceTree = "<group>"; };
 		BC8FFE51169B5856802630CD /* ScrollCaptureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollCaptureController.swift; sourceTree = "<group>"; };
 		BD43922CA9404888ADA9DCA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C04CF491FCAE1A0A194B328C /* NotchSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchSettingsPage.swift; sourceTree = "<group>"; };
 		C319A13E8AAA623474D4A62F /* PasteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteService.swift; sourceTree = "<group>"; };
 		C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyCenter.swift; sourceTree = "<group>"; };
 		C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomDrawerController.swift; sourceTree = "<group>"; };
@@ -376,6 +378,7 @@
 			children = (
 				91726010AB44E0CA16758DDA /* MediaRemoteBridge.swift */,
 				AE0C89E2001167573DC1C890 /* NotchModule.swift */,
+				C04CF491FCAE1A0A194B328C /* NotchSettingsPage.swift */,
 				8B74F313D973EA4031A73773 /* Atoll */,
 			);
 			path = Notch;
@@ -648,6 +651,7 @@
 				3F0C1C849946F45CA8CF6B5B /* MonitorModule.swift in Sources */,
 				464A929BFAB263BD9A31F7B0 /* MonitorPanelView.swift in Sources */,
 				5B692A971CA43E7F35A91BD1 /* NotchModule.swift in Sources */,
+				F9C06D946F2FF1F340415EC3 /* NotchSettingsPage.swift in Sources */,
 				8AE4971B0FF98A4AE8582AC8 /* NotchShape.swift in Sources */,
 				350EBD9687D34D26A8CD1D36 /* OCRService.swift in Sources */,
 				BB9C920F07EA3AEB73331E3B /* PasteService.swift in Sources */,

@@ -23,7 +23,7 @@ struct NotchRootView: View {
             let isExpanded = geometry.size.height > 80
             ZStack {
                 // 岛体：Atoll 纯黑 + 微渐变
-                NotchShape(topCornerRadius: 6, bottomCornerRadius: isExpanded ? 20 : 6)
+                NotchShape(topCornerRadius: 6, bottomCornerRadius: isExpanded ? NotchSettings.bottomCornerRadius : 6)
                     .fill(
                         LinearGradient(
                             colors: [Color.black, Color(white: 0.08)],
@@ -31,7 +31,7 @@ struct NotchRootView: View {
                         )
                     )
                     .overlay {
-                        NotchShape(topCornerRadius: 6, bottomCornerRadius: isExpanded ? 20 : 6)
+                        NotchShape(topCornerRadius: 6, bottomCornerRadius: isExpanded ? NotchSettings.bottomCornerRadius : 6)
                             .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
                     }
                     .shadow(color: .black.opacity(isExpanded ? 0.5 : 0.25), radius: isExpanded ? 24 : 8, y: isExpanded ? 12 : 3)
@@ -44,7 +44,7 @@ struct NotchRootView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
             }
-            .animation(.spring(response: 0.42, dampingFraction: 0.82), value: isExpanded)
+            .animation(.spring(response: NotchSettings.animationDuration, dampingFraction: 0.82), value: isExpanded)
         }
     }
 

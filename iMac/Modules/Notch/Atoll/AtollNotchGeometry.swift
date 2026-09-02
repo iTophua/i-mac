@@ -8,9 +8,43 @@ import SwiftUI
 
 // MARK: - 尺寸偏好（UserDefaults 直存；WP34 接 Defaults 包后迁移 Atoll 键表）
 
-private func notchPref(_ key: String, default value: CGFloat) -> CGFloat {
+func notchPref(_ key: String, default value: CGFloat) -> CGFloat {
     let raw = UserDefaults.standard.object(forKey: key) as? Double
     return raw.map { CGFloat($0) } ?? value
+}
+
+/// 灵动岛行为设置（Atoll 设置页绑定；WP34 迁移到 Defaults 键表）
+enum NotchSettings {
+    /// 展开宽度（pt）
+    static var openWidth: CGFloat {
+        get { notchPref("openNotch.width", default: 760) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.width") }
+    }
+    /// 闭合态额外宽度（药丸加宽）
+    static var extraClosedWidth: CGFloat {
+        get { notchPref("openNotch.extraWidth", default: 0) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.extraWidth") }
+    }
+    /// 底部圆角（展开）
+    static var bottomCornerRadius: CGFloat {
+        get { notchPref("openNotch.cornerRadius", default: 20) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.cornerRadius") }
+    }
+    /// 开合动画时长（秒；0 = 关）
+    static var animationDuration: Double {
+        get { notchPref("openNotch.animationDuration", default: 0.42) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.animationDuration") }
+    }
+    /// 悬停展开延时（秒）
+    static var hoverOpenDelay: Double {
+        get { notchPref("openNotch.hoverDelay", default: 0) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.hoverDelay") }
+    }
+    /// 移出收起延时（秒）
+    static var closeDelay: Double {
+        get { notchPref("openNotch.closeDelay", default: 0.6) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "openNotch.closeDelay") }
+    }
 }
 
 // MARK: - 几何计算

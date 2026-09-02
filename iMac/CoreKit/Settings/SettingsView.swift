@@ -3,71 +3,126 @@ import SwiftUI
 
 /// 统一设置窗口（SwiftUI）：侧栏分页 = 通用 / 权限 / 模块。
 /// 各功能模块的专属设置页后续在「模块」页内以子页形式挂载。
+/// 设置窗口（Atoll 式分组侧栏：核心/媒体与显示/系统/生产力/实用工具/开发者/信息）
 @MainActor
 struct SettingsView: View {
-    enum Page: Hashable {
-        case general
-        case permissions
-        case modules
-        /// 模块专属设置页（module id）
-        case moduleSettings(String)
+    enum Page: String, Hashable, CaseIterable {
+        case general, appearance, notch
+        case media, battery, stats
+        case clipboard, colorPicker, shortcuts
+        case terminal, notes
+        case permissions, modules
+
+        var group: String {
+            switch self {
+            case .general, .appearance: return "核心"
+            case .notch, .media: return "媒体与显示"
+            case .battery, .stats: return "系统"
+            case .clipboard, .colorPicker, .shortcuts: return "实用工具"
+            case .terminal, .notes: return "开发者"
+            case .permissions, .modules: return "信息"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .general: return "通用"
+            case .appearance: return "外观"
+            case .notch: return "灵动岛"
+            case .media: return "媒体"
+            case .battery: return "电池"
+            case .stats: return "统计"
+            case .clipboard: return "剪贴板"
+            case .colorPicker: return "取色器"
+            case .shortcuts: return "快捷键"
+            case .terminal: return "终端"
+            case .notes: return "备注"
+            case .permissions: return "权限"
+            case .modules: return "模块"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: return "gearshape"
+            case .appearance: return "paintbrush"
+            case .notch: return "rectangle.topthird.inset.filled"
+            case .media: return "music.note"
+            case .battery: return "battery.100"
+            case .stats: return "chart.bar"
+            case .clipboard: return "doc.on.clipboard"
+            case .colorPicker: return "paintpalette"
+            case .shortcuts: return "keyboard"
+            case .terminal: return "terminal"
+            case .notes: return "note.text"
+            case .permissions: return "lock.shield"
+            case .modules: return "puzzlepiece.extension"
+            }
+        }
+
+        /// 是否已提供（未提供的页面隐藏，随功能移植逐页开放）
+        var isAvailable: Bool {
+            switch self {
+            case .general, .notch, .clipboard, .terminal, .permissions, .modules:
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     @ObservedObject private var registry: ModuleRegistry
     @ObservedObject private var permissions: PermissionManager
-    @State private var selection: Page?
-
-    /// 提供专属设置页的模块
-    private var settingsModules: [AppModule] {
-        registry.modules.filter { $0.settingsView != nil }
-    }
+    @State private var selection: Page? = .general
 
     init(
         registry: ModuleRegistry? = nil,
         permissions: PermissionManager? = nil
     ) {
-        // 默认参数不能引用 MainActor 单例（非隔离上下文），故用 nil 默认值在隔离体内兜底
         self.registry = registry ?? ModuleRegistry.shared
         self.permissions = permissions ?? PermissionManager.shared
+    }
+
+    private var availablePages: [Page] {
+        Page.allCases.filter(\.isAvailable)
     }
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                Label("通用", systemImage: "gearshape")
-                    .tag(Page.general)
-                Label("权限", systemImage: "lock.shield")
-                    .tag(Page.permissions)
-                Label("模块", systemImage: "puzzlepiece.extension")
-                    .tag(Page.modules)
-
-                if !settingsModules.isEmpty {
-                    Section("模块设置") {
-                        ForEach(settingsModules, id: \.id) { module in
-                            Label(module.displayName, systemImage: module.symbolName)
-                                .tag(Page.moduleSettings(module.id))
+                let grouped = Dictionary(grouping: availablePages, by: \.group)
+                ForEach(["核心", "媒体与显示", "系统", "实用工具", "开发者", "信息"], id: \.self) { group in
+                    if let pages = grouped[group] {
+                        Section(group) {
+                            ForEach(pages, id: \.self) { page in
+                                Label(page.title, systemImage: page.symbol)
+                                    .tag(Optional(page))
+                            }
                         }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 180)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
         } detail: {
             switch selection {
             case .general:
                 GeneralSettingsPageView()
+            case .notch:
+                NotchSettingsPage()
+            case .clipboard:
+                ClipboardSettingsView()
+            case .terminal:
+                TerminalSettingsView()
             case .permissions:
                 PermissionsSettingsPage(permissions: permissions)
             case .modules:
                 ModulesSettingsPage(registry: registry)
-            case .moduleSettings(let id):
-                ModuleRegistry.shared.module(id: id)?.settingsView
-                    ?? AnyView(ContentUnavailableView("模块未启用", systemImage: "puzzlepiece"))
-            case nil:
+            default:
                 Text("选择一个分页")
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(minWidth: 680, minHeight: 440)
+        .frame(minWidth: 720, minHeight: 480)
     }
 }
 
