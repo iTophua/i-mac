@@ -67,11 +67,35 @@ final class MenuBarModule: AppModule {
             keyEquivalent: ""
         )
         toggleItem.target = self
-        return [toggleItem]
+
+        let panelItem = NSMenuItem(
+            title: "菜单栏管理面板…",
+            action: #selector(showPanelFromMenu),
+            keyEquivalent: ""
+        )
+        panelItem.target = self
+
+        return [toggleItem, panelItem]
+    }
+
+    @objc private func showPanelFromMenu() {
+        showManagementPanel()
     }
 
     var settingsView: AnyView? {
         AnyView(MenuBarSettingsView(module: self))
+    }
+
+    /// 管理面板锚点（隐藏分隔符按钮；未创建时返回 nil）
+    var dividerButtonForPanel: NSStatusBarButton? {
+        hiddenDivider?.button
+    }
+
+    /// 收起全部（重隐藏策略调用）
+    func collapseAll() {
+        guard hiddenDivider != nil else { return }
+        setHidden(false, section: .hidden)
+        setHidden(false, section: .alwaysHidden)
     }
 
     // MARK: - 分隔符创建
@@ -117,7 +141,7 @@ final class MenuBarModule: AppModule {
         setHidden(!alwaysHiddenShown, section: .alwaysHidden)
     }
 
-    private func setHidden(_ shown: Bool, section: Section) {
+    func setHidden(_ shown: Bool, section: Section) {
         let item: NSStatusItem?
         switch section {
         case .hidden:
