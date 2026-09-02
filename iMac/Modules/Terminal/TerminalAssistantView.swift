@@ -125,17 +125,29 @@ struct TerminalAssistantView: View {
     }
 }
 
-/// 终端设置页：字号 + SSH 主机管理
+/// 终端设置页：字号/回滚/光标闪烁 + SSH 主机管理
 struct TerminalSettingsView: View {
     @AppStorage("terminal.fontSize") private var fontSize = 13.0
+    @AppStorage("terminal.scrollback") private var scrollback = 10000.0
+    @AppStorage("terminal.optionAsMeta") private var optionAsMeta = false
     @State private var hosts: [SSHHost] = []
     @State private var editingHost: SSHHost?
     @State private var showEditor = false
 
     var body: some View {
         Form {
-            Section("终端") {
+            Section("外观") {
                 Stepper("字体大小：\(Int(fontSize))pt", value: $fontSize, in: 10...20)
+            }
+
+            Section("行为") {
+                Stepper("回滚缓冲：\(Int(scrollback)) 行", value: $scrollback, in: 1000...100000, step: 1000)
+                Toggle("Option 作为 Meta 键", isOn: $optionAsMeta)
+                if optionAsMeta {
+                    Text("开启后终端内 ⌥ 组合键发送 ESC 前缀（emacs/bash 元键），需新标签生效")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("SSH 主机") {

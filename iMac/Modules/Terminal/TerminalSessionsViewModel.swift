@@ -140,7 +140,12 @@ final class TerminalSessionsViewModel: ObservableObject {
     }
 
     private static func makeTerminalView() -> LocalProcessTerminalView {
-        let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+        // 终端选项（回滚缓冲经 TerminalOptions 构造传入）
+        let scrollback = Int(UserDefaults.standard.double(forKey: "terminal.scrollback"))
+        var options = TerminalOptions.default
+        if scrollback > 0 { options.scrollback = scrollback }
+
+        let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480), options: options)
         let delegate = TerminalTabDelegate.shared
         view.processDelegate = delegate
         let fontSize = UserDefaults.standard.double(forKey: "terminal.fontSize")
@@ -149,6 +154,7 @@ final class TerminalSessionsViewModel: ObservableObject {
             weight: .regular
         )
         view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
+        view.optionAsMetaKey = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
 
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         view.startProcess(
