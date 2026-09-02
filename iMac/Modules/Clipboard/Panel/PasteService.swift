@@ -10,19 +10,19 @@ enum PasteService {
 
     /// 回贴：写剪贴板 + 合成 ⌘V。返回是否成功（无辅助功能权限时仅写剪贴板并提示）。
     @discardableResult
-    static func paste(_ item: ClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) -> Bool {
+    static func paste(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) -> Bool {
         write(item, plainTextOnly: plainTextOnly, blobStore: blobStore)
         return synthesizeCommandV()
     }
 
     /// 仅复制（不合成粘贴）
-    static func copy(_ item: ClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) {
+    static func copy(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) {
         write(item, plainTextOnly: plainTextOnly, blobStore: blobStore)
     }
 
     /// 批量拼接回贴：多条文本按选择顺序换行拼接
     @discardableResult
-    static func pasteJoined(_ items: [ClipboardItem]) -> Bool {
+    static func pasteJoined(_ items: [iMacClipboardItem]) -> Bool {
         let joined = items
             .compactMap(\.text)
             .filter { !$0.isEmpty }
@@ -38,7 +38,7 @@ enum PasteService {
 
     // MARK: - 写入
 
-    private static func write(_ item: ClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) {
+    private static func write(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) {
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()

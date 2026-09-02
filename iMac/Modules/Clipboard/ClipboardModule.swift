@@ -18,7 +18,6 @@ final class ClipboardModule: AppModule {
 
     private var hotkeyID: UInt32?
     private var drawer: BottomDrawerController?
-    private var panelViewModel: ClipboardPanelViewModel?
     private let monitor = ClipboardMonitor.shared
 
     private init() {}
@@ -95,16 +94,12 @@ final class ClipboardModule: AppModule {
 
     func togglePanel() {
         if drawer == nil {
-            let viewModel = ClipboardPanelViewModel()
-            viewModel.onDismiss = { [weak self] in
-                self?.drawer?.hide()
-            }
-            panelViewModel = viewModel
-            let hosting = NSHostingView(rootView: ClipboardPanelView(viewModel: viewModel))
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 300)
-        }
-        if drawer?.isVisible == false {
-            panelViewModel?.reload()
+            let hosting = NSHostingView(
+                rootView: ClipboardPanelView(onClose: { [weak self] in
+                    self?.drawer?.hide()
+                })
+            )
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 420)
         }
         drawer?.toggle()
     }
@@ -126,7 +121,6 @@ final class ClipboardModule: AppModule {
         alert.buttons[0].hasDestructiveAction = true
         if alert.runModal() == .alertFirstButtonReturn {
             ClipboardStore.shared.clearAll(keepPinned: true)
-            panelViewModel?.reload()
         }
     }
 }

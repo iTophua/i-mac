@@ -123,7 +123,7 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
     // MARK: - 动作
 
     @objc private func openSettings() {
-        SettingsWindowController.shared.show()
+        SettingsWindowController.shared.showWindow()
     }
 
     @objc private func openMonitorPanel() {

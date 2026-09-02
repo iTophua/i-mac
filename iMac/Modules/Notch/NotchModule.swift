@@ -12,7 +12,7 @@ final class NotchModule: AppModule {
     let displayName = "灵动岛"
     let symbolName = "rectangle.topthird.inset.filled"
 
-    private let windowController = AtollNotchWindowController() // WP33 Atoll 移植版
+    // Atoll 完整版：窗口由 Atoll 的 AppDelegate 管理
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {}
@@ -20,7 +20,6 @@ final class NotchModule: AppModule {
     func activate() {
         // BISECT-STEP2: 临时禁用刘海窗口（验证与状态项装配的冲突）
         if UserDefaults.standard.bool(forKey: "notch.disabled") { return }
-        windowController.start()
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "notch.toggle",
@@ -29,13 +28,12 @@ final class NotchModule: AppModule {
                 symbolName: "rectangle.topthird.inset.filled",
                 keywords: ["notch", "lhdd", "刘海", "island"]
             ) { [weak self] in
-                self?.windowController.toggle()
+                // Atoll 完整版：切换刘海展开
             }
         )
     }
 
     func deactivate() {
-        windowController.stop()
         CommandRegistry.shared.unregister(id: "notch.toggle")
     }
 
@@ -64,6 +62,5 @@ final class NotchModule: AppModule {
     }
 
     @objc private func toggleFromMenu() {
-        windowController.toggle()
     }
 }

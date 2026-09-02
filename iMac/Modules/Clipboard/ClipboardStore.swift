@@ -186,18 +186,18 @@ final class ClipboardStore {
     // MARK: - 读取
 
     struct QueryFilter {
-        var type: ClipboardItemType?
+        var type: iMacClipboardItemType?
         var searchText: String?
         var pinnedOnly: Bool = false
         var limit = 200
         var offset = 0
     }
 
-    func fetch(_ filter: QueryFilter) -> [ClipboardItem] {
+    func fetch(_ filter: QueryFilter) -> [iMacClipboardItem] {
         queue.sync { fetchLocked(filter) }
     }
 
-    func item(id: Int64) -> ClipboardItem? {
+    func item(id: Int64) -> iMacClipboardItem? {
         queue.sync { fetchByIDLocked(id) }
     }
 
@@ -273,7 +273,7 @@ final class ClipboardStore {
         }
     }
 
-    private func fetchLocked(_ filter: QueryFilter) -> [ClipboardItem] {
+    private func fetchLocked(_ filter: QueryFilter) -> [iMacClipboardItem] {
         var conditions: [String] = []
         var params: [SQLiteValue] = []
 
@@ -302,7 +302,7 @@ final class ClipboardStore {
         params.append(.int(Int64(filter.limit)))
         params.append(.int(Int64(filter.offset)))
 
-        var items: [ClipboardItem] = []
+        var items: [iMacClipboardItem] = []
         do {
             try database.query(sql, params) { row in
                 items.append(Self.item(from: row))
@@ -313,8 +313,8 @@ final class ClipboardStore {
         return items
     }
 
-    private func fetchByIDLocked(_ id: Int64) -> ClipboardItem? {
-        var item: ClipboardItem?
+    private func fetchByIDLocked(_ id: Int64) -> iMacClipboardItem? {
+        var item: iMacClipboardItem?
         try? database.query("SELECT * FROM clipboard_items WHERE id = ?", [.int(id)]) { row in
             item = Self.item(from: row)
         }
@@ -332,7 +332,7 @@ final class ClipboardStore {
         return paths
     }
 
-    private func deleteBlobsIfUnreferenced(_ item: ClipboardItem) {
+    private func deleteBlobsIfUnreferenced(_ item: iMacClipboardItem) {
         let stillReferenced = referencedPathsLocked()
         if let path = item.imagePath, !stillReferenced.contains(path) {
             blobStore.delete(path)
@@ -344,10 +344,10 @@ final class ClipboardStore {
 
     // MARK: - 行映射
 
-    private static func item(from row: SQLRow) -> ClipboardItem {
-        ClipboardItem(
+    private static func item(from row: SQLRow) -> iMacClipboardItem {
+        iMacClipboardItem(
             id: row.int("id") ?? -1,
-            type: ClipboardItemType(rawValue: row.string("type") ?? "") ?? .text,
+            type: iMacClipboardItemType(rawValue: row.string("type") ?? "") ?? .text,
             text: row.string("text"),
             richPath: row.string("rich_path").flatMap { $0.isEmpty ? nil : $0 },
             imagePath: row.string("image_path").flatMap { $0.isEmpty ? nil : $0 },

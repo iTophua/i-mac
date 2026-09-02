@@ -10,17 +10,17 @@ import SwiftUI
 enum iMacMain {
     static func main() {
         let app = NSApplication.shared
-        let delegate = AppDelegate()
+        let delegate = iMacAppDelegate()
         app.delegate = delegate
-        AppDelegate.keepAlive = delegate
+        iMacAppDelegate.keepAlive = delegate
         app.setActivationPolicy(.accessory)
         app.run()
     }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    static var keepAlive: AppDelegate?
+final class iMacAppDelegate: NSObject, NSApplicationDelegate {
+    static var keepAlive: iMacAppDelegate?
 
     /// imac:// 深链入口（自动化/快捷方式/自测通道）
     /// 路由表：imac://<command-id>（对应 CommandRegistry 注册的命令 id，点分隔转横线）

@@ -13,6 +13,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: false
     OTHER_LDFLAGS: "-lsqlite3"
+    SWIFT_OBJC_BRIDGING_HEADER: vendor/AtollCore/DynamicIsland/audio/AudioBridge.h
 packages:
   SwiftTerm:
     path: vendor/SwiftTerm
@@ -21,6 +22,29 @@ packages:
   Defaults:
     url: https://github.com/sindresorhus/Defaults
     from: 8.2.0
+  AtollExtensionKit:
+    path: vendor/AtollExtensionKit
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    from: 2.3.0
+  LaunchAtLogin:
+    url: https://github.com/sindresorhus/LaunchAtLogin-Modern
+    from: 1.1.0
+  LottieSPM:
+    url: https://github.com/airbnb/lottie-spm
+    from: 4.4.0
+  LottieUI:
+    url: https://github.com/jasudev/LottieUI
+    branch: main
+  SkyLightWindow:
+    url: https://github.com/Lakr233/SkyLightWindow
+    branch: main
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.9.6
+  SwiftCollections:
+    url: https://github.com/apple/swift-collections
+    from: 1.1.0
   Pow:
     url: https://github.com/EmergeTools/Pow
     from: 0.3.1
@@ -31,10 +55,29 @@ targets:
     platform: macOS
     sources:
       - path: iMac
+      - path: vendor/AtollCore/DynamicIsland
+        createIntermediateGroups: true
+      - path: vendor/AtollCore/DynamicIsland/audio/AudioBridge.mm
+      - path: vendor/AtollCore/DynamicIsland/audio/AudioProcessor.cpp
+      - path: vendor/AtollCore/Frameworks
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: SwiftTerm
+      - package: Defaults
+      - package: Pow
       - package: Introspect
         product: SwiftUIIntrospect
+      - package: AtollExtensionKit
+      - package: KeyboardShortcuts
+      - package: LaunchAtLogin
+      - package: LottieSPM
+        product: Lottie
+      - package: LottieUI
+      - package: SkyLightWindow
+      - package: Sparkle
+      - package: SwiftCollections
+        product: OrderedCollections
       - sdk: IOBluetooth.framework
     info:
       path: iMac/Info.plist

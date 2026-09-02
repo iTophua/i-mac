@@ -470,7 +470,11 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     var caretView: CaretView!
     var _fontSmoothing: Bool = true
     var _lineSpacing: CGFloat = 1.0
-    var terminal: Terminal!
+    public var terminal: Terminal!
+
+    public func getTerminal() -> Terminal {
+        terminal
+    }
 
     /// Marked (uncommitted) text from an input source (IME, dictation, etc.).
     private var markedTextStorage: NSAttributedString?

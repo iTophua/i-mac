@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 /// 剪贴板条目类型
-enum ClipboardItemType: String, CaseIterable {
+enum iMacClipboardItemType: String, CaseIterable {
     case text
     case url
     case files
@@ -32,9 +32,9 @@ enum ClipboardItemType: String, CaseIterable {
 }
 
 /// 剪贴板条目（数据库行模型）
-struct ClipboardItem: Identifiable, Hashable {
+struct iMacClipboardItem: Identifiable, Hashable {
     var id: Int64
-    var type: ClipboardItemType
+    var type: iMacClipboardItemType
     /// 主文本：文本内容 / URL / 文件路径列表（换行分隔）/ 颜色 hex
     var text: String?
     /// 富文本数据在二进制仓中的相对路径（RTF）
@@ -60,7 +60,7 @@ struct ClipboardItem: Identifiable, Hashable {
 
 /// 采集草稿（读取剪贴板后、入库前的中间形态）
 struct ClipboardDraft {
-    var type: ClipboardItemType
+    var type: iMacClipboardItemType
     var text: String
     var imageData: Data?
     var rtfData: Data?
@@ -81,4 +81,34 @@ enum ContentHasher {
     static func hash(string: String) -> String {
         hash(Data(string.utf8))
     }
+}
+
+
+import SwiftUI
+
+/// 来源 app 图标（从 ClipboardPanelView 移来）
+struct ClipboardSourceIcon: View {
+    let bundleID: String?
+    @State private var icon: NSImage?
+
+    var body: some View {
+        Group {
+            if let icon {
+                Image(nsImage: icon).resizable().scaledToFit()
+            } else {
+                Image(systemName: "app")
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .task(id: bundleID) {
+            guard let bundleID, !bundleID.isEmpty else { return }
+            let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
+                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
+                return NSWorkspace.shared.icon(forFile: url.path)
+            }.value
+            icon = loaded
+        }
+    }
+
+    private var bundleId: String { bundleID ?? "" }
 }
