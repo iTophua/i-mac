@@ -123,6 +123,12 @@ final class AtollNotchWindowController {
         isOpen ? close() : open()
     }
 
+    /// 拖放到刘海时自动展开
+    func expandForDrop() {
+        guard !isOpen else { return }
+        open()
+    }
+
     private func open() {
         guard let geometry else { return }
         isOpen = true

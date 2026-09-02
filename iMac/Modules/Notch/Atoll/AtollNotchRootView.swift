@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 灵动岛内容（WP33 Atoll 风格版）：
 /// 真 NotchShape（Atoll 原版形状，顶部方角+底部圆角可动画）、纯黑岛体、
@@ -16,6 +17,7 @@ struct NotchRootView: View {
         case media = "媒体"
         case timer = "计时器"
         case calendar = "日历"
+        case shelf = "暂存"
         case stats = "监控"
         case clipboard = "剪贴板"
     }
@@ -47,6 +49,53 @@ struct NotchRootView: View {
                 }
             }
             .animation(.spring(response: NotchSettings.animationDuration, dampingFraction: 0.82), value: isExpanded)
+            .onDrop(of: [.text, .image, .fileURL], isTargeted: $dropTargeting) { providers in
+                if dropTargeting && !isExpanded {
+                    controllerHolder.controller?.expandForDrop()
+                }
+                handleDrop(providers)
+                return true
+            }
+        }
+    }
+
+    // MARK: - 拖放接收
+
+    private func handleDrop(_ providers: [NSItemProvider]) {
+        var handled = false
+        for provider in providers {
+            if provider.canLoadObject(ofClass: NSImage.self), !handled {
+                provider.loadObject(ofClass: NSImage.self) { object, _ in
+                    guard let image = object as? NSImage else { return }
+                    Task { @MainActor in
+                        NotchShelfModel.shared.add(image: image)
+                        selectedTab = .shelf
+                    }
+                }
+                handled = true
+                continue
+            }
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { data, _ in
+                    guard let urlData = data as? Data,
+                          let url = URL(dataRepresentation: urlData, relativeTo: nil)
+                    else { return }
+                    Task { @MainActor in
+                        NotchShelfModel.shared.add(fileURLs: [url])
+                        selectedTab = .shelf
+                    }
+                }
+                continue
+            }
+            if provider.canLoadObject(ofClass: String.self) {
+                provider.loadObject(ofClass: String.self) { object, _ in
+                    guard let text = object as? String else { return }
+                    Task { @MainActor in
+                        NotchShelfModel.shared.add(text: text)
+                        selectedTab = .shelf
+                    }
+                }
+            }
         }
     }
 
@@ -79,6 +128,7 @@ struct NotchRootView: View {
                     case .media: mediaView
                     case .timer: NotchTimerTab()
                     case .calendar: NotchCalendarTab()
+                    case .shelf: NotchShelfTab()
                     case .stats: statsGrid
                     case .clipboard: clipboardList
                     }
@@ -102,6 +152,8 @@ struct NotchRootView: View {
 
     /// 拖拽进度本地状态
     @State private var draggingProgress: Double?
+    /// 拖放目标态
+    @State private var dropTargeting = false
 
     @ViewBuilder
     private var mediaView: some View {
