@@ -14,6 +14,8 @@ struct NotchRootView: View {
 
     enum NotchTab: String, CaseIterable {
         case media = "媒体"
+        case timer = "计时器"
+        case calendar = "日历"
         case stats = "监控"
         case clipboard = "剪贴板"
     }
@@ -71,13 +73,18 @@ struct NotchRootView: View {
                     .foregroundStyle(.white.opacity(0.3))
             }
 
-            Group {
-                switch selectedTab {
-                case .media: mediaView
-                case .stats: statsGrid
-                case .clipboard: clipboardList
+            ScrollView {
+                Group {
+                    switch selectedTab {
+                    case .media: mediaView
+                    case .timer: NotchTimerTab()
+                    case .calendar: NotchCalendarTab()
+                    case .stats: statsGrid
+                    case .clipboard: clipboardList
+                    }
                 }
             }
+            .scrollIndicators(.never)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .onAppear {
@@ -88,6 +95,7 @@ struct NotchRootView: View {
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .media { refreshNowPlaying() }
         }
+        .onDisappear { NotchCalendarModel.shared.deactivate() }
     }
 
     // MARK: - 媒体（Atoll 完整音乐卡：封面/拖拽进度/随机/循环）

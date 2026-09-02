@@ -37,6 +37,10 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>用于在监控面板显示已连接的蓝牙设备，并进行连接/断开管理。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>用于在灵动岛日历标签读取今日日程。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>用于在灵动岛日历标签显示今日日程。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 	<key>NSPrincipalClass</key>
