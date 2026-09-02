@@ -28,3 +28,4 @@ reference/
 # 本地环境
 .env
 *.local.xcconfig
+.certs/
