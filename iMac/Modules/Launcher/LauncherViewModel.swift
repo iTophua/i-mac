@@ -44,8 +44,37 @@ final class LauncherViewModel: ObservableObject {
     @Published private(set) var results: [Item] = []
     @Published var selectedIndex = 0
 
-    /// 空查询时每行卡片数（网格列数，导航 ↑↓ 步进用）
-    static let columnsPerRow = 5
+    /// 网格列数（小尺寸卡片，导航 ↑↓ 步进用）
+    static let columnsPerRow = 7
+
+    // MARK: - 分区数据源（紧凑/展开态）
+
+    /// 最近使用（默认 2 行 × 7 列）：frecency 优先，不足用高频应用补齐
+    var recentItems: [Item] {
+        let limit = Self.columnsPerRow * 2
+        let recent = frecency.recentIDs(limit: limit)
+        let byID = Dictionary(uniqueKeysWithValues: appIndex.entries.map { ($0.bundleID, $0) })
+        var items = recent.compactMap { byID[$0].map(Item.app) }
+        if items.count < limit {
+            let rest = appIndex.entries
+                .filter { !recent.contains($0.bundleID) }
+                .sorted { frecency.score(id: $0.bundleID) > frecency.score(id: $1.bundleID) }
+            items.append(contentsOf: rest.prefix(limit - items.count).map(Item.app))
+        }
+        return items
+    }
+
+    /// 全部应用（frecency 排序，展开态滚动浏览）
+    var allAppItems: [Item] {
+        appIndex.entries
+            .sorted { frecency.score(id: $0.bundleID) > frecency.score(id: $1.bundleID) }
+            .map(Item.app)
+    }
+
+    /// 命令面板（展开态独立分区）
+    var commandItems: [Item] {
+        commands.commands.map(Item.command)
+    }
 
     private let appIndex: AppIndex
     private let commands: CommandRegistry
@@ -83,28 +112,12 @@ final class LauncherViewModel: ObservableObject {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             fileSearch.cancel()
-            results = defaultItems()
+            results = recentItems + commandItems
         } else {
             fileSearch.search(trimmed)
             results = search(trimmed.lowercased())
         }
         selectedIndex = min(selectedIndex, max(results.count - 1, 0))
-    }
-
-    // MARK: - 空态：最近常用 app + 全部命令
-
-    private func defaultItems() -> [Item] {
-        let recent = frecency.recentIDs(limit: 10)
-        let byID = Dictionary(uniqueKeysWithValues: appIndex.entries.map { ($0.bundleID, $0) })
-        var items: [Item] = recent.compactMap { byID[$0].map(Item.app) }
-        if items.count < 10 {
-            let rest = appIndex.entries
-                .filter { entry in !recent.contains(entry.bundleID) }
-                .sorted { frecency.score(id: $0.bundleID) > frecency.score(id: $1.bundleID) }
-            items.append(contentsOf: rest.prefix(10 - items.count).map(Item.app))
-        }
-        items.append(contentsOf: commands.commands.map(Item.command))
-        return items
     }
 
     // MARK: - 搜索与打分
@@ -208,6 +221,11 @@ final class LauncherViewModel: ObservableObject {
 
     func openSelected() {
         guard let item = selectedItem else { return }
+        openItem(item)
+    }
+
+    /// 打开任意条目（展开态网格不经过 selectedIndex）
+    func openItem(_ item: Item) {
         switch item {
         case .app(let entry):
             frecency.record(id: entry.bundleID)

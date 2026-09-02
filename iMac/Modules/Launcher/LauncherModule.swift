@@ -78,7 +78,11 @@ final class LauncherModule: AppModule {
             panel.hasShadow = true // panelChrome 内含阴影，窗口阴影关闭避免叠加
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = false
-            let hosting = NSHostingView(rootView: LauncherPanelView(viewModel: viewModel))
+            let hosting = NSHostingView(
+                rootView: LauncherPanelView(viewModel: viewModel) { [weak self] in
+                    self?.syncPanelSizeToContent()
+                }
+            )
             hosting.wantsLayer = true
             panel.contentView = hosting
             panel.hasShadow = false
@@ -115,6 +119,27 @@ final class LauncherModule: AppModule {
             panel?.animator().alphaValue = 1
         }
         installOutsideClickMonitor()
+    }
+
+    /// 布局状态变化（折叠↔展开↔搜索）→ 窗口尺寸动画跟随（顶部中心锚定）。
+    /// 滚动区高度固定，fittingSize 不依赖窗口尺寸，无反馈环。
+    private func syncPanelSizeToContent() {
+        guard let panel, let hosting = panel.contentView as? NSHostingView<LauncherPanelView>,
+              panel.isVisible else { return }
+        let fitting = hosting.fittingSize
+        guard abs(fitting.height - panel.frame.height) > 1,
+              fitting.height > 100, fitting.height < 900 else { return }
+        let newFrame = NSRect(
+            x: panel.frame.midX - fitting.width / 2,
+            y: panel.frame.maxY - fitting.height,
+            width: fitting.width,
+            height: fitting.height
+        )
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(newFrame, display: true)
+        }
     }
 
     func hide() {
