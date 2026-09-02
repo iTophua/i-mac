@@ -40,6 +40,25 @@ struct NotchRootView: View {
                     }
                     .shadow(color: NotchSettings.enableShadow ? .black.opacity(isExpanded ? 0.5 : 0.25) : .clear, radius: isExpanded ? 24 : 8, y: isExpanded ? 12 : 3)
 
+                // 充电实时活动（闭合态：右侧闪电指示 + 呼吸）
+                if !isExpanded, collector.latest.batteryCharging, collector.latest.batteryPercent >= 0 {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                            .opacity(0.4 + 0.6 * sin(Date().timeIntervalSince1970 * 2.2)) // 呼吸
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.green)
+                        Text("\(Int(collector.latest.batteryPercent))%")
+                            .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .allowsHitTesting(false)
+                }
+
                 if isExpanded {
                     expandedContent
                         .padding(.horizontal, 14)
@@ -308,8 +327,40 @@ struct NotchRootView: View {
             notchMetric(GradientTile.cpu, "cpu", "CPU", "\(Int(collector.latest.cpuUsage * 100))%")
             notchMetric(GradientTile.memory, "brain", "内存", ByteCountFormatter.string(fromByteCount: collector.latest.memoryUsed, countStyle: .memory))
             notchMetric(GradientTile.network, "network", "网速", "↓\(rateText(collector.latest.networkDownBytesPerSec))")
-            notchMetric(GradientTile.battery, "battery.100", "电池", collector.latest.batteryPercent >= 0 ? "\(Int(collector.latest.batteryPercent))%" : "—")
+            batteryTile
         }
+    }
+
+    private var batteryTile: some View {
+        let latest = collector.latest
+        let charging = latest.batteryCharging && latest.batteryPercent >= 0
+        return HStack(spacing: DS.Space.s2) {
+            ZStack {
+                if charging {
+                    Circle()
+                        .stroke(Color.green.opacity(0.35), lineWidth: 2)
+                        .opacity(0.4 + 0.6 * sin(Date().timeIntervalSince1970 * 2.2))
+                }
+                GradientTile(
+                    systemImage: charging ? "bolt.batteryblock.fill" : "battery.100",
+                    colors: GradientTile.battery,
+                    size: 30
+                )
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("电池")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.45))
+                Text(latest.batteryPercent >= 0 ? "\(Int(latest.batteryPercent))%" : "—")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText())
+                    .animation(.default, value: latest.batteryPercent)
+            }
+            Spacer()
+        }
+        .padding(DS.Space.s2)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.05)))
     }
 
     private func notchMetric(_ tile: [Color], _ symbol: String, _ title: String, _ value: String) -> some View {
