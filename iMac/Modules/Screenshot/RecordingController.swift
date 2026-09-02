@@ -80,7 +80,7 @@ final class RecordingController: ObservableObject {
             panel.contentView = NSHostingView(rootView: RecordingIndicatorView())
             self.panel = panel
         }
-        if let screen = NSScreen.main {
+        if let screen = ScreenPicker.preferred() {
             let visible = screen.visibleFrame
             panel?.setFrameOrigin(NSPoint(x: visible.minX + 20, y: visible.maxY - 60))
         }
@@ -110,7 +110,7 @@ final class RecordingController: ObservableObject {
             panel.contentView = NSHostingView(rootView: RecordingSheetView())
             sheetWindow = panel
         }
-        if let screen = NSScreen.main {
+        if let screen = ScreenPicker.preferred() {
             let frame = screen.visibleFrame
             sheetWindow?.setFrameOrigin(NSPoint(x: frame.midX - 210, y: frame.midY - 150))
         }

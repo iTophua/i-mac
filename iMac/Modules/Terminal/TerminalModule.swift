@@ -191,7 +191,7 @@ final class TerminalModule: NSObject, AppModule {
             )
             assistantWindow = panel
         }
-        if let screen = NSScreen.main {
+        if let screen = ScreenPicker.preferred() {
             let frame = screen.visibleFrame
             assistantWindow?.setFrameOrigin(NSPoint(x: frame.midX - 230, y: frame.midY))
         }

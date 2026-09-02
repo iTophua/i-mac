@@ -65,6 +65,7 @@
 		ABF2E55D8C28AABF7D586087 /* SpeedTestService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684B78458CF27A056A86F88C /* SpeedTestService.swift */; };
 		B09D72BCC64C6B45A2A3C061 /* ClipboardOCRProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */; };
 		B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */; };
+		B39F3532D21C87CD4E184E79 /* ScreenPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A9E0A163DE6CBCEFBFA0871 /* ScreenPicker.swift */; };
 		B413715FAAE3834863EA993C /* ConsoleModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162A1BEC1A67B4DFEA47C07E /* ConsoleModule.swift */; };
 		B5FA95631C3F7E6E7F271100 /* TerminalModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2A4E89A7D7F3578BF67450 /* TerminalModule.swift */; };
 		B9278103DF3EEC551E6557C6 /* ConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9940913DC6F578C4EF90537 /* ConsoleView.swift */; };
@@ -130,6 +131,7 @@
 		78CD7918D0123A35364EFD7A /* ProcessTrafficStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTrafficStore.swift; sourceTree = "<group>"; };
 		7930FB99A7B634137BA851F6 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalHostView.swift; sourceTree = "<group>"; };
 		7A63DC2C4B131FE0EDE8CB2A /* AppleTranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTranslationService.swift; sourceTree = "<group>"; };
+		7A9E0A163DE6CBCEFBFA0871 /* ScreenPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenPicker.swift; sourceTree = "<group>"; };
 		7CAAE1A620D8A12ACE0FA364 /* UninstallerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallerService.swift; sourceTree = "<group>"; };
 		7D66A193B6C185637083F706 /* CommandRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRegistry.swift; sourceTree = "<group>"; };
 		7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
@@ -377,6 +379,7 @@
 				C5EE0EFDCB30EC615D3D7A68 /* BottomDrawerController.swift */,
 				4355B2FBFDEF877A9BCF9241 /* DesignSystem.swift */,
 				B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */,
+				7A9E0A163DE6CBCEFBFA0871 /* ScreenPicker.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -633,6 +636,7 @@
 				143D70D3A1506E65E2FCBF3E /* SMCSensors.swift in Sources */,
 				B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */,
 				79A7B7996636ADC361D45AA4 /* SSHStore.swift in Sources */,
+				B39F3532D21C87CD4E184E79 /* ScreenPicker.swift in Sources */,
 				743D60714E9F4860789A0230 /* ScreenRecorder.swift in Sources */,
 				0B0AC79B230A5CFE80F49534 /* ScreenshotEditorView.swift in Sources */,
 				F08A8209C73469EA10FFFC78 /* ScreenshotModule.swift in Sources */,

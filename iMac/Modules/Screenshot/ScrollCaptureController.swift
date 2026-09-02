@@ -83,7 +83,7 @@ final class ScrollCaptureController: ObservableObject {
             panel.contentView = NSHostingView(rootView: ScrollCaptureControlView(controller: self))
             self.panel = panel
         }
-        if let screen = NSScreen.main {
+        if let screen = ScreenPicker.preferred() {
             let visible = screen.visibleFrame
             panel?.setFrameOrigin(NSPoint(x: visible.maxX - 240, y: visible.maxY - 380))
         }

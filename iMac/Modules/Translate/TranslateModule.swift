@@ -162,7 +162,7 @@ final class TranslateModule: AppModule {
             )
             inputWindow = panel
         }
-        if let screen = NSScreen.main {
+        if let screen = ScreenPicker.preferred() {
             let frame = screen.visibleFrame
             inputWindow?.setFrameOrigin(
                 NSPoint(

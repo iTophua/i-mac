@@ -42,7 +42,7 @@ final class BottomDrawerController: NSObject {
     }
 
     func show() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = ScreenPicker.preferred() else { return }
         let visible = screen.visibleFrame
         let width = min(visible.width * widthFraction, visible.width - 32)
         let target = NSRect(

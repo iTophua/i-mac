@@ -52,7 +52,7 @@ final class TranslatePopupController {
     }
 
     private func position(at location: NSPoint) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = ScreenPicker.preferred() else { return }
         let visible = screen.visibleFrame
         let size = CGSize(width: 380, height: 260)
         var origin = CGPoint(

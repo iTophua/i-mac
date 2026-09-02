@@ -85,7 +85,7 @@ final class LauncherModule: AppModule {
         }
 
         // 屏幕上部 1/3 居中
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
+        if let screen = ScreenPicker.preferred() {
             let frame = screen.visibleFrame
             let size = panel?.contentView?.fittingSize ?? CGSize(width: 680, height: 420)
             let x = frame.midX - size.width / 2
@@ -175,6 +175,11 @@ final class LauncherModule: AppModule {
     }
 
     @objc private func toggleFromMenu() {
+        toggle()
+    }
+
+    /// 深链/外部触发入口
+    func togglePublic() {
         toggle()
     }
 }
