@@ -1,6 +1,10 @@
 name: iMac
 options:
   bundleIdPrefix: com.itophua
+  developmentLanguage: zh-Hans
+  knownRegions:
+    - en
+    - zh-Hans
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -86,10 +90,24 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "15.0"
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleAllowMixedLocalizations: true
         LSUIElement: true
         NSBluetoothAlwaysUsageDescription: "用于在监控面板显示已连接的蓝牙设备，并进行连接/断开管理。"
         NSCalendarsUsageDescription: "用于在灵动岛日历标签显示今日日程。"
         NSCalendarsFullAccessUsageDescription: "用于在灵动岛日历标签读取今日日程。"
+        NSCameraUsageDescription: "灵动岛 Mirror 模式需要使用摄像头显示画面。"
+        NSAppleMusicUsageDescription: "用于在锁屏组件获取音乐动态封面。"
+        NSAudioCaptureUsageDescription: "用于显示实时音乐波形可视化。"
+        NSScreenCaptureUsageDescription: "用于截图、录屏与滚动截屏功能。"
+        NSAppleEventsUsageDescription: "用于控制音乐播放（AppleScript 控制媒体应用）。"
+        NSDesktopFolderUsageDescription: "用于保存截图到桌面。"
+        NSDocumentsFolderUsageDescription: "用于保存截图与录制文件到文稿。"
+        NSDownloadsFolderUsageDescription: "用于保存截图与录制文件到下载。"
+        NSLocationUsageDescription: "用于显示位置相关小组件。"
+        NSLocationWhenInUseUsageDescription: "用于在小组件中显示当前位置信息。"
+        NSRemindersUsageDescription: "用于在灵动岛显示提醒事项。"
+        NSRemindersFullAccessUsageDescription: "用于在灵动岛读取与管理提醒事项。"
         CFBundleURLTypes:
           - CFBundleURLName: com.itophua.imac
             CFBundleURLSchemes: [imac]
@@ -97,6 +115,7 @@ targets:
         NSPrincipalClass: NSApplication
     settings:
       base:
+        LOCALIZED_STRING_SWIFTUI_SUPPORT: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.itophua.imac
 schemes:
   iMac:

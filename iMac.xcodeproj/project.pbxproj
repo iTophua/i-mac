@@ -25,6 +25,7 @@
 		05DA2E514B8D6A7FE9796CFD /* AppleMusicController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA42B1DDA2E96A724DE5C434 /* AppleMusicController.swift */; };
 		064E3FC9246BBDE98A38F631 /* TranslationEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41C613DDDB990BA1963E2E67 /* TranslationEngines.swift */; };
 		07E6CDF6E1D1705277E6EFC5 /* ClipboardManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9935067618978B6499231A1 /* ClipboardManager.swift */; };
+		085F1D28D85CF3D4C8F538F4 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 5E2148FC4ACC0CD9750FC3F3 /* Localizable.xcstrings */; };
 		08A64F38867CD7C5B546EC5B /* ActionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD154351955466920F6CBE3F /* ActionBar.swift */; };
 		08E09729188058185E7B66DA /* FileShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D079347302D6DD9ADB843A28 /* FileShareView.swift */; };
 		09876228543078ADBAC94895 /* DetailedTimelineGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23FE032648AA2C5A9631C3D /* DetailedTimelineGraph.swift */; };
@@ -508,6 +509,7 @@
 		279BED6B3166BD480E975EA9 /* ColorPickerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerPanel.swift; sourceTree = "<group>"; };
 		27A99291257E6B14B0E1FFD3 /* WebcamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamView.swift; sourceTree = "<group>"; };
 		280DFF99B1C08085B653E83B /* DynamicIslandViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicIslandViewModel.swift; sourceTree = "<group>"; };
+		282092F59B3B0DA9911CAEB8 /* tr.lproj */ = {isa = PBXFileReference; name = tr.lproj; path = tr.lproj/tr.lproj; sourceTree = "<group>"; };
 		28F6DB5E86DB535A04A27B88 /* ClipboardBlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBlobStore.swift; sourceTree = "<group>"; };
 		2909C936E792BCD6B7767A4E /* NotchTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTerminalView.swift; sourceTree = "<group>"; };
 		29D43278BC9B1FF038729CF6 /* Bookmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bookmark.swift; sourceTree = "<group>"; };
@@ -598,6 +600,7 @@
 		5D0833CB9F95EA68F7EB4511 /* ShelfSelectionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfSelectionModel.swift; sourceTree = "<group>"; };
 		5D4310EA659CC21EF9FE61E9 /* TranslateSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateSettingsView.swift; sourceTree = "<group>"; };
 		5E0FA9514B52CBE863932489 /* YouTubeMusicModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeMusicModels.swift; sourceTree = "<group>"; };
+		5E2148FC4ACC0CD9750FC3F3 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		5F3ED69767FBD75B938AB49F /* TabButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabButton.swift; sourceTree = "<group>"; };
 		5F9067797D9B388A317B86A9 /* AudioRouteManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRouteManager.swift; sourceTree = "<group>"; };
 		61F18D207084388188380F4D /* ModelPricingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPricingManager.swift; sourceTree = "<group>"; };
@@ -1255,9 +1258,11 @@
 				A6EB9C50597F16969DDDA951 /* DynamicIslandViewCoordinator.swift */,
 				6E7C71C0B28F8E656D1170AD /* Info.plist */,
 				0EE43699296B0EE160303555 /* InfoPlist.strings */,
+				5E2148FC4ACC0CD9750FC3F3 /* Localizable.xcstrings */,
 				0C009414953AA5AC97F855E7 /* lock.mp3 */,
 				F95D73CED4814AF495432FA7 /* lowbattery.mp3 */,
 				30860542EC4F1F4729519293 /* timer.mp3 */,
+				282092F59B3B0DA9911CAEB8 /* tr.lproj */,
 				5400DD3241012E7B98712D2C /* unlock.mp3 */,
 				6B6595C3F08B98BC3FE9B9D6 /* animations */,
 				D9130623FC8946A978B8DFA1 /* audio */,
@@ -2050,12 +2055,28 @@
 				};
 			};
 			buildConfigurationList = 12EC70D1783D9D5925977826 /* Build configuration list for PBXProject "iMac" */;
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
+				ar,
+				cs,
+				de,
 				en,
+				"en-GB",
+				es,
+				fr,
+				hu,
+				it,
+				ko,
+				nl,
+				pl,
+				"pt-BR",
+				ru,
+				th,
 				tr,
+				uk,
+				"zh-Hans",
 			);
 			mainGroup = BAF92B323FD26992F707D12B;
 			minimizedProjectReferenceProxies = 1;
@@ -2092,6 +2113,7 @@
 				92947452AC07277AE6946F66 /* Frameworks in Resources */,
 				01D35D13F837336999B75FE2 /* Info.plist in Resources */,
 				EC1737B2F772C53DC88E13A7 /* InfoPlist.strings in Resources */,
+				085F1D28D85CF3D4C8F538F4 /* Localizable.xcstrings in Resources */,
 				D3C5571119E3856B1F5DD59F /* Preview Assets.xcassets in Resources */,
 				A8D6205B3619F87335E5FFF8 /* airpods.mov in Resources */,
 				8688ED34CC3A0960CF9310B7 /* airpodsGen3.mov in Resources */,
@@ -2532,6 +2554,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				LOCALIZED_STRING_SWIFTUI_SUPPORT = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.itophua.imac;
 				SDKROOT = macosx;
 			};
@@ -2678,6 +2701,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				LOCALIZED_STRING_SWIFTUI_SUPPORT = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.itophua.imac;
 				SDKROOT = macosx;
 			};
