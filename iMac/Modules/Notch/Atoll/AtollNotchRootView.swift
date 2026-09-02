@@ -12,6 +12,7 @@ struct NotchRootView: View {
     @State private var recentItems: [ClipboardItem] = []
     @State private var selectedTab: NotchTab = NotchTab(rawValue: NotchSettings.defaultTab) ?? .media
     @State private var nowPlaying: MediaRemoteBridge.NowPlaying?
+    @ObservedObject private var sneakPeek = NotchSneakPeek.shared
 
     enum NotchTab: String, CaseIterable {
         case media = "媒体"
@@ -39,6 +40,18 @@ struct NotchRootView: View {
                             .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
                     }
                     .shadow(color: NotchSettings.enableShadow ? .black.opacity(isExpanded ? 0.5 : 0.25) : .clear, radius: isExpanded ? 24 : 8, y: isExpanded ? 12 : 3)
+
+                // 换歌 peek（闭合态右侧展开迷你歌曲条）
+                if !isExpanded, sneakPeek.peeking {
+                    HStack(spacing: 0) {
+                        Spacer()
+                        SneakPeekBar(title: sneakPeek.trackTitle, artist: sneakPeek.trackArtist)
+                    }
+                    .padding(.leading, 200)
+                    .offset(y: 6)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: sneakPeek.peeking)
+                    .allowsHitTesting(false)
+                }
 
                 // 充电实时活动（闭合态：右侧闪电指示 + 呼吸）
                 if !isExpanded, collector.latest.batteryCharging, collector.latest.batteryPercent >= 0 {
@@ -159,6 +172,7 @@ struct NotchRootView: View {
         .onAppear {
             reloadClipboard()
             refreshNowPlaying()
+            NotchSneakPeek.shared.activate()
         }
         .onChange(of: clipboardMonitor.capturedCount) { _, _ in reloadClipboard() }
         .onChange(of: selectedTab) { _, newTab in

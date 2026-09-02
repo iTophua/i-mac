@@ -13,6 +13,7 @@ struct NotchSettingsPage: View {
     @State private var hoverToOpen: Bool = NotchSettings.hoverToOpen
     @State private var enableShadow: Bool = NotchSettings.enableShadow
     @State private var defaultTab: String = NotchSettings.defaultTab
+    @State private var sneakPeekEnabled: Bool = UserDefaults.standard.object(forKey: "notch.sneakPeek") == nil ? true : UserDefaults.standard.bool(forKey: "notch.sneakPeek")
 
     var body: some View {
         Form {
@@ -24,6 +25,7 @@ struct NotchSettingsPage: View {
                 }
                 Toggle("悬停展开", isOn: $hoverToOpen)
                 Toggle("展开阴影", isOn: $enableShadow)
+                Toggle("换歌自动预览", isOn: $sneakPeekEnabled)
             }
 
             Section("尺寸") {
@@ -110,5 +112,6 @@ struct NotchSettingsPage: View {
         .onChange(of: hoverToOpen) { _, newValue in NotchSettings.hoverToOpen = newValue }
         .onChange(of: enableShadow) { _, newValue in NotchSettings.enableShadow = newValue }
         .onChange(of: defaultTab) { _, newValue in NotchSettings.defaultTab = newValue }
+        .onChange(of: sneakPeekEnabled) { _, newValue in UserDefaults.standard.set(newValue, forKey: "notch.sneakPeek") }
     }
 }

@@ -68,6 +68,7 @@
 		99AA2633CB1FB4F5ED29C839 /* ClipboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC67157A3C2ED8213F43F0DE /* ClipboardSettingsView.swift */; };
 		99D115B7A301B204CEE2E159 /* ShortcutsSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08EBC4566242166D146BBC67 /* ShortcutsSettingsPage.swift */; };
 		9B9E017CB9B4F312C57B25DB /* PinWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */; };
+		9C65871BBDB3FDDB389DDDF3 /* NotchSneakPeek.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC0FCADFAC7761A68A2FCCD /* NotchSneakPeek.swift */; };
 		A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D4556D9755451B8E6BD667 /* MetricsCollector.swift */; };
 		AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E2AD74E7A3DA1552445CB6 /* LauncherViewModel.swift */; };
 		ABF2E55D8C28AABF7D586087 /* SpeedTestService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684B78458CF27A056A86F88C /* SpeedTestService.swift */; };
@@ -112,6 +113,7 @@
 		1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleRegistry.swift; sourceTree = "<group>"; };
 		162A1BEC1A67B4DFEA47C07E /* ConsoleModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleModule.swift; sourceTree = "<group>"; };
 		19D3BF4CDD2C9BC9FB45B09E /* NotchTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTimer.swift; sourceTree = "<group>"; };
+		1CC0FCADFAC7761A68A2FCCD /* NotchSneakPeek.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchSneakPeek.swift; sourceTree = "<group>"; };
 		1E7A88F01288F41E190501A5 /* OCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRService.swift; sourceTree = "<group>"; };
 		1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanExecutor.swift; sourceTree = "<group>"; };
 		201F5030D6313779074DE4B1 /* swiftui-introspect */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "swiftui-introspect"; path = "vendor/swiftui-introspect"; sourceTree = SOURCE_ROOT; };
@@ -393,6 +395,7 @@
 				AE0C89E2001167573DC1C890 /* NotchModule.swift */,
 				C04CF491FCAE1A0A194B328C /* NotchSettingsPage.swift */,
 				C773EAB787217965051C4363 /* NotchShelf.swift */,
+				1CC0FCADFAC7761A68A2FCCD /* NotchSneakPeek.swift */,
 				504076AE19217137F151097F /* NotchSwipeGesture.swift */,
 				19D3BF4CDD2C9BC9FB45B09E /* NotchTimer.swift */,
 				8B74F313D973EA4031A73773 /* Atoll */,
@@ -674,6 +677,7 @@
 				F9C06D946F2FF1F340415EC3 /* NotchSettingsPage.swift in Sources */,
 				8AE4971B0FF98A4AE8582AC8 /* NotchShape.swift in Sources */,
 				8FDD38E7283DCCF2FBB048CD /* NotchShelf.swift in Sources */,
+				9C65871BBDB3FDDB389DDDF3 /* NotchSneakPeek.swift in Sources */,
 				72DD323627CC97FB45164C94 /* NotchSwipeGesture.swift in Sources */,
 				BCC092B7AFF0AD1CEA721BD8 /* NotchTimer.swift in Sources */,
 				350EBD9687D34D26A8CD1D36 /* OCRService.swift in Sources */,
