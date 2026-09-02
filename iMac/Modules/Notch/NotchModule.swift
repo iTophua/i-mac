@@ -18,6 +18,8 @@ final class NotchModule: AppModule {
     private init() {}
 
     func activate() {
+        // BISECT-STEP2: 临时禁用刘海窗口（验证与状态项装配的冲突）
+        if UserDefaults.standard.bool(forKey: "notch.disabled") { return }
         windowController.start()
         CommandRegistry.shared.register(
             CommandRegistry.Command(

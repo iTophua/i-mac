@@ -30,9 +30,8 @@ final class MenuBarModule: AppModule {
     private init() {}
 
     func activate() {
-        createDividersIfNeeded()
-        applyState()
-
+        // 分隔符懒创建：启动时创建 10000pt 宽的推出项会让系统拒绝装配
+        // 本 app 的全部状态项（实测 WP18 后图标消失的根因）——首次切换时才创建
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "menubar.toggleHidden",
@@ -79,6 +78,8 @@ final class MenuBarModule: AppModule {
 
     private func createDividersIfNeeded() {
         guard hiddenDivider == nil else { return }
+        hiddenShown = true
+        alwaysHiddenShown = true
 
         let hidden = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         hidden.autosaveName = "iMac.MenuBar.HiddenDivider"
@@ -107,10 +108,12 @@ final class MenuBarModule: AppModule {
     }
 
     func toggleHidden() {
+        createDividersIfNeeded()
         setHidden(!hiddenShown, section: .hidden)
     }
 
     func toggleAlwaysHidden() {
+        createDividersIfNeeded()
         setHidden(!alwaysHiddenShown, section: .alwaysHidden)
     }
 
@@ -187,7 +190,7 @@ private struct MenuBarSettingsView: View {
 @MainActor
 extension MenuBarModule {
     func setHiddenPublic(_ shown: Bool, section: Section) {
-        // setHidden 是 private，经此入口暴露给设置页
+        createDividersIfNeeded()
         reflectSetting(shown, section: section)
     }
 

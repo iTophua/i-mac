@@ -18,12 +18,14 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // 显式 autosaveName：避免系统按创建顺序分配 Item-N 键，
+        // 多次重启/多屏坐标变化时把位置持久化到屏幕外（曾出现 x=5866 导致图标永不显示）
+        item.autosaveName = "iMac.MainIcon"
         statusItem = item
-        // macOS 26：action 型状态项不会被菜单栏安装（实测窗口高度 0）；
-        // 挂菜单才能可靠显示——左键弹出应用菜单，监控面板为首项
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
+        buildMenu(into: menu)
         item.menu = menu
         item.button?.image = NSImage(
             systemSymbolName: "gauge.with.dots.needle.50percent",
