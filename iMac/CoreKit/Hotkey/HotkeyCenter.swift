@@ -228,6 +228,11 @@ final class HotkeyCenter {
         }
     }
 
+    /// 覆盖值查询：模块注册热键时传 key，HotkeyCenter 优先读用户自定义组合
+    static func resolveCombo(key: String, default combo: KeyCombo) -> KeyCombo {
+        ShortcutsSettingsPage.HotkeyStore.load(key: key) ?? combo
+    }
+
     /// 当前已注册的组合（调试/设置界面展示用）
     var registeredKeyCombos: [KeyCombo] {
         lock.lock()

@@ -111,6 +111,8 @@ struct SettingsView: View {
                 NotchSettingsPage()
             case .clipboard:
                 ClipboardSettingsView()
+            case .shortcuts:
+                ShortcutsSettingsPage()
             case .terminal:
                 TerminalSettingsView()
             case .permissions:

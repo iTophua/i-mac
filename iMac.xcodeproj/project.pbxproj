@@ -13,6 +13,7 @@
 		07F4B80EACDF814A4B13D6EF /* AtollNotchRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99414DE2AA07422CDD98F254 /* AtollNotchRootView.swift */; };
 		0B0AC79B230A5CFE80F49534 /* ScreenshotEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA58B2EAB3EFD22D181E965A /* ScreenshotEditorView.swift */; };
 		0CF5262862DE92D1D967F9B8 /* TranslateModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7726C1712497A04095B7ED9 /* TranslateModule.swift */; };
+		0D75D23FA2888E26069D76B2 /* HotkeyRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2D7FE0685CC7201867A5FD /* HotkeyRecorderView.swift */; };
 		143D70D3A1506E65E2FCBF3E /* SMCSensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */; };
 		1C6F90A99B0DC101B21A4D57 /* MenuBarModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74A00D8397BA913D5ADE3AB /* MenuBarModule.swift */; };
 		291CE647770994007EF062C1 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */; };
@@ -65,6 +66,7 @@
 		984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */; };
 		994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */; };
 		99AA2633CB1FB4F5ED29C839 /* ClipboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC67157A3C2ED8213F43F0DE /* ClipboardSettingsView.swift */; };
+		99D115B7A301B204CEE2E159 /* ShortcutsSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08EBC4566242166D146BBC67 /* ShortcutsSettingsPage.swift */; };
 		9B9E017CB9B4F312C57B25DB /* PinWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */; };
 		A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D4556D9755451B8E6BD667 /* MetricsCollector.swift */; };
 		AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E2AD74E7A3DA1552445CB6 /* LauncherViewModel.swift */; };
@@ -103,6 +105,7 @@
 /* Begin PBXFileReference section */
 		03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanScanView.swift; sourceTree = "<group>"; };
 		055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardOCRProcessor.swift; sourceTree = "<group>"; };
+		08EBC4566242166D146BBC67 /* ShortcutsSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutsSettingsPage.swift; sourceTree = "<group>"; };
 		0C2A4E89A7D7F3578BF67450 /* TerminalModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalModule.swift; sourceTree = "<group>"; };
 		0CBFE2D5F0860529B85B1DA7 /* TextFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextFetcher.swift; sourceTree = "<group>"; };
 		152A3E1C349CA260DDBAD805 /* IOBluetooth.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOBluetooth.framework; path = System/Library/Frameworks/IOBluetooth.framework; sourceTree = SDKROOT; };
@@ -151,6 +154,7 @@
 		811EFB668AC93AB6B489A924 /* iMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iMacApp.swift; sourceTree = "<group>"; };
 		87C040FFCEAEE3C80A0BB05E /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
 		8B58356E07EF2D217D6F8475 /* TranslatePopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslatePopup.swift; sourceTree = "<group>"; };
+		8C2D7FE0685CC7201867A5FD /* HotkeyRecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyRecorderView.swift; sourceTree = "<group>"; };
 		8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowController.swift; sourceTree = "<group>"; };
 		91726010AB44E0CA16758DDA /* MediaRemoteBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteBridge.swift; sourceTree = "<group>"; };
 		9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationModels.swift; sourceTree = "<group>"; };
@@ -428,6 +432,7 @@
 			isa = PBXGroup;
 			children = (
 				C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */,
+				8C2D7FE0685CC7201867A5FD /* HotkeyRecorderView.swift */,
 			);
 			path = Hotkey;
 			sourceTree = "<group>";
@@ -448,6 +453,7 @@
 				B9E2CA4C0EC636FB624924B7 /* GeneralSettingsPageView.swift */,
 				E8BC6EF497B8D67AD07B54BD /* SettingsView.swift */,
 				7DFC08E41410904ADF9AE276 /* SettingsWindowController.swift */,
+				08EBC4566242166D146BBC67 /* ShortcutsSettingsPage.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -649,6 +655,7 @@
 				6EEF07BB1F0BB1BAAB485FD7 /* FileSearchProvider.swift in Sources */,
 				C2890EA13A19BC9E45034998 /* GeneralSettingsPageView.swift in Sources */,
 				5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */,
+				0D75D23FA2888E26069D76B2 /* HotkeyRecorderView.swift in Sources */,
 				ED04BC113F31B61A3E94278A /* LLMClient.swift in Sources */,
 				5700B69046768F3088B076FF /* LauncherModule.swift in Sources */,
 				FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */,
@@ -690,6 +697,7 @@
 				50D7891EBB9222E17A557A48 /* SelectionOverlayView.swift in Sources */,
 				994EEE0FA5E5EC478A88614A /* SettingsView.swift in Sources */,
 				984CC9327C36465438BDB23D /* SettingsWindowController.swift in Sources */,
+				99D115B7A301B204CEE2E159 /* ShortcutsSettingsPage.swift in Sources */,
 				55ABA7124B44A89F28B024B8 /* SpaceLens.swift in Sources */,
 				ABF2E55D8C28AABF7D586087 /* SpeedTestService.swift in Sources */,
 				C6FFCD4EE9B3E40EDBBC0943 /* TerminalAssistantView.swift in Sources */,

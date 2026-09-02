@@ -22,21 +22,21 @@ final class TranslateModule: AppModule {
         var ids: [UInt32] = []
         ids.append(
             HotkeyCenter.shared.register(
-                KeyCombo(keyCode: VK.d, modifiers: [.option])
+                HotkeyCenter.resolveCombo(key: "translate.selection", default: KeyCombo(keyCode: VK.d, modifiers: [.option]))
             ) { [weak self] in
                 Task { await self?.translateSelection() }
             } ?? 0
         )
         ids.append(
             HotkeyCenter.shared.register(
-                KeyCombo(keyCode: VK.s, modifiers: [.option])
+                HotkeyCenter.resolveCombo(key: "translate.screenshot", default: KeyCombo(keyCode: VK.s, modifiers: [.option]))
             ) { [weak self] in
                 Task { await self?.translateScreenshot() }
             } ?? 0
         )
         ids.append(
             HotkeyCenter.shared.register(
-                KeyCombo(keyCode: VK.a, modifiers: [.option])
+                HotkeyCenter.resolveCombo(key: "translate.input", default: KeyCombo(keyCode: VK.a, modifiers: [.option]))
             ) { [weak self] in
                 self?.showInputWindow()
             } ?? 0

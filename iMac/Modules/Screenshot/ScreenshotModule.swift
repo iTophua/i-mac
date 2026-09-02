@@ -19,7 +19,7 @@ final class ScreenshotModule: AppModule {
 
     func activate() {
         hotkeyID = HotkeyCenter.shared.register(
-            KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])
+            HotkeyCenter.resolveCombo(key: "screenshot.start", default: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift]))
         ) { [weak self] in
             self?.startCapture()
         }

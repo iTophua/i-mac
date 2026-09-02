@@ -21,7 +21,7 @@ final class LauncherModule: AppModule {
     func activate() {
         appIndex.start()
         hotkeyID = HotkeyCenter.shared.register(
-            KeyCombo(keyCode: VK.space, modifiers: [.option])
+            HotkeyCenter.resolveCombo(key: "launcher.toggle", default: KeyCombo(keyCode: VK.space, modifiers: [.option]))
         ) { [weak self] in
             self?.toggle()
         }

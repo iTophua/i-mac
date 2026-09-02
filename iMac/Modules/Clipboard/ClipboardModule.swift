@@ -26,7 +26,7 @@ final class ClipboardModule: AppModule {
     func activate() {
         monitor.start()
         hotkeyID = HotkeyCenter.shared.register(
-            KeyCombo(keyCode: VK.v, modifiers: [.command, .shift])
+            HotkeyCenter.resolveCombo(key: "clipboard.openPanel", default: KeyCombo(keyCode: VK.v, modifiers: [.command, .shift]))
         ) { [weak self] in
             self?.togglePanel()
         }
@@ -68,7 +68,7 @@ final class ClipboardModule: AppModule {
 
     func menuItems() -> [NSMenuItem] {
         let panelItem = NSMenuItem(
-            title: "打开剪贴板  \(KeyCombo(keyCode: VK.v, modifiers: [.command, .shift]).displayString)",
+            title: "打开剪贴板  \(HotkeyCenter.resolveCombo(key: "clipboard.openPanel", default: KeyCombo(keyCode: VK.v, modifiers: [.command, .shift])).displayString)",
             action: #selector(togglePanelFromMenu),
             keyEquivalent: ""
         )

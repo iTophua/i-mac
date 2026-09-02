@@ -24,7 +24,7 @@ final class TerminalModule: NSObject, AppModule {
 
     func activate() {
         hotkeyID = HotkeyCenter.shared.register(
-            KeyCombo(keyCode: VK.space, modifiers: [.option, .shift])
+            HotkeyCenter.resolveCombo(key: "terminal.toggle", default: KeyCombo(keyCode: VK.space, modifiers: [.option, .shift]))
         ) { [weak self] in
             self?.toggleDrawer()
         }
