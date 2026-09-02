@@ -7482,6 +7482,21 @@ struct ClipboardSettings: View {
     }
 
     var body: some View {
+        // iMac 集成提示
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("推荐使用 iMac 剪贴板（⌘⇧V）")
+                        .font(.callout.weight(.medium))
+                    Text("iMac 有独立的剪贴板管理器，带 OCR/收藏/批量拼接等功能，已默认关闭灵动岛内的剪贴板以避免重复采集。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+
         Form {
             Section {
                 Defaults.Toggle(key: .enableClipboardManager) {
@@ -8692,3 +8707,4 @@ private extension QuickShareProvider {
         id == "System Share Menu" ? "square.and.arrow.up.on.square" : "square.and.arrow.up"
     }
 }
+
