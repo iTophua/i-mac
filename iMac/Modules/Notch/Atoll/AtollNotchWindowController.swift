@@ -75,9 +75,41 @@ final class AtollNotchWindowController {
         geometry = NotchGeometry(screen: screen)
         layout(.closed, animate: false)
         panel.orderFrontRegardless()
+
+        // 横滑切歌手势（Atoll 同款：刘海区域双指左右滑）
+        NotchSwipeGesture.shared.onSwipeLeft = { [weak self] in
+            MediaRemoteBridge.shared.send(.next)
+            self?.notifySwipeTrack()
+        }
+        NotchSwipeGesture.shared.onSwipeRight = { [weak self] in
+            MediaRemoteBridge.shared.send(.previous)
+            self?.notifySwipeTrack()
+        }
+        NotchSwipeGesture.shared.activeFrame = panel.frame
+        NotchSwipeGesture.shared.start()
     }
 
+    /// 滑动切歌后的轻反馈（闭合态闪一下歌名，Atoll sneak peek 简化版）
+    private func notifySwipeTrack() {
+        Task { @MainActor in
+            swipePeekUntil = Date().addingTimeInterval(1.2)
+            if !isOpen {
+                // 短暂放大闭合岛显示提示（复用展开尺寸的迷你版）
+                peekShow = true
+                try? await Task.sleep(for: .seconds(1.2))
+                peekShow = false
+            }
+        }
+    }
+
+    private var swipePeekUntil: Date?
+    private var peekShow = false {
+        didSet { peekChanged?() }
+    }
+    var peekChanged: (() -> Void)?
+
     func stop() {
+        NotchSwipeGesture.shared.stop()
         panel.orderOut(nil)
     }
 
@@ -172,9 +204,12 @@ final class AtollNotchWindowController {
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.15, 0.3, 1) // Atoll 弹性
                 context.allowsImplicitAnimation = true
                 panel.animator().setFrame(target, display: true)
+            } completionHandler: { [weak self] in
+                NotchSwipeGesture.shared.activeFrame = self?.panel.frame
             }
         } else {
             panel.setFrame(target, display: false)
+            NotchSwipeGesture.shared.activeFrame = panel.frame
         }
     }
 }
