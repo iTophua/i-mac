@@ -63,11 +63,12 @@ final class NotchWindowController {
     // MARK: - 启动与定位
 
     func start() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        // NSScreen.main 可能是外接屏（无刘海）——扫描选带安全区（刘海）的屏
+        let screens = NSScreen.screens ?? []
+        let screen = screens.first { $0.safeAreaInsets.top > 0 } ?? screens.first
+        guard let screen else { return }
         geometry = Self.resolveNotchGeometry(on: screen)
         guard let geometry, geometry.hasNotch else {
-            // 无刘海屏：v1 不显示（药丸模式二期）
-            NSLog("[iMac] 主屏无刘海，灵动岛窗口未创建")
             return
         }
         layoutClosed()

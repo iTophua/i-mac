@@ -18,14 +18,18 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = item
+        // macOS 26：action 型状态项不会被菜单栏安装（实测窗口高度 0）；
+        // 挂菜单才能可靠显示——左键弹出应用菜单，监控面板为首项
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        item.menu = menu
         item.button?.image = NSImage(
             systemSymbolName: "gauge.with.dots.needle.50percent",
             accessibilityDescription: "iMac"
         )
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        item.button?.action = #selector(handleClick)
-        item.button?.target = self
-        statusItem = item
+        item.isVisible = true
 
         // 标题实时显示 CPU%（仅监控模块启用时）
         MetricsCollector.shared.$latest
@@ -46,36 +50,7 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
         statusItem?.button
     }
 
-    // MARK: - 点击分发
-
-    @objc private func handleClick() {
-        guard let event = NSApp.currentEvent else { return }
-        guard let button = statusItem?.button else { return }
-
-        if event.type == .rightMouseUp {
-            showMenu(from: button)
-        } else {
-            // 左键：监控面板（模块启用时），否则退化为菜单
-            if ModuleRegistry.shared.isEnabled("monitor") {
-                MonitorModule.shared.presentPanel(from: button)
-            } else {
-                showMenu(from: button)
-            }
-        }
-    }
-
-    // MARK: - 应用菜单（右键）
-
-    private func showMenu(from button: NSStatusBarButton) {
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem?.menu = menu // 挂载后系统自动在按钮旁弹出
-        menu.popUp(positioning: nil, at: .zero, in: button)
-        // popUp 返回后解除挂载，恢复按钮 action 响应
-        DispatchQueue.main.async { [weak self] in
-            self?.statusItem?.menu = nil
-        }
-    }
+    // MARK: - 菜单（点击图标弹出）
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -97,7 +72,7 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        // 监控面板（左键直达，菜单里也保留入口）
+        // 监控面板（首项直达）
         if ModuleRegistry.shared.isEnabled("monitor") {
             let monitorItem = NSMenuItem(
                 title: "系统监控面板",

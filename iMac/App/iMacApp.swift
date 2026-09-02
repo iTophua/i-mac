@@ -34,3 +34,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarCoordinator.shared.start()
     }
 }
+
