@@ -230,7 +230,9 @@ extension TerminalModule: NSWindowDelegate {
             // 终止该窗口全部终端会话
             if let sessions = self.windowSessionsMetadata.removeValue(forKey: ObjectIdentifier(window)) {
                 for session in sessions.sessions {
-                    session.view.process?.terminate()
+                    for pane in session.panes {
+                        pane.view.process?.terminate()
+                    }
                 }
             }
             DockPolicyManager.shared.pop()

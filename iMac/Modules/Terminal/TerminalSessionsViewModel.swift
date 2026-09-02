@@ -3,13 +3,25 @@ import Combine
 import SwiftTerm
 import SwiftUI
 
-/// 终端会话管理器：多标签会话，视图由 VM 持有——切换标签只是容器换子视图，
-/// 隐藏/切换不重启 shell（会话保活）。
+/// 终端会话管理器：多标签 + 每标签可分屏（v1 最多两格），
+/// 视图由 VM 持有——切换/隐藏不重启 shell（会话保活）。
 @MainActor
 final class TerminalSessionsViewModel: ObservableObject {
-    struct Session: Identifiable {
+    enum SplitLayout {
+        case single
+        case sideBySide // ⌘D 左右
+        case stacked    // ⇧⌘D 上下
+    }
+
+    struct Pane: Identifiable {
         let id = UUID()
         let view: LocalProcessTerminalView
+    }
+
+    struct Session: Identifiable {
+        let id = UUID()
+        var panes: [Pane]
+        var layout: SplitLayout = .single
         var title: String
         var startedAt = Date()
     }
@@ -17,8 +29,12 @@ final class TerminalSessionsViewModel: ObservableObject {
     @Published private(set) var sessions: [Session] = []
     @Published var selectedID: UUID?
 
+    var currentSession: Session? {
+        sessions.first { $0.id == selectedID }
+    }
+
     var currentView: LocalProcessTerminalView? {
-        sessions.first { $0.id == selectedID }?.view
+        currentSession?.panes.first?.view
     }
 
     var currentIndex: Int? {
@@ -32,40 +48,82 @@ final class TerminalSessionsViewModel: ObservableObject {
     @discardableResult
     func newSession() -> Session {
         let view = Self.makeTerminalView()
-        let session = Session(view: view, title: "zsh")
+        let session = Session(panes: [Pane(view: view)], title: "zsh")
         sessions.append(session)
         selectedID = session.id
-        // 新会话成为 first responder（容器挂载后）
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.currentView?.window?.makeFirstResponder(self?.currentView)
-        }
+        focusCurrent()
         return session
     }
+
+    // MARK: - 分屏
+
+    /// ⌘D 左右分屏 / ⇧⌘D 上下分屏（v1 最多两格）
+    func splitCurrent(stacked: Bool) {
+        guard let index = currentIndex else { return }
+        guard sessions[index].layout == .single, sessions[index].panes.count == 1 else {
+            NSSound.beep() // 已分屏
+            return
+        }
+        let pane = Pane(view: Self.makeTerminalView())
+        sessions[index].panes.append(pane)
+        sessions[index].layout = stacked ? .stacked : .sideBySide
+        focusCurrent()
+    }
+
+    /// 焦点 pane（first responder 命中检测）
+    func focusedPaneIndex() -> Int? {
+        guard let session = currentSession else { return nil }
+        let responder = NSApp.keyWindow?.firstResponder
+        guard let view = responder as? NSView else { return 0 }
+        return session.panes.firstIndex { pane in
+            view === pane.view || view.isDescendant(of: pane.view)
+        } ?? 0
+    }
+
+    /// ⌘W：分屏时关焦点格，单格时关标签
+    func closeCurrent() {
+        guard let index = currentIndex else { return }
+        if sessions[index].panes.count > 1 {
+            let paneIndex = focusedPaneIndex() ?? sessions[index].panes.count - 1
+            let pane = sessions[index].panes[paneIndex]
+            pane.view.process?.terminate()
+            sessions[index].panes.remove(at: paneIndex)
+            sessions[index].layout = .single
+            focusCurrent()
+            return
+        }
+        close(id: sessions[index].id)
+    }
+
+    // MARK: - 标签管理
 
     func close(id: UUID) {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let session = sessions[index]
         sessions.remove(at: index)
-        // 结束进程（SwiftTerm 终止 PTY）
-        session.view.process?.terminate()
+        // 结束全部 pane 进程
+        for pane in session.panes {
+            pane.view.process?.terminate()
+        }
         if selectedID == id, !sessions.isEmpty {
-            // 切到相邻标签
             selectedID = sessions[min(index, sessions.count - 1)].id
         }
         if sessions.isEmpty {
-            newSession() // 至少保留一个会话
+            newSession()
         }
-    }
-
-    func closeCurrent() {
-        guard let id = selectedID else { return }
-        close(id: id)
     }
 
     func select(_ id: UUID) {
         selectedID = id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.currentView?.window?.makeFirstResponder(self?.currentView)
+        focusCurrent()
+    }
+
+    private func focusCurrent() {
+        let views = currentSession?.panes.map(\.view) ?? []
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            if let view = views.last ?? views.first {
+                view.window?.makeFirstResponder(view)
+            }
         }
     }
 
@@ -76,9 +134,9 @@ final class TerminalSessionsViewModel: ObservableObject {
         sessions[index].title = String(cleaned.prefix(24))
     }
 
-    /// 向当前会话输入（SSH 直连/命令插入用）
+    /// 向当前会话首个 pane 输入（SSH 直连/命令注入用）
     func send(txt: String) {
-        currentView?.send(txt: txt)
+        currentSession?.panes.first?.view.send(txt: txt)
     }
 
     private static func makeTerminalView() -> LocalProcessTerminalView {
@@ -157,80 +215,61 @@ final class TerminalSessionRegistry {
     }
 }
 
-/// 终端容器：NSView 换子视图实现标签切换；本地监控 ⌘T/⌘W。
-struct TerminalTabContainer: NSViewRepresentable {
-    @ObservedObject var viewModel: TerminalSessionsViewModel
+/// 单 pane 挂载（NSView 由 VM 持有，视图树装卸不影响进程）
+struct TerminalPaneHost: NSViewRepresentable {
+    let pane: TerminalSessionsViewModel.Pane
+    let sessionID: UUID
+    let viewModel: TerminalSessionsViewModel
 
-    func makeNSView(context: Context) -> SwapContainerView {
-        let container = SwapContainerView()
-        container.viewModel = viewModel
-        return container
+    func makeNSView(context: Context) -> NSView {
+        TerminalSessionRegistry.shared.register(
+            view: pane.view, sessionID: sessionID, viewModel: viewModel
+        )
+        return pane.view
     }
 
-    func updateNSView(_ container: SwapContainerView, context: Context) {
-        container.viewModel = viewModel
-        container.swapIfNeeded()
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+/// 键盘命令监控（⌘T 标签 / ⌘D·⇧⌘D 分屏 / ⌘W 关闭）——
+/// 由 TabsView 统一安装/卸载，避免多容器重复响应。
+@MainActor
+final class TerminalKeysMonitor {
+    private static var monitor: Any?
+
+    static func install(_ viewModel: TerminalSessionsViewModel) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let key = event.charactersIgnoringModifiers
+            if flags == .command, key == "t" {
+                MainActor.assumeIsolated { viewModel.newSession() }
+                return nil
+            }
+            if flags == .command, key == "d" {
+                MainActor.assumeIsolated { viewModel.splitCurrent(stacked: false) }
+                return nil
+            }
+            if flags == [.command, .shift], key == "d" {
+                MainActor.assumeIsolated { viewModel.splitCurrent(stacked: true) }
+                return nil
+            }
+            if flags == .command, key == "w" {
+                MainActor.assumeIsolated { viewModel.closeCurrent() }
+                return nil
+            }
+            return event
+        }
     }
 
-    final class SwapContainerView: NSView {
-        weak var viewModel: TerminalSessionsViewModel?
-        private var mountedID: UUID?
-        private var keyMonitor: Any?
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil {
-                installKeyMonitor()
-                swapIfNeeded()
-            } else {
-                removeKeyMonitor()
-            }
+    static func uninstall() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
         }
-
-        func swapIfNeeded() {
-            guard let viewModel, let session = viewModel.sessions.first(where: { $0.id == viewModel.selectedID }) else {
-                return
-            }
-            if mountedID != session.id {
-                subviews.forEach { $0.removeFromSuperview() }
-                session.view.frame = bounds
-                session.view.autoresizingMask = [.width, .height]
-                addSubview(session.view)
-                mountedID = session.id
-                TerminalSessionRegistry.shared.register(
-                    view: session.view, sessionID: session.id, viewModel: viewModel
-                )
-                window?.makeFirstResponder(session.view)
-            }
-        }
-
-        private func installKeyMonitor() {
-            guard keyMonitor == nil else { return }
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let viewModel = self.viewModel else { return event }
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                if flags == .command, event.charactersIgnoringModifiers == "t" {
-                    viewModel.newSession()
-                    return nil
-                }
-                if flags == .command, event.charactersIgnoringModifiers == "w" {
-                    viewModel.closeCurrent()
-                    return nil
-                }
-                return event
-            }
-        }
-
-        private func removeKeyMonitor() {
-            if let keyMonitor {
-                NSEvent.removeMonitor(keyMonitor)
-            }
-            keyMonitor = nil
-        }
+        monitor = nil
     }
 }
+
 
 /// 标签栏 + 终端区
 struct TerminalTabsView: View {
@@ -265,10 +304,45 @@ struct TerminalTabsView: View {
 
             Divider().opacity(0.35)
 
-            TerminalTabContainer(viewModel: viewModel)
+            terminalArea
                 .padding(.horizontal, 6)
                 .padding(.vertical, DS.Space.s1)
         }
+        .onAppear { TerminalKeysMonitor.install(viewModel) }
+        .onDisappear { TerminalKeysMonitor.uninstall() }
+    }
+
+    @ViewBuilder
+    private var terminalArea: some View {
+        if let session = viewModel.sessions.first(where: { $0.id == viewModel.selectedID }) {
+            switch session.layout {
+            case .single:
+                paneHost(session, paneIndex: 0)
+            case .sideBySide:
+                HSplitView {
+                    paneHost(session, paneIndex: 0)
+                    paneHost(session, paneIndex: 1)
+                }
+            case .stacked:
+                VSplitView {
+                    paneHost(session, paneIndex: 0)
+                    paneHost(session, paneIndex: 1)
+                }
+            }
+        }
+    }
+
+    private func paneHost(_ session: TerminalSessionsViewModel.Session, paneIndex: Int) -> some View {
+        Group {
+            if session.panes.indices.contains(paneIndex) {
+                TerminalPaneHost(
+                    pane: session.panes[paneIndex],
+                    sessionID: session.id,
+                    viewModel: viewModel
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func tabChip(_ session: TerminalSessionsViewModel.Session) -> some View {
