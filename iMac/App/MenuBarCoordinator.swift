@@ -51,23 +51,39 @@ final class MenuBarCoordinator: NSObject {
         button.action = #selector(statusItemClicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        // 标题实时显示 CPU%（仅监控模块启用时）
-        MetricsCollector.shared.$latest
+        // 托盘标题按显示模式（设置 Hub 可选：仅图标/CPU/网速），监控模块启用时生效
+        let titleSink = MetricsCollector.shared.$latest
             .receive(on: DispatchQueue.main)
             .sink { [weak self] snapshot in
                 guard let self, let button = self.statusItem?.button else { return }
-                if ModuleRegistry.shared.isEnabled("monitor") {
-                    button.title = "\(Int(snapshot.cpuUsage * 100))%"
-                } else {
+                guard ModuleRegistry.shared.isEnabled("monitor") else {
                     button.title = ""
+                    return
+                }
+                let mode = UserDefaults.standard.string(forKey: "tray.displayMode") ?? "cpu"
+                switch mode {
+                case "icon":
+                    button.title = ""
+                case "net":
+                    button.title = Self.formatNet(snapshot.networkDownBytesPerSec)
+                default:
+                    button.title = "\(Int(snapshot.cpuUsage * 100))%"
                 }
             }
-            .store(in: &cancellables)
+            titleSink.store(in: &cancellables)
+
+
+        // 显示模式切换无需专门监听：指标周期推送时按当前模式重算标题
     }
 
     /// 菜单栏按钮（监控面板定位弹窗用）
     var statusBarButton: NSStatusBarButton? {
         statusItem?.button
+    }
+
+    private static func formatNet(_ bytesPerSec: Double) -> String {
+        let kb = bytesPerSec / 1024
+        return kb >= 1024 ? String(format: "%.1fM", kb / 1024) : String(format: "%.0fK", kb)
     }
 
     // MARK: - 点击分派

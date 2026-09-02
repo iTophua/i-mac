@@ -61,6 +61,12 @@ final class iMacAppDelegate: AppDelegate {
                 continue
             }
             CommandRegistry.shared.perform(id: commandID)
+
+            // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let moduleID = comps.queryItems?.first(where: { $0.name == "module" })?.value {
+                NotificationCenter.default.post(name: .iMacOpenModuleSettings, object: moduleID)
+            }
         }
         // 非 imac URL（文件/shelf）仍走 Atoll 原生处理
         let others = urls.filter { $0.scheme != "imac" }
