@@ -1,3 +1,4 @@
+import AppKit
 import CoreFoundation
 import Foundation
 import os
@@ -15,10 +16,26 @@ final class MediaRemoteBridge {
         var duration: Double?
         var elapsed: Double?
         var isPlaying: Bool
+        /// 封面（kMRMediaRemoteNowPlayingInfoArtwork）
+        var artwork: NSImage?
+        /// 随机播放开启（shuffleMode != 1 为开，Atoll 同约定）
+        var isShuffled: Bool
+        /// 0 关 / 2 单曲 / 3 列表（Atoll RepeatMode）
+        var repeatMode: Int
+
+        static func == (lhs: NowPlaying, rhs: NowPlaying) -> Bool {
+            lhs.title == rhs.title && lhs.artist == rhs.artist
+                && lhs.album == rhs.album && lhs.duration == rhs.duration
+                && lhs.elapsed == rhs.elapsed && lhs.isPlaying == rhs.isPlaying
+                && lhs.isShuffled == rhs.isShuffled && lhs.repeatMode == rhs.repeatMode
+        }
     }
 
     private var sendCommandFunction: (@convention(c) (Int, AnyObject?) -> Void)?
     private var getNowPlayingFunction: (@convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void)?
+    private var setElapsedTimeFunction: (@convention(c) (Double) -> Void)?
+    private var setShuffleModeFunction: (@convention(c) (Int) -> Void)?
+    private var setRepeatModeFunction: (@convention(c) (Int) -> Void)?
     private let lock = OSAllocatedUnfairLock()
 
     private init() {
@@ -47,6 +64,15 @@ final class MediaRemoteBridge {
                 to: (@convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void).self
             )
         }
+        if let pointer = CFBundleGetFunctionPointerForName(bundle, "MRMediaRemoteSetElapsedTime" as CFString) {
+            setElapsedTimeFunction = unsafeBitCast(pointer, to: (@convention(c) (Double) -> Void).self)
+        }
+        if let pointer = CFBundleGetFunctionPointerForName(bundle, "MRMediaRemoteSetShuffleMode" as CFString) {
+            setShuffleModeFunction = unsafeBitCast(pointer, to: (@convention(c) (Int) -> Void).self)
+        }
+        if let pointer = CFBundleGetFunctionPointerForName(bundle, "MRMediaRemoteSetRepeatMode" as CFString) {
+            setRepeatModeFunction = unsafeBitCast(pointer, to: (@convention(c) (Int) -> Void).self)
+        }
     }
 
     var isAvailable: Bool {
@@ -74,6 +100,26 @@ final class MediaRemoteBridge {
         }
         let function = lock.withLock { self.sendCommandFunction }
         function?(value, nil)
+    }
+
+    // MARK: - 进度/模式控制（Atoll 同款函数）
+
+    /// 拖拽进度跳转
+    func seek(to seconds: Double) {
+        let function = lock.withLock { self.setElapsedTimeFunction }
+        function?(seconds)
+    }
+
+    /// 随机播放（Atoll 约定：1=关 3=开）
+    func setShuffle(_ on: Bool) {
+        let function = lock.withLock { self.setShuffleModeFunction }
+        function?(on ? 3 : 1)
+    }
+
+    /// 循环模式（0 关 / 2 单曲 / 3 列表）
+    func setRepeat(_ mode: Int) {
+        let function = lock.withLock { self.setRepeatModeFunction }
+        function?(mode)
     }
 
     // MARK: - Now Playing 信息
@@ -112,13 +158,24 @@ final class MediaRemoteBridge {
         let duration = info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double
         let elapsed = info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double
         let rate = info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double
+        var artwork: NSImage?
+        if let data = info["kMRMediaRemoteNowPlayingInfoArtwork"] as? Data {
+            artwork = NSImage(data: data)
+        } else if let image = info["kMRMediaRemoteNowPlayingInfoArtwork"] as? NSImage {
+            artwork = image
+        }
+        let shuffle = info["kMRMediaRemoteNowPlayingInfoShuffle"] as? Int
+        let repeatMode = info["kMRMediaRemoteNowPlayingInfoRepeatMode"] as? Int
         return NowPlaying(
             title: title,
             artist: artist,
             album: album,
             duration: duration,
             elapsed: elapsed,
-            isPlaying: (rate ?? 0) > 0
+            isPlaying: (rate ?? 0) > 0,
+            artwork: artwork,
+            isShuffled: shuffle == nil ? false : shuffle != 1,
+            repeatMode: repeatMode ?? 0
         )
     }
 }

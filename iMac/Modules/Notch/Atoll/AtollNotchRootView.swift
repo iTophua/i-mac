@@ -90,31 +90,45 @@ struct NotchRootView: View {
         }
     }
 
-    // MARK: - 媒体（Atoll 音乐卡风格）
+    // MARK: - 媒体（Atoll 完整音乐卡：封面/拖拽进度/随机/循环）
+
+    /// 拖拽进度本地状态
+    @State private var draggingProgress: Double?
 
     @ViewBuilder
     private var mediaView: some View {
         if MediaRemoteBridge.shared.isAvailable {
             if let playing = nowPlaying {
                 HStack(spacing: DS.Space.s4) {
-                    // 专辑位（Atoll 同款大圆角方块 + 呼吸）
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [.pink.opacity(0.75), .purple.opacity(0.65)],
-                                startPoint: .topLeading, endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 84, height: 84)
-                        .overlay {
-                            Image(systemName: "music.note")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.white)
+                    // 封面（有真实封面用封面，否则渐变占位）；换歌翻转
+                    ZStack {
+                        if let artwork = playing.artwork {
+                            Image(nsImage: artwork)
+                                .resizable().scaledToFill()
+                                .frame(width: 92, height: 92)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        } else {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.pink.opacity(0.75), .purple.opacity(0.65)],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 92, height: 92)
+                                .overlay {
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 34))
+                                        .foregroundStyle(.white)
+                                }
                         }
-                        .rotation3DEffect(
-                            .degrees(playing.isPlaying ? 0 : -8),
-                            axis: (x: 0, y: 1, z: 0)
-                        )
+                    }
+                    .rotation3DEffect(
+                        .degrees(playing.isPlaying ? 0 : -8),
+                        axis: (x: 0, y: 1, z: 0)
+                    )
+                    .shadow(color: .black.opacity(0.4), radius: 10, y: 5)
+                    .id(playing.title ?? "track") // 换歌重置动画
 
                     VStack(alignment: .leading, spacing: DS.Space.s2) {
                         Text(playing.title ?? "未知曲目")
@@ -126,38 +140,73 @@ struct NotchRootView: View {
                             .foregroundStyle(.white.opacity(0.55))
                             .lineLimit(1)
 
-                        // 进度
+                        // 进度（拖拽跳转）
                         if let elapsed = playing.elapsed, let duration = playing.duration, duration > 0 {
+                            let progress = draggingProgress ?? (elapsed / duration)
                             VStack(spacing: 3) {
                                 GeometryReader { proxy in
                                     ZStack(alignment: .leading) {
                                         Capsule().fill(.white.opacity(0.14))
                                         Capsule()
                                             .fill(.white.opacity(0.85))
-                                            .frame(width: proxy.size.width * CGFloat(elapsed / duration))
+                                            .frame(width: proxy.size.width * CGFloat(progress))
                                     }
+                                    .frame(height: 5)
+                                    .contentShape(Rectangle())
+                                    .gesture(
+                                        DragGesture(minimumDistance: 0)
+                                            .onChanged { value in
+                                                draggingProgress = min(1, max(0, value.location.x / max(proxy.size.width, 1)))
+                                            }
+                                            .onEnded { value in
+                                                let target = min(1, max(0, value.location.x / max(proxy.size.width, 1)))
+                                                MediaRemoteBridge.shared.seek(to: target * duration)
+                                                draggingProgress = nil
+                                                refreshNowPlaying(after: 0.4)
+                                            }
+                                    )
                                 }
-                                .frame(height: 4)
+                                .frame(height: 5)
                                 HStack {
-                                    Text(timeString(elapsed))
+                                    Text(timeString(progress * duration))
                                     Spacer()
-                                    Text("-" + timeString(max(0, duration - elapsed)))
+                                    Text("-" + timeString(max(0, duration - progress * duration)))
                                 }
                                 .font(.system(size: 9, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.45))
                             }
                         }
 
-                        // 控制
-                        HStack(spacing: DS.Space.s4) {
+                        // 控制 + 随机/循环
+                        HStack(spacing: DS.Space.s3) {
+                            notchMediaButton(playing.isShuffled ? "shuffle" : "shuffle", tint: playing.isShuffled ? .white : .white.opacity(0.45)) {
+                                MediaRemoteBridge.shared.setShuffle(!playing.isShuffled)
+                                refreshNowPlaying(after: 0.3)
+                            }
+                            .background(
+                                Capsule().fill(.white.opacity(playing.isShuffled ? 0.18 : 0))
+                            )
+
                             notchMediaButton("backward.fill") { MediaRemoteBridge.shared.send(.previous); refreshNowPlaying(after: 0.3) }
+
                             notchMediaButton(playing.isPlaying ? "pause.fill" : "play.fill", size: 20) {
                                 MediaRemoteBridge.shared.send(.toggle)
                                 refreshNowPlaying(after: 0.3)
                             }
                             .frame(width: 40, height: 40)
                             .background(Circle().fill(.white.opacity(0.12)))
+
                             notchMediaButton("forward.fill") { MediaRemoteBridge.shared.send(.next); refreshNowPlaying(after: 0.3) }
+
+                            notchMediaButton(repeatIcon(playing.repeatMode), tint: playing.repeatMode > 0 ? .white : .white.opacity(0.45)) {
+                                // 关 → 列表 → 单曲 → 关（Atoll 循环）
+                                let next = playing.repeatMode == 0 ? 3 : (playing.repeatMode == 3 ? 2 : 0)
+                                MediaRemoteBridge.shared.setRepeat(next)
+                                refreshNowPlaying(after: 0.3)
+                            }
+                            .background(
+                                Capsule().fill(.white.opacity(playing.repeatMode > 0 ? 0.18 : 0))
+                            )
                         }
                     }
                     Spacer()
@@ -175,11 +224,19 @@ struct NotchRootView: View {
         }
     }
 
-    private func notchMediaButton(_ icon: String, size: CGFloat = 16, action: @escaping () -> Void) -> some View {
+    private func repeatIcon(_ mode: Int) -> String {
+        switch mode {
+        case 2: return "repeat.1"
+        default: return "repeat"
+        }
+    }
+
+    private func notchMediaButton(_ icon: String, size: CGFloat = 16, tint: Color = .white, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: size))
-                .foregroundStyle(.white)
+                .foregroundStyle(tint)
+                .frame(height: 34)
         }
         .buttonStyle(.plain)
     }
