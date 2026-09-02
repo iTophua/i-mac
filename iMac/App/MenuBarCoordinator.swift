@@ -17,6 +17,17 @@ final class MenuBarCoordinator: NSObject, NSMenuDelegate {
     }
 
     func start() {
+        // 设置窗口深链命令：imac://settings（自动化/自测通道）
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "settings.open",
+                title: "打开设置",
+                subtitle: "应用 · 统一设置窗口",
+                symbolName: "gearshape",
+                keywords: ["settings", "sz", "设置", "preferences"]
+            ) { SettingsWindowController.shared.showWindow() }
+        )
+
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // 显式 autosaveName：避免系统按创建顺序分配 Item-N 键，
         // 多次重启/多屏坐标变化时把位置持久化到屏幕外（曾出现 x=5866 导致图标永不显示）

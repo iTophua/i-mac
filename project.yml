@@ -87,6 +87,7 @@ targets:
       path: iMac/Info.plist
       properties:
         CFBundleDisplayName: iMac
+        CFBundleIconFile: icon
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "15.0"

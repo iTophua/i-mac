@@ -38,6 +38,14 @@ final class AppIndex: ObservableObject {
         startWatching()
     }
 
+    /// 模块总开关关闭时调用：停止目录监听与后台重建，释放资源
+    func stop() {
+        watchers.forEach { $0.cancel() }
+        watchers.removeAll()
+        rebuildTask?.cancel()
+        rebuildDebounceTask?.cancel()
+    }
+
     func rebuild() {
         rebuildTask?.cancel()
         let directories = Self.scanDirectories

@@ -26,6 +26,7 @@ private enum SettingsTabGroup: String, CaseIterable, Identifiable {
     case utilities
     case developer
     case integrations
+    case imacWorkbench
     case info
 
     var id: String { rawValue }
@@ -40,6 +41,7 @@ private enum SettingsTabGroup: String, CaseIterable, Identifiable {
         case .utilities:        return String(localized: "Utilities")
         case .developer:        return String(localized: "Developer")
         case .integrations:     return String(localized: "Integrations")
+        case .imacWorkbench:    return String(localized: "iMac")
         case .info:             return nil
         }
     }
@@ -67,6 +69,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case notes
     case terminal
     case about
+    case imac
 
     var id: String { rawValue }
 
@@ -81,6 +84,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
              .downloads, .shortcuts:                                         return .utilities
         case .stats, .terminal:                                              return .developer
         case .extensions:                                                    return .integrations
+        case .imac:                                                          return .imacWorkbench
         case .about:                                                         return .info
         }
     }
@@ -108,6 +112,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .notes: return String(localized: "Notes")
         case .terminal: return String(localized: "Terminal")
         case .about: return String(localized: "About")
+        case .imac: return String(localized: "iMac")
         }
     }
 
@@ -134,6 +139,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .notes: return "note.text"
         case .terminal: return "apple.terminal"
         case .about: return "info.circle"
+        case .imac: return "square.grid.2x2"
         }
     }
 
@@ -160,6 +166,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .notes: return Color(red: 0.979, green: 0.716, blue: 0.153, opacity: 1.000)
         case .terminal: return Color(red: 0.2, green: 0.8, blue: 0.4)
         case .about: return .secondary
+        case .imac: return .teal
         }
     }
 
@@ -944,6 +951,9 @@ struct SettingsView: View {
     @ViewBuilder
     private func detailView(for tab: SettingsTab) -> some View {
         switch tab {
+        case .imac:
+            // iMac 工作台：自有模块总开关与专属设置（iMac 层代码，非 Atoll 原生）
+            iMacSettingsHubView()
         case .general:
             SettingsForm(tab: .general) {
                 GeneralSettings()

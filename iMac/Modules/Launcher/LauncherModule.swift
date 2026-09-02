@@ -33,6 +33,7 @@ final class LauncherModule: AppModule {
         }
         hotkeyID = nil
         hide()
+        appIndex.stop()
     }
 
     func menuItems() -> [NSMenuItem] {
