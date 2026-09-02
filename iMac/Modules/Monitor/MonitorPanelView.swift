@@ -32,6 +32,8 @@ struct MonitorPanelView: View {
     @State private var trashSize: Int64 = 0
     /// 按进程流量（网络子面板可见时采样）
     @StateObject private var traffic = ProcessTrafficStore()
+    /// plist 来源的蓝牙电量（合并展示）
+    @State private var bleExtra: [String: Int]?
 
     var body: some View {
         Group {
@@ -56,6 +58,17 @@ struct MonitorPanelView: View {
             trashSize = await Task.detached(priority: .utility) {
                 CleanExecutor.trashSize()
             }.value
+            // AirPods/蓝牙 plist 电量（全盘访问，无权限静默跳过）
+            let prefs = await Task.detached(priority: .utility) {
+                BluetoothPrefsBatteryReader.batteries()
+            }.value
+            if !prefs.isEmpty {
+                var merged = collector.latest.bluetoothBatteries
+                for (name, percent) in prefs where merged[name] == nil {
+                    merged[name] = percent
+                }
+                bleExtra = merged
+            }
         }
     }
 
@@ -483,6 +496,22 @@ struct MonitorPanelView: View {
 
     private var bluetoothDetail: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // plist 来源电量（AirPods 左/右/仓）
+            let extra = bleExtra ?? [:]
+            if !extra.isEmpty {
+                ForEach(extra.sorted(by: { $0.key < $1.key }), id: \.key) { name, percent in
+                    HStack {
+                        Image(systemName: "airpodspro")
+                            .foregroundStyle(.tint)
+                        Text(name).font(.caption)
+                        Spacer()
+                        Text("\(percent)%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(percent <= 20 ? Color.orange : Color.secondary)
+                    }
+                }
+                Divider()
+            }
             if pairedBluetoothDevices.isEmpty {
                 Text("没有已配对设备").foregroundStyle(.tertiary)
             }
@@ -648,7 +677,10 @@ struct MonitorPanelView: View {
     /// 蓝牙卡次级信息：在线设备名 + HID 电量
     private var bluetoothSummary: String {
         var parts: [String] = connectedBluetoothDevices.prefix(2).map(\.displayName)
-        let batteries = collector.latest.bluetoothBatteries
+        var batteries = collector.latest.bluetoothBatteries
+        for (name, percent) in bleExtra ?? [:] where batteries[name] == nil {
+            batteries[name] = percent
+        }
         if !batteries.isEmpty {
             parts.append(
                 batteries.sorted(by: { $0.key < $1.key })
