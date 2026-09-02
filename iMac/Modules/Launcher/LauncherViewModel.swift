@@ -9,11 +9,15 @@ final class LauncherViewModel: ObservableObject {
     enum Item: Identifiable, Hashable {
         case app(AppIndex.Entry)
         case command(CommandRegistry.Command)
+        case file(FileSearchProvider.FileHit)
+        case webSearch(String)
 
         var id: String {
             switch self {
             case .app(let entry): return "app:" + entry.bundleID
             case .command(let command): return "cmd:" + command.id
+            case .file(let hit): return "file:" + hit.path
+            case .webSearch(let query): return "web:" + query
             }
         }
 
@@ -21,6 +25,8 @@ final class LauncherViewModel: ObservableObject {
             switch self {
             case .app(let entry): return entry.name
             case .command(let command): return command.title
+            case .file(let hit): return hit.name
+            case .webSearch(let query): return "网页搜索「\(query)」"
             }
         }
 
@@ -28,6 +34,8 @@ final class LauncherViewModel: ObservableObject {
             switch self {
             case .app: return "应用"
             case .command(let command): return command.subtitle
+            case .file(let hit): return (hit.isDirectory ? "文件夹 · " : "文件 · ") + hit.path
+            case .webSearch: return "用默认搜索引擎打开"
             }
         }
     }
@@ -42,6 +50,7 @@ final class LauncherViewModel: ObservableObject {
     private let appIndex: AppIndex
     private let commands: CommandRegistry
     private let frecency: FrecencyStore
+    let fileSearch = FileSearchProvider()
     private var cancellables: Set<AnyCancellable> = []
 
     var onDismiss: (() -> Void)?
@@ -73,8 +82,10 @@ final class LauncherViewModel: ObservableObject {
     func refresh() {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
+            fileSearch.cancel()
             results = defaultItems()
         } else {
+            fileSearch.search(trimmed)
             results = search(trimmed.lowercased())
         }
         selectedIndex = min(selectedIndex, max(results.count - 1, 0))
@@ -131,10 +142,16 @@ final class LauncherViewModel: ObservableObject {
             }
         }
 
+        // 文件结果（Spotlight，固定次级权重）
+        for hit in fileSearch.results {
+            scored.append(Scored(item: .file(hit), score: 45))
+        }
+
         return scored
             .sorted { $0.score > $1.score }
             .prefix(30)
             .map(\.item)
+            + [.webSearch(query)] // 网页搜索恒为最后一项
     }
 
     private func matchScore(
@@ -203,15 +220,30 @@ final class LauncherViewModel: ObservableObject {
             }
         case .command(let command):
             command.action()
+        case .file(let hit):
+            NSWorkspace.shared.open(URL(fileURLWithPath: hit.path))
+        case .webSearch(let text):
+            if let encoded = text.addingPercentEncoding(
+                withAllowedCharacters: CharacterSet.urlQueryAllowed
+            ), let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
+                NSWorkspace.shared.open(url)
+            }
         }
         onDismiss?()
     }
 
-    /// ⌘回车：在 Finder 中显示（应用）
+    /// ⌘回车：在 Finder 中显示（应用/文件）
     func revealSelectedInFinder() {
-        guard case .app(let entry) = selectedItem else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([entry.url])
-        onDismiss?()
+        switch selectedItem {
+        case .app(let entry):
+            NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+            onDismiss?()
+        case .file(let hit):
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: hit.path)])
+            onDismiss?()
+        default:
+            break
+        }
     }
 
     // MARK: - 键盘处理（与剪贴板面板同思路）

@@ -42,6 +42,7 @@
 		5B692A971CA43E7F35A91BD1 /* NotchModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0C89E2001167573DC1C890 /* NotchModule.swift */; };
 		65D1EAE572B7894A6FD5268C /* TextFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBFE2D5F0860529B85B1DA7 /* TextFetcher.swift */; };
 		69F80E5FD405F214A5085F96 /* MonitorAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */; };
+		6EEF07BB1F0BB1BAAB485FD7 /* FileSearchProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF35EE5FC7C1B0E15F4A0985 /* FileSearchProvider.swift */; };
 		7087965B791E51AEC912FFF5 /* NotchWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D2825364F002E35839858F9 /* NotchWindowController.swift */; };
 		70F4E7F5C618C685175E55B9 /* CleanScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */; };
 		725BE103D04CA1D05CD546E5 /* TranslateSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4310EA659CC21EF9FE61E9 /* TranslateSettingsView.swift */; };
@@ -172,6 +173,7 @@
 		FA58B2EAB3EFD22D181E965A /* ScreenshotEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotEditorView.swift; sourceTree = "<group>"; };
 		FC67157A3C2ED8213F43F0DE /* ClipboardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardSettingsView.swift; sourceTree = "<group>"; };
 		FDCA81221BB14C45448A5703 /* ClipboardItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardItem.swift; sourceTree = "<group>"; };
+		FF35EE5FC7C1B0E15F4A0985 /* FileSearchProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSearchProvider.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -255,6 +257,7 @@
 			isa = PBXGroup;
 			children = (
 				A8C971B25A1841B6D1B94226 /* AppIndex.swift */,
+				FF35EE5FC7C1B0E15F4A0985 /* FileSearchProvider.swift */,
 				48319FE7517CCF5FA77D36E5 /* LauncherModule.swift */,
 				F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */,
 				43E2AD74E7A3DA1552445CB6 /* LauncherViewModel.swift */,
@@ -596,6 +599,7 @@
 				B9278103DF3EEC551E6557C6 /* ConsoleView.swift in Sources */,
 				F4B7E77058A48092A9EB6B14 /* DesignSystem.swift in Sources */,
 				DBB6E3ECB8C56D277227CB49 /* DockPolicyManager.swift in Sources */,
+				6EEF07BB1F0BB1BAAB485FD7 /* FileSearchProvider.swift in Sources */,
 				C2890EA13A19BC9E45034998 /* GeneralSettingsPageView.swift in Sources */,
 				5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */,
 				ED04BC113F31B61A3E94278A /* LLMClient.swift in Sources */,

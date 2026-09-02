@@ -138,6 +138,19 @@ struct LauncherPanelView: View {
                                             NSWorkspace.shared.activateFileViewerSelecting([entry.url])
                                         }
                                     }
+                                    if case .file(let hit) = item {
+                                        Button("在 Finder 中显示") {
+                                            viewModel.selectedIndex = index
+                                            viewModel.revealSelectedInFinder()
+                                        }
+                                        Button("拷贝路径") {
+                                            ClipboardMonitor.shared.performProgrammaticWrite {
+                                                let pasteboard = NSPasteboard.general
+                                                pasteboard.clearContents()
+                                                pasteboard.setString(hit.path, forType: .string)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -236,6 +249,17 @@ struct LauncherCardView: View {
             GradientTile(
                 systemImage: command.symbolName,
                 colors: GradientTile.gradient(.indigo, .purple),
+                size: 56
+            )
+        case .file(let hit):
+            Image(nsImage: NSWorkspace.shared.icon(forFile: hit.path))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 46, height: 46)
+        case .webSearch:
+            GradientTile(
+                systemImage: "safari",
+                colors: GradientTile.gradient(.teal, .blue),
                 size: 56
             )
         }
