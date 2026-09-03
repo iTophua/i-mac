@@ -150,3 +150,10 @@ extension SettingsWindowController: NSWindowDelegate {
     }
     
 }
+
+// iMac 移植补充：供 Thaw 菜单栏管理菜单调用的无参 selector 入口
+extension SettingsWindowController {
+    @objc func showWindowFromExternalMenu() {
+        showWindow()
+    }
+}

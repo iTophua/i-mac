@@ -6,7 +6,7 @@ options:
     - en
     - zh-Hans
   deploymentTarget:
-    macOS: "15.0"
+    macOS: "26.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -52,6 +52,24 @@ packages:
   Pow:
     url: https://github.com/EmergeTools/Pow
     from: 0.3.1
+  AXSwift6:
+    url: https://github.com/thaw-app/AXSwift6
+    branch: main
+  SwiftAlgorithms:
+    url: https://github.com/apple/swift-algorithms
+    from: 1.2.0
+  AsyncAlgorithms:
+    url: https://github.com/apple/swift-async-algorithms
+    from: 1.0.0
+  CompactSlider:
+    url: https://github.com/buh/CompactSlider
+    branch: main
+  Ifrit:
+    url: https://github.com/ukushu/Ifrit
+    branch: main
+  Subprocess:
+    url: https://github.com/swiftlang/swift-subprocess
+    branch: main
 
 targets:
   iMac:
@@ -60,6 +78,8 @@ targets:
     sources:
       - path: iMac
       - path: vendor/AtollCore/DynamicIsland
+        createIntermediateGroups: true
+      - path: vendor/ThawCore
         createIntermediateGroups: true
       - path: vendor/AtollCore/DynamicIsland/audio/AudioBridge.mm
       - path: vendor/AtollCore/DynamicIsland/audio/AudioProcessor.cpp
@@ -82,7 +102,17 @@ targets:
       - package: Sparkle
       - package: SwiftCollections
         product: OrderedCollections
+      - package: SwiftCollections
+        product: Collections
+      - package: Subprocess
       - sdk: IOBluetooth.framework
+      - package: AXSwift6
+      - package: SwiftAlgorithms
+        product: Algorithms
+      - package: AsyncAlgorithms
+        product: AsyncAlgorithms
+      - package: CompactSlider
+      - package: Ifrit
     info:
       path: iMac/Info.plist
       properties:
@@ -90,7 +120,7 @@ targets:
         CFBundleIconFile: icon
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
-        LSMinimumSystemVersion: "15.0"
+        LSMinimumSystemVersion: "26.0"
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleAllowMixedLocalizations: true
         LSUIElement: true

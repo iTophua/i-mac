@@ -177,7 +177,7 @@ final class ScreenshotModule: AppModule {
                 self.editorWindow = nil
             },
             onPin: { image in
-                PinWindowManager.shared.pin(image: image, at: shot.rect.center)
+                PinWindowManager.shared.pin(image: image, at: shot.rect.shotCenter)
             }
         )
         window.contentView = NSHostingView(rootView: contentView)
@@ -233,7 +233,7 @@ final class ScreenshotModule: AppModule {
 }
 
 private extension CGRect {
-    var center: CGPoint {
+    var shotCenter: CGPoint {
         CGPoint(x: midX, y: midY)
     }
 }

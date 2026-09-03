@@ -26,7 +26,6 @@ private enum SettingsTabGroup: String, CaseIterable, Identifiable {
     case utilities
     case developer
     case integrations
-    case imacWorkbench
     case info
 
     var id: String { rawValue }
@@ -41,13 +40,13 @@ private enum SettingsTabGroup: String, CaseIterable, Identifiable {
         case .utilities:        return String(localized: "Utilities")
         case .developer:        return String(localized: "Developer")
         case .integrations:     return String(localized: "Integrations")
-        case .imacWorkbench:    return String(localized: "iMac")
         case .info:             return nil
         }
     }
 }
 
 private enum SettingsTab: String, CaseIterable, Identifiable {
+    case imac
     case general
     case liveActivities
     case appearance
@@ -69,7 +68,6 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case notes
     case terminal
     case about
-    case imac
 
     var id: String { rawValue }
 
@@ -84,7 +82,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
              .downloads, .shortcuts:                                         return .utilities
         case .stats, .terminal:                                              return .developer
         case .extensions:                                                    return .integrations
-        case .imac:                                                          return .imacWorkbench
+        case .imac:                                                          return .core
         case .about:                                                         return .info
         }
     }
@@ -300,7 +298,7 @@ private struct SettingsForm<Content: View>: View {
 }
 
 struct SettingsView: View {
-    @State private var selectedTab: SettingsTab = .general
+    @State private var selectedTab: SettingsTab = .imac
     @State private var searchText: String = ""
     @StateObject private var highlightCoordinator = SettingsHighlightCoordinator()
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
@@ -956,7 +954,7 @@ struct SettingsView: View {
             iMacSettingsHubView()
         case .general:
             SettingsForm(tab: .general) {
-                GeneralSettings()
+                AtollGeneralSettings()
             }
         case .liveActivities:
             SettingsForm(tab: .liveActivities) {
@@ -1048,7 +1046,7 @@ struct SettingsView: View {
     }
 }
 
-struct GeneralSettings: View {
+struct AtollGeneralSettings: View {
     @State private var screens: [String] = NSScreen.screens.compactMap { $0.localizedName }
     @EnvironmentObject var vm: DynamicIslandViewModel
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
