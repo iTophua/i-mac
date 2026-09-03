@@ -2,141 +2,84 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// iMac 设置中心：统一设置窗口侧栏「iMac」页的根导航。
-/// 结构：
-///   根页（品牌卡 + 通用/权限入口 + 模块列表）
-///     ├─ 通用（合并共用项：开机自启/托盘显示模式/界面说明）
-///     ├─ 权限（授权集中管理：辅助功能/屏幕录制等状态与跳转）
-///     └─ 模块详情（总开关置顶 + 快捷键 + 专属设置）
-/// 灵动岛细粒度原生设置在左侧栏各原生页（Media & Display 等分组）。
+/// iMac 设置中心：设置窗口根视图（系统设置式双栏）。
+/// 侧栏 = 品牌头 + 通用设置（通用/权限/关于）+ 功能模块（8 个，状态点）。
+/// 详情 = 选中项内容；灵动岛/菜单栏管理详情内嵌其原生设置（含自身子页导航）。
 struct iMacSettingsHubView: View {
     @ObservedObject private var registry = ModuleRegistry.shared
     @ObservedObject private var router = iMacSettingsRouter.shared
 
     var body: some View {
-        NavigationStack(path: $router.path) {
-            rootList
-                .navigationTitle("iMac")
-                .navigationDestination(for: String.self) { id in
-                    destination(for: id)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .iMacOpenModuleSettings)) { note in
-                    if let id = note.object as? String {
-                        router.path = [id]
-                    }
-                }
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            detail
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .iMacOpenModuleSettings)) { note in
+            if let id = note.object as? String {
+                router.selectedID = id
+            }
         }
     }
 
-    // MARK: - 根页
+    // MARK: - 侧栏
 
-    private var rootList: some View {
-        List {
+    private var sidebar: some View {
+        List(selection: Binding(
+            get: { router.selectedID },
+            set: { router.selectedID = $0 }
+        )) {
             Section {
-                brandCard
-                    .listRowInsets(EdgeInsets())
+                brandHeader
+                    .listRowInsets(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10))
                     .listRowBackground(Color.clear)
             }
 
-            Section {
-                navRow("通用", icon: "gearshape", tint: .gray, destination: "imac.general")
-                navRow("权限与授权", icon: "lock.shield", tint: .blue, destination: "imac.permissions")
+            Section("通用设置") {
+                row("imac.general", title: "通用", icon: "gearshape", tint: .gray)
+                row("imac.permissions", title: "权限与授权", icon: "lock.shield", tint: .blue)
                     .badge(permissionIssueCount == 0 ? 0 : permissionIssueCount)
-                navRow("关于与更新", icon: "info.circle", tint: .secondary, destination: "imac.about")
-            } header: {
-                Text("通用设置")
+                row("imac.about", title: "关于与更新", icon: "info.circle", tint: .secondary)
             }
 
-            Section {
+            Section("功能模块") {
                 ForEach(registry.modules, id: \.id) { module in
-                    moduleRow(module)
+                    row(module.id, title: module.displayName, icon: module.symbolName, tint: Self.tints[module.id] ?? .accentColor)
+                        .badge(registry.isEnabled(module.id) ? 0 : 1)
                 }
-            } header: {
-                Text("功能模块")
-            } footer: {
-                Text("每个模块都有总开关与专属设置；关闭模块会注销热键、停止采集并释放资源。")
             }
         }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
     }
 
-    private var brandCard: some View {
-        HStack(spacing: 14) {
+    private func row(_ id: String, title: String, icon: String, tint: Color) -> some View {
+        Label(title, systemImage: icon)
+            .foregroundStyle(tint)
+            .tint(tint)
+    }
+
+    private var brandHeader: some View {
+        HStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 64, height: 64)
-                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: 40, height: 40)
+                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+            VStack(alignment: .leading, spacing: 2) {
                 Text("iMac")
-                    .font(.title2.bold())
-                Text("效率工具箱 · \(appVersion) · \(registry.modules.filter { registry.isEnabled($0.id) }.count)/\(registry.modules.count) 模块启用")
-                    .font(.caption)
+                    .font(.headline)
+                Text("\(registry.modules.filter { registry.isEnabled($0.id) }.count)/\(registry.modules.count) 模块")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-
-            Spacer()
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.primary.opacity(0.03))
-        )
-    }
-
-    private func navRow(
-        _ title: String,
-        icon: String,
-        tint: Color,
-        destination: String
-    ) -> some View {
-        NavigationLink(value: destination) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(tint)
-                    .frame(width: 26)
-                Text(title)
-                    .font(.body.weight(.medium))
-            }
-            .padding(.vertical, 3)
         }
     }
+
+    // MARK: - 详情
 
     @ViewBuilder
-    private func moduleRow(_ module: AppModule) -> some View {
-        NavigationLink(value: module.id) {
-            HStack(spacing: 12) {
-                Image(systemName: module.symbolName)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Self.tints[module.id] ?? .accentColor)
-                    .frame(width: 26)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(module.displayName)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                    if let summary = Self.summaries[module.id] {
-                        Text(summary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                Circle()
-                    .fill(registry.isEnabled(module.id) ? Color.green : Color.secondary.opacity(0.4))
-                    .frame(width: 7, height: 7)
-            }
-            .padding(.vertical, 3)
-        }
-    }
-
-    // MARK: - 子页路由
-
-    @ViewBuilder
-    private func destination(for id: String) -> some View {
-        switch id {
+    private var detail: some View {
+        switch router.selectedID {
         case "imac.general":
             GeneralSettingsPage()
         case "imac.permissions":
@@ -144,12 +87,26 @@ struct iMacSettingsHubView: View {
         case "imac.about":
             AboutPage()
         default:
-            ModuleDetailPage(moduleID: id)
+            if let module = registry.module(id: router.selectedID) {
+                ModuleDetailPage(moduleID: module.id)
+            } else {
+                welcomePlaceholder
+            }
         }
     }
 
-    private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    private var welcomePlaceholder: some View {
+        VStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 96, height: 96)
+                .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
+            Text("iMac 设置")
+                .font(.title2.bold())
+            Text("从左侧选择要配置的模块")
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var permissionIssueCount: Int {
@@ -157,20 +114,9 @@ struct iMacSettingsHubView: View {
         return (permissions.accessibilityGranted ? 0 : 1) + (permissions.screenRecordingGranted ? 0 : 1)
     }
 
-    private static let summaries: [String: String] = [
-        "clipboard": "历史剪贴板、搜索回贴、收藏固定",
-        "launcher": "全局启动台、拼音搜索、最近使用",
-        "terminal": "全局终端、标签分屏、SSH 会话",
-        "screenshot": "截图、录屏、滚动截屏、OCR",
-        "translate": "划词翻译、多引擎降级",
-        "systemcare": "系统监控 + 智能清理 + 应用卸载（三合一）",
-        "menubar": "菜单栏三段管理、自动收起（Thaw）",
-        "notch": "刘海灵动岛（媒体/日历/计时器/Shelf）",
-    ]
-
     private static let tints: [String: Color] = [
         "clipboard": .blue, "launcher": .orange, "terminal": .gray,
-        "screenshot": .purple, "translate": .green, "monitor": .red,
+        "screenshot": .purple, "translate": .green,
         "systemcare": .red, "menubar": .mint, "notch": .black,
     ]
 }
@@ -326,37 +272,31 @@ private struct PermissionsSettingsPage: View {
     }
 }
 
-// MARK: - 模块详情页（总开关置顶 + 专属设置）
+// MARK: - 模块详情页（总开关吸顶 + 专属设置 + 摘要头）
 
 private struct ModuleDetailPage: View {
     @ObservedObject private var registry = ModuleRegistry.shared
     let moduleID: String
 
+    private var module: AppModule? {
+        registry.module(id: moduleID)
+    }
+
     var body: some View {
-        if let module = registry.module(id: moduleID) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let view = module.settingsView {
-                        view
-                    } else {
-                        Text("该模块暂无专属设置。")
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 60)
-                    }
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
+        if let module {
+            VStack(spacing: 0) {
+                // 模块头（名称 + 摘要 + 总开关，吸顶）
                 HStack(spacing: 12) {
                     Image(systemName: module.symbolName)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Color.accentColor)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 1) {
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(module.displayName)
-                            .font(.body.weight(.semibold))
-                        Text(registry.isEnabled(module.id) ? "已启用" : "已停用")
-                            .font(.caption2)
-                            .foregroundStyle(registry.isEnabled(module.id) ? .green : .secondary)
+                            .font(.title3.weight(.semibold))
+                        Text(iMacSettingsRouter.summary(for: module.id) ?? module.displayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Toggle(
@@ -369,10 +309,21 @@ private struct ModuleDetailPage: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
                 .background(.bar)
                 .overlay(Divider(), alignment: .bottom)
+
+                // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）
+                if let view = module.settingsView {
+                    ScrollView {
+                        view
+                    }
+                } else {
+                    Text("该模块暂无专属设置。")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             .navigationTitle(module.displayName)
         } else {
@@ -381,20 +332,6 @@ private struct ModuleDetailPage: View {
         }
     }
 }
-
-// MARK: - 路由与深链
-
-extension Notification.Name {
-    static let iMacOpenModuleSettings = Notification.Name("iMac.openModuleSettings")
-}
-
-/// Hub 内部导航路径（深链 imac://settings-open?module=<id> 写入）
-@MainActor
-final class iMacSettingsRouter: ObservableObject {
-    static let shared = iMacSettingsRouter()
-    @Published var path: [String] = []
-}
-
 
 // MARK: - 关于与更新页
 
@@ -439,4 +376,32 @@ private struct AboutPage: View {
         .formStyle(.grouped)
         .navigationTitle("关于与更新")
     }
+}
+
+// MARK: - 路由与深链
+
+extension Notification.Name {
+    static let iMacOpenModuleSettings = Notification.Name("iMac.openModuleSettings")
+}
+
+/// 设置中心选中项（深链 imac://settings-open?module=<id> 写入）
+@MainActor
+final class iMacSettingsRouter: ObservableObject {
+    static let shared = iMacSettingsRouter()
+    @Published var selectedID: String = "imac.general"
+
+    static func summary(for moduleID: String) -> String? {
+        summaries[moduleID]
+    }
+
+    private static let summaries: [String: String] = [
+        "clipboard": "历史剪贴板、搜索回贴、收藏固定",
+        "launcher": "全局启动台、拼音搜索、最近使用",
+        "terminal": "全局终端、标签分屏、SSH 会话",
+        "screenshot": "截图、录屏、滚动截屏、OCR",
+        "translate": "划词翻译、多引擎降级",
+        "systemcare": "系统监控 + 智能清理 + 应用卸载",
+        "menubar": "菜单栏三段管理、自动收起（Thaw）",
+        "notch": "刘海灵动岛（媒体/日历/计时器/Shelf）",
+    ]
 }
