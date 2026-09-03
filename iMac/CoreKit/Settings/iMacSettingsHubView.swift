@@ -14,6 +14,9 @@ struct iMacSettingsHubView: View {
             sidebar
         } detail: {
             detail
+                // 系统侧栏按钮移除：挂 detail 内容上（挂 sidebar 会吞掉
+                // columnWidth；挂 NavigationSplitView 外层则不生效）
+                .toolbar(removing: .sidebarToggle)
         }
         // 右上角退出按钮（全局可用，不限模块页）
         .toolbar {
@@ -75,11 +78,10 @@ struct iMacSettingsHubView: View {
             }
         }
         .listStyle(.sidebar)
-        // 一级菜单显著宽于二级菜单（150）且不截断/压缩模块名
+        // 一级菜单显著宽于二级菜单（150）且不截断/压缩模块名。
+        // 注意：columnWidth 与 toolbar(removing:) 不能同链挂在 sidebar 上——
+        // removing 会吞掉同链的 columnWidth（实测 sidebar 钉死在系统默认 148pt）
         .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 440)
-        // 系统侧栏按钮必须在这里（分栏内容上）移除，挂在 NavigationSplitView
-        // 外层不生效——标题后会残留一个系统开关按钮（自定义按钮在标题栏附件）
-        .toolbar(removing: .sidebarToggle)
     }
 
     private func row(
