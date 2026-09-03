@@ -25,6 +25,7 @@ final class ThawCoreBridge: @unchecked Sendable {
         // iMac 已有自己的权限提醒（托盘菜单顶部），这里按实际授权状态传入
         let hasAX = PermissionManager.shared.accessibilityGranted
         state.performSetup(hasPermissions: hasAX)
+
     }
 
     /// 停止（模块总开关关闭）：释放 AppState，ControlItem 随 deinit 移除
