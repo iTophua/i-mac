@@ -152,6 +152,7 @@ private struct MenuBarModuleSettingsRoot: View {
         .overlay(alignment: .leading) {
             Divider()
         }
+        .formStyle(.grouped)
     }
 
     private func subpageRow(_ page: SubPage) -> some View {

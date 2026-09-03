@@ -358,6 +358,7 @@ struct SettingsView: View {
         .overlay(alignment: .leading) {
             Divider()
         }
+        .formStyle(.grouped)
     }
 
     private func subpageRow(_ tab: SettingsTab) -> some View {
