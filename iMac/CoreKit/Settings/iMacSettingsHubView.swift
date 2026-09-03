@@ -37,15 +37,21 @@ struct iMacSettingsHubView: View {
 
             Section("通用设置") {
                 row("imac.general", title: "通用", icon: "gearshape", tint: .gray)
-                row("imac.permissions", title: "权限与授权", icon: "lock.shield", tint: .blue)
-                    .badge(permissionIssueCount == 0 ? 0 : permissionIssueCount)
+                row("imac.permissions", title: "权限与授权", icon: "lock.shield", tint: .blue) {
+                    if permissionIssueCount > 0 {
+                        Circle().fill(Color.red).frame(width: 8, height: 8)
+                    }
+                }
                 row("imac.about", title: "关于与更新", icon: "info.circle", tint: .secondary)
             }
 
             Section("功能模块") {
                 ForEach(registry.modules, id: \.id) { module in
-                    row(module.id, title: module.displayName, icon: module.symbolName, tint: Self.tints[module.id] ?? .accentColor)
-                        .badge(registry.isEnabled(module.id) ? 0 : 1)
+                    row(module.id, title: module.displayName, icon: module.symbolName, tint: Self.tints[module.id] ?? .accentColor) {
+                        Circle()
+                            .fill(registry.isEnabled(module.id) ? Color.green : Color.secondary.opacity(0.4))
+                            .frame(width: 7, height: 7)
+                    }
                 }
             }
         }
@@ -53,7 +59,13 @@ struct iMacSettingsHubView: View {
         .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
     }
 
-    private func row(_ id: String, title: String, icon: String, tint: Color) -> some View {
+    private func row(
+        _ id: String,
+        title: String,
+        icon: String,
+        tint: Color,
+        @ViewBuilder trailing: () -> some View = { EmptyView() }
+    ) -> some View {
         HStack(spacing: 9) {
             // 彩色圆角图标底板（系统设置风格）
             Image(systemName: icon)
@@ -71,6 +83,8 @@ struct iMacSettingsHubView: View {
                 )
             Text(title)
                 .foregroundStyle(.primary)
+            Spacer(minLength: 4)
+            trailing()
         }
         .tag(id)
     }

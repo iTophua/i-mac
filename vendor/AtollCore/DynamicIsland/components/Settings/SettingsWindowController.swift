@@ -31,7 +31,7 @@ class SettingsWindowController: NSWindowController {
     private init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1040, height: 660),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -105,6 +105,10 @@ class SettingsWindowController: NSWindowController {
             return
         }
         
+        // iMac：设置窗口存在期间切 regular 激活策略（accessory 下失焦再点
+        // 窗口会出现点击/键盘"无响应"的半死态），关闭时归还
+        DockPolicyManager.shared.push()
+
         // Show the window with proper ordering
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
@@ -140,6 +144,7 @@ class SettingsWindowController: NSWindowController {
 
 extension SettingsWindowController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
+        DockPolicyManager.shared.pop()
         relinquishFocus()
     }
     
