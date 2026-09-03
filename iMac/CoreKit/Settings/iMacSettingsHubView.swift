@@ -75,8 +75,8 @@ struct iMacSettingsHubView: View {
             }
         }
         .listStyle(.sidebar)
-        // 一级菜单必须宽于二级菜单（160/168）且不截断模块名（"菜单栏管理"5 字）
-        .navigationSplitViewColumnWidth(min: 250, ideal: 280, max: 360)
+        // 一级菜单必须宽于二级菜单（160/168）且不截断/压缩模块名
+        .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
         // 系统侧栏按钮必须在这里（分栏内容上）移除，挂在 NavigationSplitView
         // 外层不生效——标题后会残留一个系统开关按钮（自定义按钮在标题栏附件）
         .toolbar(removing: .sidebarToggle)
@@ -105,6 +105,9 @@ struct iMacSettingsHubView: View {
                         )
                 )
             Text(title)
+                .lineLimit(1)
+                // 防压缩/截断：文字按理想宽度渲染，不随可用宽度缩水
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(.primary)
             Spacer(minLength: 4)
             trailing()
