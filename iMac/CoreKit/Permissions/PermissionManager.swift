@@ -25,6 +25,11 @@ final class PermissionManager: ObservableObject {
     @Published private(set) var accessibilityGranted: Bool
     @Published private(set) var screenRecordingGranted: Bool
 
+    /// 屏幕录制授权在 app 运行中完成（系统限制：运行中进程截屏仍不可用，需重启）
+    @Published private(set) var needsRelaunchForScreenRecording = false
+
+    nonisolated static let accessibilityDidChange = Notification.Name("iMac.accessibilityDidChange")
+
     private var pollTimer: Timer?
 
     private init() {
@@ -65,10 +70,33 @@ final class PermissionManager: ObservableObject {
         }
     }
 
-    /// 立即刷新一次全部状态
+    /// 立即刷新一次全部状态；翻转时广播并联动依赖系统
     func refresh() {
+        let oldAX = accessibilityGranted
+        let oldSR = screenRecordingGranted
         accessibilityGranted = Self.checkAccessibility()
         screenRecordingGranted = Self.checkScreenRecording()
+
+        if accessibilityGranted != oldAX {
+            // 辅助功能授权即时生效；重初始化依赖 AX 的系统（Thaw 菜单栏管理等）
+            NotificationCenter.default.post(name: Self.accessibilityDidChange, object: nil)
+        }
+        if screenRecordingGranted != oldSR, screenRecordingGranted {
+            // 屏幕录制：系统限制运行中进程拿不到画面，标记需重启
+            needsRelaunchForScreenRecording = true
+        }
+    }
+
+    /// 重启 app（屏幕录制授权生效需新进程）
+    func relaunchToApplyPermissions() {
+        guard let bundleURL = Bundle.main.bundleURL as URL? else { return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        Task {
+            _ = try? await NSWorkspace.shared.openApplication(at: bundleURL, configuration: cfg)
+            try? await Task.sleep(for: .milliseconds(300))
+            NSApp.terminate(nil)
+        }
     }
 
     /// 模块启动前的权限校验：缺失时返回 false 并触发引导

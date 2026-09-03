@@ -222,6 +222,27 @@ private struct PermissionsSettingsPage: View {
 
     var body: some View {
         Form {
+            if permissions.needsRelaunchForScreenRecording {
+                Section {
+                    HStack {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("屏幕录制授权已检测到")
+                                .font(.body.weight(.medium))
+                            Text("macOS 限制：需要重启 iMac 后截图/录屏才会生效")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("立即重启") {
+                            permissions.relaunchToApplyPermissions()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
             Section {
                 permissionRow(
                     title: "辅助功能",

@@ -10,6 +10,7 @@ final class ThawCoreBridge: @unchecked Sendable {
 
     private(set) var appState: AppState?
     private var started = false
+    private var restartObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -17,6 +18,22 @@ final class ThawCoreBridge: @unchecked Sendable {
     func start() {
         guard !started else { return }
         started = true
+
+        // 辅助功能授权在运行中完成时自动重启 Thaw（其启动链按授权状态分支，
+        // 授权即时生效无需重启 app）
+        if restartObserver == nil {
+            restartObserver = NotificationCenter.default.addObserver(
+                forName: PermissionManager.accessibilityDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.started else { return }
+                    self.stop()
+                    self.start()
+                }
+            }
+        }
 
         let state = AppState()
         appState = state
