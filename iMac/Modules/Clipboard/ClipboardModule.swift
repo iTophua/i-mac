@@ -95,11 +95,12 @@ final class ClipboardModule: AppModule {
     func togglePanel() {
         if drawer == nil {
             let hosting = NSHostingView(
-                rootView: ClipboardPanelView(onClose: { [weak self] in
+                rootView: iMacClipboardPanelView(onClose: { [weak self] in
                     self?.drawer?.hide()
                 })
             )
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 420)
+            hosting.autoresizingMask = [.width, .height]
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.72, height: 430)
         }
         drawer?.toggle()
     }
