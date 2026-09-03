@@ -46,16 +46,16 @@ final class NotchModule: AppModule {
     }
 
     var settingsView: AnyView? {
+        // 原生灵动岛设置整体嵌入（侧栏子页导航 + 搜索），过滤被 iMac 全局
+        // 设置替代的项（登录自启/退出按钮/关于更新页）
         AnyView(
-            Form {
-                LabeledContent("说明") {
-                    Text("刘海窗口由 Atoll 原生系统驱动：悬停展开、媒体控制、日历、计时器、Shelf、大小变化行为等。\n这些能力的详细设置在本设置窗口左侧各原生页面（外观/媒体/日历/快捷键等）。\n关闭上方总开关可隐藏刘海并释放其资源。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            SettingsView(updaterController: nil, embedded: true)
+                .onAppear {
+                    UserDefaults.standard.set(true, forKey: "iMac.settings.embedded")
                 }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("灵动岛")
+                .onDisappear {
+                    UserDefaults.standard.set(false, forKey: "iMac.settings.embedded")
+                }
         )
     }
 

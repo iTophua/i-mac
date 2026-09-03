@@ -28,15 +28,13 @@ final class iMacAppDelegate: AppDelegate {
         // Atoll 完整启动：刘海窗口创建、LockScreen/Music/Shelf 等管理器初始化
         super.applicationDidFinishLaunching(notification)
 
-        // iMac 自有功能模块（剪贴板/启动台/终端/截图/翻译/监控/清理/卸载器/菜单栏管理）
+        // iMac 自有功能模块（剪贴板/启动台/终端/截图/翻译/系统维护/菜单栏管理/灵动岛）
         ModuleRegistry.shared.register(ClipboardModule.shared)
-        ModuleRegistry.shared.register(CleanModule.shared)
         ModuleRegistry.shared.register(LauncherModule.shared)
         ModuleRegistry.shared.register(ScreenshotModule.shared)
         ModuleRegistry.shared.register(TranslateModule.shared)
         ModuleRegistry.shared.register(TerminalModule.shared)
-        ModuleRegistry.shared.register(MonitorModule.shared)
-        ModuleRegistry.shared.register(ConsoleModule.shared)
+        ModuleRegistry.shared.register(SystemCareModule.shared)
         ModuleRegistry.shared.register(NotchModule.shared)
         ModuleRegistry.shared.register(MenuBarModule.shared)
 

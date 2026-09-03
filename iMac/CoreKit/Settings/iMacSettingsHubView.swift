@@ -42,6 +42,7 @@ struct iMacSettingsHubView: View {
                 navRow("通用", icon: "gearshape", tint: .gray, destination: "imac.general")
                 navRow("权限与授权", icon: "lock.shield", tint: .blue, destination: "imac.permissions")
                     .badge(permissionIssueCount == 0 ? 0 : permissionIssueCount)
+                navRow("关于与更新", icon: "info.circle", tint: .secondary, destination: "imac.about")
             } header: {
                 Text("通用设置")
             }
@@ -140,6 +141,8 @@ struct iMacSettingsHubView: View {
             GeneralSettingsPage()
         case "imac.permissions":
             PermissionsSettingsPage()
+        case "imac.about":
+            AboutPage()
         default:
             ModuleDetailPage(moduleID: id)
         }
@@ -160,9 +163,7 @@ struct iMacSettingsHubView: View {
         "terminal": "全局终端、标签分屏、SSH 会话",
         "screenshot": "截图、录屏、滚动截屏、OCR",
         "translate": "划词翻译、多引擎降级",
-        "monitor": "卡片监控、传感器、测速、告警",
-        "clean": "智能清理、垃圾扫描、大文件",
-        "console": "应用卸载、磁盘透视",
+        "systemcare": "系统监控 + 智能清理 + 应用卸载（三合一）",
         "menubar": "菜单栏三段管理、自动收起（Thaw）",
         "notch": "刘海灵动岛（媒体/日历/计时器/Shelf）",
     ]
@@ -170,7 +171,7 @@ struct iMacSettingsHubView: View {
     private static let tints: [String: Color] = [
         "clipboard": .blue, "launcher": .orange, "terminal": .gray,
         "screenshot": .purple, "translate": .green, "monitor": .red,
-        "clean": .cyan, "console": .indigo, "menubar": .mint, "notch": .black,
+        "systemcare": .red, "menubar": .mint, "notch": .black,
     ]
 }
 
@@ -392,4 +393,50 @@ extension Notification.Name {
 final class iMacSettingsRouter: ObservableObject {
     static let shared = iMacSettingsRouter()
     @Published var path: [String] = []
+}
+
+
+// MARK: - 关于与更新页
+
+private struct AboutPage: View {
+    var body: some View {
+        Form {
+            Section("版本") {
+                LabeledContent("iMac") {
+                    Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section {
+                Button("检查更新") {
+                    SettingsWindowController.shared.updater?.updater.checkForUpdates()
+                }
+            } header: {
+                Text("更新")
+            } footer: {
+                Text("基于 Sparkle。开发期可手动检查；发布渠道配置后自动提醒。")
+            }
+
+            Section("开源致谢") {
+                LabeledContent("Atoll（DynamicIsland）") {
+                    Text("GPL-3.0 · 灵动岛")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Thaw / Ice") {
+                    Text("GPL-3.0 · 菜单栏管理")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("SwiftTerm / Defaults / Pow / KeyboardShortcuts / Sparkle") {
+                    Text("各自许可证")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("关于与更新")
+    }
 }

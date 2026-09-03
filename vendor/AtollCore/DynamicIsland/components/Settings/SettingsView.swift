@@ -307,8 +307,14 @@ struct SettingsView: View {
 
     let updaterController: SPUStandardUpdaterController?
 
-    init(updaterController: SPUStandardUpdaterController? = nil) {
+    /// iMac 层嵌入模式：作为"灵动岛"模块详情嵌入统一设置窗口。
+    /// 过滤 .imac（避免自套）与 .about（由 iMac 关于与更新页替代），
+    /// 隐藏工具栏退出按钮与登录自启（由 iMac 通用页替代）。
+    var embedded: Bool = false
+
+    init(updaterController: SPUStandardUpdaterController? = nil, embedded: Bool = false) {
         self.updaterController = updaterController
+        self.embedded = embedded
     }
 
     var body: some View {
@@ -525,7 +531,11 @@ struct SettingsView: View {
             .about
         ]
 
-        return ordered.filter { isTabVisible($0) }
+        var tabs = ordered.filter { isTabVisible($0) }
+        if embedded {
+            tabs.removeAll { $0 == .imac || $0 == .about }
+        }
+        return tabs
     }
 
     /// Groups the filtered tabs into sidebar sections, preserving both
@@ -1120,10 +1130,12 @@ struct AtollGeneralSettings: View {
                     Text("Menubar icon")
                 }
                 .settingsHighlight(id: highlightID("Menubar icon"))
-                LaunchAtLogin.Toggle {
-                    Text("Launch at login")
+                if !UserDefaults.standard.bool(forKey: "iMac.settings.embedded") {
+                    LaunchAtLogin.Toggle {
+                        Text("Launch at login")
+                    }
+                    .settingsHighlight(id: highlightID("Launch at login"))
                 }
-                .settingsHighlight(id: highlightID("Launch at login"))
                 Defaults.Toggle(key: .showOnAllDisplays) {
                     Text("Show on all displays")
                 }
@@ -1223,10 +1235,12 @@ struct AtollGeneralSettings: View {
             gestureControls()
         }
         .toolbar {
-            Button("Quit app") {
-                NSApp.terminate(self)
+            if !UserDefaults.standard.bool(forKey: "iMac.settings.embedded") {
+                Button("Quit app") {
+                    NSApp.terminate(self)
+                }
+                .controlSize(.extraLarge)
             }
-            .controlSize(.extraLarge)
         }
         .navigationTitle("General")
         .onChange(of: openNotchOnHover) {

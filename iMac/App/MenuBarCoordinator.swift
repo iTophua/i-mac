@@ -56,7 +56,7 @@ final class MenuBarCoordinator: NSObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] snapshot in
                 guard let self, let button = self.statusItem?.button else { return }
-                guard ModuleRegistry.shared.isEnabled("monitor") else {
+                guard ModuleRegistry.shared.isEnabled("systemcare") else {
                     button.title = ""
                     return
                 }
@@ -90,7 +90,7 @@ final class MenuBarCoordinator: NSObject {
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         let isRight = NSApp.currentEvent?.type == .rightMouseUp
-        if !isRight, ModuleRegistry.shared.isEnabled("monitor") {
+        if !isRight, ModuleRegistry.shared.isEnabled("systemcare") {
             MonitorModule.shared.presentPanel(from: sender)
         } else {
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
@@ -116,7 +116,7 @@ final class MenuBarCoordinator: NSObject {
         }
 
         // 监控面板（左键直达项也保留在菜单，供监控未启用习惯右键的用户）
-        if ModuleRegistry.shared.isEnabled("monitor") {
+        if ModuleRegistry.shared.isEnabled("systemcare") {
             let monitorItem = NSMenuItem(
                 title: "系统监控面板",
                 action: #selector(openMonitorPanel),

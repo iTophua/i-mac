@@ -154,6 +154,7 @@
 		411F547121D4BF6915E730C7 /* IceWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4471031E2858FD389EB51998 /* IceWindow.swift */; };
 		4147F9811384E59CE3920F3D /* ShortcutConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31AA47A8E4B03D89856340CC /* ShortcutConstants.swift */; };
 		41BD501ECE4AF757F37C9E4E /* Predicates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DA891BF0ED5436E1F14B21F /* Predicates.swift */; };
+		41CDE241D567B2D4DF07BC53 /* SystemCareModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A439F0E55AB7C488ED4D28EE /* SystemCareModule.swift */; };
 		42C897A15F02DD9EDDE37A19 /* Collections in Frameworks */ = {isa = PBXBuildFile; productRef = DB8EF4549B0B628A6E31C24A /* Collections */; };
 		42CFF64BEA88038137D88754 /* SharedExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7743A4EA7E317A88569C11AC /* SharedExtensions.swift */; };
 		434F05E2C4D7003C60F9EFFB /* KeychainReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C822137997271C0DE80E9A66 /* KeychainReader.swift */; };
@@ -985,6 +986,7 @@
 		A358977354DA3FB64F32130D /* LockScreenWeatherPanelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenWeatherPanelManager.swift; sourceTree = "<group>"; };
 		A3747581F9FBC313CCF5D0A3 /* LockScreenTimerWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenTimerWidget.swift; sourceTree = "<group>"; };
 		A3D1A7F834C3F745DD4AB402 /* SystemHUDManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemHUDManager.swift; sourceTree = "<group>"; };
+		A439F0E55AB7C488ED4D28EE /* SystemCareModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemCareModule.swift; sourceTree = "<group>"; };
 		A47CB9E1DB279BFE240ED139 /* AXHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AXHelpers.swift; sourceTree = "<group>"; };
 		A47E6FF0023CA2CE215F3F8B /* CodexUsageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexUsageProvider.swift; sourceTree = "<group>"; };
 		A487CEFD833AE6F0E0257531 /* SelectionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionController.swift; sourceTree = "<group>"; };
@@ -1247,6 +1249,14 @@
 				163E6E2978E557D29DADD914 /* Views */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		03D605B9591C4E4523CC7B22 /* SystemCare */ = {
+			isa = PBXGroup;
+			children = (
+				A439F0E55AB7C488ED4D28EE /* SystemCareModule.swift */,
+			);
+			path = SystemCare;
 			sourceTree = "<group>";
 		};
 		079D0DA9245A241A217BAC14 /* Resources */ = {
@@ -1910,6 +1920,7 @@
 				779DAE295C2246C0DAA55573 /* Monitor */,
 				9E88DAABE2491C9CFD0536CF /* Notch */,
 				0D6A9CB1B9A6EEBB682C516B /* Screenshot */,
+				03D605B9591C4E4523CC7B22 /* SystemCare */,
 				68D33E33FAB5150780684434 /* Terminal */,
 				97548C303E092F4ACDB0048B /* Translate */,
 			);
@@ -3408,6 +3419,7 @@
 				B54A91E51909CDDA569B5924 /* StubManagers.swift in Sources */,
 				8B7E7FC5F25F0FEAAF1B9ABE /* Swizzling.swift in Sources */,
 				79B18181EBA0EE1D704B9924 /* SystemAppearance.swift in Sources */,
+				41CDE241D567B2D4DF07BC53 /* SystemCareModule.swift in Sources */,
 				4584BFCCF12681D2106CC041 /* SystemChangesObserver.swift in Sources */,
 				FD77AD5B9C15DB5976E20B09 /* SystemDisplayManager.swift in Sources */,
 				03B54C918F84C6C902AE8DED /* SystemEventIndicatorModifier.swift in Sources */,

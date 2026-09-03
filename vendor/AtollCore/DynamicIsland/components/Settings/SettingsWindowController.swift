@@ -30,7 +30,7 @@ class SettingsWindowController: NSWindowController {
     
     private init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 600),
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -45,6 +45,9 @@ class SettingsWindowController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
     
+    /// iMac 层：关于与更新页用（Sparkle 检查更新）
+    var updater: SPUStandardUpdaterController? { updaterController }
+
     func setUpdaterController(_ controller: SPUStandardUpdaterController) {
         self.updaterController = controller
         // Recreate the content view with the proper updater controller
@@ -72,8 +75,8 @@ class SettingsWindowController: NSWindowController {
         window.isRestorable = true
         window.identifier = NSUserInterfaceItemIdentifier("DynamicIslandSettingsWindow")
         
-        // Create the SwiftUI content
-        let settingsView = SettingsView(updaterController: updaterController)
+        // iMac 层：窗口根 = iMac 设置中心（模块详情内嵌灵动岛/Thaw 原生设置）
+        let settingsView = iMacSettingsHubView()
         let hostingView = NSHostingView(rootView: settingsView)
         window.contentView = hostingView
         
@@ -89,10 +92,6 @@ class SettingsWindowController: NSWindowController {
         // Ensure window exists
         _ = window
 
-        NotificationCenter.default.post(
-            name: Notification.Name("iMac.selectSettingsTab"),
-            object: "imac"
-        )
 
         // Reassert regular window semantics in case any prior state mutated this window.
         window?.level = .normal
