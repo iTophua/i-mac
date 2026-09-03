@@ -70,7 +70,11 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case about
 
     var id: String { rawValue }
+}
 
+extension SettingsTab: Hashable {}
+
+extension SettingsTab {
     /// Which sidebar group this tab belongs to.
     var group: SettingsTabGroup {
         switch self {
@@ -328,49 +332,43 @@ struct SettingsView: View {
         }
     }
 
-    /// iMac 嵌入专用：顶部切换条 + 详情（无侧栏、无搜索），Thaw 设置页同款布局
+    /// iMac 嵌入专用：内容区二级菜单（子页列表 → 推入对应原生设置页）
     private var tabbedEmbeddingLayout: some View {
-        VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(availableTabs, id: \.self) { tab in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                selectedTab = tab
+        NavigationStack {
+            List {
+                ForEach(groupedFilteredTabs, id: \.group) { section in
+                    Section(section.group.title ?? "") {
+                        ForEach(section.tabs, id: \.self) { tab in
+                            NavigationLink(value: tab) {
+                                HStack(spacing: 9) {
+                                    Image(systemName: tab.systemImage)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 22, height: 22)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 5.5)
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: [tab.tint.opacity(0.9), tab.tint.opacity(0.65)],
+                                                        startPoint: .top, endPoint: .bottom
+                                                    )
+                                                )
+                                        )
+                                    Text(tab.title)
+                                }
                             }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: tab.systemImage)
-                                    .font(.system(size: 11, weight: .medium))
-                                Text(tab.title)
-                                    .font(.callout.weight(resolvedSelection == tab ? .semibold : .regular))
-                            }
-                            .foregroundStyle(resolvedSelection == tab ? Color.white : Color.primary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule().fill(
-                                    resolvedSelection == tab
-                                        ? AnyShapeStyle(Color.accentColor)
-                                        : AnyShapeStyle(Color.primary.opacity(0.05))
-                                )
-                            )
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
             }
-            Divider()
-            // resolvedSelection：selectedTab 不在 availableTabs（.imac 初始值
-            // 在嵌入模式被过滤）时回退首项——否则 detailView(.imac) 会再渲染
-            // iMac Hub 造成无限递归嵌套，主线程卡死
-            detailView(for: resolvedSelection)
+            .listStyle(.inset)
+            .environment(\.defaultMinListRowHeight, 40)
+            .navigationTitle("灵动岛")
+            .navigationDestination(for: SettingsTab.self) { tab in
+                detailView(for: tab)
+                    .environmentObject(highlightCoordinator)
+            }
         }
-        // SettingsForm 等子页经 @EnvironmentObject 取高亮协调器，缺失即崩
-        .environmentObject(highlightCoordinator)
-        .background(Color(NSColor.windowBackgroundColor))
     }
 
     private var navigationSplitViewBody: some View {

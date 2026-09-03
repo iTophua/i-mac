@@ -68,33 +68,96 @@ final class ThawCoreBridge: @unchecked Sendable {
     }
 }
 
-/// Thaw 原生设置页合集（TabView 呈现，与原版 Settings 窗口同源页面）
+/// Thaw 原生设置页：内容区二级菜单（子页列表 → 推入对应原生页）
 private struct MenuBarModuleSettingsRoot: View {
     @Environment(AppState.self) private var appState: AppState
 
-    var body: some View {
-        TabView {
-            GeneralSettingsPane(
-                    settings: appState.settings.general,
-                    advancedSettings: appState.settings.advanced
-                )
-                .tabItem { Label("通用", systemImage: "gearshape") }
-                MenuBarLayoutSettingsPane(
-                    itemManager: appState.itemManager,
-                    advancedSettings: appState.settings.advanced
-                )
-                    .tabItem { Label("菜单栏布局", systemImage: "sidebar.leading") }
-                MenuBarAppearanceSettingsPane(
-                    appearanceManager: appState.appearanceManager
-                )
-                    .tabItem { Label("外观", systemImage: "paintpalette") }
-                HotkeysSettingsPane(settings: appState.settings.hotkeys)
-                    .tabItem { Label("快捷键", systemImage: "keyboard") }
-                DisplaySettingsPane(displaySettings: appState.settings.displaySettings)
-                    .tabItem { Label("显示器", systemImage: "display") }
-                AdvancedSettingsPane(settings: appState.settings.advanced)
-                    .tabItem { Label("高级", systemImage: "wrench.and.screwdriver") }
+    /// 子页路由（枚举天然 Hashable）
+    private enum SubPage: String, CaseIterable, Identifiable {
+        case general, layout, appearance, hotkeys, display, advanced
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .general: "通用"
+            case .layout: "菜单栏布局"
+            case .appearance: "外观"
+            case .hotkeys: "快捷键"
+            case .display: "显示器"
+            case .advanced: "高级"
+            }
         }
-        .padding(-8)
+
+        var icon: String {
+            switch self {
+            case .general: "gearshape"
+            case .layout: "sidebar.leading"
+            case .appearance: "paintpalette"
+            case .hotkeys: "keyboard"
+            case .display: "display"
+            case .advanced: "wrench.and.screwdriver"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .general: .gray
+            case .layout: .mint
+            case .appearance: .purple
+            case .hotkeys: .blue
+            case .display: .cyan
+            case .advanced: .orange
+            }
+        }
+
+        @ViewBuilder
+        func content(appState: AppState) -> some View {
+            switch self {
+            case .general:
+                GeneralSettingsPane(settings: appState.settings.general, advancedSettings: appState.settings.advanced)
+            case .layout:
+                MenuBarLayoutSettingsPane(itemManager: appState.itemManager, advancedSettings: appState.settings.advanced)
+            case .appearance:
+                MenuBarAppearanceSettingsPane(appearanceManager: appState.appearanceManager)
+            case .hotkeys:
+                HotkeysSettingsPane(settings: appState.settings.hotkeys)
+            case .display:
+                DisplaySettingsPane(displaySettings: appState.settings.displaySettings)
+            case .advanced:
+                AdvancedSettingsPane(settings: appState.settings.advanced)
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(SubPage.allCases) { page in
+                NavigationLink(value: page) {
+                    HStack(spacing: 9) {
+                        Image(systemName: page.icon)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5.5)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [page.tint.opacity(0.9), page.tint.opacity(0.65)],
+                                            startPoint: .top, endPoint: .bottom
+                                        )
+                                    )
+                            )
+                        Text(page.title)
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .environment(\.defaultMinListRowHeight, 40)
+            .navigationTitle("菜单栏管理")
+            .navigationDestination(for: SubPage.self) { page in
+                page.content(appState: appState)
+            }
+        }
     }
 }
