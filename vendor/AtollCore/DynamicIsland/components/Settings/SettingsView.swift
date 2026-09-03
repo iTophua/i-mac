@@ -341,6 +341,7 @@ struct SettingsView: View {
                         ForEach(section.tabs, id: \.self) { tab in
                             subpageRow(tab)
                                 .tag(tab)
+                                .listRowSeparator(.hidden)
                         }
                     }
                 }
@@ -358,6 +359,7 @@ struct SettingsView: View {
                     .environmentObject(highlightCoordinator)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .toolbarBackground(.hidden, for: .automatic)
         }
         .background(Color(NSColor.windowBackgroundColor))
         .overlay(alignment: .leading) {

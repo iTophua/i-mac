@@ -138,6 +138,7 @@ private struct MenuBarModuleSettingsRoot: View {
                 ForEach(SubPage.allCases) { page in
                     subpageRow(page)
                         .tag(page)
+                        .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.inset)
@@ -150,6 +151,7 @@ private struct MenuBarModuleSettingsRoot: View {
                 selected.content(appState: appState)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .toolbarBackground(.hidden, for: .automatic)
         }
         .background(Color(NSColor.windowBackgroundColor))
         .overlay(alignment: .leading) {
