@@ -136,6 +136,10 @@ private struct MenuBarModuleSettingsRoot: View {
         }
     }
 
+    // 首帧空渲染一拍再挂真实内容：IceForm 在 NavigationStack 内首帧
+    // 尺寸塌陷导致首开整页空白（切换子页触发重建才恢复）
+    @State private var contentReady = false
+
     var body: some View {
         HStack(spacing: 0) {
             ScrollView {
@@ -161,13 +165,25 @@ private struct MenuBarModuleSettingsRoot: View {
             Divider()
 
             NavigationStack {
-                selected.content(appState: appState)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if contentReady {
+                        selected.content(appState: appState)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .toolbarBackground(.hidden, for: .automatic)
         }
         .background(Color(NSColor.windowBackgroundColor))
         .formStyle(.grouped)
+        .onAppear {
+            // 下一拍再挂内容，确保 NavigationStack 首帧布局完成
+            DispatchQueue.main.async {
+                contentReady = true
+            }
+        }
     }
 
     private func subpageRow(_ page: SubPage, isSelected: Bool, action: @escaping () -> Void) -> some View {
