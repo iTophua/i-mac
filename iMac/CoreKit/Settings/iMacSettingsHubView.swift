@@ -10,19 +10,13 @@ struct iMacSettingsHubView: View {
     @ObservedObject private var router = iMacSettingsRouter.shared
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: sidebarVisibility) {
             sidebar
         } detail: {
             detail
         }
-        // 标题用工具栏 principal 项渲染（原生标题已隐藏）：
-        // 布局为 [红绿灯][侧栏收起按钮][标题]，满足按钮在红绿灯后、标题前
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(currentTitle)
-                    .font(.headline)
-            }
-        }
+        // 系统侧栏按钮移除（标题栏附件视图提供自绘按钮：红绿灯后、无底色、位置恒定）
+        .toolbar(removing: .sidebarToggle)
         .onReceive(NotificationCenter.default.publisher(for: .iMacOpenModuleSettings)) { note in
             if let id = note.object as? String {
                 router.selectedID = id
@@ -30,14 +24,11 @@ struct iMacSettingsHubView: View {
         }
     }
 
-    private var currentTitle: String {
-        switch router.selectedID {
-        case "imac.general": "通用"
-        case "imac.permissions": "权限与授权"
-        case "imac.about": "关于与更新"
-        default:
-            registry.module(id: router.selectedID)?.displayName ?? "iMac"
-        }
+    private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { router.sidebarCollapsed ? .detailOnly : .all },
+            set: { router.sidebarCollapsed = ($0 == .detailOnly) }
+        )
     }
 
     // MARK: - 侧栏
@@ -446,6 +437,25 @@ private struct AboutPage: View {
     }
 }
 
+/// 标题栏附件按钮：侧栏显示/隐藏（无底色，位置恒定在红绿灯后、标题前）
+struct SettingsSidebarToggleButton: View {
+    @ObservedObject private var router = iMacSettingsRouter.shared
+
+    var body: some View {
+        Button {
+            router.sidebarCollapsed.toggle()
+        } label: {
+            Image(systemName: "sidebar.leading")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(router.sidebarCollapsed ? Color.primary : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 30, height: 22)
+        .contentShape(Rectangle())
+        .help("显示或隐藏边栏")
+    }
+}
+
 // MARK: - 路由与深链
 
 extension Notification.Name {
@@ -457,6 +467,19 @@ extension Notification.Name {
 final class iMacSettingsRouter: ObservableObject {
     static let shared = iMacSettingsRouter()
     @Published var selectedID: String = "imac.general"
+    /// 侧栏收起状态（标题栏附件按钮 ↔ NavigationSplitView 双向）
+    @Published var sidebarCollapsed = false
+
+    /// 窗口标题（原生标题栏纯文本渲染）
+    static func title(for id: String) -> String {
+        switch id {
+        case "imac.general": "通用"
+        case "imac.permissions": "权限与授权"
+        case "imac.about": "关于与更新"
+        default:
+            ModuleRegistry.shared.module(id: id)?.displayName ?? "iMac"
+        }
+    }
 
     static func summary(for moduleID: String) -> String? {
         summaries[moduleID]

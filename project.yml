@@ -83,9 +83,11 @@ targets:
         createIntermediateGroups: true
       - path: vendor/AtollCore/DynamicIsland/audio/AudioBridge.mm
       - path: vendor/AtollCore/DynamicIsland/audio/AudioProcessor.cpp
-      - path: vendor/AtollCore/Frameworks
+      # 媒体控制器 perl 适配器：脚本与框架都须位于 Resources 根
+      # （NowPlayingController/MediaChecker 按 resourceURL 根路径查找）
+      - path: vendor/AtollCore/mediaremote-adapter/mediaremote-adapter.pl
+      - path: vendor/AtollCore/mediaremote-adapter/MediaRemoteAdapter.framework
         type: folder
-        buildPhase: resources
     dependencies:
       - package: SwiftTerm
       - package: Defaults

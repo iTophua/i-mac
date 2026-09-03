@@ -21,6 +21,7 @@
  */
 
 import AppKit
+import Combine
 import SwiftUI
 import Sparkle
 
@@ -64,9 +65,10 @@ class SettingsWindowController: NSWindowController {
         // 标题栏透明融合：去掉窗口标题栏底部分隔线（用户要求；交通灯保留，
         // 模块头部条自己的底线在内容区不受影响）
         window.titlebarAppearsTransparent = true
-        // iMac 层：标题改由 SwiftUI 工具栏 principal 项渲染（居中），
-        // 侧栏收起按钮因此排在红绿灯之后、标题之前
-        window.titleVisibility = .hidden
+        // 原生标题（纯文本无背景）；侧栏收起按钮由标题栏附件视图提供
+        // （红绿灯后、标题前、位置恒定），SwiftUI 系统侧栏按钮在 Hub 里移除
+        window.titleVisibility = .visible
+        window.title = "iMac"
         window.isMovableByWindowBackground = true
         window.level = .normal
         
@@ -100,8 +102,27 @@ class SettingsWindowController: NSWindowController {
         // Handle window closing
         window.delegate = self
 
+        // 侧栏收起按钮：标题栏左侧附件视图（红绿灯之后、原生标题之前）。
+        // 不放 toolbar——工具栏项在 Tahoe 有玻璃底板且侧栏收起时会随
+        // splitViewSeparator 移除而重排移位；附件视图位置恒定、无底色。
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .left
+        let host = NSHostingView(rootView: SettingsSidebarToggleButton())
+        host.frame = NSRect(x: 0, y: 0, width: 34, height: 24)
+        accessory.view = host
+        window.addTitlebarAccessoryViewController(accessory)
+
+        // 标题跟随侧栏选中项（原生标题无背景）
+        titleCancellable = iMacSettingsRouter.shared.$selectedID
+            .receive(on: RunLoop.main)
+            .sink { [weak self] id in
+                self?.window?.title = iMacSettingsRouter.title(for: id)
+            }
+
         ScreenCaptureVisibilityManager.shared.register(window, scope: .panelsOnly)
     }
+
+    private var titleCancellable: AnyCancellable?
     
     /// 打开设置窗口。iMac 层注入：每次打开都选中 iMac 应用设置页
     /// （用户从托盘/模块菜单/深链进入的预期目的地），灵动岛原生页从侧栏自选。

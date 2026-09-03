@@ -6,6 +6,7 @@
 //  Copyright (Thaw) © 2026 Toni Förster
 //  Licensed under the GNU GPLv3
 
+import AppKit
 import CoreGraphics
 import Foundation
 import os.lock
@@ -91,22 +92,94 @@ extension MenuBarItemService {
             }
         }
 
-        /// 进程内源 PID 解析：CGWindowList 的 kCGWindowOwnerPID 不需要 XPC。
+        /// 进程内源 PID 解析（XPC helper 未随包时的回退）。
+        /// 镜像上游 MenuBarItemService/SourcePIDCache 的语义：
+        /// 1. CC 托管的泛型 Item-N 槽位绝不记到 Control Center 头上——
+        ///    那会让 isTransientControlCenterItem 为真，条目被当成临时
+        ///    Live Activity 从布局缓存里过滤掉（微信/QQ 音乐等全部消失）。
+        ///    留 nil 交给 marker 配对解析真实应用。
+        /// 2. 窗口标题即运行中应用的 bundle ID → 直接归属该应用
+        ///    （上游 exact-title pass）。
+        /// 3. 其余取 CG owner PID。
+        /// 4. 仍为 nil 的泛型图标走 MarkerPairResolver 宽度配对
+        ///    （bundle-ID 命名的 marker 窗口可能在另一台显示器的菜单栏上，
+        ///    所以扫全量 layer-25 窗口而不只是传入列表）。
         nonisolated private static func resolveSourcePIDsInProcess(for windows: [WindowInfo]) -> [pid_t?] {
-            let info = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-            var pidsByWindowID: [CGWindowID: pid_t] = [:]
-            for entry in info {
+            let ccBundleID = "com.apple.controlcenter"
+            let ownBundleID = Bundle.main.bundleIdentifier ?? "com.itophua.imac"
+
+            let allInfo = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+            var pidByWindowID = [CGWindowID: pid_t]()
+            var markerInputs = [(windowID: CGWindowID, title: String?, size: CGSize, owningPID: pid_t?)]()
+            for entry in allInfo {
                 guard
                     let windowID = entry[kCGWindowNumber as String] as? CGWindowID,
-                    let pid = entry[kCGWindowOwnerPID as String] as? pid_t
-                else {
+                    let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                    (entry[kCGWindowLayer as String] as? Int) == 25
+                else { continue }
+                pidByWindowID[windowID] = pid
+                let boundsDict = entry[kCGWindowBounds as String] as? [String: Any]
+                let width = CGFloat((boundsDict?["Width"] as? NSNumber)?.doubleValue ?? 0)
+                markerInputs.append((
+                    windowID: windowID,
+                    title: entry[kCGWindowName as String] as? String,
+                    size: CGSize(width: width, height: 0),
+                    owningPID: pid
+                ))
+            }
+
+            var result = [pid_t?](repeating: nil, count: windows.count)
+            for (index, window) in windows.enumerated() {
+                let ownerBundle = NSRunningApplication(processIdentifier: window.ownerPID)?.bundleIdentifier
+                if MarkerPairResolver.isCCHostedGenericSlot(
+                    appBundleID: ownerBundle,
+                    windowTitle: window.title,
+                    ccBundleID: ccBundleID
+                ) {
                     continue
                 }
-                pidsByWindowID[windowID] = pid
+                if let title = window.title,
+                   let pid = NSRunningApplication.runningApplications(withBundleIdentifier: title).first?.processIdentifier {
+                    result[index] = pid
+                    continue
+                }
+                result[index] = pidByWindowID[window.windowID] ?? window.ownerPID
             }
-            return windows.map { window in
-                pidsByWindowID[window.windowID] ?? window.ownerPID
+
+            let unresolved = windows.enumerated().compactMap { index, window -> (Int, MarkerPairResolver.UnresolvedIcon)? in
+                guard result[index] == nil else { return nil }
+                return (index, MarkerPairResolver.UnresolvedIcon(
+                    windowID: window.windowID,
+                    title: window.title,
+                    size: window.bounds.size
+                ))
             }
+            guard !unresolved.isEmpty else { return result }
+
+            let markers = MarkerPairResolver.extractMarkers(
+                from: markerInputs,
+                thawControlItemPrefix: "Thaw.ControlItem.",
+                thawBundleID: ownBundleID
+            )
+            let resolutions = MarkerPairResolver.resolve(
+                unresolvedIcons: unresolved.map { $0.1 },
+                markers: markers,
+                thawBundleID: ownBundleID,
+                ccBundleID: ccBundleID,
+                pidToBundleID: { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier },
+                bundleIDToPID: { bundleID in
+                    NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
+                }
+            )
+            guard !resolutions.isEmpty else { return result }
+            let pidByIcon = [CGWindowID: pid_t](
+                resolutions.map { ($0.iconWindowID, $0.resolvedPID) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for (index, window) in windows.enumerated() where result[index] == nil {
+                result[index] = pidByIcon[window.windowID]
+            }
+            return result
         }
     }
 }

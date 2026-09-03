@@ -155,7 +155,8 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
                     .appendingPathComponent("MediaRemoteAdapter.framework")
                     .path
         else {
-            assertionFailure("Could not find mediaremote-adapter.pl script or framework path")
+            // iMac：资源缺失时降级（媒体控制不可用）而非断言崩溃
+            NSLog("iMac FilteredNowPlayingController: mediaremote-adapter.pl 或 MediaRemoteAdapter.framework 未打包，媒体控制不可用")
             return
         }
 
@@ -187,7 +188,7 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
                 await self?.processJSONStream()
             }
         } catch {
-            assertionFailure("Failed to launch mediaremote-adapter.pl: \(error)")
+            NSLog("iMac FilteredNowPlayingController: 启动 mediaremote-adapter.pl 失败: \(error)")
         }
     }
 
