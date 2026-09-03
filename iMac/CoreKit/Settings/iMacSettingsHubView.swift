@@ -56,7 +56,7 @@ struct iMacSettingsHubView: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
+        .navigationSplitViewColumnWidth(min: 190, ideal: 205, max: 240)
     }
 
     private func row(

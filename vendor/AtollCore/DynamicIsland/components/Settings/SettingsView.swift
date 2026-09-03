@@ -345,15 +345,18 @@ struct SettingsView: View {
                     }
                 }
             }
-            .listStyle(.sidebar)
-            .environment(\.defaultMinListRowHeight, 38)
-            .frame(width: 200)
-
-            Divider()
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 36)
+            .frame(width: 168)
 
             detailView(for: resolvedSelection)
                 .environmentObject(highlightCoordinator)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+        .overlay(alignment: .leading) {
+            Divider()
         }
     }
 

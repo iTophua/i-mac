@@ -140,14 +140,17 @@ private struct MenuBarModuleSettingsRoot: View {
                         .tag(page)
                 }
             }
-            .listStyle(.sidebar)
-            .environment(\.defaultMinListRowHeight, 38)
-            .frame(width: 180)
-
-            Divider()
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 36)
+            .frame(width: 160)
 
             selected.content(appState: appState)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+        .overlay(alignment: .leading) {
+            Divider()
         }
     }
 
