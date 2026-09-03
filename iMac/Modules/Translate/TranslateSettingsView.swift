@@ -46,6 +46,7 @@ struct TranslateSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+                    ModuleHotkeySection(entries: ModuleHotkeys.entries(for: "translate"))
         }
         .formStyle(.grouped)
         .navigationTitle("翻译")

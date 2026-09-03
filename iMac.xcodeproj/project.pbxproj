@@ -153,6 +153,7 @@
 		5623D53EC3F62066553BBEC7 /* HotkeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D2379F2D61F03A3762C7C9 /* HotkeyCenter.swift */; };
 		567A090386427C66982C9158 /* MenuBarCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9556DF1A46F882A6D53021A6 /* MenuBarCoordinator.swift */; };
 		567A3062A3184BF62E36E62A /* YouTubeMusicNetworking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 935426DE57A7BD9DA3886671 /* YouTubeMusicNetworking.swift */; };
+		569F4BA491C642CD084B3073 /* ModuleHotkeySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3839F1F34595112D48E4E85 /* ModuleHotkeySection.swift */; };
 		5700B69046768F3088B076FF /* LauncherModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48319FE7517CCF5FA77D36E5 /* LauncherModule.swift */; };
 		57EE0224E3F7230B57F6A350 /* AudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 019EA042E37277A4B435F9AF /* AudioPlayer.swift */; };
 		57F513EE15ABE15D83CA78A4 /* DynamicIslandExtrasMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674249EDC674D24F6BC402AE /* DynamicIslandExtrasMenu.swift */; };
@@ -844,6 +845,7 @@
 		F193A56C495853B2F2574CE1 /* ShelfPersistenceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfPersistenceService.swift; sourceTree = "<group>"; };
 		F25241BD121399DF82CE15DB /* PinyinConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinyinConverter.swift; sourceTree = "<group>"; };
 		F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
+		F3839F1F34595112D48E4E85 /* ModuleHotkeySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleHotkeySection.swift; sourceTree = "<group>"; };
 		F6030BC182000D7F12A50F62 /* matters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = matters.swift; sourceTree = "<group>"; };
 		F6DE8C522EF51278B27E8300 /* SwiftTerm */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SwiftTerm; path = vendor/SwiftTerm; sourceTree = SOURCE_ROOT; };
 		F72BCCC76C4D84D81C331C41 /* TimerControlOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerControlOverlay.swift; sourceTree = "<group>"; };
@@ -1689,6 +1691,7 @@
 			isa = PBXGroup;
 			children = (
 				024705E386AE28F04F7A48DF /* iMacSettingsHubView.swift */,
+				F3839F1F34595112D48E4E85 /* ModuleHotkeySection.swift */,
 				08EBC4566242166D146BBC67 /* ShortcutsSettingsPage.swift */,
 			);
 			path = Settings;
@@ -2377,6 +2380,7 @@
 				F142CC572268415557A3B094 /* ModelPricing.swift in Sources */,
 				0DA4E13C4CF0FB81A2F51E31 /* ModelPricingManager.swift in Sources */,
 				3CC1CEC1A1DA5AE5507E62C6 /* ModelSelectionPanel.swift in Sources */,
+				569F4BA491C642CD084B3073 /* ModuleHotkeySection.swift in Sources */,
 				CC7117ED1FDF459057989211 /* ModuleRegistry.swift in Sources */,
 				69F80E5FD405F214A5085F96 /* MonitorAlerts.swift in Sources */,
 				2AD15AF6B7B880AEB3DC9755 /* MonitorComponents.swift in Sources */,

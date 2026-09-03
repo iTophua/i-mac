@@ -80,6 +80,28 @@ final class ScreenshotModule: AppModule {
         CommandRegistry.shared.unregister(id: "screenshot.closePins")
     }
 
+    var settingsView: AnyView? {
+        AnyView(
+            Form {
+                ModuleHotkeySection(entries: ModuleHotkeys.entries(for: "screenshot"))
+                Section("保存") {
+                    LabeledContent("截图目录") {
+                        Button("在 Finder 中打开") {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Pictures/iMac"))
+                        }
+                    }
+                }
+                Section("能力") {
+                    Text("区域截图（标注/马赛克/文字）、窗口截图、录屏（含系统音频）、滚动截屏、OCR 取词。工具条支持尺寸读数与像素级微调。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("截图")
+        )
+    }
+
     func menuItems() -> [NSMenuItem] {
         let captureItem = NSMenuItem(
             title: "截图  ⌘⇧A",

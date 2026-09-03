@@ -36,6 +36,21 @@ final class LauncherModule: AppModule {
         appIndex.stop()
     }
 
+    var settingsView: AnyView? {
+        AnyView(
+            Form {
+                ModuleHotkeySection(entries: ModuleHotkeys.entries(for: "launcher"))
+                Section("使用说明") {
+                    Text("⌥空格呼出；默认显示 2 行最近使用，悬停底栏展开全部（可滚动），输入即搜索（支持拼音/首字母/文件/命令/网页）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("启动台")
+        )
+    }
+
     func menuItems() -> [NSMenuItem] {
         let item = NSMenuItem(
             title: "打开启动台  ⌥Space",
