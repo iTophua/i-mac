@@ -78,7 +78,7 @@ struct ClipboardSettingsView: View {
                     addAppToBlacklist()
                 }
             }
-        ModuleHotkeySection(entries: ModuleHotkeys.entries(for: "clipboard"))
+        ModuleHotkeySection(moduleID: "clipboard", entries: ModuleHotkeys.entries(for: "clipboard"))
         }
         .formStyle(.grouped)
         .navigationTitle("剪贴板")

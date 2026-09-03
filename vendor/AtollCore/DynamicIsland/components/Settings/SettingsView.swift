@@ -343,14 +343,14 @@ struct SettingsView: View {
                                 Image(systemName: tab.systemImage)
                                     .font(.system(size: 11, weight: .medium))
                                 Text(tab.title)
-                                    .font(.callout.weight(selectedTab == tab ? .semibold : .regular))
+                                    .font(.callout.weight(resolvedSelection == tab ? .semibold : .regular))
                             }
-                            .foregroundStyle(selectedTab == tab ? Color.white : Color.primary)
+                            .foregroundStyle(resolvedSelection == tab ? Color.white : Color.primary)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
                             .background(
                                 Capsule().fill(
-                                    selectedTab == tab
+                                    resolvedSelection == tab
                                         ? AnyShapeStyle(Color.accentColor)
                                         : AnyShapeStyle(Color.primary.opacity(0.05))
                                 )
@@ -363,8 +363,13 @@ struct SettingsView: View {
                 .padding(.vertical, 9)
             }
             Divider()
-            detailView(for: selectedTab)
+            // resolvedSelection：selectedTab 不在 availableTabs（.imac 初始值
+            // 在嵌入模式被过滤）时回退首项——否则 detailView(.imac) 会再渲染
+            // iMac Hub 造成无限递归嵌套，主线程卡死
+            detailView(for: resolvedSelection)
         }
+        // SettingsForm 等子页经 @EnvironmentObject 取高亮协调器，缺失即崩
+        .environmentObject(highlightCoordinator)
         .background(Color(NSColor.windowBackgroundColor))
     }
 

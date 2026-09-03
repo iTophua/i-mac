@@ -16,6 +16,9 @@ struct ModuleHotkeySection: View {
         }
     }
 
+    /// 所属模块 id：改键后只重启该模块（全模块重启会连带灵动岛/Thaw
+    /// 整个系统重启，抢焦点导致设置面板"消失"）
+    let moduleID: String
     let entries: [Entry]
     @State private var conflictKey: String?
 
@@ -60,7 +63,8 @@ struct ModuleHotkeySection: View {
     }
 
     private func reapplyAll() {
-        ModuleRegistry.shared.modules.forEach { module in
+        // 只重启所属模块（热键在其 activate 内注册）
+        if let module = ModuleRegistry.shared.module(id: moduleID) {
             module.deactivate()
             module.activate()
         }

@@ -180,7 +180,7 @@ struct TerminalSettingsView: View {
                     showEditor = true
                 }
             }
-                    ModuleHotkeySection(entries: ModuleHotkeys.entries(for: "terminal"))
+                    ModuleHotkeySection(moduleID: "terminal", entries: ModuleHotkeys.entries(for: "terminal"))
         }
         .formStyle(.grouped)
         .navigationTitle("终端")

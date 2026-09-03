@@ -83,7 +83,7 @@ final class ScreenshotModule: AppModule {
     var settingsView: AnyView? {
         AnyView(
             Form {
-                ModuleHotkeySection(entries: ModuleHotkeys.entries(for: "screenshot"))
+                ModuleHotkeySection(moduleID: "screenshot", entries: ModuleHotkeys.entries(for: "screenshot"))
                 Section("保存") {
                     LabeledContent("截图目录") {
                         Button("在 Finder 中打开") {
