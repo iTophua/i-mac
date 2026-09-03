@@ -54,9 +54,25 @@ struct iMacSettingsHubView: View {
     }
 
     private func row(_ id: String, title: String, icon: String, tint: Color) -> some View {
-        Label(title, systemImage: icon)
-            .foregroundStyle(tint)
-            .tint(tint)
+        HStack(spacing: 9) {
+            // 彩色圆角图标底板（系统设置风格）
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5)
+                        .fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.9), tint.opacity(0.65)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                )
+            Text(title)
+                .foregroundStyle(.primary)
+        }
+        .tag(id)
     }
 
     private var brandHeader: some View {
@@ -314,11 +330,10 @@ private struct ModuleDetailPage: View {
                 .background(.bar)
                 .overlay(Divider(), alignment: .bottom)
 
-                // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）
+                // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）。
+                // 不包 ScrollView：内嵌页自带滚动/表格布局，外包会塌陷高度并被吸顶条遮挡。
                 if let view = module.settingsView {
-                    ScrollView {
-                        view
-                    }
+                    view
                 } else {
                     Text("该模块暂无专属设置。")
                         .foregroundStyle(.secondary)

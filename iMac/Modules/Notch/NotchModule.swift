@@ -49,7 +49,7 @@ final class NotchModule: AppModule {
         // 原生灵动岛设置整体嵌入（侧栏子页导航 + 搜索），过滤被 iMac 全局
         // 设置替代的项（登录自启/退出按钮/关于更新页）
         AnyView(
-            SettingsView(updaterController: nil, embedded: true)
+            SettingsView(updaterController: nil, embedded: true, tabbedEmbedding: true)
                 .onAppear {
                     UserDefaults.standard.set(true, forKey: "iMac.settings.embedded")
                 }

@@ -311,13 +311,64 @@ struct SettingsView: View {
     /// 过滤 .imac（避免自套）与 .about（由 iMac 关于与更新页替代），
     /// 隐藏工具栏退出按钮与登录自启（由 iMac 通用页替代）。
     var embedded: Bool = false
+    /// 嵌入时用顶部切换条布局（同 Thaw 设置页风格），替代自带侧栏
+    var tabbedEmbedding: Bool = false
 
-    init(updaterController: SPUStandardUpdaterController? = nil, embedded: Bool = false) {
+    init(updaterController: SPUStandardUpdaterController? = nil, embedded: Bool = false, tabbedEmbedding: Bool = false) {
         self.updaterController = updaterController
         self.embedded = embedded
+        self.tabbedEmbedding = tabbedEmbedding
     }
 
     var body: some View {
+        if tabbedEmbedding {
+            tabbedEmbeddingLayout
+        } else {
+            navigationSplitViewBody
+        }
+    }
+
+    /// iMac 嵌入专用：顶部切换条 + 详情（无侧栏、无搜索），Thaw 设置页同款布局
+    private var tabbedEmbeddingLayout: some View {
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(availableTabs, id: \.self) { tab in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 11, weight: .medium))
+                                Text(tab.title)
+                                    .font(.callout.weight(selectedTab == tab ? .semibold : .regular))
+                            }
+                            .foregroundStyle(selectedTab == tab ? Color.white : Color.primary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(
+                                    selectedTab == tab
+                                        ? AnyShapeStyle(Color.accentColor)
+                                        : AnyShapeStyle(Color.primary.opacity(0.05))
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            }
+            Divider()
+            detailView(for: selectedTab)
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+    }
+
+    private var navigationSplitViewBody: some View {
         NavigationSplitView {
             VStack(spacing: 12) {
                 SettingsSidebarSearchBar(
