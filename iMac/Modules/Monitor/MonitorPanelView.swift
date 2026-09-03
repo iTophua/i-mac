@@ -43,8 +43,14 @@ struct MonitorPanelView: View {
                 rootGrid
             }
         }
-        .frame(width: 400)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // CleanMyMac 式卡片：大圆角 + 细描边 + 材质底
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.quaternary, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onAppear {
             speedTestHistory = SpeedTestStore.shared.recent()
         }
@@ -75,14 +81,20 @@ struct MonitorPanelView: View {
     // MARK: - 根卡片网格
 
     private var rootGrid: some View {
-        VStack(spacing: 10) {
-            HStack {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(.green.gradient)
+                    .frame(width: 8, height: 8)
                 Text(hostName)
-                    .font(.caption.bold())
+                    .font(.subheadline.bold())
                 Spacer()
                 Text("运行 \(uptimeText)")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(.quaternary.opacity(0.5)))
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {

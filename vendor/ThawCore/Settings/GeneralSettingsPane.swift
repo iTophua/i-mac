@@ -25,9 +25,7 @@ struct GeneralSettingsPane: View {
 
     var body: some View {
         IceForm {
-            IceSection {
-                appOptions
-            }
+            // iMac：登录时启动由大 App 通用页统一管理，此处不再重复
             IceSection("\(Constants.displayName) icon") {
                 iceIconOptions
             }
@@ -43,14 +41,6 @@ struct GeneralSettingsPane: View {
         }
         .onAppear {
             maxSliderLabelWidth = 0
-        }
-    }
-
-    // MARK: App Options
-
-    private var appOptions: some View {
-        LaunchAtLogin.Toggle {
-            Text("Launch at Login")
         }
     }
 

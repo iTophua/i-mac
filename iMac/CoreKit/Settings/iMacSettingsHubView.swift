@@ -78,7 +78,7 @@ struct iMacSettingsHubView: View {
         // 顺序实验：removing 在前、columnWidth 在后（此前 removing 在后
         // 会吞掉 columnWidth 导致 sidebar 钉死 148pt）
         .toolbar(removing: .sidebarToggle)
-        .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
+        .navigationSplitViewColumnWidth(min: 160, ideal: 175, max: 260)
     }
 
     private func row(
