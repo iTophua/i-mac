@@ -69,7 +69,9 @@ class SettingsWindowController: NSWindowController {
         // （红绿灯后、标题前、位置恒定），SwiftUI 系统侧栏按钮在 Hub 里移除
         window.titleVisibility = .visible
         window.title = "iMac"
-        window.isMovableByWindowBackground = true
+        // 禁止背景拖动窗口：布局编辑器图标的拖拽（NSDraggingSession）依赖
+        // mouseDown 落在视图上，开启此项时按下即变成拖动整个窗口
+        window.isMovableByWindowBackground = false
         window.level = .normal
         
         // Make it behave like a regular app window with proper Spaces support

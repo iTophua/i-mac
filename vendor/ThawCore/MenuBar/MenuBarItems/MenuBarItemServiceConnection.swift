@@ -80,31 +80,38 @@ extension MenuBarItemService {
             guard let response else {
                 diagLog.error("Source PIDs batch request returned nil")
                 // iMac 层回退：XPC helper（Thaw 独立 target）未随 app 打包，
-                // 服务缺失时改用 CGWindowList 在进程内解析 owner PID，
-                // 否则布局编辑器等依赖源 PID 的路径拿不到任何图标。
-                return Self.resolveSourcePIDsInProcess(for: windows)
+                // 服务缺失时改在进程内解析源 PID，否则布局编辑器等依赖
+                // 源 PID 的路径拿不到任何图标。
+                return await Self.resolveSourcePIDsInProcess(for: windows)
             }
             if case let .sourcePIDs(pids) = response {
                 return pids
             } else {
                 diagLog.error("Source PIDs batch request returned invalid response \(String(describing: response))")
-                return Self.resolveSourcePIDsInProcess(for: windows)
+                return await Self.resolveSourcePIDsInProcess(for: windows)
             }
+        }
+
+        /// 进程内解析缓存（上游 SourcePIDCache 的简化版）。
+        /// sourcePIDs 每个枚举周期都会调用，AX 快照（≤500ms）只允许在
+        /// 缓存未命中时发生；解析失败的窗口 30s 内不重试。
+        nonisolated private enum InProcessCache {
+            static let resolved = OSAllocatedUnfairLock<[CGWindowID: pid_t]>(initialState: [:])
+            static let axFailedAt = OSAllocatedUnfairLock<[CGWindowID: Date]>(initialState: [:])
+            static let axRetryInterval: TimeInterval = 30
         }
 
         /// 进程内源 PID 解析（XPC helper 未随包时的回退）。
         /// 镜像上游 MenuBarItemService/SourcePIDCache 的语义：
         /// 1. CC 托管的泛型 Item-N 槽位绝不记到 Control Center 头上——
         ///    那会让 isTransientControlCenterItem 为真，条目被当成临时
-        ///    Live Activity 从布局缓存里过滤掉（微信/QQ 音乐等全部消失）。
-        ///    留 nil 交给 marker 配对解析真实应用。
-        /// 2. 窗口标题即运行中应用的 bundle ID → 直接归属该应用
-        ///    （上游 exact-title pass）。
+        ///    Live Activity 从布局缓存里过滤掉，且 identity 退化为不可
+        ///    拖拽的占位符。改为 AX 空间关联（CC 的 AX 子项携带真实应用
+        ///    的 bundle ID 标识）解析归属。
+        /// 2. 窗口标题即运行中应用的 bundle ID → 直接归属（exact-title）。
         /// 3. 其余取 CG owner PID。
-        /// 4. 仍为 nil 的泛型图标走 MarkerPairResolver 宽度配对
-        ///    （bundle-ID 命名的 marker 窗口可能在另一台显示器的菜单栏上，
-        ///    所以扫全量 layer-25 窗口而不只是传入列表）。
-        nonisolated private static func resolveSourcePIDsInProcess(for windows: [WindowInfo]) -> [pid_t?] {
+        /// 4. AX 仍解析不出的泛型图标走 MarkerPairResolver 宽度配对兜底。
+        nonisolated private static func resolveSourcePIDsInProcess(for windows: [WindowInfo]) async -> [pid_t?] {
             let ccBundleID = "com.apple.controlcenter"
             let ownBundleID = Bundle.main.bundleIdentifier ?? "com.itophua.imac"
 
@@ -129,23 +136,69 @@ extension MenuBarItemService {
             }
 
             var result = [pid_t?](repeating: nil, count: windows.count)
+            var needsAXResolution = false
             for (index, window) in windows.enumerated() {
+                if let cached = InProcessCache.resolved.withLock({ $0[window.windowID] }) {
+                    result[index] = cached
+                    continue
+                }
                 let ownerBundle = NSRunningApplication(processIdentifier: window.ownerPID)?.bundleIdentifier
                 if MarkerPairResolver.isCCHostedGenericSlot(
                     appBundleID: ownerBundle,
                     windowTitle: window.title,
                     ccBundleID: ccBundleID
                 ) {
+                    // 留给 AX 空间关联 / marker 配对；30s 内失败过的不再重试 AX
+                    let failedRecently = InProcessCache.axFailedAt.withLock { dict in
+                        guard let at = dict[window.windowID] else { return false }
+                        return Date().timeIntervalSince(at) < InProcessCache.axRetryInterval
+                    }
+                    if !failedRecently {
+                        needsAXResolution = true
+                    }
                     continue
                 }
                 if let title = window.title,
                    let pid = NSRunningApplication.runningApplications(withBundleIdentifier: title).first?.processIdentifier {
                     result[index] = pid
+                    InProcessCache.resolved.withLock { $0[window.windowID] = pid }
                     continue
                 }
-                result[index] = pidByWindowID[window.windowID] ?? window.ownerPID
+                let pid = pidByWindowID[window.windowID] ?? window.ownerPID
+                result[index] = pid
+                InProcessCache.resolved.withLock { $0[window.windowID] = pid }
             }
 
+            // AX 空间关联：CC/SystemUIServer 的 extras 菜单栏 AX 子项带
+            /// 真实应用的 bundle ID（上游 XPC 服务的 spatial pass）
+            if needsAXResolution {
+                let snapshot: [AXIdentityCatalog.AXItemIdentity] = await MainActor.run {
+                    let hosts = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+                        .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+                    guard !hosts.isEmpty else { return [] }
+                    return AXIdentityCatalog.snapshot(hosts: hosts)
+                }
+                let hostBundleIDs: Set<String> = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+                for (index, window) in windows.enumerated() where result[index] == nil {
+                    guard let identity = AXIdentityCatalog.identity(for: window.bounds, in: snapshot),
+                          let bundleID = UnresolvedPlaceholderAlias.appBundleID(
+                              from: identity,
+                              excluding: hostBundleIDs,
+                              thawBundleID: ownBundleID
+                          ),
+                          let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
+                    else {
+                        InProcessCache.axFailedAt.withLock { $0[window.windowID] = Date() }
+                        continue
+                    }
+                    result[index] = pid
+                    InProcessCache.resolved.withLock { $0[window.windowID] = pid }
+                    InProcessCache.axFailedAt.withLock { $0.removeValue(forKey: window.windowID) }
+                }
+            }
+
+            // Marker 配对兜底（宽度唯一双向匹配；bundle-ID 命名的 marker 窗口
+            // 可能在另一台显示器上，故扫全量 layer-25 窗口）
             let unresolved = windows.enumerated().compactMap { index, window -> (Int, MarkerPairResolver.UnresolvedIcon)? in
                 guard result[index] == nil else { return nil }
                 return (index, MarkerPairResolver.UnresolvedIcon(
@@ -177,7 +230,10 @@ extension MenuBarItemService {
                 uniquingKeysWith: { first, _ in first }
             )
             for (index, window) in windows.enumerated() where result[index] == nil {
-                result[index] = pidByIcon[window.windowID]
+                if let pid = pidByIcon[window.windowID] {
+                    result[index] = pid
+                    InProcessCache.resolved.withLock { $0[window.windowID] = pid }
+                }
             }
             return result
         }
