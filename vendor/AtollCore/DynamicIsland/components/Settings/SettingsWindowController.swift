@@ -61,6 +61,9 @@ class SettingsWindowController: NSWindowController {
         window.titlebarAppearsTransparent = false
         window.titleVisibility = .visible
         window.toolbarStyle = .unified
+        // 标题栏透明融合：去掉窗口标题栏底部分隔线（用户要求；交通灯保留，
+        // 模块头部条自己的底线在内容区不受影响）
+        window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.level = .normal
         
