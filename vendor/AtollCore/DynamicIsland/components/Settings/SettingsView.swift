@@ -493,7 +493,8 @@ struct SettingsView: View {
         // Ordered to match group layout: core → media & display → system →
         // productivity → utilities → developer → integrations → info.
         let ordered: [SettingsTab] = [
-            // Core
+            // Core（iMac 应用设置置顶）
+            .imac,
             .general,
             .appearance,
             // Media & Display
