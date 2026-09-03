@@ -130,34 +130,43 @@ private struct MenuBarModuleSettingsRoot: View {
         }
     }
 
+    @State private var selected: SubPage = .general
+
     var body: some View {
-        NavigationStack {
-            List(SubPage.allCases) { page in
-                NavigationLink(value: page) {
-                    HStack(spacing: 9) {
-                        Image(systemName: page.icon)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5.5)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [page.tint.opacity(0.9), page.tint.opacity(0.65)],
-                                            startPoint: .top, endPoint: .bottom
-                                        )
-                                    )
-                            )
-                        Text(page.title)
-                    }
+        HStack(spacing: 0) {
+            List(selection: $selected) {
+                ForEach(SubPage.allCases) { page in
+                    subpageRow(page)
+                        .tag(page)
                 }
             }
-            .listStyle(.inset)
-            .environment(\.defaultMinListRowHeight, 40)
-            .navigationTitle("菜单栏管理")
-            .navigationDestination(for: SubPage.self) { page in
-                page.content(appState: appState)
-            }
+            .listStyle(.sidebar)
+            .environment(\.defaultMinListRowHeight, 38)
+            .frame(width: 180)
+
+            Divider()
+
+            selected.content(appState: appState)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func subpageRow(_ page: SubPage) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: page.icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5)
+                        .fill(
+                            LinearGradient(
+                                colors: [page.tint.opacity(0.9), page.tint.opacity(0.65)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                )
+            Text(page.title)
         }
     }
 }

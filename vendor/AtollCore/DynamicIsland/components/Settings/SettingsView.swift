@@ -332,43 +332,47 @@ struct SettingsView: View {
         }
     }
 
-    /// iMac 嵌入专用：内容区二级菜单（子页列表 → 推入对应原生设置页）
+    /// iMac 嵌入专用：二级菜单双栏（左子页列表 · 右内容）
     private var tabbedEmbeddingLayout: some View {
-        NavigationStack {
-            List {
+        HStack(spacing: 0) {
+            List(selection: $selectedTab) {
                 ForEach(groupedFilteredTabs, id: \.group) { section in
                     Section(section.group.title ?? "") {
                         ForEach(section.tabs, id: \.self) { tab in
-                            NavigationLink(value: tab) {
-                                HStack(spacing: 9) {
-                                    Image(systemName: tab.systemImage)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 22, height: 22)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 5.5)
-                                                .fill(
-                                                    LinearGradient(
-                                                        colors: [tab.tint.opacity(0.9), tab.tint.opacity(0.65)],
-                                                        startPoint: .top, endPoint: .bottom
-                                                    )
-                                                )
-                                        )
-                                    Text(tab.title)
-                                }
-                            }
+                            subpageRow(tab)
+                                .tag(tab)
                         }
                     }
                 }
             }
-            .listStyle(.inset)
-            .environment(\.defaultMinListRowHeight, 40)
-            .navigationTitle("灵动岛")
-            .navigationDestination(for: SettingsTab.self) { tab in
-                detailView(for: tab)
-                    .environmentObject(highlightCoordinator)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            .listStyle(.sidebar)
+            .environment(\.defaultMinListRowHeight, 38)
+            .frame(width: 200)
+
+            Divider()
+
+            detailView(for: resolvedSelection)
+                .environmentObject(highlightCoordinator)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func subpageRow(_ tab: SettingsTab) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: tab.systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5)
+                        .fill(
+                            LinearGradient(
+                                colors: [tab.tint.opacity(0.9), tab.tint.opacity(0.65)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                )
+            Text(tab.title)
         }
     }
 
