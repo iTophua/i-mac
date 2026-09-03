@@ -134,17 +134,17 @@ private struct MenuBarModuleSettingsRoot: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            List(selection: $selected) {
-                ForEach(SubPage.allCases) { page in
-                    subpageRow(page)
-                        .tag(page)
-                        .listRowSeparator(.hidden)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(SubPage.allCases) { page in
+                        subpageRow(page, isSelected: selected == page) {
+                            selected = page
+                        }
+                    }
                 }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 6)
             }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
-            .background(Color(NSColor.windowBackgroundColor))
-            .environment(\.defaultMinListRowHeight, 36)
             .frame(width: 160)
 
             NavigationStack {
@@ -160,22 +160,34 @@ private struct MenuBarModuleSettingsRoot: View {
         .formStyle(.grouped)
     }
 
-    private func subpageRow(_ page: SubPage) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: page.icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 5.5)
-                        .fill(
-                            LinearGradient(
-                                colors: [page.tint.opacity(0.9), page.tint.opacity(0.65)],
-                                startPoint: .top, endPoint: .bottom
+    private func subpageRow(_ page: SubPage, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: page.icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5.5)
+                            .fill(
+                                LinearGradient(
+                                    colors: [page.tint.opacity(0.9), page.tint.opacity(0.65)],
+                                    startPoint: .top, endPoint: .bottom
                             )
                         )
                 )
-            Text(page.title)
+                Text(page.title)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+            )
         }
+        .buttonStyle(.plain)
     }
 }

@@ -335,21 +335,27 @@ struct SettingsView: View {
     /// iMac 嵌入专用：二级菜单双栏（左子页列表 · 右内容）
     private var tabbedEmbeddingLayout: some View {
         HStack(spacing: 0) {
-            List(selection: $selectedTab) {
-                ForEach(groupedFilteredTabs, id: \.group) { section in
-                    Section(section.group.title ?? "") {
-                        ForEach(section.tabs, id: \.self) { tab in
-                            subpageRow(tab)
-                                .tag(tab)
-                                .listRowSeparator(.hidden)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(groupedFilteredTabs, id: \.group) { section in
+                        VStack(alignment: .leading, spacing: 3) {
+                            if let title = section.group.title {
+                                Text(title)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                            }
+                            ForEach(section.tabs, id: \.self) { tab in
+                                subpageRow(tab, isSelected: resolvedSelection == tab) {
+                                    selectedTab = tab
+                                }
+                            }
                         }
                     }
                 }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 6)
             }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
-            .background(Color(NSColor.windowBackgroundColor))
-            .environment(\.defaultMinListRowHeight, 36)
             .frame(width: 168)
 
             // NavigationStack 容器：子页的 .navigationTitle 回到标准行内标题
@@ -368,23 +374,35 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    private func subpageRow(_ tab: SettingsTab) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: tab.systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 5.5)
-                        .fill(
-                            LinearGradient(
-                                colors: [tab.tint.opacity(0.9), tab.tint.opacity(0.65)],
-                                startPoint: .top, endPoint: .bottom
+    private func subpageRow(_ tab: SettingsTab, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5.5)
+                            .fill(
+                                LinearGradient(
+                                    colors: [tab.tint.opacity(0.9), tab.tint.opacity(0.65)],
+                                    startPoint: .top, endPoint: .bottom
+                                )
                             )
-                        )
-                )
-            Text(tab.title)
+                    )
+                Text(tab.title)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+            )
         }
+        .buttonStyle(.plain)
     }
 
     private var navigationSplitViewBody: some View {
