@@ -32,10 +32,13 @@ class SettingsWindowController: NSWindowController {
     private init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 940, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        // 用户可自由缩放；下限保证侧栏+二级菜单+内容可用，上限防拖超屏幕
+        window.minSize = NSSize(width: 760, height: 500)
+        window.maxSize = NSSize(width: 1800, height: 1200)
         
         super.init(window: window)
         
