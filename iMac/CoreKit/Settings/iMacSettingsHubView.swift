@@ -362,8 +362,7 @@ private struct ModuleDetailPage: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
-                .background(.bar)
-                .overlay(Divider(), alignment: .bottom)
+                .background(Color(NSColor.windowBackgroundColor))
 
                 // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）。
                 // 不包 ScrollView：内嵌页自带滚动/表格布局，外包会塌陷高度并被吸顶条遮挡。
