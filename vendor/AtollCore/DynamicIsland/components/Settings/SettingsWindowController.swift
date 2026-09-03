@@ -31,7 +31,7 @@ class SettingsWindowController: NSWindowController {
     private init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1040, height: 660),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
@@ -75,9 +75,20 @@ class SettingsWindowController: NSWindowController {
         window.isRestorable = true
         window.identifier = NSUserInterfaceItemIdentifier("DynamicIslandSettingsWindow")
         
-        // iMac 层：窗口根 = iMac 设置中心（模块详情内嵌灵动岛/Thaw 原生设置）
-        let settingsView = iMacSettingsHubView()
-        let hostingView = NSHostingView(rootView: settingsView)
+        // iMac 层：窗口根 = iMac 设置中心（模块详情内嵌灵动岛/Thaw 原生设置）。
+        // 注入 Atoll viewModel：通用/HUD/笔记等原生页声明了 @EnvironmentObject var vm，
+        // 原版窗口同样未注入（这些页在原版从未被渲染过），缺注入即崩。
+        let base = iMacSettingsHubView()
+        let wrapped: AnyView
+        if let delegate = NSApp.delegate as? AppDelegate {
+            wrapped = AnyView(base.environmentObject(delegate.vm))
+        } else {
+            wrapped = AnyView(base)
+        }
+        let hostingView = NSHostingView(rootView: wrapped)
+        // 固定窗口：内容视图跟随窗口填满，禁止 SwiftUI ideal size 反压窗口尺寸
+        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        hostingView.autoresizingMask = [.width, .height]
         window.contentView = hostingView
         
         // Handle window closing

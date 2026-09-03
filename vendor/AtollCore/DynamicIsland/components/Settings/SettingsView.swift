@@ -367,6 +367,7 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsTab.self) { tab in
                 detailView(for: tab)
                     .environmentObject(highlightCoordinator)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
