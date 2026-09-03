@@ -347,12 +347,17 @@ struct SettingsView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            .background(Color(NSColor.windowBackgroundColor))
             .environment(\.defaultMinListRowHeight, 36)
             .frame(width: 168)
 
-            detailView(for: resolvedSelection)
-                .environmentObject(highlightCoordinator)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // NavigationStack 容器：子页的 .navigationTitle 回到标准行内标题
+            // （无容器时 macOS 兜底渲染为大标题+底部横线，即用户看到的杂线）
+            NavigationStack {
+                detailView(for: resolvedSelection)
+                    .environmentObject(highlightCoordinator)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .background(Color(NSColor.windowBackgroundColor))
         .overlay(alignment: .leading) {

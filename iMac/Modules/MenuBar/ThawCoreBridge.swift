@@ -142,11 +142,14 @@ private struct MenuBarModuleSettingsRoot: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            .background(Color(NSColor.windowBackgroundColor))
             .environment(\.defaultMinListRowHeight, 36)
             .frame(width: 160)
 
-            selected.content(appState: appState)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            NavigationStack {
+                selected.content(appState: appState)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .background(Color(NSColor.windowBackgroundColor))
         .overlay(alignment: .leading) {
