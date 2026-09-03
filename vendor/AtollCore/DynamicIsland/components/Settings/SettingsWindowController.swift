@@ -83,9 +83,16 @@ class SettingsWindowController: NSWindowController {
         ScreenCaptureVisibilityManager.shared.register(window, scope: .panelsOnly)
     }
     
+    /// 打开设置窗口。iMac 层注入：每次打开都选中 iMac 应用设置页
+    /// （用户从托盘/模块菜单/深链进入的预期目的地），灵动岛原生页从侧栏自选。
     func showWindow() {
         // Ensure window exists
         _ = window
+
+        NotificationCenter.default.post(
+            name: Notification.Name("iMac.selectSettingsTab"),
+            object: "imac"
+        )
 
         // Reassert regular window semantics in case any prior state mutated this window.
         window?.level = .normal

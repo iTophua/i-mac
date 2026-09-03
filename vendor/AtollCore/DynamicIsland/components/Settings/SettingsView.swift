@@ -300,6 +300,8 @@ private struct SettingsForm<Content: View>: View {
 struct SettingsView: View {
     @State private var selectedTab: SettingsTab = .imac
     @State private var searchText: String = ""
+    /// iMac 层注入：外部选页请求（设置窗口每次打开拉回 iMac 页）
+    private struct ExternalTabRequest { static let notification = Notification.Name("iMac.selectSettingsTab") }
     @StateObject private var highlightCoordinator = SettingsHighlightCoordinator()
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
 
@@ -383,8 +385,12 @@ struct SettingsView: View {
             }
             .ignoresSafeArea()
         }
+        .onReceive(NotificationCenter.default.publisher(for: ExternalTabRequest.notification)) { note in
+            if let raw = note.object as? String, let tab = SettingsTab(rawValue: raw) {
+                selectedTab = tab
+            }
+        }
     }
-
     private var resolvedSelection: SettingsTab {
         availableTabs.contains(selectedTab) ? selectedTab : (availableTabs.first ?? .general)
     }
