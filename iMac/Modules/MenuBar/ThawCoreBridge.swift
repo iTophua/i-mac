@@ -71,6 +71,12 @@ final class ThawCoreBridge: @unchecked Sendable {
 /// Thaw 原生设置页：内容区二级菜单（子页列表 → 推入对应原生页）
 private struct MenuBarModuleSettingsRoot: View {
     @Environment(AppState.self) private var appState: AppState
+    // 子页选择持久化：深链 &page= 与视图重建（AnyView 包装导致 @State 不保）都写这里
+    @AppStorage("menubar.settings.subpage") private var selectedRaw: String = SubPage.general.rawValue
+
+    private var selected: SubPage {
+        SubPage(rawValue: selectedRaw) ?? .general
+    }
 
     /// 子页路由（枚举天然 Hashable）
     private enum SubPage: String, CaseIterable, Identifiable {
@@ -130,15 +136,18 @@ private struct MenuBarModuleSettingsRoot: View {
         }
     }
 
-    @State private var selected: SubPage = .general
-
     var body: some View {
         HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(SubPage.allCases) { page in
+                    ForEach(Array(SubPage.allCases.enumerated()), id: \.element) { index, page in
                         subpageRow(page, isSelected: selected == page) {
-                            selected = page
+                            selectedRaw = page.rawValue
+                        }
+                        // 二级菜单行分隔线（末行不加）
+                        if index != SubPage.allCases.count - 1 {
+                            Divider()
+                                .padding(.leading, 38)
                         }
                     }
                 }
@@ -147,6 +156,10 @@ private struct MenuBarModuleSettingsRoot: View {
             }
             .frame(width: 160)
 
+            // HStack 子级的 Divider 才渲染为竖线；放在 overlay 里会变成
+            // 横贯双栏、垂直居中的水平线（即内容中部那条杂线）
+            Divider()
+
             NavigationStack {
                 selected.content(appState: appState)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -154,9 +167,6 @@ private struct MenuBarModuleSettingsRoot: View {
             .toolbarBackground(.hidden, for: .automatic)
         }
         .background(Color(NSColor.windowBackgroundColor))
-        .overlay(alignment: .leading) {
-            Divider()
-        }
         .formStyle(.grouped)
     }
 

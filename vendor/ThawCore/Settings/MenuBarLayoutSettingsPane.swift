@@ -53,6 +53,11 @@ struct MenuBarLayoutSettingsPane: View {
                 // Enable background cache prewarming while the layout settings
                 // pane is open.
                 appState.imageCache.markSettingsPaneOpened()
+                // iMac 嵌入模式：独立版由自家设置窗口设置这两个导航状态，
+                // 嵌入时没人设置 → live refresh 判定无可见消费者 →
+                // 隐藏区（off-screen）图标永远不会被 SkyLight 捕获。
+                appState.navigationState.isSettingsPresented = true
+                appState.navigationState.settingsNavigationIdentifier = .menuBarLayout
             }
             .onDisappear {
                 // Disable background cache prewarming once the layout settings
@@ -60,6 +65,7 @@ struct MenuBarLayoutSettingsPane: View {
                 // background captures (including the leaking SkyLight offscreen
                 // path) can run (#759).
                 appState.imageCache.markSettingsPaneClosed()
+                appState.navigationState.isSettingsPresented = false
             }
             .onReceive(
                 NotificationCenter.default

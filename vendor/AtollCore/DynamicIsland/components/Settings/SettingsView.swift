@@ -345,9 +345,14 @@ struct SettingsView: View {
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 8)
                             }
-                            ForEach(section.tabs, id: \.self) { tab in
+                            ForEach(Array(section.tabs.enumerated()), id: \.element) { index, tab in
                                 subpageRow(tab, isSelected: resolvedSelection == tab) {
                                     selectedTab = tab
+                                }
+                                // 二级菜单行分隔线（末行不加）
+                                if index != section.tabs.count - 1 {
+                                    Divider()
+                                        .padding(.leading, 38)
                                 }
                             }
                         }
@@ -357,6 +362,10 @@ struct SettingsView: View {
                 .padding(.horizontal, 6)
             }
             .frame(width: 168)
+
+            // HStack 子级的 Divider 才渲染为竖线；放在 overlay 里会变成
+            // 横贯双栏、垂直居中的水平线（即内容中部那条杂线）
+            Divider()
 
             // NavigationStack 容器：子页的 .navigationTitle 回到标准行内标题
             // （无容器时 macOS 兜底渲染为大标题+底部横线，即用户看到的杂线）
@@ -368,9 +377,6 @@ struct SettingsView: View {
             .toolbarBackground(.hidden, for: .automatic)
         }
         .background(Color(NSColor.windowBackgroundColor))
-        .overlay(alignment: .leading) {
-            Divider()
-        }
         .formStyle(.grouped)
     }
 

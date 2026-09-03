@@ -6,6 +6,7 @@
 //  Copyright (Thaw) © 2026 Toni Förster
 //  Licensed under the GNU GPLv3
 
+import CoreGraphics
 import Foundation
 import os.lock
 import XPC
@@ -77,13 +78,34 @@ extension MenuBarItemService {
             let response = await session.sendAsync(request: .sourcePIDs(windows))
             guard let response else {
                 diagLog.error("Source PIDs batch request returned nil")
-                return Array(repeating: nil, count: windows.count)
+                // iMac 层回退：XPC helper（Thaw 独立 target）未随 app 打包，
+                // 服务缺失时改用 CGWindowList 在进程内解析 owner PID，
+                // 否则布局编辑器等依赖源 PID 的路径拿不到任何图标。
+                return Self.resolveSourcePIDsInProcess(for: windows)
             }
             if case let .sourcePIDs(pids) = response {
                 return pids
             } else {
                 diagLog.error("Source PIDs batch request returned invalid response \(String(describing: response))")
-                return Array(repeating: nil, count: windows.count)
+                return Self.resolveSourcePIDsInProcess(for: windows)
+            }
+        }
+
+        /// 进程内源 PID 解析：CGWindowList 的 kCGWindowOwnerPID 不需要 XPC。
+        nonisolated private static func resolveSourcePIDsInProcess(for windows: [WindowInfo]) -> [pid_t?] {
+            let info = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+            var pidsByWindowID: [CGWindowID: pid_t] = [:]
+            for entry in info {
+                guard
+                    let windowID = entry[kCGWindowNumber as String] as? CGWindowID,
+                    let pid = entry[kCGWindowOwnerPID as String] as? pid_t
+                else {
+                    continue
+                }
+                pidsByWindowID[windowID] = pid
+            }
+            return windows.map { window in
+                pidsByWindowID[window.windowID] ?? window.ownerPID
             }
         }
     }

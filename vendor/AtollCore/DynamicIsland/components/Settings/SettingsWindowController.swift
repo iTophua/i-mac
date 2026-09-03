@@ -64,6 +64,9 @@ class SettingsWindowController: NSWindowController {
         // 标题栏透明融合：去掉窗口标题栏底部分隔线（用户要求；交通灯保留，
         // 模块头部条自己的底线在内容区不受影响）
         window.titlebarAppearsTransparent = true
+        // iMac 层：标题改由 SwiftUI 工具栏 principal 项渲染（居中），
+        // 侧栏收起按钮因此排在红绿灯之后、标题之前
+        window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.level = .normal
         
@@ -96,7 +99,7 @@ class SettingsWindowController: NSWindowController {
         
         // Handle window closing
         window.delegate = self
-        
+
         ScreenCaptureVisibilityManager.shared.register(window, scope: .panelsOnly)
     }
     

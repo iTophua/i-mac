@@ -2842,7 +2842,9 @@
 				es,
 				fr,
 				hu,
+				id,
 				it,
+				ja,
 				ko,
 				nl,
 				pl,
@@ -2851,7 +2853,9 @@
 				th,
 				tr,
 				uk,
+				vi,
 				"zh-Hans",
+				"zh-Hant",
 			);
 			mainGroup = BAF92B323FD26992F707D12B;
 			minimizedProjectReferenceProxies = 1;

@@ -59,10 +59,18 @@ final class iMacAppDelegate: AppDelegate {
                 continue
             }
             // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页。
+            // 可选 &page=<子页>（菜单栏管理专用，直达其二级页，如 layout/advanced）。
             // 先写路由再开窗（窗口首次创建时 Hub 尚未订阅通知，post 会丢）
-            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let moduleID = comps.queryItems?.first(where: { $0.name == "module" })?.value {
-                iMacSettingsRouter.shared.selectedID = moduleID
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                let items = comps.queryItems ?? []
+                if let moduleID = items.first(where: { $0.name == "module" })?.value {
+                    iMacSettingsRouter.shared.selectedID = moduleID
+                }
+                if let page = items.first(where: { $0.name == "page" })?.value {
+                    // 菜单栏管理二级页直达：root 用 @AppStorage 读取（持久化，
+                    // 视图重建/窗口已开场景都生效）
+                    UserDefaults.standard.set(page, forKey: "menubar.settings.subpage")
+                }
             }
             CommandRegistry.shared.perform(id: commandID)
         }

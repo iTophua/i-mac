@@ -15,10 +15,28 @@ struct iMacSettingsHubView: View {
         } detail: {
             detail
         }
+        // 标题用工具栏 principal 项渲染（原生标题已隐藏）：
+        // 布局为 [红绿灯][侧栏收起按钮][标题]，满足按钮在红绿灯后、标题前
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(currentTitle)
+                    .font(.headline)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .iMacOpenModuleSettings)) { note in
             if let id = note.object as? String {
                 router.selectedID = id
             }
+        }
+    }
+
+    private var currentTitle: String {
+        switch router.selectedID {
+        case "imac.general": "通用"
+        case "imac.permissions": "权限与授权"
+        case "imac.about": "关于与更新"
+        default:
+            registry.module(id: router.selectedID)?.displayName ?? "iMac"
         }
     }
 
