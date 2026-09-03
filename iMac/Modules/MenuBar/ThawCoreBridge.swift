@@ -154,7 +154,7 @@ private struct MenuBarModuleSettingsRoot: View {
                 .padding(.vertical, 10)
                 .padding(.horizontal, 6)
             }
-            .frame(width: 160)
+            .frame(width: 150)
 
             // HStack 子级的 Divider 才渲染为竖线；放在 overlay 里会变成
             // 横贯双栏、垂直居中的水平线（即内容中部那条杂线）
