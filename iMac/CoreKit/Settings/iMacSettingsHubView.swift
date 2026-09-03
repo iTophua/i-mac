@@ -15,8 +15,18 @@ struct iMacSettingsHubView: View {
         } detail: {
             detail
         }
-        // 系统侧栏按钮移除（标题栏附件视图提供自绘按钮：红绿灯后、无底色、位置恒定）
-        .toolbar(removing: .sidebarToggle)
+        // 右上角退出按钮（全局可用，不限模块页）
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    NSApp.terminate(nil)
+                } label: {
+                    Image(systemName: "power")
+                        .foregroundStyle(.secondary)
+                }
+                .help("退出 iMac")
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .iMacOpenModuleSettings)) { note in
             if let id = note.object as? String {
                 router.selectedID = id
@@ -66,6 +76,9 @@ struct iMacSettingsHubView: View {
         }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 190, ideal: 205, max: 240)
+        // 系统侧栏按钮必须在这里（分栏内容上）移除，挂在 NavigationSplitView
+        // 外层不生效——标题后会残留一个系统开关按钮（自定义按钮在标题栏附件）
+        .toolbar(removing: .sidebarToggle)
     }
 
     private func row(
@@ -443,7 +456,10 @@ struct SettingsSidebarToggleButton: View {
 
     var body: some View {
         Button {
-            router.sidebarCollapsed.toggle()
+            // 收起/展开带过渡动画（列宽插值）
+            withAnimation(.easeInOut(duration: 0.25)) {
+                router.sidebarCollapsed.toggle()
+            }
         } label: {
             Image(systemName: "sidebar.leading")
                 .font(.system(size: 13, weight: .medium))

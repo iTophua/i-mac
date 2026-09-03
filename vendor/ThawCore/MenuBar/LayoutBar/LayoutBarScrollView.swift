@@ -35,7 +35,9 @@ final class LayoutBarScrollView: NSScrollView {
         self.hasHorizontalScroller = true
         self.hasVerticalScroller = false
         self.verticalScrollElasticity = .none
-        self.autohidesScrollers = true
+        // 条目放不下时保持横向滚动条可见（iMac：默认自动隐藏会让用户
+        // 以为溢出的图标被截断丢失）
+        self.autohidesScrollers = false
         self.drawsBackground = false
         self.translatesAutoresizingMaskIntoConstraints = false
 
@@ -49,6 +51,20 @@ final class LayoutBarScrollView: NSScrollView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 布局条是单行横向条带：滚轮纵向滚动映射为横向滚动，
+    /// 否则普通鼠标用户无法滚动查看放不下的条目（触控板可横滑）
+    override func scrollWheel(with event: NSEvent) {
+        if event.deltaY != 0, hasHorizontalScroller {
+            let origin = contentView.bounds.origin
+            let maxOffset = max(0, paddingView.frame.width - contentView.bounds.width)
+            let newX = min(max(0, origin.x - event.deltaY), maxOffset)
+            contentView.scroll(to: CGPoint(x: newX, y: origin.y))
+            reflectScrolledClipView(contentView)
+            return
+        }
+        super.scrollWheel(with: event)
     }
 }
 
