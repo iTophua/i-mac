@@ -1,10 +1,11 @@
 import AppKit
-import os.lock
 import Combine
+import os.lock
 import SwiftUI
 
-/// 系统监控模块：右侧划出监控面板（CleanMyMac 风格卡片）+ 告警 + 启动台命令。
-/// 不拥有菜单栏图标（图标归 MenuBarCoordinator 统一管理）。
+/// 系统监控模块：CleanMyMac 式双窗口监控面板 + 告警 + 启动台命令。
+/// 主面板从活动屏右侧滑入（高度随内容自适应）；点卡片后独立详情窗口
+/// 从主面板底下向左滑出（顶边对齐、10pt 间隙）；点击外部任意处收起。
 @MainActor
 final class MonitorModule: NSObject, AppModule {
     static let shared = MonitorModule()
@@ -16,18 +17,12 @@ final class MonitorModule: NSObject, AppModule {
     private let collector = MetricsCollector.shared
     private let panelState = MonitorPanelState.shared
     private var panel: NSPanel?
+    private var slideAnimation: NSViewAnimation?
+    private var slideDelegate: SlideAnimationDelegate?
     private var stateObservation: AnyCancellable?
     private var outsideClickMonitors: [Any] = []
-    /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发，
-    /// 重启动画会表现为"猛地一下"跳出去
+    /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发
     private var isClosing = false
-    private var slideAnimation: NSViewAnimation?
-    /// NSViewAnimation 的 delegate 需强引用存活到动画结束
-    private var slideDelegate: SlideAnimationDelegate?
-
-    private var panelSize: CGSize {
-        CGSize(width: panelState.panelWidth, height: MonitorPanelState.panelHeight)
-    }
 
     private override init() {
         super.init()
@@ -37,14 +32,6 @@ final class MonitorModule: NSObject, AppModule {
         // 后台采样启动（15s 低速，保历史曲线与告警）
         collector.sample()
         collector.startBackground()
-
-        // 选中卡片 → 面板向左扩出详情栏（CleanMyMac 两栏式）
-        stateObservation = panelState.$selectedCard
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.resizePanelKeepingRightEdge()
-            }
 
         CommandRegistry.shared.register(
             CommandRegistry.Command(
@@ -57,6 +44,29 @@ final class MonitorModule: NSObject, AppModule {
                 self?.presentPanel(from: nil)
             }
         )
+        // 深链 monitor.panel.card: imac://monitor.panel-card?card=storage
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "monitor.panel-card",
+                title: "监控面板·直达详情",
+                subtitle: "监控模块 · 打开面板并选中卡片",
+                symbolName: "square.grid.2x2",
+                keywords: ["monitor", "card", "卡片"]
+            ) { [weak self] in
+                let raw = UserDefaults.standard.string(forKey: "monitor.pendingCard") ?? ""
+                let card = MonitorPanelState.Card.allCases.first { $0.rawValue == raw }
+                    ?? MonitorPanelState.Card.allCases.first(where: { $0.rawValue.contains(raw) })
+                    ?? .storage
+                UserDefaults.standard.removeObject(forKey: "monitor.pendingCard")
+                // 面板关着才弹出（开着时仅切换选中卡片，不触发 toggle 关闭）
+                if self?.panel?.isVisible != true {
+                    self?.presentPanel(from: nil)
+                }
+                MonitorPanelState.shared.selectedCard = card
+            }
+        )
+
+
     }
 
     func deactivate() {
@@ -71,12 +81,11 @@ final class MonitorModule: NSObject, AppModule {
         []
     }
 
-    // MARK: - 面板呈现（右侧划出）
+    // MARK: - 面板呈现
 
-    /// 弹出/收起监控面板。固定从活动屏幕右侧划出（不再锚定托盘按钮，
-    /// 避免大面板被菜单栏遮挡）；点击面板外任意处自动收起。
     func presentPanel(from button: NSStatusBarButton?) {
-        if panel?.isVisible == true || isClosing == true {
+        if isClosing { return } // 关闭动画中忽略重复触发
+        if panel?.isVisible == true {
             closePanel()
             return
         }
@@ -84,81 +93,90 @@ final class MonitorModule: NSObject, AppModule {
         showPanel()
     }
 
-    private func makePanel() -> NSPanel {
+    private func makeMainPanel() -> NSPanel {
         let screen = NSScreen.screenWithActiveMenuBar ?? NSScreen.main ?? NSScreen.screens.first!
-        let visibleFrame = screen.visibleFrame
-        let origin = NSPoint(
-            x: visibleFrame.maxX - panelSize.width,
-            y: visibleFrame.maxY - panelSize.height
-        )
+        let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
+        // 高度自适应：宽度固定，取内容理想高度
+        host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))
+        let height = max(480, host.fittingSize.height)
         let panel = NSPanel(
-            contentRect: NSRect(origin: origin, size: panelSize),
-            styleMask: [.nonactivatingPanel, .borderless, .resizable],
+            contentRect: NSRect(
+                origin: NSPoint(x: screen.visibleFrame.maxX - MonitorPanelState.mainWidth,
+                                y: screen.visibleFrame.maxY - height),
+                size: CGSize(width: MonitorPanelState.mainWidth, height: height)
+            ),
+            styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
         )
+        configure(panel)
+        if #available(macOS 15.0, *) {
+            host.sizingOptions = []
+        }
+        host.frame = NSRect(origin: .zero, size: CGSize(width: MonitorPanelState.mainWidth, height: height))
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
+        return panel
+    }
+
+    private func configure(_ panel: NSPanel) {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovable = false
         panel.hasShadow = true
-        panel.ignoresMouseEvents = false
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        // 圆角卡片由 SwiftUI 内容自绘（Material + RoundedRectangle）
-        let hosting = NSHostingView(rootView: MonitorPanelView(collector: collector))
-        hosting.frame = NSRect(origin: .zero, size: panelSize)
-        hosting.autoresizingMask = [.width, .height]
-        panel.contentView = hosting
-        return panel
     }
 
     private func showPanel() {
-        let panel = self.panel ?? makePanel()
+        let panel = self.panel ?? makeMainPanel()
         self.panel = panel
 
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
+        let height = panel.frame.height
         let finalFrame = NSRect(
-            x: visible.maxX - panelSize.width - 8,
-            y: visible.maxY - panelSize.height,
-            width: panelSize.width,
-            height: panelSize.height
-        )
-        let startFrame = NSRect(
-            x: visible.maxX - MonitorPanelState.mainWidth + 12,
-            y: finalFrame.minY,
+            x: visible.maxX - MonitorPanelState.mainWidth - 8,
+            y: visible.maxY - height,
             width: MonitorPanelState.mainWidth,
-            height: finalFrame.height
+            height: height
         )
+        let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
 
         isClosing = false
         slideAnimation?.stop()
-        slideDelegate = nil
         panel.setFrame(startFrame, display: false)
         panel.orderFrontRegardless()
-        startSlide(panel: panel, from: startFrame, to: finalFrame, curve: .easeIn, duration: 0.28)
+        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: startFrame, to: finalFrame,
+                                                     curve: .easeIn, duration: 0.28)
 
         installOutsideClickDismissal()
     }
 
-    /// 点击面板外任意处（含其他 App）收起；再点托盘图标也收起
+    // MARK: - 点击外部收起
+
     private func installOutsideClickDismissal() {
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()
         let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            // app 后台时点击 nonactivating 面板会被双重投递到 global
+            // monitor —— 坐标在面板内的点击同样要豁免
+            let ours = [self?.panel].compactMap { $0 }
+            let location = NSEvent.mouseLocation
+            guard !ours.contains(where: { NSMouseInRect(location, $0.frame, false) }) else { return }
             Task { @MainActor in
                 self?.closePanel()
             }
         }
-        // 面板自身（nonactivating）上的点击走 local monitor：命中面板区域不收起
         let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            if let panel = self?.panel,
-               event.window === panel,
-               NSMouseInRect(NSEvent.mouseLocation, panel.frame, false) {
+            // 用屏幕坐标判定而非 event.window（合成事件 window 可能为 nil）
+            let ours = [self?.panel].compactMap { $0 }
+            let location = NSEvent.mouseLocation
+            if ours.contains(where: { NSMouseInRect(location, $0.frame, false) }) {
                 return event // 面板内点击，放行
             }
             Task { @MainActor in
@@ -174,41 +192,26 @@ final class MonitorModule: NSObject, AppModule {
         isClosing = true
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()
-        MetricsCollector.shared.removeConsumer() // 不可见 → 15s 低速
+        MetricsCollector.shared.removeConsumer()
 
         guard let panel, panel.isVisible else { return }
-        guard animated, let screen = panel.screen ?? NSScreen.main else {
+        guard animated else {
             panel.orderOut(nil)
             return
         }
-        let visible = screen.visibleFrame
         let frame = panel.frame
         let offscreen = frame.offsetBy(dx: frame.width + 12, dy: 0)
         slideAnimation?.stop()
-        slideDelegate = nil
-        startSlide(panel: panel, from: frame, to: offscreen, curve: .easeOut, duration: 0.25) { [weak self] in
+        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: frame, to: offscreen,
+                                                     curve: .easeOut, duration: 0.25) { [weak self] in
             panel.orderOut(nil)
             self?.isClosing = false
         }
     }
 
-    /// 选中态变化时向左扩出/收回详情栏（右缘与顶部固定）
-    private func resizePanelKeepingRightEdge() {
-        guard let panel, panel.isVisible, let screen = panel.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let target = NSRect(
-            x: visible.maxX - panelSize.width - 8,
-            y: visible.maxY - panelSize.height,
-            width: panelSize.width,
-            height: panelSize.height
-        )
-        slideAnimation?.stop()
-        slideDelegate = nil
-        startSlide(panel: panel, from: panel.frame, to: target, curve: .easeIn, duration: 0.24)
-    }
+    // MARK: - 动画
 
-    /// NSViewAnimation：专为窗口帧动画设计。animator() 隐式动画在
-    /// 收起路径上不可靠（瞬移、双触发重启），这里统一走显式动画。
+    @discardableResult
     private func startSlide(
         panel: NSPanel,
         from start: NSRect,
@@ -216,7 +219,7 @@ final class MonitorModule: NSObject, AppModule {
         curve: NSAnimation.Curve,
         duration: TimeInterval,
         completion: (() -> Void)? = nil
-    ) {
+    ) -> (NSViewAnimation, SlideAnimationDelegate) {
         let animation = NSViewAnimation(viewAnimations: [[
             .target: panel,
             .startFrame: NSValue(rect: start),
@@ -227,9 +230,8 @@ final class MonitorModule: NSObject, AppModule {
         animation.animationBlockingMode = .nonblocking
         let delegate = SlideAnimationDelegate(completion)
         animation.delegate = delegate
-        slideAnimation = animation
-        slideDelegate = delegate
         animation.start()
+        return (animation, delegate)
     }
 }
 

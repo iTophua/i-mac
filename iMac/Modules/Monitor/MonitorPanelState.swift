@@ -1,8 +1,9 @@
 import Combine
 import Foundation
 
-/// 监控面板 UI 共享状态：视图设置选中卡片，模块据此动画调整 NSPanel 宽度
-/// （CleanMyMac 式两栏：右主面板常驻，点卡片后左侧滑出详情）。
+/// 监控面板 UI 共享状态：视图设置选中卡片，模块据此滑出/收回独立的
+/// 二级详情窗口（CleanMyMac 式：主面板常驻，详情是独立窗口，从主面板
+/// 底下向左滑出，两窗间 10pt 间隙，顶边对齐）。
 @MainActor
 final class MonitorPanelState: ObservableObject {
     static let shared = MonitorPanelState()
@@ -19,14 +20,10 @@ final class MonitorPanelState: ObservableObject {
 
     @Published var selectedCard: Card?
 
-    /// 主面板宽度（右栏常驻）
+    /// 主面板宽度（高度随内容自适应）
     static let mainWidth: CGFloat = 430
-    /// 详情面板宽度
+    /// 详情窗口宽度
     static let detailWidth: CGFloat = 430
-    /// 面板高度
-    static let panelHeight: CGFloat = 698
-
-    var panelWidth: CGFloat {
-        selectedCard == nil ? Self.mainWidth : Self.mainWidth + Self.detailWidth
-    }
+    /// 两窗间隙
+    static let gap: CGFloat = 10
 }
