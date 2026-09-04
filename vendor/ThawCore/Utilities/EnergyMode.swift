@@ -25,9 +25,9 @@ enum EnergyMode: String, Codable, Hashable, CaseIterable, Identifiable {
 
     var displayString: String {
         switch self {
-        case .low: "Low Power"
-        case .automatic: "Automatic"
-        case .high: "High Power"
+        case .low: String(localized: "Low Power")
+        case .automatic: String(localized: "Automatic")
+        case .high: String(localized: "High Power")
         }
     }
 }

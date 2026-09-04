@@ -48,60 +48,60 @@ enum TriggerFeature: String, CaseIterable, Identifiable {
     /// A short title for the Developer pane.
     var title: String {
         switch self {
-        case .frontmostApp: "Frontmost app"
-        case .appRunning: "App running"
-        case .network: "Network connectivity"
-        case .vpn: "VPN active"
-        case .wifiSSID: "Wi-Fi network (SSID)"
-        case .bluetooth: "Bluetooth device"
-        case .audioOutput: "Audio output device"
-        case .display: "External display"
-        case .schedule: "Time schedule"
-        case .focusMode: "Focus / Do Not Disturb"
-        case .location: "Location"
-        case .energyMode: "Energy Mode"
-        case .thermalPressure: "Thermal pressure"
-        case .recordingDevices: "Camera / microphone in use"
-        case .scriptResult: "Script result"
-        case .imageComparison: "Menu bar icon changed"
-        case .attentionSeeking: "Menu bar icon asking for attention"
-        case .compoundConditions: "Combine conditions (AND / OR)"
-        case .advancedOptions: "Advanced per-trigger options"
-        case .invertAction: "Invert action (hide when met)"
+        case .frontmostApp: String(localized: "Frontmost app")
+        case .appRunning: String(localized: "App running")
+        case .network: String(localized: "Network connectivity")
+        case .vpn: String(localized: "VPN active")
+        case .wifiSSID: String(localized: "Wi-Fi network (SSID)")
+        case .bluetooth: String(localized: "Bluetooth device")
+        case .audioOutput: String(localized: "Audio output device")
+        case .display: String(localized: "External display")
+        case .schedule: String(localized: "Time schedule")
+        case .focusMode: String(localized: "Focus / Do Not Disturb")
+        case .location: String(localized: "Location")
+        case .energyMode: String(localized: "Energy Mode")
+        case .thermalPressure: String(localized: "Thermal pressure")
+        case .recordingDevices: String(localized: "Camera / microphone in use")
+        case .scriptResult: String(localized: "Script result")
+        case .imageComparison: String(localized: "Menu bar icon changed")
+        case .attentionSeeking: String(localized: "Menu bar icon asking for attention")
+        case .compoundConditions: String(localized: "Combine conditions (AND / OR)")
+        case .advancedOptions: String(localized: "Advanced per-trigger options")
+        case .invertAction: String(localized: "Invert action (hide when met)")
         }
     }
 
     /// A one-line description for the Developer pane.
     var detail: String {
         switch self {
-        case .frontmostApp: "Reveal an item only while a chosen app is frontmost."
-        case .appRunning: "Reveal an item while a chosen app is running."
-        case .network: "Reveal an item based on network connectivity."
-        case .vpn: "Reveal an item while a VPN tunnel is active."
-        case .wifiSSID: "Reveal an item while connected to a specific Wi-Fi network."
-        case .bluetooth: "Reveal an item while a Bluetooth device is connected."
-        case .audioOutput: "Reveal an item based on the current audio output device."
-        case .display: "Reveal an item while an external display is connected."
-        case .schedule: "Reveal an item during a time-of-day window."
-        case .focusMode: "Reveal an item while a macOS Focus is active."
-        case .location: "Reveal an item while you're near a saved place (uses Location)."
-        case .energyMode: "Reveal an item based on the active Energy Mode (Low Power, Automatic, High Power)."
-        case .thermalPressure: "Reveal an item when the system is under thermal pressure."
-        case .recordingDevices: "Reveal an item while the camera or microphone is in use."
-        case .scriptResult: "Reveal an item based on a script's exit code or output (runs your script periodically)."
-        case .imageComparison: "Reveal an item when a watched menu bar icon changes from a captured reference (uses screen capture)."
-        case .attentionSeeking: "Reveal an item when its icon starts blinking, told apart from a clock or a battery percentage by whether it keeps returning to a state it already showed (uses screen capture)."
-        case .compoundConditions: "Let a trigger combine several conditions with AND / OR."
-        case .advancedOptions: "Show per-trigger options: a notification when it reveals and a custom delay."
-        case .invertAction: "Allow triggers to hide (instead of reveal) when the condition is met."
+        case .frontmostApp: String(localized: "Reveal an item only while a chosen app is frontmost.")
+        case .appRunning: String(localized: "Reveal an item while a chosen app is running.")
+        case .network: String(localized: "Reveal an item based on network connectivity.")
+        case .vpn: String(localized: "Reveal an item while a VPN tunnel is active.")
+        case .wifiSSID: String(localized: "Reveal an item while connected to a specific Wi-Fi network.")
+        case .bluetooth: String(localized: "Reveal an item while a Bluetooth device is connected.")
+        case .audioOutput: String(localized: "Reveal an item based on the current audio output device.")
+        case .display: String(localized: "Reveal an item while an external display is connected.")
+        case .schedule: String(localized: "Reveal an item during a time-of-day window.")
+        case .focusMode: String(localized: "Reveal an item while a macOS Focus is active.")
+        case .location: String(localized: "Reveal an item while you're near a saved place (uses Location).")
+        case .energyMode: String(localized: "Reveal an item based on the active Energy Mode (Low Power, Automatic, High Power).")
+        case .thermalPressure: String(localized: "Reveal an item when the system is under thermal pressure.")
+        case .recordingDevices: String(localized: "Reveal an item while the camera or microphone is in use.")
+        case .scriptResult: String(localized: "Reveal an item based on a script's exit code or output (runs your script periodically).")
+        case .imageComparison: String(localized: "Reveal an item when a watched menu bar icon changes from a captured reference (uses screen capture).")
+        case .attentionSeeking: String(localized: "Reveal an item when its icon starts blinking, told apart from a clock or a battery percentage by whether it keeps returning to a state it already showed (uses screen capture).")
+        case .compoundConditions: String(localized: "Let a trigger combine several conditions with AND / OR.")
+        case .advancedOptions: String(localized: "Show per-trigger options: a notification when it reveals and a custom delay.")
+        case .invertAction: String(localized: "Allow triggers to hide (instead of reveal) when the condition is met.")
         }
     }
 
     /// A status badge for features that need extra caution while testing.
     var statusBadge: String? {
         switch self {
-        case .vpn, .audioOutput: "Untested"
-        case .wifiSSID, .focusMode, .location, .scriptResult, .imageComparison, .attentionSeeking: "Experimental"
+        case .vpn, .audioOutput: String(localized: "Untested")
+        case .wifiSSID, .focusMode, .location, .scriptResult, .imageComparison, .attentionSeeking: String(localized: "Experimental")
         default: nil
         }
     }

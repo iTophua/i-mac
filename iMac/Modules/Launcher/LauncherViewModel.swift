@@ -43,6 +43,9 @@ final class LauncherViewModel: ObservableObject {
     @Published var query = ""
     /// 打开重置信号（模块 show() 时 +1，视图据此收起展开态）
     @Published var resetToken = 0
+    /// 本次显示以来指针是否移动过（面板可能弹在静止光标下方，
+    /// onHover 会误报一次进入事件，用它门闸“悬停自动展开”）
+    var pointerMovedSinceShow = false
     @Published private(set) var results: [Item] = []
     @Published var selectedIndex = 0
 

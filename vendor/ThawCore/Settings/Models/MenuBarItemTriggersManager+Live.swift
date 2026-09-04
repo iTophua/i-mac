@@ -547,12 +547,12 @@ extension MenuBarItemTriggersManager {
               let appState
         else { return }
 
-        let itemName = trigger.itemDisplayName.isEmpty ? "an item" : trigger.itemDisplayName
+        let itemName = trigger.itemDisplayName.isEmpty ? String(localized: "an item") : trigger.itemDisplayName
         appState.userNotificationManager.requestAuthorization()
         appState.userNotificationManager.addRequest(
             with: .triggerFired,
             title: trigger.displayName,
-            body: "Revealed \(itemName)."
+            body: String(format: String(localized: "Revealed %@"), itemName)
         )
     }
 

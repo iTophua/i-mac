@@ -152,24 +152,29 @@ struct DeveloperSettingsPane: View {
         IceSection("Live System State") {
             VStack(alignment: .leading, spacing: 6) {
                 let state = liveState
-                stateRow("Battery", batteryString(state.power))
-                stateRow("Power source", state.power.isOnACPower ? "AC power" : "Battery")
-                stateRow("Charging", state.power.isCharging ? "Yes" : "No")
-                stateRow("Frontmost app", state.frontmostAppBundleID ?? "—")
-                stateRow("Running apps", "\(state.runningAppBundleIDs.count)")
-                stateRow("Network", state.isNetworkConnected ? "Connected" : "Offline")
-                stateRow("VPN", state.isVPNActive ? "Active" : "Inactive")
-                stateRow("Wi-Fi SSID", wifiSSIDValue(state))
-                stateRow("Bluetooth", flags.isEnabled(.bluetooth) ? state.connectedBluetoothDeviceNames.sorted().joined(separator: ", ").orDash : "Enable flag to read")
-                stateRow("Audio output", state.audioOutputDeviceName ?? "—")
-                stateRow("Energy Mode", energyModeString(state.energyMode))
-                stateRow("Thermal state", thermalString(state.thermalState))
-                stateRow("Camera in use", recordingState(state.isCameraInUse))
-                stateRow("Microphone in use", recordingState(state.isMicrophoneInUse))
-                stateRow("Displays", "\(state.screenCount)\(state.externalDisplayConnected ? " (external connected)" : "")")
-                stateRow("Focus active", state.isFocusActive ? "Yes" : "No")
-                stateRow("Focus Filter profile", state.activeFocusModeName ?? "—")
-                stateRow("Location", locationValue())
+                stateRow(String(localized: "Battery"), batteryString(state.power))
+                stateRow(String(localized: "Power source"), state.power.isOnACPower ? String(localized: "AC power") : String(localized: "Battery"))
+                stateRow(String(localized: "Charging"), state.power.isCharging ? String(localized: "Yes") : String(localized: "No"))
+                stateRow(String(localized: "Frontmost app"), state.frontmostAppBundleID ?? "—")
+                stateRow(String(localized: "Running apps"), "\(state.runningAppBundleIDs.count)")
+                stateRow(String(localized: "Network"), state.isNetworkConnected ? String(localized: "Connected") : String(localized: "Offline"))
+                stateRow(String(localized: "VPN"), state.isVPNActive ? String(localized: "Active") : String(localized: "Inactive"))
+                stateRow(String(localized: "Wi-Fi SSID"), wifiSSIDValue(state))
+                stateRow(String(localized: "Bluetooth"), flags.isEnabled(.bluetooth) ? state.connectedBluetoothDeviceNames.sorted().joined(separator: ", ").orDash : String(localized: "Enable flag to read"))
+                stateRow(String(localized: "Audio output"), state.audioOutputDeviceName ?? "—")
+                stateRow(String(localized: "Energy Mode"), energyModeString(state.energyMode))
+                stateRow(String(localized: "Thermal state"), thermalString(state.thermalState))
+                stateRow(String(localized: "Camera in use"), recordingState(state.isCameraInUse))
+                stateRow(String(localized: "Microphone in use"), recordingState(state.isMicrophoneInUse))
+                stateRow(
+                    String(localized: "Displays"),
+                    state.externalDisplayConnected
+                        ? String(format: String(localized: "%lld (external connected)"), state.screenCount)
+                        : "\(state.screenCount)"
+                )
+                stateRow(String(localized: "Focus active"), state.isFocusActive ? String(localized: "Yes") : String(localized: "No"))
+                stateRow(String(localized: "Focus Filter profile"), state.activeFocusModeName ?? "—")
+                stateRow(String(localized: "Location"), locationValue())
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,9 +185,9 @@ struct DeveloperSettingsPane: View {
     /// `recordingDevices` feature is not enabled.
     private func recordingState(_ inUse: Bool) -> String {
         guard flags.isEnabled(.recordingDevices) else {
-            return "Enable flag to read"
+            return String(localized: "Enable flag to read")
         }
-        return inUse ? "Yes" : "No"
+        return inUse ? String(localized: "Yes") : String(localized: "No")
     }
 
     private func stateRow(_ label: String, _ value: String) -> some View {
@@ -198,7 +203,7 @@ struct DeveloperSettingsPane: View {
     }
 
     private func batteryString(_ power: PowerState) -> String {
-        guard let percentage = power.batteryPercentage else { return "No battery" }
+        guard let percentage = power.batteryPercentage else { return String(localized: "No battery") }
         return "\(Int(percentage.rounded()))%"
     }
 
@@ -207,16 +212,16 @@ struct DeveloperSettingsPane: View {
     private func energyModeString(_ mode: EnergyMode) -> String {
         EnergyModeMonitor.isHighPowerModeSupported
             ? mode.displayString
-            : "\(mode.displayString) (no High Power Mode on this Mac)"
+            : String(format: String(localized: "%@ (no High Power Mode on this Mac)"), mode.displayString)
     }
 
     private func thermalString(_ state: ProcessInfo.ThermalState) -> String {
         switch state {
-        case .nominal: "Nominal"
-        case .fair: "Fair"
-        case .serious: "Serious"
-        case .critical: "Critical"
-        @unknown default: "Unknown"
+        case .nominal: String(localized: "Nominal")
+        case .fair: String(localized: "Fair")
+        case .serious: String(localized: "Serious")
+        case .critical: String(localized: "Critical")
+        @unknown default: String(localized: "Unknown")
         }
     }
 
@@ -226,9 +231,9 @@ struct DeveloperSettingsPane: View {
     private func locationPermissionMessage() -> String? {
         switch systemMonitor.locationAuthorizationStatus {
         case .notDetermined:
-            return "Awaiting Location permission…"
+            return String(localized: "Awaiting Location permission…")
         case .denied, .restricted:
-            return "Location denied — enable in System Settings ▸ Privacy & Security ▸ Location Services"
+            return String(localized: "Location denied — enable in System Settings ▸ Privacy & Security ▸ Location Services")
         default:
             return nil
         }
@@ -236,21 +241,21 @@ struct DeveloperSettingsPane: View {
 
     /// Current coordinate when the Location flag is on, otherwise a hint.
     private func locationValue() -> String {
-        guard flags.isEnabled(.location) else { return "Enable flag to read" }
+        guard flags.isEnabled(.location) else { return String(localized: "Enable flag to read") }
         if let coordinate = systemMonitor.currentCoordinate {
             return String(format: "%.4f, %.4f", coordinate.latitude, coordinate.longitude)
         }
-        return locationPermissionMessage() ?? "Locating…"
+        return locationPermissionMessage() ?? String(localized: "Locating…")
     }
 
     /// Wi-Fi SSID value or, when unavailable, the reason — usually the
     /// Location authorization state, since CoreWLAN needs it to read SSIDs.
     private func wifiSSIDValue(_ state: SystemState) -> String {
-        guard flags.isEnabled(.wifiSSID) else { return "Enable flag to read" }
+        guard flags.isEnabled(.wifiSSID) else { return String(localized: "Enable flag to read") }
         if let ssid = state.wifiSSID, !ssid.isEmpty {
             return ssid
         }
-        return locationPermissionMessage() ?? "No Wi-Fi network (or Wi-Fi off)"
+        return locationPermissionMessage() ?? String(localized: "No Wi-Fi network (or Wi-Fi off)")
     }
 }
 

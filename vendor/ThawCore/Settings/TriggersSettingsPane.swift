@@ -29,7 +29,7 @@ struct TriggerBluetoothOption: Hashable {
     let isConnected: Bool
 
     var displayString: String {
-        isConnected ? "\(name) (connected)" : name
+        isConnected ? String(format: String(localized: "%@ (connected)"), name) : name
     }
 }
 
@@ -49,8 +49,8 @@ private enum TriggerListDisplayMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .expanded: "Expanded"
-        case .compact: "Compact"
+        case .expanded: String(localized: "Expanded")
+        case .compact: String(localized: "Compact")
         }
     }
 }
@@ -79,9 +79,9 @@ private func clearTriggerEditorFocus(_ focusedField: FocusState<String?>.Binding
 private extension MenuBarSection.Name {
     var triggerPickerDisplayString: String {
         switch self {
-        case .visible: "Visible Bar"
-        case .hidden: "Hidden Bar"
-        case .alwaysHidden: "Always-Hidden Bar"
+        case .visible: String(localized: "Visible Bar")
+        case .hidden: String(localized: "Hidden Bar")
+        case .alwaysHidden: String(localized: "Always-Hidden Bar")
         }
     }
 }
@@ -89,17 +89,17 @@ private extension MenuBarSection.Name {
 private extension MenuBarItemTriggerRuntimeStatus {
     var label: String {
         switch self {
-        case .off: "Off"
-        case .inactive: "Inactive"
-        case .settling: "Settling"
-        case .moving: "Moving"
-        case .active: "Active"
-        case .idle: "Idle"
-        case .pending: "Pending"
-        case .overridden: "Overridden"
-        case .deferred: "Deferred"
-        case .unavailable: "Unavailable"
-        case .failed: "Failed"
+        case .off: String(localized: "Off")
+        case .inactive: String(localized: "Inactive")
+        case .settling: String(localized: "Settling")
+        case .moving: String(localized: "Moving")
+        case .active: String(localized: "Active")
+        case .idle: String(localized: "Idle")
+        case .pending: String(localized: "Pending")
+        case .overridden: String(localized: "Overridden")
+        case .deferred: String(localized: "Deferred")
+        case .unavailable: String(localized: "Unavailable")
+        case .failed: String(localized: "Failed")
         }
     }
 
@@ -119,31 +119,31 @@ private extension MenuBarItemTriggerRuntimeStatus {
     var helpText: String {
         switch self {
         case .off:
-            "This trigger is turned off."
+            String(localized: "This trigger is turned off.")
         case .inactive:
-            "A required trigger source is disabled in Developer settings."
+            String(localized: "A required trigger source is disabled in Developer settings.")
         case .settling:
-            "The condition changed and is waiting for its settle delay before moving the item."
+            String(localized: "The condition changed and is waiting for its settle delay before moving the item.")
         case .moving:
-            "The trigger has queued or started the menu bar item move."
+            String(localized: "The trigger has queued or started the menu bar item move.")
         case .active:
-            "The reveal decision was applied."
+            String(localized: "The reveal decision was applied.")
         case .idle:
-            "No reveal is currently applied."
+            String(localized: "No reveal is currently applied.")
         case .pending:
-            "The condition is true, but no move has been queued yet."
+            String(localized: "The condition is true, but no move has been queued yet.")
         case let .overridden(names):
             if names.isEmpty {
-                "A higher-priority trigger currently owns this item."
+                String(localized: "A higher-priority trigger currently owns this item.")
             } else {
-                "Overridden by \(names.joined(separator: ", "))."
+                String(format: String(localized: "Overridden by %@."), names.joined(separator: ", "))
             }
         case .deferred:
-            "The move was deferred because another layout operation is in progress."
+            String(localized: "The move was deferred because another layout operation is in progress.")
         case .unavailable:
-            "The target item or required menu bar controls are not available."
+            String(localized: "The target item or required menu bar controls are not available.")
         case .failed:
-            "The item move was attempted but failed."
+            String(localized: "The item move was attempted but failed.")
         }
     }
 }
@@ -757,7 +757,7 @@ private struct TriggerRow: View {
             }
 
             CommitTextField(
-                title: "Trigger name",
+                title: String(localized: "Trigger name"),
                 prompt: trigger.autoTitle,
                 value: $trigger.name,
                 focusedField: focusedField,
@@ -1328,8 +1328,8 @@ private struct TriggerRow: View {
             }
 
             CommitTextField(
-                title: "Label (e.g. Home)",
-                prompt: "Label",
+                title: String(localized: "Label (e.g. Home)"),
+                prompt: String(localized: "Label"),
                 value: locationLabelBinding,
                 focusedField: focusedField,
                 focusID: "loclabel-\(trigger.id)"
@@ -1587,8 +1587,8 @@ private struct ConditionEditorView: View {
                 }
             }
             CommitTextField(
-                title: "Label (e.g. Home)",
-                prompt: "Label",
+                title: String(localized: "Label (e.g. Home)"),
+                prompt: String(localized: "Label"),
                 value: locationLabelBinding,
                 focusedField: focusedField,
                 focusID: "loclabel-\(focusID)"
@@ -1684,8 +1684,8 @@ private struct BluetoothDevicePicker: View {
             }
             if showsTextField {
                 CommitTextField(
-                    title: "Device name",
-                    prompt: "Device name",
+                    title: String(localized: "Device name"),
+                    prompt: String(localized: "Device name"),
                     value: $name,
                     focusedField: focusedField,
                     focusID: focusID
@@ -1815,7 +1815,7 @@ private struct ScriptConditionEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 CommitTextField(
-                    title: "Script path",
+                    title: String(localized: "Script path"),
                     prompt: "/path/to/script",
                     value: pathBinding,
                     focusedField: focusedField,
@@ -1824,8 +1824,8 @@ private struct ScriptConditionEditor: View {
                 Button("Choose…") { chooseScript() }
             }
             CommitTextField(
-                title: "Expected output (optional)",
-                prompt: "Leave empty to use exit code 0",
+                title: String(localized: "Expected output (optional)"),
+                prompt: String(localized: "Leave empty to use exit code 0"),
                 value: expectedBinding,
                 focusedField: focusedField,
                 focusID: "scriptexp-\(focusID)"
@@ -1944,10 +1944,10 @@ private struct ImageConditionEditor: View {
             .disabled(isCapturing)
 
             HStack(spacing: 12) {
-                Button(isCapturing ? "Capturing…" : "Capture Reference") { capture() }
+                Button(isCapturing ? String(localized: "Capturing…") : String(localized: "Capture Reference")) { capture() }
                     .disabled(isCapturing || watchedID.isEmpty)
                 Spacer()
-                Text(hasReference ? "Reference captured" : "No reference yet")
+                Text(hasReference ? String(localized: "Reference captured") : String(localized: "No reference yet"))
                     .font(.caption)
                     .foregroundStyle(hasReference ? .green : .secondary)
             }

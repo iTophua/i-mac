@@ -115,6 +115,7 @@ final class LauncherModule: AppModule {
 
         viewModel?.query = ""
         viewModel?.resetToken += 1 // 每次打开重置为默认收起态
+        viewModel?.pointerMovedSinceShow = false
         // 出现动效：fade + scale 弹出（0.97→1 spring）
         panel?.alphaValue = 0
         panel?.makeKeyAndOrderFront(nil)
@@ -194,6 +195,20 @@ final class LauncherModule: AppModule {
         outsideMonitors.append(
             NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
                 self?.hideIfClickedOutside()
+                return event
+            }
+        )
+        // 指针移动监视：面板可能弹在静止光标下方，onHover 会误报进入；
+        // 记录“确实移动过”供底栏悬停自动展开做门闸（global 覆盖 app 后台，
+        // local 覆盖 app 前台，随面板隐藏一并移除）
+        outsideMonitors.append(
+            NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+                DispatchQueue.main.async { self?.viewModel?.pointerMovedSinceShow = true }
+            }
+        )
+        outsideMonitors.append(
+            NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+                self?.viewModel?.pointerMovedSinceShow = true
                 return event
             }
         )

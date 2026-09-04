@@ -207,7 +207,9 @@ struct LauncherPanelView: View {
             withAnimation(.easeInOut(duration: 0.15)) { expandHovered = hovering }
             if hovering {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    if expandHovered && !expanded {
+                    // 面板可能在静止光标下方弹出，onHover 会立刻误报一次；
+                    // 只有指针真正移动过才允许悬停自动展开
+                    if expandHovered && !expanded && viewModel.pointerMovedSinceShow {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                             expanded = true
                         }
@@ -407,7 +409,7 @@ struct LauncherCardView: View {
     var body: some View {
         VStack(spacing: DS.Space.s1) {
             iconView
-                .frame(width: 42, height: 42)
+                .frame(width: 38, height: 38)
             Text(item.title)
                 .font(.system(size: 10.5))
                 .lineLimit(1)
@@ -456,7 +458,7 @@ struct LauncherCardView: View {
             GradientTile(
                 systemImage: command.symbolName,
                 colors: GradientTile.gradient(.indigo, .purple),
-                size: 38
+                size: 34
             )
         case .file(let hit):
             Image(nsImage: NSWorkspace.shared.icon(forFile: hit.path))
@@ -467,7 +469,7 @@ struct LauncherCardView: View {
             GradientTile(
                 systemImage: "safari",
                 colors: GradientTile.gradient(.teal, .blue),
-                size: 38
+                size: 34
             )
         }
     }

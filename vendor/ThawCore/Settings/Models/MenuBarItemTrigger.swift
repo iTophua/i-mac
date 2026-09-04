@@ -25,9 +25,9 @@ enum ThermalLevel: Int, Codable, Hashable, CaseIterable, Identifiable {
 
     var displayString: String {
         switch self {
-        case .fair: "Fair or higher"
-        case .serious: "Serious or higher"
-        case .critical: "Critical"
+        case .fair: String(localized: "Fair or higher")
+        case .serious: String(localized: "Serious or higher")
+        case .critical: String(localized: "Critical")
         }
     }
 }
@@ -62,10 +62,10 @@ enum EnergyModeMatch: String, Codable, Hashable, CaseIterable, Identifiable {
     /// A short human-readable summary, used to build a default trigger name.
     var summary: String {
         switch self {
-        case .low: "Low Power Mode is on"
-        case .notLow: "Low Power Mode is off"
-        case .automatic: "Energy Mode is Automatic"
-        case .high: "Energy Mode is High Power"
+        case .low: String(localized: "Low Power Mode is on")
+        case .notLow: String(localized: "Low Power Mode is off")
+        case .automatic: String(localized: "Energy Mode is Automatic")
+        case .high: String(localized: "Energy Mode is High Power")
         }
     }
 
@@ -109,13 +109,13 @@ enum ScheduleWeekday: Int, Codable, Hashable, CaseIterable, Identifiable {
 
     var shortTitle: String {
         switch self {
-        case .sunday: "Sun"
-        case .monday: "Mon"
-        case .tuesday: "Tue"
-        case .wednesday: "Wed"
-        case .thursday: "Thu"
-        case .friday: "Fri"
-        case .saturday: "Sat"
+        case .sunday: String(localized: "Sun")
+        case .monday: String(localized: "Mon")
+        case .tuesday: String(localized: "Tue")
+        case .wednesday: String(localized: "Wed")
+        case .thursday: String(localized: "Thu")
+        case .friday: String(localized: "Fri")
+        case .saturday: String(localized: "Sat")
         }
     }
 
@@ -282,61 +282,65 @@ enum TriggerCondition: Codable, Hashable {
     var summary: String {
         switch self {
         case let .batteryBelow(percentage):
-            return "Battery is below \(Int(percentage.rounded()))%"
+            return String(format: String(localized: "Battery is below %lld%%"), Int(percentage.rounded()))
         case let .batteryAtOrAbove(percentage):
-            return "Battery is at or above \(Int(percentage.rounded()))%"
+            return String(format: String(localized: "Battery is at or above %lld%%"), Int(percentage.rounded()))
         case .onACPower:
-            return "Connected to power"
+            return String(localized: "Connected to power")
         case .onBatteryPower:
-            return "Running on battery"
+            return String(localized: "Running on battery")
         case .charging:
-            return "Battery is charging"
+            return String(localized: "Battery is charging")
         case let .frontmostApp(bundleID):
-            return bundleID.isEmpty ? "An app is frontmost" : "\(Self.appDisplayName(bundleID)) is frontmost"
+            return bundleID.isEmpty ? String(localized: "An app is frontmost") : String(format: String(localized: "%@ is frontmost"), Self.appDisplayName(bundleID))
         case let .appRunning(bundleID):
-            return bundleID.isEmpty ? "An app is running" : "\(Self.appDisplayName(bundleID)) is running"
+            return bundleID.isEmpty ? String(localized: "An app is running") : String(format: String(localized: "%@ is running"), Self.appDisplayName(bundleID))
         case .networkConnected:
-            return "Network is connected"
+            return String(localized: "Network is connected")
         case .vpnActive:
-            return "VPN is active"
+            return String(localized: "VPN is active")
         case let .wifiSSID(name):
-            return name.isEmpty ? "On a Wi-Fi network" : "On Wi-Fi “\(name)”"
+            return name.isEmpty ? String(localized: "On a Wi-Fi network") : String(format: String(localized: "On Wi-Fi “%@”"), name)
         case let .bluetoothConnected(name):
-            return name.isEmpty ? "A Bluetooth device is connected" : "“\(name)” is connected"
+            return name.isEmpty ? String(localized: "A Bluetooth device is connected") : String(format: String(localized: "“%@” is connected"), name)
         case let .audioOutput(substring):
-            return substring.isEmpty ? "Audio output device" : "Audio output is “\(substring)”"
+            return substring.isEmpty ? String(localized: "Audio output device") : String(format: String(localized: "Audio output is “%@”"), substring)
         case .externalDisplayConnected:
-            return "External display is connected"
+            return String(localized: "External display is connected")
         case let .schedule(start, end):
-            return "Between \(Self.clockString(start)) and \(Self.clockString(end))"
+            return String(format: String(localized: "Between %@ and %@"), Self.clockString(start), Self.clockString(end))
         case let .weeklySchedule(start, end, weekdays):
-            let window = "Between \(Self.clockString(start)) and \(Self.clockString(end))"
-            let days = Self.weekdaySummary(weekdays)
-            return days == "every day" ? window : "\(window) on \(days)"
+            let window = String(format: String(localized: "Between %@ and %@"), Self.clockString(start), Self.clockString(end))
+            if let days = Self.weekdaySummary(weekdays) {
+                return String(format: String(localized: "%@ on %@"), window, days)
+            }
+            return window
         case .focusActive:
-            return "A Focus is active"
+            return String(localized: "A Focus is active")
         case let .focusMode(name):
-            return name.isEmpty ? "A Focus mode is active" : "Focus Filter profile is “\(name)”"
+            return name.isEmpty ? String(localized: "A Focus mode is active") : String(format: String(localized: "Focus Filter profile is “%@”"), name)
         case let .nearLocation(_, _, radiusMeters, label):
-            let place = label.isEmpty ? "a saved location" : "“\(label)”"
-            return "Within \(Int(radiusMeters))m of \(place)"
+            let place = label.isEmpty ? String(localized: "a saved location") : String(format: String(localized: "“%@”"), label)
+            return String(format: String(localized: "Within %lldm of %@"), Int(radiusMeters), place)
         case let .energyMode(match):
             return match.summary
         case .lowPowerMode:
             return EnergyModeMatch.low.summary
         case let .thermalPressure(level):
-            return "Thermal pressure is \(level.displayString.lowercased())"
+            return String(format: String(localized: "Thermal pressure is %@"), level.displayString.lowercased())
         case .cameraInUse:
-            return "Camera is in use"
+            return String(localized: "Camera is in use")
         case .microphoneInUse:
-            return "Microphone is in use"
+            return String(localized: "Microphone is in use")
         case let .scriptResult(path, expectedOutput):
-            let name = path.isEmpty ? "a script" : ((path as NSString).lastPathComponent)
-            return expectedOutput.isEmpty ? "\(name) exits 0" : "\(name) outputs “\(expectedOutput)”"
+            let name = path.isEmpty ? String(localized: "a script") : ((path as NSString).lastPathComponent)
+            return expectedOutput.isEmpty
+                ? String(format: String(localized: "%@ exits 0"), name)
+                : String(format: String(localized: "%@ outputs “%@”"), name, expectedOutput)
         case let .imageChanged(_, referenceHash):
-            return referenceHash == nil ? "An icon changed (capture a reference)" : "A watched icon changed"
+            return referenceHash == nil ? String(localized: "An icon changed (capture a reference)") : String(localized: "A watched icon changed")
         case .itemSeekingAttention:
-            return "An icon is asking for attention"
+            return String(localized: "An icon is asking for attention")
         }
     }
 
@@ -397,12 +401,14 @@ enum TriggerCondition: Codable, Hashable {
         return false
     }
 
-    private static func weekdaySummary(_ weekdays: Set<ScheduleWeekday>) -> String {
+    /// Day list for a weekly summary, or `nil` when every day is selected
+    /// (the caller then omits the day clause entirely).
+    private static func weekdaySummary(_ weekdays: Set<ScheduleWeekday>) -> String? {
         if weekdays == ScheduleWeekday.everyDay {
-            return "every day"
+            return nil
         }
         if weekdays.isEmpty {
-            return "no days"
+            return String(localized: "no days")
         }
         return ScheduleWeekday.allCases
             .filter { weekdays.contains($0) }
@@ -448,30 +454,30 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
     /// A human-readable description for the settings interface.
     var displayString: String {
         switch self {
-        case .batteryBelow: "Battery is below"
-        case .batteryAtOrAbove: "Battery is at or above"
-        case .onACPower: "Connected to power"
-        case .onBatteryPower: "Running on battery"
-        case .charging: "Battery is charging"
-        case .frontmostApp: "App is frontmost"
-        case .appRunning: "App is running"
-        case .networkConnected: "Network is connected"
-        case .vpnActive: "VPN is active"
-        case .wifiSSID: "Connected to Wi-Fi network"
-        case .bluetoothConnected: "Bluetooth device is connected"
-        case .audioOutput: "Audio output device"
-        case .externalDisplay: "External display is connected"
-        case .schedule: "During time window"
-        case .focusActive: "Any Focus is active"
-        case .focusModeNamed: "Focus Filter profile is"
-        case .nearLocation: "Near a location"
-        case .energyMode: "Energy Mode is"
-        case .thermalPressure: "Thermal pressure"
-        case .cameraInUse: "Camera is in use"
-        case .microphoneInUse: "Microphone is in use"
-        case .scriptResult: "Script result"
-        case .imageChanged: "Menu bar icon changed"
-        case .itemSeekingAttention: "Menu bar icon is asking for attention"
+        case .batteryBelow: String(localized: "Battery is below")
+        case .batteryAtOrAbove: String(localized: "Battery is at or above")
+        case .onACPower: String(localized: "Connected to power")
+        case .onBatteryPower: String(localized: "Running on battery")
+        case .charging: String(localized: "Battery is charging")
+        case .frontmostApp: String(localized: "App is frontmost")
+        case .appRunning: String(localized: "App is running")
+        case .networkConnected: String(localized: "Network is connected")
+        case .vpnActive: String(localized: "VPN is active")
+        case .wifiSSID: String(localized: "Connected to Wi-Fi network")
+        case .bluetoothConnected: String(localized: "Bluetooth device is connected")
+        case .audioOutput: String(localized: "Audio output device")
+        case .externalDisplay: String(localized: "External display is connected")
+        case .schedule: String(localized: "During time window")
+        case .focusActive: String(localized: "Any Focus is active")
+        case .focusModeNamed: String(localized: "Focus Filter profile is")
+        case .nearLocation: String(localized: "Near a location")
+        case .energyMode: String(localized: "Energy Mode is")
+        case .thermalPressure: String(localized: "Thermal pressure")
+        case .cameraInUse: String(localized: "Camera is in use")
+        case .microphoneInUse: String(localized: "Microphone is in use")
+        case .scriptResult: String(localized: "Script result")
+        case .imageChanged: String(localized: "Menu bar icon changed")
+        case .itemSeekingAttention: String(localized: "Menu bar icon is asking for attention")
         }
     }
 
@@ -500,10 +506,10 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
         switch self {
         case .batteryBelow, .batteryAtOrAbove: .percentage
         case .frontmostApp, .appRunning: .appPicker
-        case .wifiSSID: .text(prompt: "Network name")
+        case .wifiSSID: .text(prompt: String(localized: "Network name"))
         case .bluetoothConnected: .bluetoothPicker
-        case .audioOutput: .text(prompt: "Device name contains")
-        case .focusModeNamed: .text(prompt: "Thaw profile name (e.g. Work Layout)")
+        case .audioOutput: .text(prompt: String(localized: "Device name contains"))
+        case .focusModeNamed: .text(prompt: String(localized: "Thaw profile name (e.g. Work Layout)"))
         case .schedule: .timeRange
         case .nearLocation: .location
         case .energyMode: .energyMode
@@ -922,9 +928,9 @@ enum TriggerCombinator: String, Codable, Hashable, CaseIterable, Identifiable {
 
     var displayString: String {
         switch self {
-        case .all: "All of"
-        case .any: "Any of"
-        case .noneOf: "None of"
+        case .all: String(localized: "All of")
+        case .any: String(localized: "Any of")
+        case .noneOf: String(localized: "None of")
         }
     }
 
@@ -933,15 +939,15 @@ enum TriggerCombinator: String, Codable, Hashable, CaseIterable, Identifiable {
     var summaryPrefix: String {
         switch self {
         case .all, .any: ""
-        case .noneOf: "None of: "
+        case .noneOf: String(localized: "None of: ")
         }
     }
 
     /// The phrase used to join condition summaries.
     var joiner: String {
         switch self {
-        case .all: " and "
-        case .any, .noneOf: " or "
+        case .all: String(localized: " and ")
+        case .any, .noneOf: String(localized: " or ")
         }
     }
 }
@@ -1094,7 +1100,7 @@ struct MenuBarItemTrigger: Codable, Hashable, Identifiable {
         let parts = allConditions.map(\.summary)
         guard parts.count > 1 else {
             guard let only = parts.first else { return "" }
-            return combinator == .noneOf ? "Not: \(only)" : only
+            return combinator == .noneOf ? String(format: String(localized: "Not: %@"), only) : only
         }
         return combinator.summaryPrefix + parts.joined(separator: combinator.joiner)
     }
