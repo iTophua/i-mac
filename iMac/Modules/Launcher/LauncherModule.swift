@@ -114,6 +114,7 @@ final class LauncherModule: AppModule {
         }
 
         viewModel?.query = ""
+        viewModel?.resetToken += 1 // 每次打开重置为默认收起态
         // 出现动效：fade + scale 弹出（0.97→1 spring）
         panel?.alphaValue = 0
         panel?.makeKeyAndOrderFront(nil)
@@ -160,12 +161,22 @@ final class LauncherModule: AppModule {
     func hide() {
         removeOutsideClickMonitor()
         let panel = self.panel
+        // 消失动效：fade + 轻微缩小下沉
+        if let layer = panel?.contentView?.layer {
+            let shrink = CABasicAnimation(keyPath: "transform.scale")
+            shrink.fromValue = 1.0
+            shrink.toValue = 0.97
+            shrink.duration = 0.16
+            shrink.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            layer.add(shrink, forKey: "launcherDismiss")
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.1
+            context.duration = 0.16
             panel?.animator().alphaValue = 0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) {
             panel?.orderOut(nil)
+            panel?.alphaValue = 1
         }
     }
 

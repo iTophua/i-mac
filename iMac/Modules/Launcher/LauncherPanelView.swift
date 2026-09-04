@@ -33,10 +33,13 @@ struct LauncherPanelView: View {
             Divider().opacity(0.35)
             if isSearching {
                 resultsGrid
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
             } else if expanded {
                 expandedList
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             } else {
                 collapsedGrid
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 Divider().opacity(0.35)
                 expandFooter
             }
@@ -46,11 +49,19 @@ struct LauncherPanelView: View {
             footerBar
         }
         .frame(width: 680)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expanded)
+        .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
         .panelChrome()
         .onAppear {
             viewModel.refresh()
             searchFocused = true
             expanded = false
+        }
+        .onChange(of: viewModel.resetToken) { _, _ in
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                expanded = false
+            }
+            notifyLayoutChange()
         }
         .onChange(of: viewModel.query) { _, _ in
             expanded = false
@@ -76,8 +87,8 @@ struct LauncherPanelView: View {
     private var searchBar: some View {
         HStack {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.tint.opacity(0.75))
             TextField("搜索应用或命令…", text: $viewModel.query)
                 .font(.system(size: 18, weight: .semibold))
                 .textFieldStyle(.plain)
@@ -138,11 +149,15 @@ struct LauncherPanelView: View {
 
     private var collapsedGrid: some View {
         VStack(alignment: .leading, spacing: DS.Space.s2) {
-            Text("最近使用")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, DS.Space.s4)
-                .padding(.top, DS.Space.s3)
+            HStack(spacing: 4) {
+                Image(systemName: "clock")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("最近使用")
+                    .font(.caption.bold())
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, DS.Space.s4)
+            .padding(.top, DS.Space.s3)
             LazyVGrid(
                 columns: Array(
                     repeating: GridItem(.flexible(), spacing: DS.Space.s1),
@@ -164,24 +179,30 @@ struct LauncherPanelView: View {
         }
     }
 
-    /// 底栏：悬停自动展开全部（uTools 式），点击亦可
+    /// 底栏：胶囊按钮（悬停微亮，点击/悬停展开全部）
     private var expandFooter: some View {
-        HStack(spacing: 6) {
-            Image(systemName: expandHovered ? "chevron.down" : "chevron.up")
-                .font(.system(size: 11, weight: .semibold))
-            Text("展开全部应用")
-                .font(.caption.weight(.medium))
-            Text("·")
-                .foregroundStyle(.tertiary)
-            Text("\(appIndex.entries.count) 个")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+        HStack {
+            Spacer()
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(expandHovered ? 180 : 0))
+                Text("展开全部")
+                    .font(.caption.weight(.medium))
+                Text("\(appIndex.entries.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(
+                Capsule().fill(expandHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))
+            )
+            .contentShape(Capsule())
+            Spacer()
         }
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .background(expandHovered ? Color.primary.opacity(0.05) : Color.clear)
-        .contentShape(Rectangle())
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) { expandHovered = hovering }
             if hovering {
@@ -317,7 +338,7 @@ struct LauncherPanelView: View {
                         }
                         .padding(DS.Space.s3)
                     }
-                    .frame(height: viewModel.results.isEmpty ? nil : 380)
+                    .frame(height: viewModel.results.isEmpty ? nil : 196)
                     .onChange(of: viewModel.selectedIndex) { _, newIndex in
                         guard viewModel.results.indices.contains(newIndex) else { return }
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
@@ -386,15 +407,16 @@ struct LauncherCardView: View {
     var body: some View {
         VStack(spacing: DS.Space.s1) {
             iconView
-                .frame(width: 38, height: 38)
+                .frame(width: 42, height: 42)
             Text(item.title)
-                .font(.system(size: 10))
+                .font(.system(size: 10.5))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
         }
         .padding(.vertical, DS.Space.s2)
         .padding(.horizontal, 2)
         .cardChrome(selected: isSelected)
+        .shadow(color: isSelected ? Color.accentColor.opacity(0.35) : .clear, radius: 6)
         .overlay {
             if case .command(let command) = item {
                 VStack {

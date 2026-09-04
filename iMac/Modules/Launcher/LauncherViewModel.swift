@@ -41,6 +41,8 @@ final class LauncherViewModel: ObservableObject {
     }
 
     @Published var query = ""
+    /// 打开重置信号（模块 show() 时 +1，视图据此收起展开态）
+    @Published var resetToken = 0
     @Published private(set) var results: [Item] = []
     @Published var selectedIndex = 0
 
