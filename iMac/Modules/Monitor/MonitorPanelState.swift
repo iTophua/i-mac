@@ -20,11 +20,11 @@ final class MonitorPanelState: ObservableObject {
     @Published var selectedCard: Card?
 
     /// 主面板宽度（右栏常驻）
-    static let mainWidth: CGFloat = 420
+    static let mainWidth: CGFloat = 430
     /// 详情面板宽度
     static let detailWidth: CGFloat = 430
     /// 面板高度
-    static let panelHeight: CGFloat = 700
+    static let panelHeight: CGFloat = 698
 
     var panelWidth: CGFloat {
         selectedCard == nil ? Self.mainWidth : Self.mainWidth + Self.detailWidth

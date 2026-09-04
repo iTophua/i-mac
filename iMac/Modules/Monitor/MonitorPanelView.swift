@@ -8,10 +8,11 @@ import SwiftUI
 // MARK: - 主题（CleanMyMac 式深紫）
 
 private enum CMM {
-    static let bgTop = Color(red: 0.24, green: 0.16, blue: 0.45)
-    static let bgBottom = Color(red: 0.11, green: 0.06, blue: 0.24)
-    static let card = Color.white.opacity(0.08)
-    static let cardBorder = Color.white.opacity(0.10)
+    static let bgTop = Color(red: 0.20, green: 0.08, blue: 0.48)
+    static let bgMid = Color(red: 0.19, green: 0.06, blue: 0.35)
+    static let bgBottom = Color(red: 0.06, green: 0.02, blue: 0.17)
+    static let card = Color.white.opacity(0.07)
+    static let cardBorder = Color.white.opacity(0.09)
     static let accent = Color(red: 0.35, green: 0.62, blue: 1.0)
     static let green = Color(red: 0.25, green: 0.85, blue: 0.65)
     static let textSub = Color.white.opacity(0.60)
@@ -36,7 +37,7 @@ struct MonitorPanelView: View {
                 .frame(width: MonitorPanelState.mainWidth)
         }
         .background(
-            LinearGradient(colors: [CMM.bgTop, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
@@ -52,7 +53,7 @@ private struct MainPanel: View {
         VStack(spacing: 10) {
             header
             protectionCard
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 storageCard
                 memoryCard
                 batteryCard
@@ -76,8 +77,9 @@ private struct MainPanel: View {
             }
             Spacer()
             Image(systemName: "laptopcomputer")
-                .font(.system(size: 26))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(.system(size: 30))
+                .foregroundStyle(.white.opacity(0.95))
+                .shadow(color: CMM.accent.opacity(0.55), radius: 7)
         }
     }
 
@@ -191,8 +193,8 @@ private struct MainPanel: View {
                             CleanModule.shared.openScanWindowPublic()
                         } label: {
                             Text("运行智能扫描").font(.caption.weight(.medium))
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                                .padding(.horizontal, 16).padding(.vertical, 7)
+                                .background(Capsule().fill(Color.black.opacity(0.28)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -202,26 +204,25 @@ private struct MainPanel: View {
     }
 
     private var footer: some View {
-        HStack {
-            Button {
-                SettingsWindowController.shared.showWindow()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "macwindow.on.rectangle")
-                    Text("打开 iMac 设置")
+        ZStack {
+            Text("打开 iMac 设置").font(.caption.weight(.medium)).foregroundStyle(CMM.textSub)
+            HStack {
+                Button {
+                    SettingsWindowController.shared.showWindow()
+                } label: {
+                    Image(systemName: "macwindow.on.rectangle").font(.caption).foregroundStyle(CMM.textDim)
                 }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(CMM.textSub)
+                .buttonStyle(.plain)
+                Spacer()
+                Button {
+                    SettingsWindowController.shared.showWindow()
+                } label: {
+                    Image(systemName: "gearshape").font(.caption).foregroundStyle(CMM.textSub)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            Spacer()
-            Button {
-                SettingsWindowController.shared.showWindow()
-            } label: {
-                Image(systemName: "gearshape").foregroundStyle(CMM.textSub)
-            }
-            .buttonStyle(.plain)
         }
+        .frame(height: 30)
     }
 
     private func select(_ card: MonitorPanelState.Card) {
@@ -231,7 +232,13 @@ private struct MainPanel: View {
     }
 
     private var hostName: String {
-        Host.current().localizedName ?? "Mac"
+        let name = Host.current().localizedName ?? "Mac"
+        // CleanMyMac 显示机型名而非电脑名：从电脑名提取 "Mac…" 字样
+        if let range = name.range(of: "Mac[A-Za-z ]*(Pro|Air|mini|Studio)*[ 0-9]*", options: .regularExpression) {
+            let model = String(name[range]).trimmingCharacters(in: .whitespaces)
+            if model.count >= 3 { return model }
+        }
+        return name
     }
 
     private var gradeText: String { healthGrade.0 }
@@ -684,7 +691,7 @@ private struct DevicesDetail: View {
                         .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 20)
                 }
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(batteries.sorted(by: { $0.key < $1.key }), id: \.key) { name, percent in
                         CMCard {
                             VStack(spacing: 6) {
@@ -777,10 +784,10 @@ private struct CMCard<Content: View>: View {
                 content.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(CMM.card))
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CMM.card))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(selected ? CMM.accent : CMM.cardBorder, lineWidth: selected ? 1.5 : 1)
         )
     }
@@ -788,7 +795,7 @@ private struct CMCard<Content: View>: View {
 
 private func cardHeader(_ symbol: String, _ title: String) -> some View {
     HStack(spacing: 5) {
-        Image(systemName: symbol).font(.caption).foregroundStyle(CMM.accent)
+        Image(systemName: symbol).font(.caption).foregroundStyle(.white.opacity(0.75))
         Text(title).font(.caption.weight(.semibold))
     }
 }
