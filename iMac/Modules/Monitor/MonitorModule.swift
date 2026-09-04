@@ -24,6 +24,8 @@ final class MonitorModule: NSObject, AppModule {
     private var outsideClickMonitors: [Any] = []
     /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发
     private var isClosing = false
+    /// 滑入动画进行中：期间挂起详情扩宽（完成后再对齐尺寸，避免动画互相打断）
+    private var isPresenting = false
 
     private override init() {
         super.init()
@@ -156,13 +158,12 @@ final class MonitorModule: NSObject, AppModule {
         let panel = self.panel ?? makeMainPanel()
         self.panel = panel
 
+        // 每次打开都回到一级面板（不保留上次会话展开的详情）
+        panelState.selectedCard = nil
+
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        // 宽高按当前选中态拟合（重开时可能保留着上次展开的详情；
-        // 高度优先用视图上报值，未上报时退回面板现高）
-        let width = panelState.selectedCard == nil
-            ? MonitorPanelState.mainWidth
-            : MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
+        let width = MonitorPanelState.mainWidth
         let height = max(480, panelState.contentHeight > 100 ? panelState.contentHeight : panel.frame.height)
         let finalFrame = NSRect(
             x: visible.maxX - width - 8,
@@ -173,11 +174,16 @@ final class MonitorModule: NSObject, AppModule {
         let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
 
         isClosing = false
+        isPresenting = true
         slideAnimation?.stop()
         panel.setFrame(startFrame, display: false)
         panel.orderFrontRegardless()
         (slideAnimation, slideDelegate) = startSlide(panel: panel, from: startFrame, to: finalFrame,
-                                                     curve: .easeIn, duration: 0.28)
+                                                     curve: .easeIn, duration: 0.28) { [weak self] in
+            // 滑入完成后解除挂起并按当前状态对齐尺寸（深链展开详情也由此接续）
+            self?.isPresenting = false
+            self?.resizePanelForDetail()
+        }
 
         installOutsideClickDismissal()
     }
@@ -187,7 +193,7 @@ final class MonitorModule: NSObject, AppModule {
     /// 不读 fittingSize——其取值时机在 sizingOptions=[] 下不可靠，
     /// 曾导致窗口偶发偏矮、内容被压扁的绘制劣化）
     private func resizePanelForDetail() {
-        guard let panel, panel.isVisible, !isClosing,
+        guard let panel, panel.isVisible, !isClosing, !isPresenting,
               let screen = panel.screen ?? NSScreen.main,
               panelState.contentHeight > 100 else { return }
         let visible = screen.visibleFrame

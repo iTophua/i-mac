@@ -28,14 +28,13 @@ struct MonitorPanelView: View {
     @ObservedObject private var state = MonitorPanelState.shared
 
     var body: some View {
-        // 顶对齐 + maxHeight 铺满：两卡背景与圆角严格贴合窗口上下边，
-        // 避免高度不一致时短卡悬空、底部圆角不落底
+        // 顶对齐 + 各卡自然高度：矮卡圆角收在自己内容底部（独立小窗观感），
+        // 窗口高度由 contentHeight 上报（= 两卡较高者），不再把矮卡拉伸留空底
         HStack(alignment: .top, spacing: MonitorPanelState.gap) {
             if let card = state.selectedCard {
                 // 详情作为左侧并排卡片，从窗口左缘滑入（一级面板左侧滑出）
                 DetailPanel(card: card, collector: collector)
                     .frame(width: MonitorPanelState.detailWidth)
-                    .frame(maxHeight: .infinity)
                     .background(
                         LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
                     )
@@ -44,7 +43,6 @@ struct MonitorPanelView: View {
             }
             MainPanel(collector: collector)
                 .frame(width: MonitorPanelState.mainWidth)
-                .frame(maxHeight: .infinity)
                 .background(
                     LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
                 )
@@ -735,21 +733,37 @@ private struct NetworkDetail: View {
     @State private var downTotal: Double = 0
     @State private var upTotal: Double = 0
     @State private var rateCancellable: AnyCancellable?
+    @State private var connectedSince = Date()
     @State private var speedTestRunning = false
     @State private var speedTestProgress: Double = 0
     @State private var speedTestResult: SpeedTestService.Result?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // Wi-Fi 连接状态（CleanMyMac 式：图标 + 网络 + 类型 + 连接时长）
+            CMCard {
+                HStack(spacing: 10) {
+                    Image(systemName: "wifi").font(.system(size: 17)).foregroundStyle(CMM.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(WiFiInfo.ssid ?? "Wi-Fi").font(.system(size: 13, weight: .semibold))
+                        Text("Wi-Fi·连接").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    }
+                    Spacer()
+                    TimelineView(.periodic(from: connectedSince, by: 1)) { _ in
+                        Text(connectedDurationText)
+                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
+                    }
+                }
+            }
+
             CMCard {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Image(systemName: "wifi").font(.system(size: 17)).foregroundStyle(CMM.accent)
-                        Text(WiFiInfo.ssid ?? "Wi-Fi").font(.system(size: 13, weight: .semibold))
-                        Spacer()
-                    }
+                    Text("网络安全")
+                        .font(.system(size: 13, weight: .semibold))
                     Text("您的网络安全设置使用的是 \(WiFiInfo.securityText)，其被评估为良好。您可以继续使用此网络。")
                         .font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack { Spacer(); Text("了解更多 ↗").font(.system(size: 11)).foregroundStyle(CMM.accent) }
                 }
             }
 
@@ -761,34 +775,93 @@ private struct NetworkDetail: View {
                 trafficCard("上传", total: upTotal,
                             rate: collector.latest.networkUpBytesPerSec,
                             history: collector.history.suffix(40).map { min(1, $0.networkUpBytesPerSec / 1_000_000) },
-                            color: Color.red)
+                            color: Color.orange)
             }
 
-            CMCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("测试您的网络连接").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    HStack(spacing: 14) {
-                        SpeedTestButton(running: speedTestRunning, progress: speedTestProgress) {
-                            startSpeedTest()
-                        }
-                        .frame(width: 96, height: 96)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("运作方式").font(.system(size: 13, weight: .semibold))
-                            Text("iMac 会下载一个小型测试文件来分析您的网速。").font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                            if let r = speedTestResult, r.pingMillis >= 0 {
-                                Text(String(format: "%.0fms ↓%.1f ↑%.1f Mbps", r.pingMillis, r.downloadMbps, r.uploadMbps))
-                                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.green)
-                            } else if speedTestRunning {
-                                Text("测速中… \(Int(speedTestProgress * 100))%").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+            speedTestSection
+
+            if let r = speedTestResult, r.downloadMbps > 0 {
+                suitabilityList(r)
+            }
+        }
+        .onAppear {
+            connectedSince = Date()
+            startAccumulating()
+        }
+        .onDisappear { rateCancellable?.cancel() }
+    }
+
+    // MARK: 测速区（CleanMyMac：点状刻度环仪表 + 运作方式说明）
+
+    private var speedTestSection: some View {
+        CMCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("测试您的网络连接").font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 16) {
+                    SpeedtestGauge(
+                        running: speedTestRunning,
+                        progress: speedTestProgress,
+                        result: speedTestResult
+                    ) {
+                        startSpeedTest()
+                    }
+                    .frame(width: 150, height: 150)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("运作方式").font(.system(size: 13, weight: .semibold))
+                        Text("iMac 会下载一个小型测试文件来分析您的网速。")
+                            .font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let r = speedTestResult, r.pingMillis >= 0 {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(String(format: "%.0f ms", r.pingMillis)).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
+                                Text(String(format: "↓ %.1f Mbps", r.downloadMbps)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(CMM.accent)
+                                Text(String(format: "↑ %.1f Mbps", r.uploadMbps)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.orange)
                             }
+                        } else if speedTestRunning {
+                            Text("\(speedTestPhase)… \(Int(speedTestProgress * 100))%")
+                                .font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
                         }
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private var speedTestPhase: String {
+        speedTestProgress < 0.5 ? "正在测下载" : "正在测上传"
+    }
+
+    /// 测速完成后的适用性清单（CleanMyMac：按下载速率判断各用途）
+    private func suitabilityList(_ r: SpeedTestService.Result) -> some View {
+        let items: [(String, Double)] = [
+            ("网络游戏", 50), ("观看网络视频", 25), ("视频通话", 10),
+            ("听网络音乐", 2), ("语音通话", 1), ("通信", 1),
+        ]
+        return CMCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("适用性清单").font(.system(size: 13, weight: .semibold))
+                ForEach(items, id: \.0) { item in
+                    let ok = r.downloadMbps >= item.1
+                    HStack(spacing: 8) {
+                        Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(ok ? CMM.green : Color.red.opacity(0.8))
+                        Text(item.0).font(.system(size: 12))
                         Spacer()
+                        Text(ok ? "适用" : "不适用")
+                            .font(.system(size: 11)).foregroundStyle(ok ? CMM.green : Color.red.opacity(0.8))
                     }
                 }
             }
         }
-        .onAppear(perform: startAccumulating)
-        .onDisappear { rateCancellable?.cancel() }
+    }
+
+    private var connectedDurationText: String {
+        let seconds = Int(Date().timeIntervalSince(connectedSince))
+        let h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60
+        return "\(h) 小时 \(m) 分钟 \(s) 秒"
     }
 
     private func trafficCard(_ title: String, total: Double, rate: Double, history: [Double], color: Color) -> some View {
@@ -805,6 +878,7 @@ private struct NetworkDetail: View {
 
     private func startAccumulating() {
         rateCancellable?.cancel()
+        connectedSince = Date()
         rateCancellable = collector.$latest
             .receive(on: RunLoop.main)
             .sink { sample in
@@ -828,6 +902,77 @@ private struct NetworkDetail: View {
                 speedTestResult = nil
             }
             speedTestRunning = false
+        }
+    }
+}
+
+// MARK: 测速仪表（CleanMyMac：点状刻度环 + 中心状态切换）
+
+private struct SpeedtestGauge: View {
+    let running: Bool
+    let progress: Double
+    let result: SpeedTestService.Result?
+    let action: () -> Void
+
+    private let dotCount = 48
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Canvas { context, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let radius = min(size.width, size.height) / 2 - 6
+                    let lit = Int(Double(dotCount) * max(0, min(1, progress)) + 0.5)
+                    let done = result != nil && !running
+                    for i in 0..<dotCount {
+                        let angle = -90.0 + Double(i) / Double(dotCount) * 360
+                        let point = CGPoint(
+                            x: center.x + cos(angle * .pi / 180) * radius,
+                            y: center.y + sin(angle * .pi / 180) * radius
+                        )
+                        let dotSize: CGFloat = i % 4 == 0 ? 5 : 3.2
+                        let rect = CGRect(x: point.x - dotSize / 2, y: point.y - dotSize / 2, width: dotSize, height: dotSize)
+                        let color: Color = done || i < lit
+                            ? CMM.accent.opacity(done ? 0.9 : 1)
+                            : Color.white.opacity(0.12)
+                        context.fill(Path(ellipseIn: rect), with: .color(color))
+                    }
+                }
+                centerContent
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var centerContent: some View {
+        if running {
+            VStack(spacing: 2) {
+                Text("\(Int(progress * 100))%")
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                Text(progress < 0.5 ? "正在测下载" : "正在测上传")
+                    .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+            }
+        } else if let r = result, r.downloadMbps > 0 {
+            VStack(spacing: 2) {
+                Text("\(Int(r.downloadMbps.rounded()))")
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                Text("Mbps")
+                    .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                Text("再测一次")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(CMM.accent)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(Capsule().fill(CMM.accent.opacity(0.15)))
+                    .padding(.top, 2)
+            }
+        } else {
+            VStack(spacing: 2) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(CMM.accent)
+                Text("测速")
+                    .font(.system(size: 13, weight: .semibold))
+            }
         }
     }
 }
@@ -1001,8 +1146,29 @@ private func infoCard(_ symbol: String, _ title: String, _ value: String, _ desc
     }
 }
 
+/// 进程图标缓存（NSRunningApplication 优先，系统进程退回通用符号）
+@MainActor
+private enum ProcessIconCache {
+    private static var icons: [Int32: NSImage] = [:]
+
+    static func icon(pid: Int32) -> NSImage {
+        if let cached = icons[pid] { return cached }
+        let image = NSRunningApplication(processIdentifier: pid)?.icon
+            ?? NSImage(systemSymbolName: "gearshape.2", accessibilityDescription: nil)
+            ?? NSImage()
+        if icons.count > 96 { icons.removeAll(keepingCapacity: true) }
+        icons[pid] = image
+        return image
+    }
+}
+
+@MainActor
 private func processRow(_ name: String, _ value: String, pid: Int32) -> some View {
-    HStack {
+    HStack(spacing: 8) {
+        Image(nsImage: ProcessIconCache.icon(pid: pid))
+            .resizable()
+            .scaledToFit()
+            .frame(width: 18, height: 18)
         Text(name).font(.system(size: 13)).lineLimit(1)
         Spacer()
         Text(value).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
