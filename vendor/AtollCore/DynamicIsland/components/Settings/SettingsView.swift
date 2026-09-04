@@ -1019,7 +1019,7 @@ struct SettingsView: View {
             iMacSettingsHubView()
         case .general:
             SettingsForm(tab: .general) {
-                AtollGeneralSettings()
+                AtollGeneralSettings(embedded: embedded)
             }
         case .liveActivities:
             SettingsForm(tab: .liveActivities) {
@@ -1100,6 +1100,8 @@ struct SettingsView: View {
 }
 
 struct AtollGeneralSettings: View {
+    /// iMac 嵌入模式：登录自启与退出由大 App 统一提供
+    var embedded = false
     @State private var screens: [String] = NSScreen.screens.compactMap { $0.localizedName }
     @EnvironmentObject var vm: DynamicIslandViewModel
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
@@ -1166,7 +1168,8 @@ struct AtollGeneralSettings: View {
                     Text("Menubar icon")
                 }
                 .settingsHighlight(id: highlightID("Menubar icon"))
-                if !UserDefaults.standard.bool(forKey: "iMac.settings.embedded") {
+                // iMac 嵌入模式：登录自启由大 App 通用页统一提供
+                if !embedded {
                     LaunchAtLogin.Toggle {
                         Text("Launch at login")
                     }
@@ -1271,7 +1274,8 @@ struct AtollGeneralSettings: View {
             gestureControls()
         }
         .toolbar {
-            if !UserDefaults.standard.bool(forKey: "iMac.settings.embedded") {
+            // iMac 嵌入模式：退出由设置窗口右上角电源按钮统一提供，页内不再重复
+            if !embedded {
                 Button("Quit app") {
                     NSApp.terminate(self)
                 }

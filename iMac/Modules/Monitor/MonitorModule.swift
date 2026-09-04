@@ -155,12 +155,17 @@ final class MonitorModule: NSObject, AppModule {
             return
         }
         let visible = screen.visibleFrame
-        let y = panel.frame.minY
+        let frame = panel.frame
+        // 与滑入对称：整帧动画滑向右缘外，完成后才 orderOut
+        // （setFrameOrigin 在部分窗口状态下不注册动画 → 看起来瞬间消失）
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.22
+            context.duration = 0.25
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             context.allowsImplicitAnimation = true
-            panel.animator().setFrameOrigin(NSPoint(x: visible.maxX + 4, y: y))
+            panel.animator().setFrame(
+                NSRect(x: visible.maxX + 4, y: frame.minY, width: frame.width, height: frame.height),
+                display: true
+            )
         }, completionHandler: {
             panel.orderOut(nil)
         })
