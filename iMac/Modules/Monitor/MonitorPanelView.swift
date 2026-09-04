@@ -90,6 +90,13 @@ private struct MainPanel: View {
             footer
         }
         .padding(16)
+        // 点击空白处（非卡片/按钮）收起二级面板；卡片手势优先，不受影响
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if state.selectedCard != nil {
+                state.selectedCard = nil
+            }
+        }
     }
 
     // 顶部：健康度 + 右上角设置入口（CleanMyMac 式齿轮）
@@ -124,7 +131,8 @@ private struct MainPanel: View {
                         (Double(max(0, collector.latest.memoryTotal - collector.latest.memoryUsed)), .clear),
                     ],
                     centerValue: formatBytes(collector.latest.memoryUsed),
-                    centerLabel: "已用内存"
+                    centerLabel: "已用内存",
+                    valueFontSize: 20
                 )
                 .frame(width: 128, height: 128)
                 VStack(alignment: .leading, spacing: 6) {
@@ -146,7 +154,8 @@ private struct MainPanel: View {
                     }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
         }
     }
 
@@ -172,94 +181,125 @@ private struct MainPanel: View {
         return (formatter.string(from: first), formatter.string(from: last))
     }
 
+    // 左右布局卡内容：左侧图标列，右侧标题（放大）+ 信息（缩小更清晰）
+    private func cardBody<Info: View>(
+        icon: String,
+        title: String,
+        bluetoothIcon: Bool = false,
+        @ViewBuilder info: () -> Info
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Group {
+                if bluetoothIcon {
+                    BluetoothGlyph(size: 17, color: .white.opacity(0.85))
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 15, weight: .semibold))
+                info()
+            }
+        }
+    }
+
+    /// 全宽操作胶囊（点击由整卡接管进入对应详情）
+    private func actionPill(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(CMM.accent)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(CMM.accent.opacity(0.15)))
+    }
+
     private var storageCard: some View {
         CMCard(selected: state.selectedCard == .storage, tap: { select(.storage) }) {
-            VStack(alignment: .leading, spacing: 5) {
-                cardHeader("internaldrive.fill", "Macintosh HD")
-                (Text(formatBytes(collector.latest.diskTotal - collector.latest.diskFree))
-                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
-                 + Text(" / \(formatBytes(collector.latest.diskTotal))")
-                    .font(.system(size: 12)).foregroundStyle(CMM.textSub))
-                ThinBar(value: usedRatio, color: CMM.accent)
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                cardBody(icon: "internaldrive.fill", title: "Macintosh HD") {
+                    Text("\(formatBytes(collector.latest.diskTotal - collector.latest.diskFree)) / \(formatBytes(collector.latest.diskTotal))")
+                        .font(.system(size: 12).monospacedDigit())
+                    ThinBar(value: usedRatio, color: CMM.accent)
                     Text("可用 \(formatBytes(collector.latest.diskFree))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
-                    Spacer()
-                    actionLink("清理")
                 }
+                actionPill("清理")
             }
         }
     }
 
     private var memoryCard: some View {
         CMCard(selected: state.selectedCard == .memory, tap: { select(.memory) }) {
-            VStack(alignment: .leading, spacing: 5) {
-                cardHeader("memorychip", "内存")
-                Text("\(pressurePercent)%")
-                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
-                    .foregroundStyle(pressureTint)
-                Text("已用 \(formatBytes(collector.latest.memoryUsed))")
-                    .font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                HStack { Spacer(); actionLink("释放") }
+            VStack(alignment: .leading, spacing: 8) {
+                cardBody(icon: "memorychip", title: "内存") {
+                    Text("压力 \(pressurePercent)%")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(pressureTint)
+                    Text("已用 \(formatBytes(collector.latest.memoryUsed))")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                }
+                actionPill("释放")
             }
         }
     }
 
     private var batteryCard: some View {
         CMCard(selected: state.selectedCard == .battery, tap: { select(.battery) }) {
-            VStack(alignment: .leading, spacing: 5) {
-                cardHeader("battery.100", "电池")
+            cardBody(icon: "battery.100", title: "电池") {
                 Text(batteryPercentText)
-                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
-                Text(batteryStatusText).font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                Text(batteryStatusText).font(.system(size: 11)).foregroundStyle(CMM.textSub)
             }
         }
     }
 
     private var cpuCard: some View {
         CMCard(selected: state.selectedCard == .cpu, tap: { select(.cpu) }) {
-            VStack(alignment: .leading, spacing: 5) {
-                cardHeader("cpu", "CPU")
+            cardBody(icon: "cpu", title: "CPU") {
                 Text("\(Int(collector.latest.cpuUsage * 100))%")
-                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
                 Text(cpuTempText == "—" ? "温度未知" : "温度 \(cpuTempText)")
-                    .font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                    .font(.system(size: 11)).foregroundStyle(CMM.textSub)
             }
         }
     }
 
     private var networkCard: some View {
         CMCard(selected: state.selectedCard == .network, tap: { select(.network) }) {
-            VStack(alignment: .leading, spacing: 5) {
-                cardHeader("wifi", WiFiInfo.ssid ?? "Wi-Fi")
-                Text("↓ \(formatRate(collector.latest.networkDownBytesPerSec))")
-                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
-                Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
-                    .font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                HStack { Spacer(); actionLink("测速") }
+            VStack(alignment: .leading, spacing: 8) {
+                cardBody(icon: "wifi", title: WiFiInfo.ssid ?? "Wi-Fi") {
+                    Text("↓ \(formatRate(collector.latest.networkDownBytesPerSec))")
+                        .font(.system(size: 12).monospacedDigit())
+                    Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                }
+                actionPill("测速")
             }
         }
     }
 
     private var devicesCard: some View {
         CMCard(selected: state.selectedCard == .bluetooth, tap: { select(.bluetooth) }) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    BluetoothGlyph(size: 13)
-                    Text("已连接的设备").font(.system(size: 13, weight: .semibold))
-                }
-                if devicesPreview.isEmpty {
-                    Text("暂无连接设备").font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                } else {
-                    ForEach(devicesPreview, id: \.name) { item in
-                        HStack {
-                            Image(systemName: "personalhotspot").font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                            Text(item.name).font(.system(size: 12)).lineLimit(1)
-                            Spacer()
-                            Text(item.percent.map { "\($0)%" } ?? "—").font(.system(size: 12).monospacedDigit())
+            VStack(alignment: .leading, spacing: 8) {
+                cardBody(icon: "", title: "已连接的设备", bluetoothIcon: true) {
+                    if devicesPreview.isEmpty {
+                        Text("暂无连接设备").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    } else {
+                        ForEach(devicesPreview, id: \.name) { item in
+                            HStack(spacing: 5) {
+                                BluetoothGlyph(size: 10, color: CMM.textSub)
+                                Text(item.name).font(.system(size: 11)).lineLimit(1)
+                                Spacer()
+                                Text(item.percent.map { "\($0)%" } ?? "—")
+                                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(CMM.textSub)
+                            }
                         }
                     }
                 }
+                actionPill("管理设备")
             }
         }
     }
@@ -417,17 +457,7 @@ private struct DetailPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button {
-                    state.selectedCard = nil
-                } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(CMM.accent)
-                }
-                .buttonStyle(.plain)
-                Text(card.rawValue).font(.system(size: 19, weight: .bold))
-                Spacer()
-            }
+            Text(card.rawValue).font(.system(size: 19, weight: .bold))
             ScrollView(showsIndicators: false) {
                 content.padding(.bottom, 6)
             }
@@ -1043,6 +1073,8 @@ struct MemoryRingGauge: View {
     let segments: [(value: Double, color: Color)]
     let centerValue: String
     let centerLabel: String
+    /// 中心大数值字号（随环尺寸调整，避免盖住环体）
+    var valueFontSize: CGFloat = 27
 
     private var total: Double {
         max(0.0001, segments.reduce(0) { $0 + max(0, $1.value) })
@@ -1069,7 +1101,8 @@ struct MemoryRingGauge: View {
                                 colors: [seg.color.opacity(0.65), seg.color],
                                 startPoint: .topLeading, endPoint: .bottomTrailing
                             ),
-                            style: StrokeStyle(lineWidth: 24, lineCap: .butt)
+                            // 圆头线帽：开口两端与底盘圆角一致，段间圆头衔接
+                            style: StrokeStyle(lineWidth: 24, lineCap: .round)
                         )
                         .rotationEffect(.degrees(135))
                         .shadow(color: seg.color.opacity(0.4), radius: 7)
@@ -1077,14 +1110,15 @@ struct MemoryRingGauge: View {
             }
             VStack(spacing: 3) {
                 Text(centerValue)
-                    .font(.system(size: 27, weight: .bold, design: .rounded))
-                    .minimumScaleFactor(0.55)
+                    .font(.system(size: valueFontSize, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 6)
                 Text(centerLabel)
                     .font(.system(size: 11))
                     .foregroundStyle(CMM.textSub)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.6)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
             }
         }
     }
