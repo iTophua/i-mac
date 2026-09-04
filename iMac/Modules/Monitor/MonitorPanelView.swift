@@ -28,19 +28,29 @@ struct MonitorPanelView: View {
     @ObservedObject private var state = MonitorPanelState.shared
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            MainPanel(collector: collector)
+        HStack(spacing: MonitorPanelState.gap) {
             if let card = state.selectedCard {
+                // 详情作为左侧并排卡片，从窗口左缘滑入（一级面板左侧滑出）
                 DetailPanel(card: card, collector: collector)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .frame(width: MonitorPanelState.detailWidth)
+                    .background(
+                        LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             }
+            MainPanel(collector: collector)
+                .frame(width: MonitorPanelState.mainWidth)
+                .background(
+                    LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .animation(.easeInOut(duration: 0.28), value: state.selectedCard)
-        .frame(width: MonitorPanelState.mainWidth)
-        .background(
-            LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
+        .environment(\.colorScheme, .dark)
+        // 与状态栏的间隔（窗口顶 8pt）
+        .padding(.top, 8)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -163,7 +173,10 @@ private struct MainPanel: View {
     private var devicesCard: some View {
         CMCard(selected: state.selectedCard == .bluetooth, tap: { select(.bluetooth) }) {
             VStack(alignment: .leading, spacing: 4) {
-                cardHeader("personalhotspot", "已连接的设备")
+                HStack(spacing: 6) {
+                    BluetoothGlyph(size: 13)
+                    Text("已连接的设备").font(.system(size: 13, weight: .semibold))
+                }
                 ForEach(devicesPreview, id: \.name) { item in
                     HStack {
                         Image(systemName: "personalhotspot").font(.system(size: 12)).foregroundStyle(CMM.textSub)
@@ -212,11 +225,13 @@ private struct MainPanel: View {
             Text("打开 iMac 设置").font(.system(size: 12, weight: .medium)).foregroundStyle(CMM.textSub)
             HStack {
                 Button {
+                    iMacSettingsRouter.shared.selectedID = "systemcare"
                     SettingsWindowController.shared.showWindow()
                 } label: {
-                    Image(systemName: "macwindow.on.rectangle").font(.system(size: 12)).foregroundStyle(CMM.textDim)
+                    Image(systemName: "sparkles.rectangle.stack").font(.system(size: 12)).foregroundStyle(CMM.textDim)
                 }
                 .buttonStyle(.plain)
+                .help("系统维护")
                 Spacer()
                 Button {
                     SettingsWindowController.shared.showWindow()
@@ -712,8 +727,8 @@ private struct DevicesDetail: View {
                                     Text("\(percent)%").font(.system(size: 20, weight: .bold))
                                 }
                                 Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                                HStack {
-                                    Image(systemName: "personalhotspot").font(.system(size: 12))
+                                HStack(spacing: 4) {
+                                    BluetoothGlyph(size: 11, color: CMM.textSub)
                                     Text("蓝牙").font(.system(size: 12))
                                     Spacer()
                                 }
@@ -885,6 +900,36 @@ private func legendRow(_ color: Color, _ name: String, _ value: String) -> some 
         Text(name).font(.system(size: 13))
         Spacer()
         Text(value).font(.system(size: 13).monospacedDigit()).foregroundStyle(CMM.textSub)
+    }
+}
+
+// MARK: - 蓝牙图标（SF Symbols 无蓝牙符号，Canvas 自绘 rune：竖线+右锯齿）
+
+struct BluetoothGlyph: View {
+    var size: CGFloat = 13
+    var color: Color = .white
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let w = canvasSize.width
+            let h = canvasSize.height
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: w * x / 24, y: h * y / 24)
+            }
+            var spine = Path()
+            spine.move(to: point(12, 2.5))
+            spine.addLine(to: point(12, 21.5))
+            var zig = Path()
+            zig.move(to: point(12, 21.5))
+            zig.addLine(to: point(17, 17))
+            zig.addLine(to: point(12, 12))
+            zig.addLine(to: point(17, 7))
+            zig.addLine(to: point(12, 2.5))
+            let style = StrokeStyle(lineWidth: max(1.4, size / 8), lineCap: .round, lineJoin: .round)
+            context.stroke(spine, with: .color(color), style: style)
+            context.stroke(zig, with: .color(color), style: style)
+        }
+        .frame(width: size, height: size * 1.15)
     }
 }
 

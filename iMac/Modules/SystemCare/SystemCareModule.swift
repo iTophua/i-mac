@@ -43,69 +43,157 @@ final class SystemCareModule: AppModule {
     }
 }
 
-// MARK: - 设置页（三子功能分区 + 直达入口）
+// MARK: - 设置页（CleanMyMac 式功能卡片）
 
 private struct SystemCareSettingsView: View {
-    var body: some View {
-        Form {
-            Section {
-                featureRow(
-                    icon: "chart.xyaxis.line",
-                    tint: .red,
-                    title: "系统监控",
-                    detail: "卡片式面板：CPU/内存/网络/电池/传感器/蓝牙外设，网速测速与告警",
-                    button: "打开监控面板",
-                    action: { CommandRegistry.shared.perform(id: "monitor.panel") }
-                )
-                featureRow(
-                    icon: "sparkles",
-                    tint: .cyan,
-                    title: "智能清理",
-                    detail: "垃圾扫描、大文件定位、安全清理",
-                    button: "立即扫描",
-                    action: { CommandRegistry.shared.perform(id: "clean.smartScan") }
-                )
-                featureRow(
-                    icon: "trash.slash",
-                    tint: .indigo,
-                    title: "应用卸载",
-                    detail: "彻底卸载（含残留文件）、Space Lens 磁盘透视",
-                    button: "打开卸载器",
-                    action: { CommandRegistry.shared.perform(id: "console.open") }
-                )
-            } header: {
-                Text("子功能")
-            } footer: {
-                Text("左键点击托盘图标可直接打开监控面板；清理与卸载器也可从启动台命令进入。")
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("系统维护")
+    private enum SubPage: String, Identifiable {
+        case overview, monitor, clean, uninstall
+        var id: String { rawValue }
     }
 
-    private func featureRow(
-        icon: String,
-        tint: Color,
-        title: String,
-        detail: String,
-        button: String,
-        action: @escaping () -> Void
+    @State private var subpage: SubPage = .overview
+
+    var body: some View {
+        Group {
+            switch subpage {
+            case .overview: overview
+            case .monitor: SubPageView(title: "系统监控", icon: "chart.xyaxis.line", tint: .red, back: { subpage = .overview }) {
+                Text("监控面板从屏幕右上角划出：健康度、CPU/内存/存储/电池/网络/蓝牙卡片，点卡片展开详情。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("左键点击菜单栏 iMac 图标即可随时打开；点面板外任意处收起。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("打开监控面板") { CommandRegistry.shared.perform(id: "monitor.panel") }
+            }
+            case .clean: SubPageView(title: "智能清理", icon: "sparkles", tint: .cyan, back: { subpage = .overview }) {
+                Text("扫描系统垃圾（缓存/日志/下载残留）、大文件定位、废纸篓清理，全部执行前可预览清单。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("扫描结果按大小排序，勾选后一键安全清理。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("立即智能扫描") { CommandRegistry.shared.perform(id: "clean.smartScan") }
+            }
+            case .uninstall: SubPageView(title: "应用卸载", icon: "trash.slash", tint: .indigo, back: { subpage = .overview }) {
+                Text("按应用彻底卸载：可执行文件 + 偏好设置 + 缓存 + 容器残留一并清理，卸载前预览全部将删除的文件。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("内置磁盘透视可按体积浏览大文件分布。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("打开卸载器") { CommandRegistry.shared.perform(id: "console.open") }
+            }
+            }
+        }
+        .navigationTitle(subpage == .overview ? "系统维护" : "")
+    }
+
+    // 总览：三张功能卡片（图标磁贴 + 描述 + 进入）
+    private var overview: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                card(
+                    icon: "chart.xyaxis.line", tint: .red,
+                    title: "系统监控",
+                    detail: "CPU · 内存 · 存储 · 电池 · 网络 · 蓝牙外设，实时曲线与告警",
+                    action: "打开面板", secondary: "了解详情",
+                    primaryAction: { CommandRegistry.shared.perform(id: "monitor.panel") },
+                    enter: { subpage = .monitor }
+                )
+                card(
+                    icon: "sparkles", tint: .cyan,
+                    title: "智能清理",
+                    detail: "垃圾扫描 · 大文件定位 · 废纸篓 · 清理前预览",
+                    action: "立即扫描", secondary: "了解详情",
+                    primaryAction: { CommandRegistry.shared.perform(id: "clean.smartScan") },
+                    enter: { subpage = .clean }
+                )
+                card(
+                    icon: "trash.slash", tint: .indigo,
+                    title: "应用卸载",
+                    detail: "彻底卸载（含残留文件） · 磁盘透视",
+                    action: "打开卸载器", secondary: "了解详情",
+                    primaryAction: { CommandRegistry.shared.perform(id: "console.open") },
+                    enter: { subpage = .uninstall }
+                )
+
+                HStack(spacing: 4) {
+                    Image(systemName: "lightbulb").foregroundStyle(.secondary)
+                    Text("左键点菜单栏 iMac 图标直接打开监控面板；全部功能也可从启动台（⌥Space）进入。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.top, 2)
+            }
+            .padding(16)
+        }
+    }
+
+    private func card(
+        icon: String, tint: Color, title: String, detail: String,
+        action: String, secondary: String,
+        primaryAction: @escaping () -> Void, enter: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body.weight(.medium))
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(LinearGradient(colors: [tint.opacity(0.85), tint.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                )
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(button, action: action)
-                .controlSize(.small)
+            Button(action, action: primaryAction)
+                .controlSize(.regular)
+            Button {
+                enter()
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tint)
+            }
+            .buttonStyle(.plain)
+            .help(secondary)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture(perform: enter)
+    }
+}
+
+/// 子功能说明页（返回总览）
+private struct SubPageView<Content: View>: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    var back: () -> Void = {}
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Button(action: back) {
+                    Label("返回", systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+
+                HStack(spacing: 10) {
+                    Image(systemName: icon)
+                        .font(.system(size: 19))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(tint.opacity(0.8)))
+                    Text(title).font(.title3.weight(.semibold))
+                }
+                content
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
+

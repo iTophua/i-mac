@@ -33,6 +33,14 @@ final class MonitorModule: NSObject, AppModule {
         collector.sample()
         collector.startBackground()
 
+        // 选中卡片 → 窗口向左扩出详情栏（右缘固定）；取消选中收回
+        stateObservation = panelState.$selectedCard
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.resizePanelForDetail()
+            }
+
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "monitor.panel",
@@ -98,7 +106,7 @@ final class MonitorModule: NSObject, AppModule {
         let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
         // 高度自适应：宽度固定，取内容理想高度
         host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))
-        let height = max(480, host.fittingSize.height)
+        let height = max(480, host.fittingSize.height) + 8
         let panel = NSPanel(
             contentRect: NSRect(
                 origin: NSPoint(x: screen.visibleFrame.maxX - MonitorPanelState.mainWidth,
@@ -141,7 +149,7 @@ final class MonitorModule: NSObject, AppModule {
         let height = panel.frame.height
         let finalFrame = NSRect(
             x: visible.maxX - MonitorPanelState.mainWidth - 8,
-            y: visible.maxY - height,
+            y: visible.maxY - height - 8,
             width: MonitorPanelState.mainWidth,
             height: height
         )
@@ -155,6 +163,26 @@ final class MonitorModule: NSObject, AppModule {
                                                      curve: .easeIn, duration: 0.28)
 
         installOutsideClickDismissal()
+    }
+
+    /// 详情栏扩宽/收回：右缘与顶部固定，宽度动画
+    private func resizePanelForDetail() {
+        guard let panel, panel.isVisible, !isClosing,
+              let screen = panel.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let width = panelState.selectedCard == nil
+            ? MonitorPanelState.mainWidth
+            : MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
+        let height = panel.frame.height
+        let target = NSRect(
+            x: visible.maxX - width - 8,
+            y: visible.maxY - height - 8,
+            width: width,
+            height: height
+        )
+        slideAnimation?.stop()
+        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: panel.frame, to: target,
+                                                     curve: .easeIn, duration: 0.28)
     }
 
     // MARK: - 点击外部收起
