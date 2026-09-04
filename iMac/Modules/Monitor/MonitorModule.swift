@@ -104,9 +104,9 @@ final class MonitorModule: NSObject, AppModule {
     private func makeMainPanel() -> NSPanel {
         let screen = NSScreen.screenWithActiveMenuBar ?? NSScreen.main ?? NSScreen.screens.first!
         let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
-        // 高度自适应：宽度固定，取内容理想高度
+        // 高度自适应：宽度固定，取内容理想高度（内部已含顶部 8pt 间隔，不再额外加高）
         host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))
-        let height = max(480, host.fittingSize.height) + 8
+        let height = max(480, host.fittingSize.height)
         let panel = NSPanel(
             contentRect: NSRect(
                 origin: NSPoint(x: screen.visibleFrame.maxX - MonitorPanelState.mainWidth,
@@ -146,11 +146,15 @@ final class MonitorModule: NSObject, AppModule {
 
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let height = panel.frame.height
+        // 宽高按当前选中态拟合（重开时可能保留着上次展开的详情）
+        let width = panelState.selectedCard == nil
+            ? MonitorPanelState.mainWidth
+            : MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
+        let height = max(480, (panel.contentView?.fittingSize.height ?? panel.frame.height).rounded())
         let finalFrame = NSRect(
-            x: visible.maxX - MonitorPanelState.mainWidth - 8,
+            x: visible.maxX - width - 8,
             y: visible.maxY - height - 8,
-            width: MonitorPanelState.mainWidth,
+            width: width,
             height: height
         )
         let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
@@ -165,24 +169,31 @@ final class MonitorModule: NSObject, AppModule {
         installOutsideClickDismissal()
     }
 
-    /// 详情栏扩宽/收回：右缘与顶部固定，宽度动画
+    /// 详情栏扩宽/收回：右缘与顶边固定，宽度和高度随内容拟合动画
+    /// （等 SwiftUI 按新选中态布局完成后再量高，底边向伸缩方向动画）
     private func resizePanelForDetail() {
         guard let panel, panel.isVisible, !isClosing,
-              let screen = panel.screen ?? NSScreen.main else { return }
+              let screen = panel.screen ?? NSScreen.main,
+              let host = panel.contentView else { return }
         let visible = screen.visibleFrame
         let width = panelState.selectedCard == nil
             ? MonitorPanelState.mainWidth
             : MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
-        let height = panel.frame.height
-        let target = NSRect(
-            x: visible.maxX - width - 8,
-            y: visible.maxY - height - 8,
-            width: width,
-            height: height
-        )
-        slideAnimation?.stop()
-        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: panel.frame, to: target,
-                                                     curve: .easeIn, duration: 0.28)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let panel = self.panel, panel.isVisible, !self.isClosing else { return }
+            let height = max(480, host.fittingSize.height.rounded())
+            let target = NSRect(
+                x: visible.maxX - width - 8,
+                y: visible.maxY - height - 8,
+                width: width,
+                height: height
+            )
+            guard abs(target.width - panel.frame.width) > 0.5
+                || abs(target.height - panel.frame.height) > 0.5 else { return }
+            self.slideAnimation?.stop()
+            (self.slideAnimation, self.slideDelegate) = self.startSlide(
+                panel: panel, from: panel.frame, to: target, curve: .easeIn, duration: 0.28)
+        }
     }
 
     // MARK: - 点击外部收起

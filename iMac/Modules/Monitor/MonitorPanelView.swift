@@ -28,11 +28,14 @@ struct MonitorPanelView: View {
     @ObservedObject private var state = MonitorPanelState.shared
 
     var body: some View {
-        HStack(spacing: MonitorPanelState.gap) {
+        // 顶对齐 + maxHeight 铺满：两卡背景与圆角严格贴合窗口上下边，
+        // 避免高度不一致时短卡悬空、底部圆角不落底
+        HStack(alignment: .top, spacing: MonitorPanelState.gap) {
             if let card = state.selectedCard {
                 // 详情作为左侧并排卡片，从窗口左缘滑入（一级面板左侧滑出）
                 DetailPanel(card: card, collector: collector)
                     .frame(width: MonitorPanelState.detailWidth)
+                    .frame(maxHeight: .infinity)
                     .background(
                         LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
                     )
@@ -41,6 +44,7 @@ struct MonitorPanelView: View {
             }
             MainPanel(collector: collector)
                 .frame(width: MonitorPanelState.mainWidth)
+                .frame(maxHeight: .infinity)
                 .background(
                     LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
                 )
@@ -49,9 +53,8 @@ struct MonitorPanelView: View {
         .animation(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
         .environment(\.colorScheme, .dark)
-        // 与状态栏的间隔（窗口顶 8pt）
+        // 与状态栏的间隔（窗口顶 8pt）；高度交给窗口驱动（resizePanelForDetail 拟合）
         .padding(.top, 8)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
