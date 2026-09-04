@@ -61,6 +61,8 @@ final class MetricsCollector: ObservableObject {
     @Published private(set) var topProcesses: [ProcessEntry] = []
     /// 历史环形缓冲（约 24h @10s 间隔 + 后台 15s 混合，保留 8640 点）
     private(set) var history: [MetricsSnapshot] = []
+    /// 与 history 平行的时间轴（供压力图时间刻度）
+    private(set) var historyDates: [Date] = []
     private let maxHistory = 8640
 
     /// UI 可见性引用计数（面板/子面板打开 +1，关闭 -1）
@@ -154,8 +156,10 @@ final class MetricsCollector: ObservableObject {
                 self.lastSampleTime = Date()
                 self.topProcesses = processes
                 self.history.append(result.snapshot)
+                self.historyDates.append(Date())
                 if self.history.count > self.maxHistory {
                     self.history.removeFirst(self.history.count - self.maxHistory)
+                    self.historyDates.removeFirst(self.historyDates.count - self.maxHistory)
                 }
                 // 告警评估（含节流）
                 MonitorAlerts.shared.evaluate(snapshot: result.snapshot)

@@ -77,7 +77,7 @@ private struct MainPanel: View {
     var body: some View {
         VStack(spacing: 12) {
             header
-            protectionCard
+            memoryOverview
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 storageCard
                 memoryCard
@@ -92,7 +92,7 @@ private struct MainPanel: View {
         .padding(16)
     }
 
-    // 顶部：健康度
+    // 顶部：健康度 + 右上角设置入口（CleanMyMac 式齿轮）
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 1) {
@@ -101,46 +101,105 @@ private struct MainPanel: View {
                 Text(hostName).font(.system(size: 12)).foregroundStyle(CMM.textSub)
             }
             Spacer()
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 30))
-                .foregroundStyle(.white.opacity(0.95))
-                .shadow(color: CMM.accent.opacity(0.55), radius: 7)
+            Button {
+                SettingsWindowController.shared.showWindow()
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(CMM.textSub)
+            }
+            .buttonStyle(.plain)
+            .help("打开设置")
         }
     }
 
-    // 防护卡
-    private var protectionCard: some View {
+    // 内存总览：左 270° 绿环（已用）+ 右压力面积图带时间刻度（CleanMyMac 主页样式）
+    private var memoryOverview: some View {
         CMCard {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Image(systemName: "checkmark.shield.fill").foregroundStyle(CMM.green)
-                    Text("系统完整性保护").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(CMM.green)
-                    Text("已开启").font(.system(size: 12)).foregroundStyle(CMM.green)
+            HStack(spacing: 18) {
+                MemoryRingGauge(
+                    // 已用占比：剩余部分作透明段参与归一化（底盘轨道自然显出剩余）
+                    segments: [
+                        (Double(collector.latest.memoryUsed), CMM.green),
+                        (Double(max(0, collector.latest.memoryTotal - collector.latest.memoryUsed)), .clear),
+                    ],
+                    centerValue: formatBytes(collector.latest.memoryUsed),
+                    centerLabel: "已用内存"
+                )
+                .frame(width: 128, height: 128)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("内存压力").font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                        Text("\(pressurePercent)%")
+                            .font(.system(size: 13, weight: .bold).monospacedDigit())
+                            .foregroundStyle(pressureTint)
+                    }
+                    PressureAreaChart(values: memoryUsageHistory)
+                        .frame(height: 58)
+                    if let range = chartRangeText {
+                        HStack {
+                            Text(range.0).font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                            Spacer()
+                            Text(range.1).font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                        }
+                    }
                 }
-                Text("SIP 与防火墙保持系统默认防护。").font(.system(size: 12)).foregroundStyle(CMM.textSub)
             }
+            .padding(.vertical, 4)
         }
+    }
+
+    private var pressureTint: Color {
+        switch collector.latest.memoryPressureLevel {
+        case 4: return .red
+        case 2: return .orange
+        default: return CMM.green
+        }
+    }
+
+    /// 已用内存比例历史（图表取近 48 个采样点）
+    private var memoryUsageHistory: [Double] {
+        let total = Double(max(1, collector.latest.memoryTotal))
+        return collector.history.suffix(48).map { Double($0.memoryUsed) / total }
+    }
+
+    private var chartRangeText: (String, String)? {
+        let dates = collector.historyDates.suffix(48)
+        guard let first = dates.first, let last = dates.last else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return (formatter.string(from: first), formatter.string(from: last))
     }
 
     private var storageCard: some View {
         CMCard(selected: state.selectedCard == .storage, tap: { select(.storage) }) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 cardHeader("internaldrive.fill", "Macintosh HD")
-                Text("可用：\(formatBytes(collector.latest.diskFree))").font(.system(size: 13))
+                (Text(formatBytes(collector.latest.diskTotal - collector.latest.diskFree))
+                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
+                 + Text(" / \(formatBytes(collector.latest.diskTotal))")
+                    .font(.system(size: 12)).foregroundStyle(CMM.textSub))
                 ThinBar(value: usedRatio, color: CMM.accent)
-                HStack { Spacer(); actionLink("释放") }
+                HStack {
+                    Text("可用 \(formatBytes(collector.latest.diskFree))")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    Spacer()
+                    actionLink("清理")
+                }
             }
         }
     }
 
     private var memoryCard: some View {
         CMCard(selected: state.selectedCard == .memory, tap: { select(.memory) }) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 cardHeader("memorychip", "内存")
-                Text("压力值：\(pressurePercent)%").font(.system(size: 13))
-                Text("已用 \(formatBytes(collector.latest.memoryUsed))").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                Text("\(pressurePercent)%")
+                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
+                    .foregroundStyle(pressureTint)
+                Text("已用 \(formatBytes(collector.latest.memoryUsed))")
+                    .font(.system(size: 12)).foregroundStyle(CMM.textSub)
                 HStack { Spacer(); actionLink("释放") }
             }
         }
@@ -148,12 +207,10 @@ private struct MainPanel: View {
 
     private var batteryCard: some View {
         CMCard(selected: state.selectedCard == .battery, tap: { select(.battery) }) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    cardHeader("battery.100", "电池")
-                    Spacer()
-                    Text(batteryPercentText).font(.system(size: 15, weight: .semibold))
-                }
+            VStack(alignment: .leading, spacing: 5) {
+                cardHeader("battery.100", "电池")
+                Text(batteryPercentText)
+                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
                 Text(batteryStatusText).font(.system(size: 12)).foregroundStyle(CMM.textSub)
             }
         }
@@ -161,41 +218,46 @@ private struct MainPanel: View {
 
     private var cpuCard: some View {
         CMCard(selected: state.selectedCard == .cpu, tap: { select(.cpu) }) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    cardHeader("cpu", "CPU")
-                    Spacer()
-                    Text(cpuTempText).font(.system(size: 15, weight: .semibold))
-                }
-                Text("加载：\(Int(collector.latest.cpuUsage * 100))%").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+            VStack(alignment: .leading, spacing: 5) {
+                cardHeader("cpu", "CPU")
+                Text("\(Int(collector.latest.cpuUsage * 100))%")
+                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
+                Text(cpuTempText == "—" ? "温度未知" : "温度 \(cpuTempText)")
+                    .font(.system(size: 12)).foregroundStyle(CMM.textSub)
             }
         }
     }
 
     private var networkCard: some View {
         CMCard(selected: state.selectedCard == .network, tap: { select(.network) }) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 cardHeader("wifi", WiFiInfo.ssid ?? "Wi-Fi")
-                Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))").font(.system(size: 13))
-                Text("↓ \(formatRate(collector.latest.networkDownBytesPerSec))").font(.system(size: 13))
-                HStack { Spacer(); actionLink("测试速度") }
+                Text("↓ \(formatRate(collector.latest.networkDownBytesPerSec))")
+                    .font(.system(size: 17, weight: .bold)).monospacedDigit()
+                Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
+                    .font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                HStack { Spacer(); actionLink("测速") }
             }
         }
     }
 
     private var devicesCard: some View {
         CMCard(selected: state.selectedCard == .bluetooth, tap: { select(.bluetooth) }) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     BluetoothGlyph(size: 13)
                     Text("已连接的设备").font(.system(size: 13, weight: .semibold))
                 }
-                ForEach(devicesPreview, id: \.name) { item in
-                    HStack {
-                        Image(systemName: "personalhotspot").font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                        Text(item.name).font(.system(size: 12)).lineLimit(1)
-                        Spacer()
-                        Text(item.percent.map { "\($0)%" } ?? "—").font(.system(size: 12).monospacedDigit())
+                if devicesPreview.isEmpty {
+                    Text("暂无连接设备").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                } else {
+                    ForEach(devicesPreview, id: \.name) { item in
+                        HStack {
+                            Image(systemName: "personalhotspot").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                            Text(item.name).font(.system(size: 12)).lineLimit(1)
+                            Spacer()
+                            Text(item.percent.map { "\($0)%" } ?? "—").font(.system(size: 12).monospacedDigit())
+                        }
                     }
                 }
             }
@@ -222,9 +284,18 @@ private struct MainPanel: View {
                         Button {
                             CleanModule.shared.openScanWindowPublic()
                         } label: {
-                            Text("运行智能扫描").font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 16).padding(.vertical, 7)
-                                .background(Capsule().fill(Color.black.opacity(0.28)))
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles").font(.system(size: 12))
+                                Text("运行智能扫描").font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18).padding(.vertical, 8)
+                            .background(
+                                Capsule().fill(LinearGradient(
+                                    colors: [Color(red: 0.52, green: 0.36, blue: 0.98), Color(red: 0.36, green: 0.24, blue: 0.9)],
+                                    startPoint: .leading, endPoint: .trailing
+                                ))
+                            )
                         }
                         .buttonStyle(.plain)
                     }
@@ -235,8 +306,19 @@ private struct MainPanel: View {
 
     private var footer: some View {
         ZStack {
-            Text("打开 iMac 设置").font(.system(size: 12, weight: .medium)).foregroundStyle(CMM.textSub)
+            Button {
+                SettingsWindowController.shared.showWindow()
+            } label: {
+                Text("打开 iMac 设置").font(.system(size: 12, weight: .medium)).foregroundStyle(CMM.textSub)
+            }
+            .buttonStyle(.plain)
             HStack {
+                // 防护状态徽章（原独立防护卡收敛而来）
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.shield.fill").font(.system(size: 11)).foregroundStyle(CMM.green)
+                    Text("防护已开启").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                }
+                Spacer()
                 Button {
                     iMacSettingsRouter.shared.selectedID = "systemcare"
                     SettingsWindowController.shared.showWindow()
@@ -245,13 +327,6 @@ private struct MainPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("系统维护")
-                Spacer()
-                Button {
-                    SettingsWindowController.shared.showWindow()
-                } label: {
-                    Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                }
-                .buttonStyle(.plain)
             }
         }
         .frame(height: 28)
@@ -1094,9 +1169,41 @@ struct TickGauge: View {
     }
 }
 
-/// 折线图（CPU/流量）
-struct ChartView: View {
+/// 内存压力面积图（CleanMyMac 主页：绿渐变填充 + 两条横向细网格线）
+private struct PressureAreaChart: View {
     let values: [Double]
+
+    var body: some View {
+        Canvas { context, size in
+            for fraction in [0.25, 0.75] {
+                let y = size.height * fraction
+                var grid = Path()
+                grid.move(to: CGPoint(x: 0, y: y))
+                grid.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(grid, with: .color(.white.opacity(0.08)), lineWidth: 1)
+            }
+            guard values.count > 1 else { return }
+            var path = Path()
+            for (index, value) in values.enumerated() {
+                let x = size.width * CGFloat(index) / CGFloat(values.count - 1)
+                let y = size.height * (1 - CGFloat(max(0, min(1, value))))
+                if index == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                else { path.addLine(to: CGPoint(x: x, y: y)) }
+            }
+            context.stroke(path, with: .color(CMM.green), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            var fill = path
+            fill.addLine(to: CGPoint(x: size.width, y: size.height))
+            fill.addLine(to: CGPoint(x: 0, y: size.height))
+            fill.closeSubpath()
+            context.fill(fill, with: .linearGradient(
+                Gradient(colors: [CMM.green.opacity(0.35), CMM.green.opacity(0.02)]),
+                startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: size.height)))
+        }
+    }
+}
+
+/// 折线图（CPU/流量）
+struct ChartView: View {    let values: [Double]
     var lineColor: Color = CMM.accent
 
     var body: some View {
