@@ -1,4 +1,5 @@
 import AppKit
+import os.lock
 import Combine
 import SwiftUI
 
@@ -15,6 +16,12 @@ final class MonitorModule: NSObject, AppModule {
     private let collector = MetricsCollector.shared
     private var panel: NSPanel?
     private var outsideClickMonitors: [Any] = []
+    /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发，
+    /// 重启动画会表现为"猛地一下"跳出去
+    private var isClosing = false
+    private var slideAnimation: NSViewAnimation?
+    /// NSViewAnimation 的 delegate 需强引用存活到动画结束
+    private var slideDelegate: SlideAnimationDelegate?
 
     private let panelSize = CGSize(width: 400, height: 540)
 
@@ -55,7 +62,7 @@ final class MonitorModule: NSObject, AppModule {
     /// 弹出/收起监控面板。固定从活动屏幕右侧划出（不再锚定托盘按钮，
     /// 避免大面板被菜单栏遮挡）；点击面板外任意处自动收起。
     func presentPanel(from button: NSStatusBarButton?) {
-        if panel?.isVisible == true {
+        if panel?.isVisible == true || isClosing == true {
             closePanel()
             return
         }
@@ -101,18 +108,20 @@ final class MonitorModule: NSObject, AppModule {
 
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let finalX = visible.maxX - panelSize.width - 8
-        let y = visible.maxY - panelSize.height
+        let finalFrame = NSRect(
+            x: visible.maxX - panelSize.width - 8,
+            y: visible.maxY - panelSize.height,
+            width: panelSize.width,
+            height: panelSize.height
+        )
+        let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
 
-        // 起点：屏幕右缘外 → 终点：贴右侧划入
-        panel.setFrameOrigin(NSPoint(x: visible.maxX + 4, y: y))
+        isClosing = false
+        slideAnimation?.stop()
+        slideDelegate = nil
+        panel.setFrame(startFrame, display: false)
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.28
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            context.allowsImplicitAnimation = true
-            panel.animator().setFrame(NSRect(x: finalX, y: y, width: panelSize.width, height: panelSize.height), display: true)
-        })
+        startSlide(panel: panel, from: startFrame, to: finalFrame, curve: .easeIn, duration: 0.28)
 
         installOutsideClickDismissal()
     }
@@ -142,32 +151,80 @@ final class MonitorModule: NSObject, AppModule {
     }
 
     private func closePanel(animated: Bool = true) {
+        guard !isClosing else { return }
+        isClosing = true
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()
-
-        guard let panel, panel.isVisible else {
-            MetricsCollector.shared.removeConsumer()
-            return
-        }
         MetricsCollector.shared.removeConsumer() // 不可见 → 15s 低速
-        guard animated, let screen = panel.screen else {
+
+        guard let panel, panel.isVisible else { return }
+        guard animated, let screen = panel.screen ?? NSScreen.main else {
             panel.orderOut(nil)
             return
         }
         let visible = screen.visibleFrame
         let frame = panel.frame
-        // 与滑入对称：整帧动画滑向右缘外，完成后才 orderOut
-        // （setFrameOrigin 在部分窗口状态下不注册动画 → 看起来瞬间消失）
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.25
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            context.allowsImplicitAnimation = true
-            panel.animator().setFrame(
-                NSRect(x: visible.maxX + 4, y: frame.minY, width: frame.width, height: frame.height),
-                display: true
-            )
-        }, completionHandler: {
+        let offscreen = frame.offsetBy(dx: frame.width + 12, dy: 0)
+        slideAnimation?.stop()
+        slideDelegate = nil
+        startSlide(panel: panel, from: frame, to: offscreen, curve: .easeOut, duration: 0.25) { [weak self] in
             panel.orderOut(nil)
-        })
+            self?.isClosing = false
+        }
+    }
+
+    /// NSViewAnimation：专为窗口帧动画设计。animator() 隐式动画在
+    /// 收起路径上不可靠（瞬移、双触发重启），这里统一走显式动画。
+    private func startSlide(
+        panel: NSPanel,
+        from start: NSRect,
+        to end: NSRect,
+        curve: NSAnimation.Curve,
+        duration: TimeInterval,
+        completion: (() -> Void)? = nil
+    ) {
+        let animation = NSViewAnimation(viewAnimations: [[
+            .target: panel,
+            .startFrame: NSValue(rect: start),
+            .endFrame: NSValue(rect: end),
+        ]])
+        animation.duration = duration
+        animation.animationCurve = curve
+        animation.animationBlockingMode = .nonblocking
+        let delegate = SlideAnimationDelegate(completion)
+        animation.delegate = delegate
+        slideAnimation = animation
+        slideDelegate = delegate
+        animation.start()
+    }
+}
+
+/// 动画结束回调载体（NSViewAnimation 的 delegate 是弱语义，需外部强持有）
+private final class SlideAnimationDelegate: NSObject, NSAnimationDelegate {
+    private let completion: (() -> Void)?
+    private let fired = OSAllocatedUnfairLock(initialState: false)
+
+    init(_ completion: (() -> Void)?) {
+        self.completion = completion
+    }
+
+    func animationDidEnd(_ animation: NSAnimation) {
+        fireOnce()
+    }
+
+    func animationDidStop(_ animation: NSAnimation) {
+        fireOnce()
+    }
+
+    private func fireOnce() {
+        let shouldFire = fired.withLock { state in
+            guard !state else { return false }
+            state = true
+            return true
+        }
+        guard shouldFire else { return }
+        if let completion {
+            Task { @MainActor in completion() }
+        }
     }
 }
