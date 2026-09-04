@@ -370,6 +370,7 @@
 		9399AF833C842E4E25505CF9 /* ClipboardPanelViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A53196FF92DDB04CA8E7FB2 /* ClipboardPanelViewModel.swift */; };
 		9451A57F3048842C358723F5 /* RealTimeAudioSpectrum.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F75A24ACBFB268D483AFA2 /* RealTimeAudioSpectrum.swift */; };
 		94E54981FEB6F15B863D3F34 /* MenuBarLayoutSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = C67639E0F4504FE28B39A652 /* MenuBarLayoutSettingsPane.swift */; };
+		94FDC3726613F8005DD5F7F8 /* MonitorPanelState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6CD25870C2C0CF3072C6F87 /* MonitorPanelState.swift */; };
 		95D3263F9AB78D87B3C9DC1A /* NSItemProvider+LoadHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF88FD3564172FC4BCF78555 /* NSItemProvider+LoadHelpers.swift */; };
 		9625B3C9655454E81B7DCDF4 /* airpodsGen4.mov in Resources */ = {isa = PBXBuildFile; fileRef = 31C237979D261FF4DFBA3AA6 /* airpodsGen4.mov */; };
 		9636BCC6B617105C708A13B5 /* SystemKeyObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F06B1EAD03434F46054070 /* SystemKeyObserver.swift */; };
@@ -1146,6 +1147,7 @@
 		D4C3130AFF866FEC158E6C00 /* AutomationSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationSettings.swift; sourceTree = "<group>"; };
 		D4C461541C6F5819D17E3C0C /* GeneralSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettings.swift; sourceTree = "<group>"; };
 		D5E7238196D901C4E4E00B62 /* MusicManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicManager.swift; sourceTree = "<group>"; };
+		D6CD25870C2C0CF3072C6F87 /* MonitorPanelState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorPanelState.swift; sourceTree = "<group>"; };
 		D6E2FB714D495C83B6696081 /* icon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = icon.icns; sourceTree = "<group>"; };
 		D712C25FDD6E56547A46E614 /* HookRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookRunner.swift; sourceTree = "<group>"; };
 		D74430D1F93CC567B450F29C /* MemoryStatsDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryStatsDetailView.swift; sourceTree = "<group>"; };
@@ -1948,6 +1950,7 @@
 				74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */,
 				6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */,
 				2A51320905570C703FDE4B2E /* MonitorModule.swift */,
+				D6CD25870C2C0CF3072C6F87 /* MonitorPanelState.swift */,
 				3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */,
 				78CD7918D0123A35364EFD7A /* ProcessTrafficStore.swift */,
 				D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */,
@@ -3373,6 +3376,7 @@
 				69F80E5FD405F214A5085F96 /* MonitorAlerts.swift in Sources */,
 				2AD15AF6B7B880AEB3DC9755 /* MonitorComponents.swift in Sources */,
 				3F0C1C849946F45CA8CF6B5B /* MonitorModule.swift in Sources */,
+				94FDC3726613F8005DD5F7F8 /* MonitorPanelState.swift in Sources */,
 				464A929BFAB263BD9A31F7B0 /* MonitorPanelView.swift in Sources */,
 				0CC495E1C1B580DD42C017CB /* MouseHelpers.swift in Sources */,
 				447282052F11CEB630CE3FE7 /* MouseTracker.swift in Sources */,

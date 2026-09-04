@@ -14,7 +14,9 @@ final class MonitorModule: NSObject, AppModule {
     let symbolName = "gauge.with.dots.needle.50percent"
 
     private let collector = MetricsCollector.shared
+    private let panelState = MonitorPanelState.shared
     private var panel: NSPanel?
+    private var stateObservation: AnyCancellable?
     private var outsideClickMonitors: [Any] = []
     /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发，
     /// 重启动画会表现为"猛地一下"跳出去
@@ -23,7 +25,9 @@ final class MonitorModule: NSObject, AppModule {
     /// NSViewAnimation 的 delegate 需强引用存活到动画结束
     private var slideDelegate: SlideAnimationDelegate?
 
-    private let panelSize = CGSize(width: 400, height: 540)
+    private var panelSize: CGSize {
+        CGSize(width: panelState.panelWidth, height: MonitorPanelState.panelHeight)
+    }
 
     private override init() {
         super.init()
@@ -33,6 +37,14 @@ final class MonitorModule: NSObject, AppModule {
         // 后台采样启动（15s 低速，保历史曲线与告警）
         collector.sample()
         collector.startBackground()
+
+        // 选中卡片 → 面板向左扩出详情栏（CleanMyMac 两栏式）
+        stateObservation = panelState.$selectedCard
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.resizePanelKeepingRightEdge()
+            }
 
         CommandRegistry.shared.register(
             CommandRegistry.Command(
@@ -48,6 +60,8 @@ final class MonitorModule: NSObject, AppModule {
     }
 
     func deactivate() {
+        panelState.selectedCard = nil
+        stateObservation?.cancel()
         closePanel(animated: false)
         collector.shutdown()
         CommandRegistry.shared.unregister(id: "monitor.panel")
@@ -114,7 +128,12 @@ final class MonitorModule: NSObject, AppModule {
             width: panelSize.width,
             height: panelSize.height
         )
-        let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
+        let startFrame = NSRect(
+            x: visible.maxX - MonitorPanelState.mainWidth + 12,
+            y: finalFrame.minY,
+            width: MonitorPanelState.mainWidth,
+            height: finalFrame.height
+        )
 
         isClosing = false
         slideAnimation?.stop()
@@ -171,6 +190,21 @@ final class MonitorModule: NSObject, AppModule {
             panel.orderOut(nil)
             self?.isClosing = false
         }
+    }
+
+    /// 选中态变化时向左扩出/收回详情栏（右缘与顶部固定）
+    private func resizePanelKeepingRightEdge() {
+        guard let panel, panel.isVisible, let screen = panel.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let target = NSRect(
+            x: visible.maxX - panelSize.width - 8,
+            y: visible.maxY - panelSize.height,
+            width: panelSize.width,
+            height: panelSize.height
+        )
+        slideAnimation?.stop()
+        slideDelegate = nil
+        startSlide(panel: panel, from: panel.frame, to: target, curve: .easeIn, duration: 0.24)
     }
 
     /// NSViewAnimation：专为窗口帧动画设计。animator() 隐式动画在
