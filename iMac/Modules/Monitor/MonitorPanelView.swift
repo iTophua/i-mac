@@ -439,23 +439,26 @@ private struct MemoryDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             CMCard {
-                VStack(spacing: 10) {
-                    DonutChart(
+                // CleanMyMac 式：左 270° 粗环 + 右两行式图例
+                HStack(spacing: 24) {
+                    MemoryRingGauge(
                         segments: [
-                            (Double(active) / Double(total), Color.blue),
-                            (Double(collector.latest.memoryWired) / Double(total), Color.orange),
-                            (Double(collector.latest.memoryCompressed) / Double(total), Color.purple),
-                            (Double(free) / Double(total), CMM.green),
+                            (Double(active), .blue),
+                            (Double(collector.latest.memoryWired), .orange),
+                            (Double(collector.latest.memoryCompressed), .purple),
                         ],
-                        centerTop: formatBytes(free),
-                        centerBottom: "可用"
+                        centerValue: formatBytes(free),
+                        centerLabel: "可用空间（总共 \(formatBytes(total))）"
                     )
-                    .frame(height: 150)
-                    legendRow(.blue, "活跃内存", formatBytes(active))
-                    legendRow(.orange, "联动内存（Wired）", formatBytes(collector.latest.memoryWired))
-                    legendRow(.purple, "已压缩", formatBytes(collector.latest.memoryCompressed))
-                    legendRow(CMM.green, "可用", formatBytes(free))
+                    .frame(width: 164, height: 164)
+                    VStack(alignment: .leading, spacing: 16) {
+                        legendBlock(.blue, "活跃内存", formatBytes(active))
+                        legendBlock(.orange, "联动内存（Wired）", formatBytes(collector.latest.memoryWired))
+                        legendBlock(.purple, "被压缩", formatBytes(collector.latest.memoryCompressed))
+                    }
+                    Spacer(minLength: 0)
                 }
+                .padding(.vertical, 10)
             }
 
             HStack(spacing: 12) {
@@ -465,14 +468,14 @@ private struct MemoryDetail: View {
             }
 
             CMCard {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
                         Spacer()
                         Button("释放内存") { showReleaseSheet = true }
                             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
                     }
-                    ForEach(Array(collector.topProcesses.sorted { $0.memoryMB > $1.memoryMB }.prefix(6)), id: \.pid) { p in
+                    ForEach(Array(collector.topProcesses.sorted { $0.memoryMB > $1.memoryMB }.prefix(5)), id: \.pid) { p in
                         processRow(p.name, String(format: "%.0f MB", p.memoryMB), pid: p.pid)
                     }
                 }
@@ -480,6 +483,17 @@ private struct MemoryDetail: View {
         }
         .sheet(isPresented: $showReleaseSheet) {
             MemoryReleaseSheet(collector: collector)
+        }
+    }
+
+    /// 两行式图例（CleanMyMac：色点 + 上标签小字 / 下数值略粗）
+    private func legendBlock(_ color: Color, _ name: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                Text(value).font(.system(size: 15, weight: .semibold)).monospacedDigit()
+            }
         }
     }
 
@@ -882,6 +896,7 @@ private func processRow(_ name: String, _ value: String, pid: Int32) -> some Vie
         }
         .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
     }
+    .padding(.vertical, 2)
 }
 
 private func bigStat(_ value: String, _ label: String, _ color: Color) -> some View {
@@ -935,7 +950,70 @@ struct BluetoothGlyph: View {
 
 // MARK: - 图表组件
 
-/// 环形图（存储/内存）
+/// 270° 开口粗环（CleanMyMac 内存式）：暗色圆头底盘 + 分段渐变 + 辉光 + 中心大数值
+struct MemoryRingGauge: View {
+    let segments: [(value: Double, color: Color)]
+    let centerValue: String
+    let centerLabel: String
+
+    private var total: Double {
+        max(0.0001, segments.reduce(0) { $0 + max(0, $1.value) })
+    }
+
+    var body: some View {
+        // 底部缺口 90°：从 135° 起顺时针扫 270°（Circle.trim 从 3 点钟方向计，旋转对齐）
+        let sweep: CGFloat = 0.75
+        let startFractions = runningStarts
+        ZStack {
+            Circle()
+                .trim(from: 0, to: sweep)
+                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 24, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            ForEach(0..<segments.count, id: \.self) { i in
+                let seg = segments[i]
+                let start = startFractions[i]
+                let len = max(0, seg.value) / total * Double(sweep)
+                if len > 0.001 {
+                    Circle()
+                        .trim(from: start, to: start + len)
+                        .stroke(
+                            LinearGradient(
+                                colors: [seg.color.opacity(0.65), seg.color],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            ),
+                            style: StrokeStyle(lineWidth: 24, lineCap: .butt)
+                        )
+                        .rotationEffect(.degrees(135))
+                        .shadow(color: seg.color.opacity(0.4), radius: 7)
+                }
+            }
+            VStack(spacing: 3) {
+                Text(centerValue)
+                    .font(.system(size: 27, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.55)
+                Text(centerLabel)
+                    .font(.system(size: 11))
+                    .foregroundStyle(CMM.textSub)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 10)
+            }
+        }
+    }
+
+    /// 每段在整圈中的累计起点（trim 比例）
+    private var runningStarts: [Double] {
+        var starts: [Double] = []
+        var acc = 0.0
+        for seg in segments {
+            starts.append(acc)
+            acc += max(0, seg.value) / total * 0.75
+        }
+        return starts
+    }
+}
+
+/// 环形图（存储）
 struct DonutChart: View {
     let segments: [(value: Double, color: Color)]
     let centerTop: String
