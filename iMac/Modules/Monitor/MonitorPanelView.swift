@@ -53,8 +53,18 @@ struct MonitorPanelView: View {
         .animation(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
         .environment(\.colorScheme, .dark)
-        // 与状态栏的间隔（窗口顶 8pt）；高度交给窗口驱动（resizePanelForDetail 拟合）
+        // 与状态栏的间隔（窗口顶 8pt）
         .padding(.top, 8)
+        // 内容保持理想高度不压缩：窗口偶发偏矮时只裁切不挤压变形
+        .fixedSize(horizontal: false, vertical: true)
+        // 高度上报：排版后的真实高度驱动窗口高度（事件式，替代 fittingSize 轮询）
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { state.contentHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, h in state.contentHeight = h }
+            }
+        )
     }
 }
 

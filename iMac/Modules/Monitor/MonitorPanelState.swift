@@ -20,6 +20,10 @@ final class MonitorPanelState: ObservableObject {
 
     @Published var selectedCard: Card?
 
+    /// 根视图排版后的实际高度（视图内 GeometryReader 上报，
+    /// 模块据此设定窗口高度——不依赖 NSHostingView.fittingSize 的时机）
+    @Published var contentHeight: CGFloat = 0
+
     /// 主面板宽度（高度随内容自适应）
     static let mainWidth: CGFloat = 430
     /// 详情窗口宽度
