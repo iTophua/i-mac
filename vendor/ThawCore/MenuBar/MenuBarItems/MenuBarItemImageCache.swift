@@ -136,6 +136,18 @@ final class MenuBarItemImageCache: @unchecked Sendable {
     /// The cached item images, keyed by their corresponding tags.
     private(set) var images = [MenuBarItemTag: CapturedImage]()
 
+    // MARK: Attention Detection（上游 #977 移植，检测喂送未接）
+    // iMac 注：上游在捕获路径喂 MenuBarItemAttentionDetector 并经
+    // tagsSeekingAttention 发布；我们暂未接捕获喂送，该集合恒空，
+    // 「图标变化」类触发条件暂不生效（其余条件不受影响）。
+
+    /// The items currently asking for attention.
+    private(set) var tagsSeekingAttention: Set<MenuBarItemTag> = []
+
+    /// Set by ``MenuBarItemTriggersManager`` while a trigger watches for
+    /// attention-seeking items.
+    @ObservationIgnored var isAttentionDetectionRequired = false
+
     /// Memoized results of ``trimmedImage(for:)``, keyed by tag, each paired
     /// with the `CGImage` it was derived from so a recapture invalidates it.
     ///

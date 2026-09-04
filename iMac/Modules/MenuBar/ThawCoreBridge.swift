@@ -80,7 +80,7 @@ private struct MenuBarModuleSettingsRoot: View {
 
     /// 子页路由（枚举天然 Hashable）
     private enum SubPage: String, CaseIterable, Identifiable {
-        case general, layout, appearance, hotkeys, display, advanced
+        case general, layout, appearance, hotkeys, display, advanced, triggers, developer
 
         var id: String { rawValue }
 
@@ -92,6 +92,8 @@ private struct MenuBarModuleSettingsRoot: View {
             case .hotkeys: "快捷键"
             case .display: "显示器"
             case .advanced: "高级"
+            case .triggers: "触发器"
+            case .developer: "开发者"
             }
         }
 
@@ -103,6 +105,8 @@ private struct MenuBarModuleSettingsRoot: View {
             case .hotkeys: "keyboard"
             case .display: "display"
             case .advanced: "wrench.and.screwdriver"
+            case .triggers: "bolt.badge.automatic"
+            case .developer: "hammer"
             }
         }
 
@@ -114,6 +118,8 @@ private struct MenuBarModuleSettingsRoot: View {
             case .hotkeys: .blue
             case .display: .cyan
             case .advanced: .orange
+            case .triggers: .yellow
+            case .developer: .pink
             }
         }
 
@@ -132,6 +138,10 @@ private struct MenuBarModuleSettingsRoot: View {
                 DisplaySettingsPane(displaySettings: appState.settings.displaySettings)
             case .advanced:
                 AdvancedSettingsPane(settings: appState.settings.advanced)
+            case .triggers:
+                TriggersSettingsPane(manager: appState.settings.triggers, itemManager: appState.itemManager)
+            case .developer:
+                DeveloperSettingsPane(manager: appState.settings.triggers)
             }
         }
     }

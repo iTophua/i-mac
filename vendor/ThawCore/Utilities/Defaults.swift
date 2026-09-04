@@ -380,6 +380,17 @@ nonisolated extension ThawDefaults {
         /// ``ProfileManager/applyFocusFilterProfile()``.
         case focusFilterRequestedProfileID = "FocusFilterRequestedProfileID"
 
+        // MARK: Menu Bar Item Triggers（上游 #977 移植）
+
+        /// 用户定义的菜单栏触发器规则（MenuBarItemTrigger 编码存储）。
+        case menuBarItemTriggers = "MenuBarItemTriggers"
+
+        /// 按来源启用的触发器功能旗标。
+        case triggerFeatureFlags = "TriggerFeatureFlags"
+
+        /// 菜单栏菜单中是否显示「全部关闭」旗标项。
+        case showTriggerFeatureFlagsAllOffMenuItem = "ShowTriggerFeatureFlagsAllOffMenuItem"
+
         // MARK: Hidden Diagnostic Flags
 
         /// Milliseconds of input inactivity required before a menu-bar item

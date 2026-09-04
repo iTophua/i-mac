@@ -766,6 +766,20 @@ final class MenuBarItemManager {
     /// `uniqueIdentifier` strings (right-to-left, matching cache array order).
     var savedSectionOrder = [String: [String]]()
 
+    // MARK: - Triggers（上游 #977 移植）
+    // 触发器临时接管布局期间的防护集合：被接管条目不被持久化、
+    // 不被 saved-layout 回移，释放后再整体恢复。
+
+    /// Items whose section is temporarily owned by an active trigger.
+    var triggerControlledItemIdentifiers = Set<String>()
+
+    /// Items released by a trigger that still need their full saved
+    /// position restored.
+    var triggerLayoutRestorationItemIdentifiers = Set<String>()
+
+    /// The pending delayed re-cache scheduled by a trigger release.
+    var triggerReleaseRecacheTask: Task<Void, Never>?
+
     /// Identifiers most recently moved from visible to hidden by the
     /// notch-overflow rebalance (Phase 4 of the layout apply). The ejection
     /// is a transient, per-display accommodation — these items must not be
