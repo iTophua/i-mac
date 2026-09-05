@@ -275,18 +275,22 @@ struct iMacClipboardCardView: View {
         .padding(.vertical, 6)
         .frame(width: 284, height: 176)
         .cardChrome(selected: isSelected || isMultiSelected)
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .bottomTrailing) {
             if hover {
                 HStack(spacing: 4) {
                     if item.type == .image {
-                        miniButton(icon: "text.viewfinder", tint: .secondary) {
+                        miniButton(icon: "text.viewfinder", tip: "识别文字并复制", tint: .secondary) {
                             onOCR?(item)
                         }
                     }
-                    miniButton(icon: item.pinned ? "pin.fill" : "pin", tint: item.pinned ? .orange : .secondary) {
+                    miniButton(
+                        icon: item.pinned ? "pin.fill" : "pin",
+                        tip: item.pinned ? "取消收藏" : "收藏（置顶）",
+                        tint: item.pinned ? .orange : .secondary
+                    ) {
                         onPin?(item)
                     }
-                    miniButton(icon: "trash", tint: .secondary) {
+                    miniButton(icon: "trash", tip: "删除", tint: .secondary) {
                         onDelete?(item)
                     }
                 }
@@ -332,7 +336,9 @@ struct iMacClipboardCardView: View {
     private var preview: some View {
         switch item.type {
         case .text:
-            Text(item.text ?? "")
+            // 零宽空格实现字符级断行：中文/URL/长单词也能贴满行宽，
+            // 行尾不再留出与卡片左边距不一致的大片空白
+            Text(Self.charWrapped(item.text ?? ""))
                 .font(.body)
                 .lineLimit(6)
                 .truncationMode(.tail)
@@ -380,6 +386,12 @@ struct iMacClipboardCardView: View {
         }
     }
 
+    /// 字符间插入零宽空格：让预览按字符断行（不改变原文本内容）
+    private static func charWrapped(_ source: String) -> String {
+        guard !source.isEmpty else { return source }
+        return source.map(String.init).joined(separator: "\u{200B}")
+    }
+
     private var footer: some View {
         HStack {
             if isMultiSelected {
@@ -392,7 +404,7 @@ struct iMacClipboardCardView: View {
         .frame(height: 12)
     }
 
-    private func miniButton(icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func miniButton(icon: String, tip: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.caption)
@@ -401,6 +413,7 @@ struct iMacClipboardCardView: View {
                 .background(Circle().fill(.ultraThinMaterial))
         }
         .buttonStyle(.plain)
+        .help(tip)
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
