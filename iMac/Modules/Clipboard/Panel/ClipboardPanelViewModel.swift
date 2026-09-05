@@ -121,6 +121,11 @@ final class ClipboardPanelViewModel: ObservableObject {
         onDismiss?()
     }
 
+    /// 指定条目的复制（右键菜单用，与当前选中无关）
+    func copy(item: iMacClipboardItem) {
+        PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance)
+    }
+
     /// Space：切换当前条目的多选状态
     func toggleMultiSelect() {
         guard let item = selectedItem else { return }
@@ -142,6 +147,12 @@ final class ClipboardPanelViewModel: ObservableObject {
 
     func togglePin() {
         guard let item = selectedItem else { return }
+        store.setPinned(id: item.id, !item.pinned)
+        reload()
+    }
+
+    /// 指定条目的收藏切换（卡片悬浮按钮/右键菜单用，避免操作到别的选中项）
+    func togglePin(item: iMacClipboardItem) {
         store.setPinned(id: item.id, !item.pinned)
         reload()
     }

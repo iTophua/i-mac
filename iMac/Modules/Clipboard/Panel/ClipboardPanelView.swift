@@ -168,8 +168,8 @@ struct iMacClipboardPanelView: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         LazyHGrid(
-                            rows: [GridItem(.fixed(148))],
-                            spacing: 10
+                            rows: [GridItem(.fixed(176))],
+                            spacing: 6
                         ) {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
                                 iMacClipboardCardView(
@@ -177,8 +177,9 @@ struct iMacClipboardPanelView: View {
                                     isSelected: index == viewModel.selectedIndex,
                                     isMultiSelected: viewModel.multiSelection.contains(item.id),
                                     appearDelay: index < 14 ? Double(index) * 0.022 : nil,
-                                    onPin: { viewModel.togglePin() },
-                                    onDelete: { viewModel.delete(item: item) }
+                                    onPin: { viewModel.togglePin(item: $0) },
+                                    onDelete: { viewModel.delete(item: $0) },
+                                    onOCR: { item in copyOCR(item) }
                                 )
                                 .id(item.id)
                                 .onTapGesture {
@@ -186,23 +187,15 @@ struct iMacClipboardPanelView: View {
                                     viewModel.enter(plain: false)
                                 }
                                 .contextMenu {
-                                    Button("复制") { viewModel.copyOnly() }
+                                    Button("复制") { viewModel.copy(item: item) }
                                     Button("粘贴为纯文本") {
-                                        if let item = viewModel.selectedItem {
-                                            PasteService.paste(item, plainTextOnly: true, blobStore: .shared)
-                                            viewModel.onDismiss?()
-                                        }
+                                        PasteService.paste(item, plainTextOnly: true, blobStore: .shared)
+                                        viewModel.onDismiss?()
                                     }
-                                    if item.type == .image, let ocrText = item.ocrText {
-                                        Button("复制识别文字（OCR）") {
-                                            ClipboardMonitor.shared.performProgrammaticWrite {
-                                                let pasteboard = NSPasteboard.general
-                                                pasteboard.clearContents()
-                                                pasteboard.setString(ocrText, forType: .string)
-                                            }
-                                        }
+                                    if item.type == .image {
+                                        Button("识别文字并复制（OCR）") { copyOCR(item) }
                                     }
-                                    Button(item.pinned ? "取消收藏" : "收藏（置顶）") { viewModel.togglePin() }
+                                    Button(item.pinned ? "取消收藏" : "收藏（置顶）") { viewModel.togglePin(item: item) }
                                     Divider()
                                     Button("删除", role: .destructive) {
                                         viewModel.delete(item: item)
@@ -210,8 +203,8 @@ struct iMacClipboardPanelView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
                     }
                     .onChange(of: viewModel.selectedIndex) { _, newIndex in
                         guard viewModel.items.indices.contains(newIndex) else { return }
@@ -220,6 +213,22 @@ struct iMacClipboardPanelView: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - OCR（图片卡识别文字并复制）
+
+    private func copyOCR(_ item: iMacClipboardItem) {
+        Task {
+            guard let path = item.imagePath,
+                  let data = ClipboardBlobStore.shared.load(path),
+                  let text = await OCRService.recognizeText(in: data),
+                  !text.isEmpty else { return }
+            ClipboardMonitor.shared.performProgrammaticWrite {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
             }
         }
     }
@@ -250,8 +259,11 @@ struct iMacClipboardCardView: View {
     let isMultiSelected: Bool
     /// 面板打开时的 staggered 浮入延迟（仅前若干张）
     var appearDelay: Double?
-    var onPin: (() -> Void)?
-    var onDelete: (() -> Void)?
+    /// 悬浮按钮回调——按卡片自身条目操作（无参版会错操作当前选中卡）
+    var onPin: ((iMacClipboardItem) -> Void)?
+    var onDelete: ((iMacClipboardItem) -> Void)?
+    /// 图片卡：识别文字并复制到剪贴板
+    var onOCR: ((iMacClipboardItem) -> Void)?
 
     @State private var hover = false
     @State private var appeared = false
@@ -264,16 +276,21 @@ struct iMacClipboardCardView: View {
             footer
         }
         .padding(DS.Space.s2)
-        .frame(width: 244, height: 148)
+        .frame(width: 284, height: 176)
         .cardChrome(selected: isSelected || isMultiSelected)
         .overlay(alignment: .topTrailing) {
             if hover {
                 HStack(spacing: 4) {
+                    if item.type == .image {
+                        miniButton(icon: "text.viewfinder", tint: .secondary) {
+                            onOCR?(item)
+                        }
+                    }
                     miniButton(icon: item.pinned ? "pin.fill" : "pin", tint: item.pinned ? .orange : .secondary) {
-                        onPin?()
+                        onPin?(item)
                     }
                     miniButton(icon: "trash", tint: .secondary) {
-                        onDelete?()
+                        onDelete?(item)
                     }
                 }
                 .padding(4)
@@ -332,7 +349,7 @@ struct iMacClipboardCardView: View {
         case .text:
             Text(item.text ?? "")
                 .font(.callout)
-                .lineLimit(4)
+                .lineLimit(6)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .help(item.text ?? "")

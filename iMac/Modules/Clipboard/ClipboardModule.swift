@@ -100,8 +100,8 @@ final class ClipboardModule: AppModule {
                 })
             )
             hosting.autoresizingMask = [.width, .height]
-            // 单行卡片带：面板加长，卡片内容区足够大（文本 4 行/大图预览）能看清
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.88, height: 282)
+            // 单行卡片带：面板加长，卡片内容区足够大（文本 6 行/大图预览）能看清
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.88, height: 316)
         }
         drawer?.toggle()
     }
