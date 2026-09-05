@@ -96,7 +96,11 @@ final class ClipboardModule: AppModule {
         if drawer == nil {
             let hosting = NSHostingView(
                 rootView: iMacClipboardPanelView(onClose: { [weak self] in
-                    self?.drawer?.hide()
+                    // 面板完全关闭（orderOut、key 窗口已归还前台 app）后再合成 ⌘V，
+                    // 粘贴落到原 app 光标处；若只是复制（⌘⏎）则无回贴请求，此调用为空操作
+                    self?.drawer?.hide {
+                        PasteService.synthesizeCommandVIfPending()
+                    }
                 })
             )
             hosting.autoresizingMask = [.width, .height]

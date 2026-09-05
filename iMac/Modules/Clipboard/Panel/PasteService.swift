@@ -7,15 +7,15 @@ import CoreGraphics
 enum PasteService {
     /// 合成 ⌘V 的虚拟键码（Carbon/CG 体系一致：V = 0x09）
     private static let vKeyCode: CGKeyCode = 0x09
+    /// 回贴请求标记：粘贴（写入+合成）时置位；面板完全关闭后由关闭回调消费。
+    /// 不能用固定延迟：面板收起动画期间仍是 key 窗口，合成事件会落进搜索框。
+    private static var pendingSynthesis = false
 
-    /// 回贴：写剪贴板 + 合成 ⌘V。返回是否成功（无辅助功能权限时仅写剪贴板并提示）。
-    /// 合成延迟默认 60ms：调用方先收起面板，等面板退出 key 窗口后再发 ⌘V，
-    /// 避免事件落在面板搜索框（⌘V=粘贴到搜索框）而非目标 app。
+    /// 回贴：写剪贴板，并登记「面板关闭后合成 ⌘V」。返回是否成功。
     @discardableResult
-    static func paste(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore,
-                      synthesisDelay: TimeInterval = 0.06) -> Bool {
+    static func paste(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) -> Bool {
         write(item, plainTextOnly: plainTextOnly, blobStore: blobStore)
-        synthesizeCommandV(after: synthesisDelay)
+        pendingSynthesis = true
         return true
     }
 
@@ -26,7 +26,7 @@ enum PasteService {
 
     /// 批量拼接回贴：多条文本按选择顺序换行拼接
     @discardableResult
-    static func pasteJoined(_ items: [iMacClipboardItem], synthesisDelay: TimeInterval = 0.06) -> Bool {
+    static func pasteJoined(_ items: [iMacClipboardItem]) -> Bool {
         let joined = items
             .compactMap(\.text)
             .filter { !$0.isEmpty }
@@ -37,8 +37,16 @@ enum PasteService {
             pasteboard.clearContents()
             pasteboard.setString(joined, forType: .string)
         }
-        synthesizeCommandV(after: synthesisDelay)
+        pendingSynthesis = true
         return true
+    }
+
+    /// 面板 orderOut 后由关闭回调调用：有回贴请求才合成 ⌘V，
+    /// 此时 key 窗口已归还前台 app，粘贴精确落到用户光标处
+    static func synthesizeCommandVIfPending() {
+        guard pendingSynthesis else { return }
+        pendingSynthesis = false
+        _ = synthesizeCommandV()
     }
 
     // MARK: - 写入
@@ -97,17 +105,6 @@ enum PasteService {
     }
 
     // MARK: - ⌘V 合成（需要辅助功能权限）
-
-    /// 延迟合成 ⌘V：等面板收起、原 app 焦点收束后再发，粘贴落在光标所在位置
-    private static func synthesizeCommandV(after delay: TimeInterval) {
-        if delay <= 0 {
-            synthesizeCommandV()
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                synthesizeCommandV()
-            }
-        }
-    }
 
     private static func synthesizeCommandV() -> Bool {
         guard AXIsProcessTrusted() else {

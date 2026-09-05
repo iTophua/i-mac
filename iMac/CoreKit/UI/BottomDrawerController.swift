@@ -70,8 +70,12 @@ final class BottomDrawerController: NSObject {
         installMonitors()
     }
 
-    func hide() {
-        guard !isHiding, panel.isVisible else { return }
+    /// - Parameter completion: 面板完全移出屏幕后调用（收起动画途中被 show 则不回调）
+    func hide(completion: (() -> Void)? = nil) {
+        guard !isHiding, panel.isVisible else {
+            completion?()
+            return
+        }
         isHiding = true
         let token = UUID()
         hideToken = token
@@ -89,6 +93,7 @@ final class BottomDrawerController: NSObject {
             guard self.hideToken == token else { return } // 途中被 show：动画已接管
             self.isHiding = false
             panel.orderOut(nil)
+            completion?()
         })
     }
 
