@@ -45,7 +45,17 @@ final class LauncherViewModel: ObservableObject {
     @Published var resetToken = 0
     /// 本次显示以来指针是否移动过（面板可能弹在静止光标下方，
     /// onHover 会误报一次进入事件，用它门闸“悬停自动展开”）
-    var pointerMovedSinceShow = false
+    /// 面板呼出时的光标位置（屏幕坐标），配合 pointerReallyMoved 做防误报门闸
+    var initialMouseLocation: NSPoint?
+
+    /// 指针自面板呼出后是否真实移动过（距初始位置 > 6pt）。
+    /// 不依赖 mouseMoved 事件监听——nonactivating 面板默认不接收移动事件，
+    /// 光标在面板内移动时监听收不到，门闸会永远不放行（只能点击展开）。
+    var pointerReallyMoved: Bool {
+        guard let initial = initialMouseLocation else { return true }
+        let now = NSEvent.mouseLocation
+        return hypot(now.x - initial.x, now.y - initial.y) > 6
+    }
     @Published private(set) var results: [Item] = []
     @Published var selectedIndex = 0
 
@@ -135,29 +145,29 @@ final class LauncherViewModel: ObservableObject {
         var scored: [Scored] = []
 
         for entry in appIndex.entries {
-            let score = matchScore(
+            let base = matchScore(
                 query: query,
                 name: entry.name,
                 pinyinFull: entry.pinyinFull,
                 pinyinInitials: entry.pinyinInitials,
                 keywords: []
-            ) + frecency.score(id: entry.bundleID)
-            if score > 0 {
-                scored.append(Scored(item: .app(entry), score: score))
-            }
+            )
+            // 有查询时必须真实匹配（frecency 只做排序加权，不能把 0 匹配的
+            // 最近使用 app 混进结果——否则搜「qq」会带出 IDEA/Xcode）
+            guard query.isEmpty || base > 0 else { continue }
+            scored.append(Scored(item: .app(entry), score: base + frecency.score(id: entry.bundleID)))
         }
 
         for command in commands.commands {
-            let score = matchScore(
+            let base = matchScore(
                 query: query,
                 name: command.title,
                 pinyinFull: PinyinConverter.fullPinyin(command.title),
                 pinyinInitials: PinyinConverter.initials(command.title),
                 keywords: command.keywords
             )
-            if score > 0 {
-                scored.append(Scored(item: .command(command), score: score))
-            }
+            guard query.isEmpty || base > 0 else { continue }
+            scored.append(Scored(item: .command(command), score: base))
         }
 
         // 文件结果（Spotlight，固定次级权重）

@@ -208,8 +208,8 @@ struct LauncherPanelView: View {
             if hovering {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     // 面板可能在静止光标下方弹出，onHover 会立刻误报一次；
-                    // 只有指针真正移动过才允许悬停自动展开
-                    if expandHovered && !expanded && viewModel.pointerMovedSinceShow {
+                    // 只有指针自呼出后真实移动过才允许悬停自动展开
+                    if expandHovered && !expanded && viewModel.pointerReallyMoved {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
                             expanded = true
                         }
