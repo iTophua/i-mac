@@ -109,7 +109,9 @@ final class MenuBarCoordinator: NSObject {
         if !isRight, ModuleRegistry.shared.isEnabled("systemcare") {
             MonitorModule.shared.presentPanel(from: sender)
         } else {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+            // 菜单顶部贴紧状态栏下缘（不再 +4 留空隙），x 对齐图标左缘，
+            // 一次定位到位，避免 AppKit 二次修正产生的收缩跳动感
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 1), in: sender)
         }
     }
 
