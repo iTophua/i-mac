@@ -169,8 +169,11 @@ nonisolated extension ThawDefaults {
         static let showOnHover = false
         static let showOnScroll = true
         static let autoRehide = true
-        static let rehideStrategy: RehideStrategy = .smart
-        static let rehideInterval: TimeInterval = 15
+        // iMac 默认改为定时收起 1s：上游 smart 策略的兜底间隔是 15s，
+        // 悬停显示后移开鼠标要挂 15s 才收，体感等于“不会自动隐藏”。
+        // timed 1s 接近 CleanMyMac 式“移开即收”；用户仍可在高级设置调整。
+        static let rehideStrategy: RehideStrategy = .timed
+        static let rehideInterval: TimeInterval = 1
 
         // MARK: Advanced Settings
 

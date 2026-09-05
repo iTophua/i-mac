@@ -18,7 +18,10 @@ final class MonitorModule: NSObject, AppModule {
     private let panelState = MonitorPanelState.shared
     private var panel: NSPanel?
     private var slideAnimation: NSViewAnimation?
-    private var slideDelegate: SlideAnimationDelegate?
+    /// 全部滑入/滑出动画的 delegate 终身持有（NSAnimation.delegate 是弱语义，
+    /// 提前释放会丢 didEnd/didStop 回调 → isClosing/isPresenting 卡死、
+    /// 关闭动画的 orderOut 落到重开后的新会话上）
+    private var slideDelegates: [SlideAnimationDelegate] = []
     private var stateObservation: AnyCancellable?
     private var heightObservation: AnyCancellable?
     private var outsideClickMonitors: [Any] = []
@@ -104,6 +107,10 @@ final class MonitorModule: NSObject, AppModule {
     // MARK: - 面板呈现
 
     func presentPanel(from button: NSStatusBarButton?) {
+        // 自愈：关闭流程被中断导致 isClosing 卡死而面板实际已隐藏时，直接复位
+        if isClosing, panel?.isVisible != true {
+            isClosing = false
+        }
         if isClosing { return } // 关闭动画中忽略重复触发
         if panel?.isVisible == true {
             closePanel()
@@ -174,12 +181,12 @@ final class MonitorModule: NSObject, AppModule {
         )
         let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
 
-        isClosing = false
+        isClosing = false // 先失效旧关闭动画的 orderOut 门闸，再停它
         isPresenting = true
         slideAnimation?.stop()
         panel.setFrame(startFrame, display: false)
         panel.orderFrontRegardless()
-        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: startFrame, to: finalFrame,
+        (slideAnimation, _) = startSlide(panel: panel, from: startFrame, to: finalFrame,
                                                      curve: .easeIn, duration: 0.28) { [weak self] in
             // 滑入完成后解除挂起并按当前状态对齐尺寸（深链展开详情也由此接续）
             self?.isPresenting = false
@@ -211,7 +218,7 @@ final class MonitorModule: NSObject, AppModule {
         guard abs(target.width - panel.frame.width) > 0.5
             || abs(target.height - panel.frame.height) > 0.5 else { return }
         slideAnimation?.stop()
-        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: panel.frame, to: target,
+        (slideAnimation, _) = startSlide(panel: panel, from: panel.frame, to: target,
                                                      curve: .easeIn, duration: 0.28)
     }
 
@@ -252,18 +259,25 @@ final class MonitorModule: NSObject, AppModule {
         outsideClickMonitors.removeAll()
         MetricsCollector.shared.removeConsumer()
 
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible else {
+            isClosing = false // 早退路径也复位，否则面板永远打不开/关不净
+            return
+        }
         guard animated else {
             panel.orderOut(nil)
+            isClosing = false
             return
         }
         let frame = panel.frame
         let offscreen = frame.offsetBy(dx: frame.width + 12, dy: 0)
         slideAnimation?.stop()
-        (slideAnimation, slideDelegate) = startSlide(panel: panel, from: frame, to: offscreen,
-                                                     curve: .easeOut, duration: 0.25) { [weak self] in
+        (slideAnimation, _) = startSlide(panel: panel, from: frame, to: offscreen,
+                                         curve: .easeOut, duration: 0.25) { [weak self] in
+            // 门闸：若动画中途被 showPanel 停掉（isClosing 已被置 false），
+            // 这笔 orderOut 不得落在重开后的新会话上
+            guard let self, self.isClosing else { return }
             panel.orderOut(nil)
-            self?.isClosing = false
+            self.isClosing = false
         }
     }
 
@@ -288,6 +302,7 @@ final class MonitorModule: NSObject, AppModule {
         animation.animationBlockingMode = .nonblocking
         let delegate = SlideAnimationDelegate(completion)
         animation.delegate = delegate
+        slideDelegates.append(delegate) // 终身持有，见属性注释
         animation.start()
         return (animation, delegate)
     }
