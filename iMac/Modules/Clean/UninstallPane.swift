@@ -16,14 +16,23 @@ struct UninstallPane: View {
     @State private var apps: [UninstallerService.AppRecord] = []
     @State private var isLoadingApps = true
     @State private var search = ""
-    @State private var selectedApp: UninstallerService.AppRecord?
+    /// 多选待卸载集合（bundleID）
+    @State private var selectedIDs: Set<String> = []
+    /// 详情面板展示的应用（最近点击）
+    @State private var detailApp: UninstallerService.AppRecord?
     @State private var related: [UninstallerService.RelatedFile] = []
     @State private var scanningRelated = false
     @State private var showConfirm = false
     @State private var uninstallResult: UninstallerService.UninstallResult?
     @State private var isUninstalling = false
+    @State private var uninstallProgressText = ""
 
     private let textSub = Color.white.opacity(0.6)
+
+    /// 按勾选顺序展开的应用（批量卸载目标）
+    private var selectedApps: [UninstallerService.AppRecord] {
+        apps.filter { selectedIDs.contains($0.id) }
+    }
 
     private var filtered: [UninstallerService.AppRecord] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -42,13 +51,17 @@ struct UninstallPane: View {
             bigUninstallButton
         }
         .task { await loadApps() }
-        .confirmationDialog("确认卸载", isPresented: $showConfirm, presenting: selectedApp) { app in
-            Button("卸载「\(app.name)」与 \(related.count) 个关联项（进废纸篓）", role: .destructive) {
-                startUninstall(app)
+        .confirmationDialog("确认卸载", isPresented: $showConfirm, presenting: selectedApps) { apps in
+            Button(apps.count == 1
+                ? "卸载「\(apps[0].name)」（进废纸篓）"
+                : "卸载 \(apps.count) 个应用（进废纸篓）", role: .destructive) {
+                startUninstall(apps)
             }
             Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("应用本体与关联文件将移入废纸篓，可随时找回。运行中的应用会先被退出。")
+        } message: { apps in
+            Text(apps.count == 1
+                ? "应用本体与关联文件将移入废纸篓，可随时找回。运行中的应用会先被退出。"
+                : "将依次卸载 \(apps.count) 个应用（含各自的关联文件）并移入废纸篓，可随时找回。")
         }
     }
 
@@ -57,7 +70,7 @@ struct UninstallPane: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-                Image(systemName: "app.badge.minus")
+                Image(systemName: "arrow.down.app.fill")
                     .font(.system(size: 26, weight: .medium))
                     .foregroundStyle(.white)
                     .frame(width: 52, height: 52)
@@ -162,12 +175,26 @@ struct UninstallPane: View {
     }
 
     private func appRow(_ app: UninstallerService.AppRecord) -> some View {
-        let isSelected = selectedApp?.id == app.id
+        let isSelected = selectedIDs.contains(app.id)
+        let isDetail = detailApp?.id == app.id
         return Button {
-            selectedApp = app
-            loadRelated(app)
+            // 点击 = 切换勾选 + 详情定位
+            withAnimation(.easeInOut(duration: 0.15)) {
+                if isSelected {
+                    selectedIDs.remove(app.id)
+                } else {
+                    selectedIDs.insert(app.id)
+                }
+            }
+            if detailApp?.id != app.id {
+                detailApp = app
+                loadRelated(app)
+            }
         } label: {
             HStack(spacing: 10) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15))
+                    .foregroundStyle(isSelected ? Color(red: 0.95, green: 0.35, blue: 0.40) : .white.opacity(0.35))
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
                     .resizable()
                     .scaledToFit()
@@ -176,7 +203,7 @@ struct UninstallPane: View {
                     Text(app.name)
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
-                    Text(app.isAppleSystem ? "系统应用" : ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
                         .font(.system(size: 11))
                         .foregroundStyle(textSub)
                 }
@@ -186,7 +213,7 @@ struct UninstallPane: View {
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? Color.white.opacity(0.16) : Color.clear)
+                    .fill(isDetail ? Color.white.opacity(0.16) : (isSelected ? Color.white.opacity(0.07) : Color.clear))
             )
             .contentShape(Rectangle())
         }
@@ -195,7 +222,7 @@ struct UninstallPane: View {
 
     @ViewBuilder
     private var detailPane: some View {
-        if let app = selectedApp {
+        if let app = detailApp {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
@@ -209,9 +236,9 @@ struct UninstallPane: View {
                             Text(app.bundleID)
                                 .font(.system(size: 11).monospaced())
                                 .foregroundStyle(textSub)
-                            Text(app.isAppleSystem ? "系统应用 · 受保护不可卸载" : ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                            Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
                                 .font(.system(size: 12))
-                                .foregroundStyle(app.isAppleSystem ? Color.orange : textSub)
+                                .foregroundStyle(textSub)
                         }
                         Spacer()
                     }
@@ -222,13 +249,7 @@ struct UninstallPane: View {
                             .fill(Color.white.opacity(0.09))
                     )
 
-                    if app.isAppleSystem {
-                        Label("系统应用受保护，无法卸载", systemImage: "lock.shield")
-                            .font(.system(size: 13))
-                            .foregroundStyle(textSub)
-                            .padding(.vertical, 24)
-                            .frame(maxWidth: .infinity)
-                    } else if scanningRelated {
+                    if scanningRelated {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small).tint(.white)
                             Text("正在查找关联文件…")
@@ -314,9 +335,9 @@ struct UninstallPane: View {
                 Image(systemName: "square.and.arrow.down.on.square")
                     .font(.system(size: 40))
                     .foregroundStyle(.white.opacity(0.3))
-                Text("选择一个应用")
+                Text("选择要卸载的应用")
                     .font(.system(size: 17, weight: .semibold))
-                Text("从左侧列表选择应用，查看并清理它的关联残留文件")
+                Text("点击应用勾选，可多选批量卸载；查看它的关联残留文件")
                     .font(.system(size: 13))
                     .foregroundStyle(textSub)
                 Spacer()
@@ -328,18 +349,12 @@ struct UninstallPane: View {
     // MARK: 底部大圆钮（卸载）
 
     private var canUninstall: Bool {
-        if let app = selectedApp, !app.isAppleSystem, !isUninstalling, !scanningRelated, isLoadingApps == false {
-            return true
-        }
-        return false
+        !selectedIDs.isEmpty && !isUninstalling && !scanningRelated && !isLoadingApps
     }
 
     private var bigUninstallButton: some View {
         Button {
-            if let app = selectedApp {
-                showConfirm = true
-                _ = app
-            }
+            showConfirm = true
         } label: {
             ZStack {
                 Circle()
@@ -349,13 +364,26 @@ struct UninstallPane: View {
                     ))
                 Circle()
                     .strokeBorder(Color.white.opacity(canUninstall ? 0.5 : 0.2), lineWidth: 2)
-                VStack(spacing: 2) {
-                    Image(systemName: "trash.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                    Text("卸载")
-                        .font(.system(size: 14, weight: .bold))
+                if isUninstalling {
+                    VStack(spacing: 3) {
+                        Text(uninstallProgressText)
+                            .font(.system(size: 13, weight: .bold))
+                            .monospacedDigit()
+                            .minimumScaleFactor(0.7)
+                        Text("请稍候").font(.system(size: 10)).opacity(0.8)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(selectedIDs.count > 1 ? "卸载 \(selectedIDs.count)" : "卸载")
+                            .font(.system(size: 14, weight: .bold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(.white)
                 }
-                .foregroundStyle(.white)
             }
             .frame(width: 92, height: 92)
             .shadow(color: canUninstall ? Color(red: 0.95, green: 0.35, blue: 0.40).opacity(0.6) : .clear, radius: 20, y: 4)
@@ -375,7 +403,8 @@ struct UninstallPane: View {
             UninstallerService.scanApps()
         }.value
         withAnimation(.easeOut(duration: 0.35)) {
-            apps = result
+            // 系统应用不可卸载，不显示
+            apps = result.filter { !$0.isAppleSystem }
             isLoadingApps = false
         }
     }
@@ -396,20 +425,34 @@ struct UninstallPane: View {
         }
     }
 
-    private func startUninstall(_ app: UninstallerService.AppRecord) {
+    /// 批量卸载：逐个查找关联文件并卸载，圆钮显示 i/N 进度
+    private func startUninstall(_ targets: [UninstallerService.AppRecord]) {
         isUninstalling = true
-        let target = app
-        let relatedFiles = related
+        let detailID = detailApp?.id
         Task {
-            let result = await UninstallerService.uninstall(app: target, related: relatedFiles)
+            var totalRecycled = 0
+            var totalFailed = 0
+            for (index, target) in targets.enumerated() {
+                await MainActor.run { uninstallProgressText = "\(index + 1)/\(targets.count)" }
+                let relatedFiles = target.id == detailID ? related : await Task.detached(priority: .userInitiated) {
+                    UninstallerService.findRelated(for: target)
+                }.value
+                let result = await UninstallerService.uninstall(app: target, related: relatedFiles)
+                totalRecycled += result.recycledCount
+                totalFailed += result.failedCount
+            }
             let refreshed = await Task.detached(priority: .userInitiated) {
                 UninstallerService.scanApps()
             }.value
             withAnimation(.easeOut(duration: 0.25)) {
                 isUninstalling = false
-                uninstallResult = result
-                apps = refreshed
-                selectedApp = nil
+                uninstallProgressText = ""
+                uninstallResult = UninstallerService.UninstallResult(
+                    recycledCount: totalRecycled, failedCount: totalFailed
+                )
+                apps = refreshed.filter { !$0.isAppleSystem }
+                selectedIDs.removeAll()
+                detailApp = nil
                 related = []
             }
         }

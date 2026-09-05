@@ -17,7 +17,7 @@ struct CleanScanView: View {
             switch self {
             case .smartScan: return "sparkles"
             case .junkClean: return "trash.circle.fill"
-            case .appUninstall: return "app.badge.minus"
+            case .appUninstall: return "arrow.down.app.fill"
             }
         }
     }
