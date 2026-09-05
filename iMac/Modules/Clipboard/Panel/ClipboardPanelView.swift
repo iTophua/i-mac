@@ -176,7 +176,6 @@ struct iMacClipboardPanelView: View {
                                     item: item,
                                     isSelected: index == viewModel.selectedIndex,
                                     isMultiSelected: viewModel.multiSelection.contains(item.id),
-                                    appearDelay: index < 14 ? Double(index) * 0.022 : nil,
                                     onPin: { viewModel.togglePin(item: $0) },
                                     onDelete: { viewModel.delete(item: $0) },
                                     onOCR: { item in copyOCR(item) }
@@ -257,8 +256,6 @@ struct iMacClipboardCardView: View {
     let item: iMacClipboardItem
     let isSelected: Bool
     let isMultiSelected: Bool
-    /// 面板打开时的 staggered 浮入延迟（仅前若干张）
-    var appearDelay: Double?
     /// 悬浮按钮回调——按卡片自身条目操作（无参版会错操作当前选中卡）
     var onPin: ((iMacClipboardItem) -> Void)?
     var onDelete: ((iMacClipboardItem) -> Void)?
@@ -266,7 +263,6 @@ struct iMacClipboardCardView: View {
     var onOCR: ((iMacClipboardItem) -> Void)?
 
     @State private var hover = false
-    @State private var appeared = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -275,7 +271,8 @@ struct iMacClipboardCardView: View {
                 .frame(maxHeight: .infinity)
             footer
         }
-        .padding(DS.Space.s2)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
         .frame(width: 284, height: 176)
         .cardChrome(selected: isSelected || isMultiSelected)
         .overlay(alignment: .topTrailing) {
@@ -298,18 +295,6 @@ struct iMacClipboardCardView: View {
             }
         }
         .onHover { hover = $0 }
-        // staggered 浮入：首屏卡片依次上移淡入（Paste 标志性动效）
-        .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 10)
-        .onAppear {
-            if let appearDelay {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8).delay(appearDelay)) {
-                    appeared = true
-                }
-            } else {
-                appeared = true
-            }
-        }
         .scaleEffect(isSelected ? 1.03 : hover ? 1.015 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isSelected)
         .animation(.easeInOut(duration: 0.12), value: hover)
@@ -348,7 +333,7 @@ struct iMacClipboardCardView: View {
         switch item.type {
         case .text:
             Text(item.text ?? "")
-                .font(.callout)
+                .font(.body)
                 .lineLimit(6)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -362,31 +347,21 @@ struct iMacClipboardCardView: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
             }
-            .font(.callout)
+            .font(.body)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .help(item.text ?? "")
         case .image:
-            ZStack(alignment: .bottomLeading) {
-                iMacClipboardImagePreview(item: item)
-                if item.ocrText != nil {
-                    Label("文字", systemImage: "text.viewfinder")
-                        .font(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(.ultraThinMaterial))
-                        .padding(4)
-                }
-            }
+            iMacClipboardImagePreview(item: item)
         case .files:
             let paths = (item.text ?? "").split(separator: "\n")
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(paths.prefix(2), id: \.self) { path in
+                ForEach(paths.prefix(4), id: \.self) { path in
                     Label(String(path), systemImage: "doc")
                         .font(.callout)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                if paths.count > 2 {
+                if paths.count > 4 {
                     Text("…共 \(paths.count) 个文件")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -397,11 +372,11 @@ struct iMacClipboardCardView: View {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color(nsColor: nsColorFromHex(item.text ?? "") ?? .white))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 40, height: 40)
                 Text(item.text ?? "")
                     .font(.callout.monospaced())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
