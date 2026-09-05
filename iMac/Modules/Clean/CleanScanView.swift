@@ -37,6 +37,8 @@ struct CleanScanView: View {
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        // 渐变铺满整窗（含标题栏区域）——否则 safe area 上方露出透明底
+        .ignoresSafeArea()
     }
 
     // MARK: - 左栏（类别导航 = 扫描范围）
