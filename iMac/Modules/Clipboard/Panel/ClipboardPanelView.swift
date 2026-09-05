@@ -63,8 +63,13 @@ struct iMacClipboardPanelView: View {
             viewModel.enter(plain: press.modifiers.contains(.shift))
             return .handled
         case .space where !hasCommand:
-            viewModel.toggleMultiSelect()
-            return .handled
+            // 搜索框有内容时空格归输入（中文输入法选字/英文单词间隔），
+            // 仅空框时空格切换多选
+            if viewModel.searchText.isEmpty {
+                viewModel.toggleMultiSelect()
+                return .handled
+            }
+            return .ignored
         case .delete:
             return viewModel.deleteSelectedIfSearchEmpty() ? .handled : .ignored
         default:

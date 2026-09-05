@@ -19,6 +19,8 @@ final class ClipboardModule: AppModule {
     private var hotkeyID: UInt32?
     private var drawer: BottomDrawerController?
     private let monitor = ClipboardMonitor.shared
+    /// 打开面板时的前台 app：回贴时把焦点还原给它，⌘V 才能落到光标处
+    private var lastFrontApp: NSRunningApplication?
 
     private init() {}
 
@@ -96,16 +98,21 @@ final class ClipboardModule: AppModule {
         if drawer == nil {
             let hosting = NSHostingView(
                 rootView: iMacClipboardPanelView(onClose: { [weak self] in
-                    // 面板完全关闭（orderOut、key 窗口已归还前台 app）后再合成 ⌘V，
-                    // 粘贴落到原 app 光标处；若只是复制（⌘⏎）则无回贴请求，此调用为空操作
-                    self?.drawer?.hide {
-                        PasteService.synthesizeCommandVIfPending()
+                    // 面板完全关闭（orderOut）后：还原打开前的前台 app 焦点，
+                    // 再合成 ⌘V 落到光标处；仅复制（⌘⏎）无回贴请求，为空操作
+                    guard let self else { return }
+                    let target = self.lastFrontApp
+                    self.drawer?.hide {
+                        PasteService.synthesizeCommandVIfPending(restoringFocusTo: target)
                     }
                 })
             )
             hosting.autoresizingMask = [.width, .height]
             // 单行卡片带：面板加长；高度与内容匹配（搜索 40 + 卡片区 192 + 提示条 34）
             drawer = BottomDrawerController(content: hosting, widthFraction: 0.88, height: 272)
+        }
+        if drawer?.isVisible != true {
+            lastFrontApp = NSWorkspace.shared.frontmostApplication
         }
         drawer?.toggle()
     }

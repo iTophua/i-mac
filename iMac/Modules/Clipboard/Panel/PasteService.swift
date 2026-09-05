@@ -41,12 +41,20 @@ enum PasteService {
         return true
     }
 
-    /// 面板 orderOut 后由关闭回调调用：有回贴请求才合成 ⌘V，
-    /// 此时 key 窗口已归还前台 app，粘贴精确落到用户光标处
-    static func synthesizeCommandVIfPending() {
+    /// 面板 orderOut 后由关闭回调调用：有回贴请求才合成 ⌘V。
+    /// 先把焦点还原给打开面板前的前台 app（面板 makeKey 可能改变焦点归属），
+    /// 稍候事件流稳定后再合成，⌘V 精确落到用户光标处。
+    static func synthesizeCommandVIfPending(restoringFocusTo app: NSRunningApplication?) {
         guard pendingSynthesis else { return }
         pendingSynthesis = false
-        _ = synthesizeCommandV()
+        if let app {
+            app.activate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                _ = synthesizeCommandV()
+            }
+        } else {
+            _ = synthesizeCommandV()
+        }
     }
 
     // MARK: - 写入
