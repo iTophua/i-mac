@@ -564,65 +564,61 @@ struct ScreenshotEditorView: View {
     // MARK: - 工具条（截图下方，纯图标 + 悬停提示，整体靠右；样式走上拉面板）
 
     private var toolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: DS.Space.s2) {
-                // 标注工具组（无默认选中；再次点击已选中工具取消）
-                toolGroup {
-                    ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
-                        toolButton(tool)
-                    }
-                }
-
-                groupDivider
-
-                // 撤销重做组
-                toolGroup {
-                    toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
-                        .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
-                    toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
-                        .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
-                }
-
-                groupDivider
-
-                // 样式按钮（颜色/线型/粗细/填充的上拉面板）
-                toolGroup {
-                    toolbarIcon(
-                        viewModel.effectiveDashed || viewModel.effectiveFilled ? "paintpalette.fill" : "paintpalette",
-                        help: "样式（颜色 · 线型 · 粗细 · 填充）"
-                    ) {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            showStylePanel.toggle()
-                        }
-                    }
-                    .foregroundStyle(showStylePanel ? Color.accentColor : Color.primary)
-                }
-
-                groupDivider
-
-                // 动作组（纯图标，悬停提示见底部提示条）
-                toolGroup {
-                    toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩) · 双击画布同样复制", tint: .accentColor) {
-                        copyAction()
-                    }
-                    toolbarIcon("square.and.arrow.down", help: "保存为 PNG (⌘S)") {
-                        saveAction()
-                    }
-                    toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
-                        pinAction()
-                    }
-                    toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
-                        ocrAction()
-                    }
-                    toolbarIcon("xmark", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
+        HStack(spacing: DS.Space.s2) {
+            // 标注工具组（无默认选中；再次点击已选中工具取消）
+            toolGroup {
+                ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
+                    toolButton(tool)
                 }
             }
-            .padding(.horizontal, DS.Space.s3)
-            .padding(.vertical, DS.Space.s2)
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+
+            groupDivider
+
+            // 撤销重做组
+            toolGroup {
+                toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
+                    .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
+                toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
+                    .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
+            }
+
+            groupDivider
+
+            // 样式按钮（颜色/线型/粗细/填充的上拉面板）
+            toolGroup {
+                toolbarIcon(
+                    viewModel.effectiveDashed || viewModel.effectiveFilled ? "paintpalette.fill" : "paintpalette",
+                    help: "样式（颜色 · 线型 · 粗细 · 填充）"
+                ) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        showStylePanel.toggle()
+                    }
+                }
+                .foregroundStyle(showStylePanel ? Color.accentColor : Color.primary)
+            }
+
+            groupDivider
+
+            // 动作组（纯图标，悬停提示见底部提示条）
+            toolGroup {
+                toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩) · 双击画布同样复制", tint: .accentColor) {
+                    copyAction()
+                }
+                toolbarIcon("square.and.arrow.down", help: "保存为 PNG (⌘S)") {
+                    saveAction()
+                }
+                toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
+                    pinAction()
+                }
+                toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
+                    ocrAction()
+                }
+                toolbarIcon("xmark", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .scrollBounceBehavior(.basedOnSize)
+        .padding(.horizontal, DS.Space.s3)
+        .padding(.vertical, DS.Space.s2)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)

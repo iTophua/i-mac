@@ -193,8 +193,10 @@ final class SelectionController {
             width: fillWidthPx,
             height: fillHeightPx
         )
+        // 边界守卫：允许贴边（刘海贴图像顶部，maxY == height 合法），
+        // 只排除真正越界；用 < 会把贴边填充整个拦掉
         guard fillRect.minX > 4, fillRect.width > 1,
-              image.width > Int(fillRect.maxX), fillRect.maxY < CGFloat(image.height)
+              image.width > Int(fillRect.maxX), fillRect.maxY <= CGFloat(image.height)
         else { return nil }
 
         // 刘海左侧的窄像素条（菜单栏色）水平拉伸填充（图像坐标：左上原点）
