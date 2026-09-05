@@ -90,12 +90,9 @@ final class ClipboardPanelViewModel: ObservableObject {
         selectedIndex = (selectedIndex + delta + items.count) % items.count
     }
 
-    /// ↑↓：两行网格跨行移动（沿行内次序的近似步进：面板宽约每行 7 张）
+    /// ↑↓：单行卡片带下与 ←→ 同义（沿行循环移动）
     func moveVertically(_ delta: Int) {
-        let target = selectedIndex + delta * 7
-        if items.indices.contains(target) {
-            selectedIndex = target
-        }
+        move(delta)
     }
 
     func quickSelect(_ index: Int) {

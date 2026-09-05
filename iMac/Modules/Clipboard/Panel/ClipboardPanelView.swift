@@ -151,14 +151,14 @@ struct iMacClipboardPanelView: View {
         .animation(.easeInOut(duration: 0.12), value: isActive)
     }
 
-    // MARK: - 中部：两行卡片架（Paste 式密度）
+    // MARK: - 中部：单行卡片带（横向长面板，内容一行更清晰）
 
     private var cardRack: some View {
         Group {
             if viewModel.items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 32))
+                        .font(.system(size: 28))
                         .foregroundStyle(.tertiary)
                     Text(viewModel.searchText.isEmpty ? "复制点什么吧" : "没有匹配的结果")
                         .foregroundStyle(.secondary)
@@ -168,10 +168,7 @@ struct iMacClipboardPanelView: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         LazyHGrid(
-                            rows: [
-                                GridItem(.fixed(150), spacing: 10),
-                                GridItem(.fixed(150), spacing: 10),
-                            ],
+                            rows: [GridItem(.fixed(104))],
                             spacing: 10
                         ) {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
@@ -260,14 +257,14 @@ struct iMacClipboardCardView: View {
     @State private var appeared = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             header
             preview
                 .frame(maxHeight: .infinity)
             footer
         }
         .padding(DS.Space.s2)
-        .frame(width: 224, height: 150)
+        .frame(width: 260, height: 104)
         .cardChrome(selected: isSelected || isMultiSelected)
         .overlay(alignment: .topTrailing) {
             if hover {
@@ -334,22 +331,23 @@ struct iMacClipboardCardView: View {
         switch item.type {
         case .text:
             Text(item.text ?? "")
-                .font(.caption)
-                .lineLimit(7)
+                .font(.callout)
+                .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .help(item.text ?? "")
         case .url:
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: "link")
-                    .font(.title3)
                     .foregroundStyle(.tint)
                 Text(item.text ?? "")
-                    .font(.caption)
-                    .lineLimit(2)
                     .foregroundStyle(.blue)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .font(.callout)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .help(item.text ?? "")
         case .image:
             ZStack(alignment: .bottomLeading) {
                 iMacClipboardImagePreview(item: item)
@@ -363,28 +361,30 @@ struct iMacClipboardCardView: View {
                 }
             }
         case .files:
-            VStack(alignment: .leading, spacing: 4) {
-                let paths = (item.text ?? "").split(separator: "\n")
-                ForEach(paths.prefix(3), id: \.self) { path in
-                    Label(String(path), systemImage: "doc")
-                        .font(.caption)
+            let paths = (item.text ?? "").split(separator: "\n")
+            VStack(alignment: .leading, spacing: 3) {
+                if let first = paths.first {
+                    Label(String(first), systemImage: "doc")
+                        .font(.callout)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                if paths.count > 3 {
+                if paths.count > 1 {
                     Text("…共 \(paths.count) 个文件")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         case .color:
-            VStack(alignment: .leading, spacing: 6) {
-                RoundedRectangle(cornerRadius: 8)
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 6)
                     .fill(Color(nsColor: nsColorFromHex(item.text ?? "") ?? .white))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: 30, height: 30)
                 Text(item.text ?? "")
-                    .font(.caption.monospaced())
+                    .font(.callout.monospaced())
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
     }
 

@@ -28,11 +28,11 @@ struct ClipboardSettingsView: View {
             }
 
             Section("容量") {
-                Stepper("历史上限：\(maxItems) 条", value: $maxItems, in: 100...10000, step: 100)
+                compactStepper("历史上限", value: $maxItems, range: 100...10000, step: 100, unit: "条")
                     .onChange(of: maxItems) { _, newValue in
                         ClipboardStore.shared.config.maxItems = newValue
                     }
-                Stepper("过期时间：\(expiryDays) 天", value: $expiryDays, in: 7...365, step: 7)
+                compactStepper("过期时间", value: $expiryDays, range: 7...365, step: 7, unit: "天")
                     .onChange(of: expiryDays) { _, newValue in
                         ClipboardStore.shared.config.expiryDays = newValue
                     }
@@ -88,6 +88,38 @@ struct ClipboardSettingsView: View {
     private func refreshStorage() {
         let size = ClipboardStore.shared.totalSizeBytes()
         storageText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    /// 紧凑步进器：小号 -/+ 按钮 + 数值，替代 form grouped 默认的大号 Stepper
+    private func compactStepper(_ title: String, value: Binding<Int>,
+                                range: ClosedRange<Int>, step: Int, unit: String) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                stepperButton(icon: "minus") {
+                    value.wrappedValue = max(range.lowerBound, value.wrappedValue - step)
+                }
+                Text("\(value.wrappedValue) \(unit)")
+                    .font(.callout.monospacedDigit())
+                    .frame(minWidth: 64, alignment: .center)
+                stepperButton(icon: "plus") {
+                    value.wrappedValue = min(range.upperBound, value.wrappedValue + step)
+                }
+            }
+        }
+    }
+
+    private func stepperButton(icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 20, height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     private func addAppToBlacklist() {

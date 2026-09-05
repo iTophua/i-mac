@@ -42,6 +42,9 @@ final class BottomDrawerController: NSObject {
     }
 
     func show() {
+        // 中断进行中的收起动画：会话令牌失效后，hide 的 completion 不再 orderOut
+        isHiding = false
+        hideToken = UUID()
         guard let screen = ScreenPicker.preferred() else { return }
         let visible = screen.visibleFrame
         let width = min(visible.width * widthFraction, visible.width - 32)
@@ -68,16 +71,29 @@ final class BottomDrawerController: NSObject {
     }
 
     func hide() {
+        guard !isHiding, panel.isVisible else { return }
+        isHiding = true
+        let token = UUID()
+        hideToken = token
         removeMonitors()
         let panel = self.panel
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
+        let start = panel.frame
+        var exit = start
+        exit.origin.y = start.minY - 36 // 与 show 对称：下滑 + 淡出
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().setFrame(exit, display: true)
             panel.animator().alphaValue = 0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        }, completionHandler: {
+            guard self.hideToken == token else { return } // 途中被 show：动画已接管
+            self.isHiding = false
             panel.orderOut(nil)
-        }
+        })
     }
+
+    private var isHiding = false
+    private var hideToken = UUID()
 
     // MARK: - 点击外部 / Esc 关闭
 
