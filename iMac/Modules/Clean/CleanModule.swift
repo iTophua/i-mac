@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 系统清理模块：菜单入口（智能扫描/清空废纸篓）+ 扫描窗口管理。
+/// 系统清理模块：菜单入口（智能扫描/清空废纸篓）+ 清理中心窗口管理。
+/// 窗口打开时临时切换为 regular 应用（Dock 出现图标），关闭后回到 accessory。
 @MainActor
 final class CleanModule: AppModule {
     static let shared = CleanModule()
@@ -11,6 +12,7 @@ final class CleanModule: AppModule {
     let symbolName = "sparkles"
 
     private var scanWindow: NSWindow?
+    private var windowDelegate: CleanWindowDelegateBox?
     private var trashSizeCache: Int64 = 0
 
     private init() {}
@@ -66,14 +68,18 @@ final class CleanModule: AppModule {
         return [scanItem, trashItem]
     }
 
-    // MARK: - 智能扫描窗口
+    // MARK: - 清理中心窗口
 
-    /// 公开入口（监控面板等模块调用）
-    func openScanWindowPublic() {
-        openScanWindow()
+    /// 公开入口（监控面板等模块调用）：可指定定位的菜单页
+    func openScanWindowPublic(page: CleanScanView.Page = .smartScan) {
+        openCenterWindow(page: page)
     }
 
     @objc private func openScanWindow() {
+        openCenterWindow(page: .smartScan)
+    }
+
+    private func openCenterWindow(page: CleanScanView.Page) {
         if scanWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
@@ -81,17 +87,42 @@ final class CleanModule: AppModule {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "智能扫描"
+            window.title = "系统清理"
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.backgroundColor = .clear
-            window.contentView = NSHostingView(rootView: CleanScanView(scanner: CleanScanner()))
-            window.center()
             window.isReleasedWhenClosed = false
             scanWindow = window
         }
+        // 定位菜单页（每次打开都切到目标页）
+        if let hosting = scanWindow?.contentView as? NSHostingView<CleanScanView>,
+           hosting.rootView.initialPage == page {
+            // 已是目标页，不重建
+        } else {
+            scanWindow?.contentView = NSHostingView(
+                rootView: CleanScanView(scanner: scannerForWindow, initialPage: page)
+            )
+        }
+        // 窗口可见期间显示 Dock 图标（app 平时是 accessory 菜单栏应用）
+        if windowDelegate == nil {
+            let box = CleanWindowDelegateBox { [weak self] in
+                NSApp.setActivationPolicy(.accessory)
+                self?.windowDelegate = nil
+            }
+            windowDelegate = box
+            scanWindow?.delegate = box
+        }
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         scanWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 窗口复用的扫描器（保留跨页/跨开的扫描结果）
+    private var scannerForWindow: CleanScanner {
+        if let hosting = scanWindow?.contentView as? NSHostingView<CleanScanView> {
+            return hosting.rootView.scanner
+        }
+        return CleanScanner()
     }
 
     // MARK: - 清空废纸篓
@@ -118,5 +149,18 @@ final class CleanModule: AppModule {
                 self.trashSizeCache = 0
             }
         }
+    }
+}
+
+/// 窗口关闭回调载体（CleanModule 非 NSObject，不能直接做 NSWindowDelegate）
+private final class CleanWindowDelegateBox: NSObject, NSWindowDelegate {
+    let onClose: () -> Void
+
+    init(onClose: @escaping () -> Void) {
+        self.onClose = onClose
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose()
     }
 }

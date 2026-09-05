@@ -274,7 +274,7 @@ private struct MainPanel: View {
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
                 actionPill("清理") {
-                    CommandRegistry.shared.perform(id: "clean.smartScan")
+                    CleanModule.shared.openScanWindowPublic(page: .junkClean)
                 }
             }
         }
