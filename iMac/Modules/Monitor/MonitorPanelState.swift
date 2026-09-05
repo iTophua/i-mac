@@ -24,6 +24,9 @@ final class MonitorPanelState: ObservableObject {
     /// 模块据此设定窗口高度——不依赖 NSHostingView.fittingSize 的时机）
     @Published var contentHeight: CGFloat = 0
 
+    /// 主面板「测速」按钮置位 → 网络详情挂载时自动开始测速（一次性）
+    @Published var autoStartSpeedTest = false
+
     /// 主面板宽度（高度随内容自适应）
     static let mainWidth: CGFloat = 430
     /// 详情窗口宽度

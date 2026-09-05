@@ -21,25 +21,34 @@ final class CleanScanner: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var findings: [CleanFinding] = []
+    /// 扫描进行中累计发现的可回收字节（进度页实时跳动）
+    @Published private(set) var foundBytes: Int64 = 0
 
     private var scanTask: Task<Void, Never>?
 
-    func startScan() {
+    /// 扫描范围（nil = 全部类别）
+    func startScan(categories: [CleanCategory]? = nil) {
         scanTask?.cancel()
         findings = []
-        phase = .scanning(CleanCategory.systemJunk.rawValue)
+        foundBytes = 0
+        let ordered = categories.flatMap { selected in
+            CleanCategory.allCases.filter { selected.contains($0) }
+        } ?? CleanCategory.allCases
+        phase = .scanning(ordered.first?.rawValue ?? CleanCategory.systemJunk.rawValue)
 
         scanTask = Task { [weak self] in
             guard let self else { return }
             var results: [CleanFinding] = []
 
-            for category in CleanCategory.allCases {
+            for category in ordered {
                 await MainActor.run { self.phase = .scanning(category.rawValue) }
                 let items = await Task.detached(priority: .userInitiated) {
                     await Self.scanCategory(category)
                 }.value
                 results.append(contentsOf: items)
                 if Task.isCancelled { return }
+                let categoryBytes = items.reduce(0) { $0 + $1.sizeBytes }
+                await MainActor.run { self.foundBytes += categoryBytes }
             }
 
             // 按类别排序、每类内按大小降序

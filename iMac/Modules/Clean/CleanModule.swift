@@ -76,12 +76,15 @@ final class CleanModule: AppModule {
     @objc private func openScanWindow() {
         if scanWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 660, height: 560),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
             window.title = "智能扫描"
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = .clear
             window.contentView = NSHostingView(rootView: CleanScanView(scanner: CleanScanner()))
             window.center()
             window.isReleasedWhenClosed = false

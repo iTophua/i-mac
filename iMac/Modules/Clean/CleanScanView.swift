@@ -1,163 +1,444 @@
 import AppKit
 import SwiftUI
 
-/// 智能扫描视图：扫描中（圆环+当前类别）→ 结果汇总（类别卡片）→ 明细勾选 → 确认清理 → 结果。
+/// 智能扫描视图（CleanMyMac 主界面式）：
+/// 深紫渐变全屏背景 + 左栏类别导航（兼扫描范围选择）
+/// + 主区大标题/子项/结果列表 + 底部中央发光扫描圆钮。
 struct CleanScanView: View {
     @ObservedObject var scanner: CleanScanner
+    @State private var selectedCategories: Set<CleanCategory> = Set(CleanCategory.allCases)
     @State private var selectedIDs: Set<UUID> = []
     @State private var expandedCategory: CleanCategory?
     @State private var showConfirm = false
     @State private var cleanResult: CleanResult?
     @State private var isCleaning = false
 
-    var body: some View {
-        Group {
-            switch scanner.phase {
-            case .idle:
-                startPage
-            case .scanning(let category):
-                scanningPage(category)
-            case .done:
-                if let cleanResult {
-                    resultPage(cleanResult)
-                } else {
-                    findingsPage
-                }
-            }
-        }
-        .frame(minWidth: 620, minHeight: 520)
-        .padding(20)
+    // MARK: 主题（CleanMyMac 紫系）
+
+    private enum CM {
+        static let bgTop = Color(red: 0.55, green: 0.18, blue: 0.82)
+        static let bgMid = Color(red: 0.34, green: 0.10, blue: 0.62)
+        static let bgBottom = Color(red: 0.12, green: 0.03, blue: 0.24)
+        static let textSub = Color.white.opacity(0.6)
+        static let buttonTop = Color(red: 0.76, green: 0.23, blue: 1.0)
+        static let buttonBottom = Color(red: 0.48, green: 0.18, blue: 0.97)
     }
 
-    // MARK: - 起始页
+    private var phase: CleanScanner.Phase { scanner.phase }
 
-    private var startPage: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 48))
-                .foregroundStyle(.tint)
-            Text("智能扫描")
-                .font(.title2.bold())
-            Text("扫描系统垃圾、开发垃圾、废纸篓与大文件\n删除前逐项确认，一切可从废纸篓找回")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button {
-                scanner.startScan()
-            } label: {
-                Label("开始扫描", systemImage: "magnifyingglass")
-                    .padding(.horizontal, 20)
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [CM.bgTop, CM.bgMid, CM.bgBottom], startPoint: .top, endPoint: .bottom)
+            HStack(spacing: 0) {
+                sidebar
+                mainArea
             }
-            .controlSize(.large)
+            .padding(.top, 28) // 红绿灯/标题栏区留白
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+    }
+
+    // MARK: - 左栏（类别导航 = 扫描范围）
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(CleanCategory.allCases) { category in
+                sidebarRow(category)
+            }
+            Spacer()
+        }
+        .padding(.leading, 24)
+        .padding(.trailing, 20)
+        .frame(width: 216)
+    }
+
+    private func sidebarRow(_ category: CleanCategory) -> some View {
+        let isSelected = selectedCategories.contains(category)
+        let isCurrent = isScanning && currentCategory == category.rawValue
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                if isSelected {
+                    guard selectedCategories.count > 1 else { return } // 至少保留一类
+                    selectedCategories.remove(category)
+                } else {
+                    selectedCategories.insert(category)
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: category.symbolName)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(categoryColor(category).opacity(isSelected ? 0.85 : 0.3))
+                    )
+                Text(category.rawValue)
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                if isCurrent {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white.opacity(isSelected ? 0.14 : 0.0))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isScanning)
+    }
+
+    private var isScanning: Bool {
+        if case .scanning = phase { return true }
+        return false
+    }
+
+    private var currentCategory: String {
+        if case .scanning(let name) = phase { return name }
+        return ""
+    }
+
+    private func categoryColor(_ category: CleanCategory) -> Color {
+        switch category {
+        case .systemJunk: return Color(red: 0.30, green: 0.72, blue: 0.95)
+        case .devJunk: return Color(red: 0.62, green: 0.40, blue: 0.95)
+        case .trash: return Color(red: 0.98, green: 0.60, blue: 0.25)
+        case .largeFiles: return Color(red: 0.95, green: 0.38, blue: 0.60)
+        }
+    }
+
+    // MARK: - 主区
+
+    @ViewBuilder
+    private var mainArea: some View {
+        VStack(spacing: 0) {
+            switch phase {
+            case .idle:
+                if let cleanResult {
+                    cleanedPage(cleanResult)
+                } else {
+                    introPage
+                }
+            case .scanning:
+                scanningPage
+            case .done:
+                findingsPage
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.leading, 16)
+        .padding(.trailing, 36)
+    }
+
+    /// 起始页：大标题 + 子项 + 底部扫描圆钮
+    private var introPage: some View {
+        ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("智能扫描")
+                        .font(.system(size: 34, weight: .bold))
+                    Text("扫描系统垃圾、开发垃圾、废纸篓与大文件，\n删除前逐项确认，一切可从废纸篓找回。")
+                        .font(.system(size: 15))
+                        .foregroundStyle(CM.textSub)
+                        .lineSpacing(4)
+                }
+                .padding(.bottom, 30)
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(CleanCategory.allCases) { category in
+                        HStack(spacing: 12) {
+                            Image(systemName: category.symbolName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(categoryColor(category).opacity(selectedCategories.contains(category) ? 0.9 : 0.28))
+                                )
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(category.rawValue).font(.system(size: 14, weight: .semibold))
+                                Text(category.summary).font(.system(size: 12)).foregroundStyle(CM.textSub)
+                            }
+                        }
+                        .opacity(selectedCategories.contains(category) ? 1 : 0.4)
+                    }
+                }
+                Spacer()
+                Spacer()
+            }
+            scanButton
+        }
+    }
+
+    /// 底部中央发光圆钮（扫描 / 清理所选 / 完成后继续扫描）
+    private var scanButton: some View {
+        Button {
+            handleScanButton()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: [CM.buttonTop, CM.buttonBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.5), lineWidth: 2)
+                buttonContent
+            }
+            .frame(width: 92, height: 92)
+            .shadow(color: CM.buttonTop.opacity(0.65), radius: 22, y: 4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!scanButtonEnabled)
+        .opacity(scanButtonEnabled ? 1 : 0.5)
+        .padding(.bottom, 26)
+    }
+
+    @ViewBuilder
+    private var buttonContent: some View {
+        if isScanning {
+            VStack(spacing: 3) {
+                Text(ByteCountFormatter.string(fromByteCount: scanner.foundBytes, countStyle: .file))
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.7)
+                Text("已发现").font(.system(size: 10)).opacity(0.8)
+            }
+        } else if let result = cleanResult {
+            VStack(spacing: 2) {
+                Text("完成").font(.system(size: 15, weight: .bold))
+                Text(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))
+                    .font(.system(size: 10))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.7)
+            }
+        } else if phase == .done {
+            VStack(spacing: 2) {
+                Image(systemName: "trash.fill").font(.system(size: 16, weight: .semibold))
+                Text("清理").font(.system(size: 14, weight: .bold))
+            }
+        } else {
+            Text("扫描").font(.system(size: 18, weight: .bold))
+        }
+    }
+
+    private var scanButtonEnabled: Bool {
+        if isCleaning || isScanning { return false }
+        if case .done = phase { return !selectedIDs.isEmpty }
+        return !selectedCategories.isEmpty
+    }
+
+    private func handleScanButton() {
+        switch phase {
+        case .idle:
+            cleanResult = nil
+            selectedIDs = []
+            scanner.startScan(categories: CleanCategory.allCases.filter { selectedCategories.contains($0) })
+        case .scanning:
+            break
+        case .done:
+            showConfirm = true
+        }
     }
 
     // MARK: - 扫描中
 
-    private func scanningPage(_ category: String) -> some View {
-        VStack(spacing: 20) {
-            ProgressView()
-                .controlSize(.large)
-            Text("正在扫描：\(category)")
-                .font(.title3)
-            Text("首次扫描大文件目录可能需要几十秒")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+    private var scanningPage: some View {
+        ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("正在扫描")
+                        .font(.system(size: 34, weight: .bold))
+                    Text("当前类别：\(currentCategory)")
+                        .font(.system(size: 15))
+                        .foregroundStyle(CM.textSub)
+                }
+                .padding(.bottom, 26)
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(CleanCategory.allCases.enumerated()), id: \.element) { _, category in
+                        scanningRow(category)
+                    }
+                }
+                Spacer()
+                Spacer()
+            }
+            if !selectedCategories.isEmpty {
+                scanButton
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func scanningRow(_ category: CleanCategory) -> some View {
+        let state = rowState(category)
+        return HStack(spacing: 12) {
+            Group {
+                switch state {
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                case .running: ProgressView().controlSize(.small).tint(.white)
+                case .pending: Image(systemName: "circle.dashed").foregroundStyle(.white.opacity(0.35))
+                case .skipped: Image(systemName: "minus.circle").foregroundStyle(.white.opacity(0.25))
+                }
+            }
+            .frame(width: 22)
+            Text(category.rawValue)
+                .font(.system(size: 14, weight: state == .running ? .semibold : .regular))
+                .foregroundStyle(state == .skipped ? CM.textSub.opacity(0.5) : .white)
+            Spacer()
+            let bytes = scanner.findings.filter { $0.category == category }.reduce(0) { $0 + $1.sizeBytes }
+            if bytes > 0 {
+                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(CM.textSub)
+            }
+        }
+    }
+
+    private enum RowState { case done, running, pending, skipped }
+
+    private func rowState(_ category: CleanCategory) -> RowState {
+        if !selectedCategories.contains(category) { return .skipped }
+        if case .scanning(let name) = phase {
+            let order = CleanCategory.allCases.filter { selectedCategories.contains($0) }
+            let current = order.first { $0.rawValue == name }
+            guard let current else { return .pending }
+            let currentIdx = order.firstIndex(of: current) ?? 0
+            let thisIdx = order.firstIndex(of: category) ?? 0
+            if thisIdx < currentIdx { return .done }
+            if thisIdx == currentIdx { return .running }
+            return .pending
+        }
+        return .done
     }
 
     // MARK: - 结果汇总
 
     private var findingsPage: some View {
-        VStack(spacing: 0) {
-            header
-            if scanner.findings.isEmpty {
-                ContentUnavailableView(
-                    "很干净",
-                    systemImage: "checkmark.seal",
-                    description: Text("没有发现可清理的内容")
-                )
-            } else {
-                categoryList
-                bottomBar
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("扫描完成")
-                    .font(.title3.bold())
-                Text("共 \(scanner.findings.count) 项，可回收 \(totalSelectedText)（已选）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("重新扫描") {
-                selectedIDs = []
-                cleanResult = nil
-                scanner.startScan()
-            }
-        }
-        .padding(.bottom, 14)
-    }
-
-    private var categoryList: some View {
-        List {
-            ForEach(CleanCategory.allCases) { category in
-                let items = scanner.findings.filter { $0.category == category }
-                if !items.isEmpty {
-                    Section {
-                        if expandedCategory == category {
-                            ForEach(items) { finding in
-                                findingRow(finding)
-                            }
+        ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                if scanner.findings.isEmpty {
+                    Spacer()
+                    VStack(spacing: 12) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 52))
+                            .foregroundStyle(Color.green.opacity(0.9))
+                        Text("很干净")
+                            .font(.system(size: 26, weight: .bold))
+                        Text("没有发现可清理的内容")
+                            .font(.system(size: 14))
+                            .foregroundStyle(CM.textSub)
+                    }
+                    .frame(maxWidth: .infinity)
+                    Spacer()
+                    Spacer()
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("扫描完成")
+                            .font(.system(size: 30, weight: .bold))
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(ByteCountFormatter.string(fromByteCount: scanner.findings.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                            Text("可回收 · \(scanner.findings.count) 项，已勾选 \(ByteCountFormatter.string(fromByteCount: selectedBytes, countStyle: .file))")
+                                .font(.system(size: 13))
+                                .foregroundStyle(CM.textSub)
                         }
-                    } header: {
-                        categoryHeader(category, items: items)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                withAnimation {
-                                    expandedCategory = expandedCategory == category ? nil : category
+                    }
+                    .padding(.bottom, 18)
+
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 10) {
+                            ForEach(CleanCategory.allCases, id: \.self) { category in
+                                let items = scanner.findings.filter { $0.category == category }
+                                if !items.isEmpty {
+                                    resultCategoryCard(category, items: items)
                                 }
                             }
+                        }
+                        .padding(.bottom, 110)
                     }
                 }
             }
-        }
-        .listStyle(.inset)
-        .overlay {
-            if let expanded = expandedCategory,
-               scanner.findings.filter({ $0.category == expanded }).isEmpty {
-                Text("无条目").foregroundStyle(.tertiary)
+            if !scanner.findings.isEmpty {
+                VStack(spacing: 8) {
+                    Button("全选") {
+                        selectedIDs = selectedAll ? [] : Set(scanner.findings.map(\.id))
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CM.textSub)
+                    scanButton
+                }
             }
         }
     }
 
-    private func categoryHeader(_ category: CleanCategory, items: [CleanFinding]) -> some View {
-        HStack {
-            Label(category.rawValue, systemImage: category.symbolName)
-                .font(.headline)
-            Text(category.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(ByteCountFormatter.string(fromByteCount: items.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))
-                .font(.callout.monospacedDigit())
-            Text("\(items.count) 项")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Image(systemName: expandedCategory == category ? "chevron.up" : "chevron.down")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+    private var selectedBytes: Int64 {
+        scanner.findings.filter { selectedIDs.contains($0.id) }.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    private var selectedAll: Bool {
+        selectedIDs.count == scanner.findings.count && !scanner.findings.isEmpty
+    }
+
+    private func resultCategoryCard(_ category: CleanCategory, items: [CleanFinding]) -> some View {
+        let bytes = items.reduce(0) { $0 + $1.sizeBytes }
+        let expanded = expandedCategory == category
+        return VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    expandedCategory = expanded ? nil : category
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: category.symbolName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(categoryColor(category).gradient))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(category.rawValue).font(.system(size: 14, weight: .semibold))
+                        Text("\(items.count) 项").font(.system(size: 12)).foregroundStyle(CM.textSub)
+                    }
+                    Spacer()
+                    Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                        .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CM.textSub)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                }
+                .padding(12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(items) { finding in
+                        findingRow(finding)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
         }
-        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+        )
     }
 
     private func findingRow(_ finding: CleanFinding) -> some View {
-        HStack {
+        HStack(spacing: 10) {
             Toggle("", isOn: Binding(
                 get: { selectedIDs.contains(finding.id) },
                 set: { isEnabled in
@@ -169,118 +450,61 @@ struct CleanScanView: View {
                 }
             ))
             .labelsHidden()
-            VStack(alignment: .leading, spacing: 2) {
+            .tint(CM.buttonTop)
+            VStack(alignment: .leading, spacing: 1) {
                 Text(finding.title)
+                    .font(.system(size: 13))
                     .lineLimit(1)
                 Text(finding.path)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(CM.textSub)
                     .lineLimit(1)
             }
             Spacer()
             Text(ByteCountFormatter.string(fromByteCount: finding.sizeBytes, countStyle: .file))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(CM.textSub)
         }
-        .padding(.vertical, 1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
     }
 
-    private var bottomBar: some View {
-        HStack {
-            Button(selectedAll ? "取消全选" : "全选") {
-                if selectedAll {
-                    selectedIDs.removeAll()
-                } else {
-                    selectedIDs = Set(scanner.findings.map(\.id))
-                }
+    // MARK: - 清理完成
+
+    private func cleanedPage(_ result: CleanResult) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+            ZStack {
+                Circle()
+                    .fill(Color.green.opacity(0.18))
+                Circle()
+                    .strokeBorder(Color.green.opacity(0.5), lineWidth: 2)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(Color.green)
+            }
+            .frame(width: 100, height: 100)
+            .shadow(color: .green.opacity(0.4), radius: 20)
+            VStack(spacing: 6) {
+                Text("已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))")
+                    .font(.system(size: 26, weight: .bold))
+                Text("成功 \(result.deletedCount) 项" + (result.failedCount > 0 ? "，失败 \(result.failedCount) 项（可能被占用）" : ""))
+                    .font(.system(size: 14))
+                    .foregroundStyle(CM.textSub)
             }
             Spacer()
-            if isCleaning {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Button {
-                    showConfirm = true
-                } label: {
-                    Text("清理所选（\(totalSelectedText)）")
-                }
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .disabled(selectedIDs.isEmpty)
+            Button {
+                cleanResult = nil
+                selectedIDs.removeAll()
+            } label: {
+                Text("继续扫描")
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 24).padding(.vertical, 10)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
             }
-        }
-        .padding(.top, 12)
-        .confirmationDialog(
-            "确认清理",
-            isPresented: $showConfirm,
-            presenting: scanner.findings
-        ) { _ in
-            Button("清理 \(selectedIDs.count) 项（可从废纸篓找回）", role: .destructive) {
-                startClean()
-            }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("所选条目将移入废纸篓；废纸篓内的条目将被永久移除。")
-        }
-    }
-
-    private var selectedAll: Bool {
-        selectedIDs.count == scanner.findings.count && !scanner.findings.isEmpty
-    }
-
-    private var selectedFindings: [CleanFinding] {
-        scanner.findings.filter { selectedIDs.contains($0.id) }
-    }
-
-    private var totalSelectedText: String {
-        ByteCountFormatter.string(
-            fromByteCount: selectedFindings.reduce(0) { $0 + $1.sizeBytes },
-            countStyle: .file
-        )
-    }
-
-    // MARK: - 清理结果
-
-    private func startClean() {
-        isCleaning = true
-        let targets = selectedFindings
-        Task {
-            let result = await CleanExecutor.clean(targets)
-            await MainActor.run {
-                isCleaning = false
-                cleanResult = result
-                // 从列表移除已删条目
-                let deletedPaths = Set(targets.filter { _ in true }.map(\.id))
-                selectedIDs.subtract(deletedPaths)
-            }
-        }
-    }
-
-    private func resultPage(_ result: CleanResult) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 48))
-                .foregroundStyle(.green)
-            Text("已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))")
-                .font(.title2.bold())
-            Text("成功 \(result.deletedCount) 项" + (result.failedCount > 0 ? "，失败 \(result.failedCount) 项（可能被占用）" : ""))
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("完成") {
-                    window?.close()
-                }
-                Button("继续扫描") {
-                    cleanResult = nil
-                    selectedIDs.removeAll()
-                    scanner.startScan()
-                }
-            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 30)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var window: NSWindow? {
-        NSApp.windows.first { $0.contentView is NSHostingView<CleanScanView> }
     }
 }

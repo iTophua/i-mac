@@ -432,6 +432,7 @@
 		AEC9B3F534761D78AB56B743 /* View+Parallax3D.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C3380799C945BFDE04AB5AA /* View+Parallax3D.swift */; };
 		AEEFD3FC2891542FF62640CC /* ExtensionNotchExperienceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765DB7EC1B2D31B8906CD8A0 /* ExtensionNotchExperienceManager.swift */; };
 		AF866ED00CEC2870C56AF9B9 /* MediaRemoteAdapter.framework in Resources */ = {isa = PBXBuildFile; fileRef = FCA69EA213366A217D156094 /* MediaRemoteAdapter.framework */; };
+		AFF130ABDFF20A1592D22282 /* MemoryReleaser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C0745D6BF2E94E530514C51 /* MemoryReleaser.swift */; };
 		B05222D63042D5B420FED218 /* SystemOSDManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 043EFC66669E112628163E8F /* SystemOSDManager.swift */; };
 		B09D72BCC64C6B45A2A3C061 /* ClipboardOCRProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */; };
 		B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5A1CC64C5FA6B8088FB0C5 /* SQLiteDatabase.swift */; };
@@ -668,6 +669,7 @@
 		0B0EA7282525840C77F8D654 /* TerminalManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalManager.swift; sourceTree = "<group>"; };
 		0BF92325001DEFB7A45FF26B /* audio-feedback.m4a */ = {isa = PBXFileReference; path = "audio-feedback.m4a"; sourceTree = "<group>"; };
 		0C009414953AA5AC97F855E7 /* lock.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = lock.mp3; sourceTree = "<group>"; };
+		0C0745D6BF2E94E530514C51 /* MemoryReleaser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryReleaser.swift; sourceTree = "<group>"; };
 		0C2A4E89A7D7F3578BF67450 /* TerminalModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalModule.swift; sourceTree = "<group>"; };
 		0CA4E3E2B4A01C94EF268B95 /* MenuBarItemTag+TriggerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarItemTag+TriggerIdentity.swift"; sourceTree = "<group>"; };
 		0CB3F77C3F2BA01D3FA26F0A /* SettingsResetter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsResetter.swift; sourceTree = "<group>"; };
@@ -1946,6 +1948,7 @@
 			children = (
 				4B4AB9CD127792366CFCF852 /* BLEBatteryReader.swift */,
 				F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */,
+				0C0745D6BF2E94E530514C51 /* MemoryReleaser.swift */,
 				20D4556D9755451B8E6BD667 /* MetricsCollector.swift */,
 				74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */,
 				6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */,
@@ -3313,6 +3316,7 @@
 				0BA078413F8F7486FB53ECDF /* MediaChecker.swift in Sources */,
 				E293A5926610BDE29A00D537 /* MediaControllerProtocol.swift in Sources */,
 				F018B20570B14F8D7D524519 /* MediaKeyInterceptor.swift in Sources */,
+				AFF130ABDFF20A1592D22282 /* MemoryReleaser.swift in Sources */,
 				546B55DEEDBF091C58AC7994 /* MemoryStatsDetailView.swift in Sources */,
 				C3B6113D909EAFBF91B76C66 /* MemoryUsageMonitor.swift in Sources */,
 				FC6C25BA2A9A124B5EADCB9A /* MenuBarAppearanceConfigurationV1.swift in Sources */,

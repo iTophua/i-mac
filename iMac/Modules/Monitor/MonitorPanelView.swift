@@ -21,6 +21,18 @@ private enum CMM {
     static let textDim = Color.white.opacity(0.40)
 }
 
+/// 内存直清按钮状态
+enum PurgeState {
+    case idle
+    case running
+    case done(Int64)
+
+    var isRunning: Bool {
+        if case .running = self { return true }
+        return false
+    }
+}
+
 // MARK: - 主面板窗口根
 
 struct MonitorPanelView: View {
@@ -71,7 +83,8 @@ struct MonitorPanelView: View {
 private struct MainPanel: View {
     @ObservedObject var collector: MetricsCollector
     @ObservedObject private var state = MonitorPanelState.shared
-    @State private var showReleaseSheet = false
+    /// 内存直清状态：nil 空闲；true 释放中；数值=已释放字节
+    @State private var purgeState: PurgeState = .idle
 
     var body: some View {
         VStack(spacing: 12) {
@@ -87,9 +100,6 @@ private struct MainPanel: View {
             }
             suggestionSection
             footer
-        }
-        .sheet(isPresented: $showReleaseSheet) {
-            MemoryReleaseSheet(collector: collector)
         }
         .padding(16)
         // 点击空白处（非卡片/按钮）收起二级面板；卡片手势优先，不受影响
@@ -209,18 +219,48 @@ private struct MainPanel: View {
     }
 
     /// 全宽操作胶囊（真 Button：SwiftUI Button 手势优先于整卡 onTapGesture，
-    /// 点击只触发按钮动作；无动作时回退打开所属详情）
-    private func actionPill(_ title: String, action: @escaping () -> Void) -> some View {
+    /// 点击只触发按钮动作）
+    private func actionPill(_ title: String, showProgress: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(CMM.accent)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(CMM.accent.opacity(0.15)))
-                .contentShape(Capsule())
+            HStack(spacing: 6) {
+                if showProgress {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(CMM.accent)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(CMM.accent.opacity(0.15)))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .disabled(showProgress)
+    }
+
+    /// 释放胶囊标题：空闲/释放中/完成反馈（完成后 2.5s 复位）
+    private var releasePillTitle: String {
+        switch purgeState {
+        case .idle: return "释放"
+        case .running: return "清理中…"
+        case .done(let freed): return "已释放 \(formatBytes(freed))"
+        }
+    }
+
+    private func startMemoryPurge() {
+        guard !purgeState.isRunning else { return }
+        purgeState = .running
+        Task {
+            let freed = await MemoryReleaser.purge()
+            await MainActor.run {
+                purgeState = .done(freed)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    if case .done = purgeState { purgeState = .idle }
+                }
+            }
+        }
     }
 
     private var storageCard: some View {
@@ -250,7 +290,9 @@ private struct MainPanel: View {
                     Text("已用 \(formatBytes(collector.latest.memoryUsed))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
-                actionPill("释放") { showReleaseSheet = true }
+                actionPill(releasePillTitle, showProgress: purgeState.isRunning) {
+                    startMemoryPurge()
+                }
             }
         }
     }
@@ -285,7 +327,10 @@ private struct MainPanel: View {
                     Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
-                actionPill("测速") { select(.network) }
+                actionPill("测速") {
+                    state.autoStartSpeedTest = true
+                    select(.network)
+                }
             }
         }
     }
@@ -569,7 +614,8 @@ private struct StorageDetail: View {
 
 private struct MemoryDetail: View {
     @ObservedObject var collector: MetricsCollector
-    @State private var showReleaseSheet = false
+    @State private var isReleasing = false
+    @State private var releasedBytes: Int64 = 0
 
     private var total: Int64 { max(1, collector.latest.memoryTotal) }
     private var active: Int64 { max(0, collector.latest.memoryUsed - collector.latest.memoryWired - collector.latest.memoryCompressed) }
@@ -611,8 +657,9 @@ private struct MemoryDetail: View {
                     HStack {
                         Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
                         Spacer()
-                        Button("释放内存") { showReleaseSheet = true }
+                        Button(releaseTitle) { startRelease() }
                             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
+                            .disabled(isReleasing)
                     }
                     ForEach(Array(collector.topProcesses.sorted { $0.memoryMB > $1.memoryMB }.prefix(5)), id: \.pid) { p in
                         processRow(p.name, String(format: "%.0f MB", p.memoryMB), pid: p.pid)
@@ -620,8 +667,26 @@ private struct MemoryDetail: View {
                 }
             }
         }
-        .sheet(isPresented: $showReleaseSheet) {
-            MemoryReleaseSheet(collector: collector)
+    }
+
+    /// CleanMyMac 式一键直清：压缩式释放，完成后短暂显示释放量
+    private var releaseTitle: String {
+        if isReleasing { return "清理中…" }
+        if releasedBytes > 0 { return "已释放 \(formatBytes(releasedBytes))" }
+        return "释放内存"
+    }
+
+    private func startRelease() {
+        guard !isReleasing else { return }
+        isReleasing = true
+        releasedBytes = 0
+        Task {
+            let freed = await MemoryReleaser.purge()
+            await MainActor.run {
+                isReleasing = false
+                releasedBytes = freed
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { releasedBytes = 0 }
+            }
         }
     }
 
@@ -753,6 +818,7 @@ private struct CPUDetail: View {
 
 private struct NetworkDetail: View {
     @ObservedObject var collector: MetricsCollector
+    @ObservedObject private var state = MonitorPanelState.shared
     @State private var downTotal: Double = 0
     @State private var upTotal: Double = 0
     @State private var rateCancellable: AnyCancellable?
@@ -810,6 +876,11 @@ private struct NetworkDetail: View {
         .onAppear {
             connectedSince = Date()
             startAccumulating()
+            // 主面板「测速」按钮直达：挂载即开测
+            if state.autoStartSpeedTest {
+                state.autoStartSpeedTest = false
+                startSpeedTest()
+            }
         }
         .onDisappear { rateCancellable?.cancel() }
     }
