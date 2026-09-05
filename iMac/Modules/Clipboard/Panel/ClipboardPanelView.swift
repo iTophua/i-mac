@@ -222,7 +222,7 @@ struct iMacClipboardPanelView: View {
                                         viewModel.onDismiss?()
                                     }
                                     if item.type == .image {
-                                        Button("识别文字并复制（OCR）") { copyOCR(item) }
+                                        Button("识别文字并复制（OCR）") { viewModel.runOCR(for: item) }
                                     }
                                     Button(item.pinned ? "取消收藏" : "收藏（置顶）") { viewModel.togglePin(item: item) }
                                     Divider()
