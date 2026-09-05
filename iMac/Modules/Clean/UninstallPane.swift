@@ -177,47 +177,56 @@ struct UninstallPane: View {
     private func appRow(_ app: UninstallerService.AppRecord) -> some View {
         let isSelected = selectedIDs.contains(app.id)
         let isDetail = detailApp?.id == app.id
-        return Button {
-            // 点击 = 切换勾选 + 详情定位
-            withAnimation(.easeInOut(duration: 0.15)) {
-                if isSelected {
-                    selectedIDs.remove(app.id)
-                } else {
-                    selectedIDs.insert(app.id)
+        return HStack(spacing: 10) {
+            // 勾选圈独立点按：只有点它才改变勾选
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    if isSelected {
+                        selectedIDs.remove(app.id)
+                    } else {
+                        selectedIDs.insert(app.id)
+                    }
                 }
-            }
-            if detailApp?.id != app.id {
-                detailApp = app
-                loadRelated(app)
-            }
-        } label: {
-            HStack(spacing: 10) {
+            } label: {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15))
+                    .font(.system(size: 16))
                     .foregroundStyle(isSelected ? Color(red: 0.95, green: 0.35, blue: 0.40) : .white.opacity(0.35))
-                Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(app.name)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                    Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
-                        .font(.system(size: 11))
-                        .foregroundStyle(textSub)
-                }
-                Spacer()
+                    .contentShape(Circle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isDetail ? Color.white.opacity(0.16) : (isSelected ? Color.white.opacity(0.07) : Color.clear))
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            // 行身：仅详情定位
+            Button {
+                if detailApp?.id != app.id {
+                    detailApp = app
+                    loadRelated(app)
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 30, height: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(app.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                        Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                            .font(.system(size: 11))
+                            .foregroundStyle(textSub)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isDetail ? Color.white.opacity(0.16) : (isSelected ? Color.white.opacity(0.07) : Color.clear))
+        )
     }
 
     @ViewBuilder

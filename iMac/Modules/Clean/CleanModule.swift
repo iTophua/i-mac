@@ -94,6 +94,15 @@ final class CleanModule: AppModule {
             window.isReleasedWhenClosed = false
             scanWindow = window
         }
+        // 每次打开都居中到鼠标所在屏（不残留上次位置/左下角）
+        if let window = scanWindow,
+           let screen = NSScreen.screenWithMouse ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            let size = window.frame.size
+            window.setFrameOrigin(
+                NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
+            )
+        }
         // 定位菜单页（每次打开都切到目标页）
         if let hosting = scanWindow?.contentView as? NSHostingView<CleanScanView>,
            hosting.rootView.initialPage == page {
