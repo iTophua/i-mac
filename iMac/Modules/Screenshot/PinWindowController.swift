@@ -14,13 +14,18 @@ final class PinPanel: NSPanel {
 final class PinWindowController {
     let panel: PinPanel
 
-    init(image: NSImage, screenPoint: NSPoint) {
-        // 初始尺寸：图片适配上限 480pt
-        var size = image.size
-        let maxSide: CGFloat = 480
-        if max(size.width, size.height) > maxSide {
-            let scale = maxSide / max(size.width, size.height)
-            size = CGSize(width: size.width * scale, height: size.height * scale)
+    /// - Parameters:
+    ///   - preferredSize: 期望显示尺寸（编辑器贴图传选区 point 尺寸，1:1 原大；
+    ///     nil 时用图片自身尺寸）。超出可视区 90% 时等比收缩。
+    init(image: NSImage, preferredSize: CGSize? = nil, screenPoint: NSPoint) {
+        var size = preferredSize ?? image.size
+        if let visible = NSScreen.main?.visibleFrame {
+            let fit = min(
+                1,
+                (visible.width * 0.9) / size.width,
+                (visible.height * 0.9) / size.height
+            )
+            size = CGSize(width: size.width * fit, height: size.height * fit)
         }
 
         panel = PinPanel(
@@ -104,6 +109,15 @@ private struct PinContentView: View {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(.primary.opacity(0.15))
             }
+            .overlay(alignment: .topLeading) {
+                // 贴图角标：提示这是置顶贴图（可拖动/滚轮缩放/双击关闭）
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.7), radius: 1.5)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
             .background {
                 // 滚轮缩放（SwiftUI 无原生 wheel 事件，NSView 层转发给 controller）
                 ScrollWheelRepresentable { deltaY in
@@ -149,8 +163,8 @@ private struct PinContentView: View {
     }
 }
 
-/// 滚轮事件转发（NSView + representable 包装）
-private final class ScrollWheelView: NSView {
+/// 滚轮事件转发（NSView + representable 包装；截图编辑器画布缩放共用）
+final class ScrollWheelView: NSView {
     let onScroll: (CGFloat) -> Void
 
     init(onScroll: @escaping (CGFloat) -> Void) {
@@ -166,7 +180,7 @@ private final class ScrollWheelView: NSView {
     }
 }
 
-private struct ScrollWheelRepresentable: NSViewRepresentable {
+struct ScrollWheelRepresentable: NSViewRepresentable {
     let onScroll: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> ScrollWheelView {
@@ -185,9 +199,9 @@ final class PinWindowManager: ObservableObject {
     /// Esc 监听：key window 是贴图时关闭它（有贴图才安装）
     private var escMonitor: Any?
 
-    func pin(image: NSImage, at point: NSPoint? = nil) {
+    func pin(image: NSImage, preferredSize: CGSize? = nil, at point: NSPoint? = nil) {
         let location = point ?? NSEvent.mouseLocation
-        let pin = PinWindowController(image: image, screenPoint: location)
+        let pin = PinWindowController(image: image, preferredSize: preferredSize, screenPoint: location)
         pins.append(pin)
         installEscMonitor()
         objectWillChange.send()

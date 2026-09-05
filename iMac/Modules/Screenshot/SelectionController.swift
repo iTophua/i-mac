@@ -95,17 +95,28 @@ final class SelectionController {
         guard PermissionManager.checkScreenRecording() else {
             return .failure(.noPermission)
         }
-        // AppKit 坐标 → screencapture -R 的主屏左上原点坐标
-        guard let mainFrame = NSScreen.screens.first?.frame else { return .failure(.captureFailed) }
-        let topY = mainFrame.maxY - (rect.origin.y + rect.height)
-        let rectText = "\(Int(rect.minX)),\(Int(topY)),\(Int(rect.width)),\(Int(rect.height))"
 
         let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("imac-shot-\(UUID().uuidString).png")
-
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-R\(rectText)", "-t", "png", tmpURL.path]
+
+        // 整屏截取走按显示器模式：screencapture 全屏输出自动避开刘海区域，
+        // 而 -R 指定矩形会把刘海一起截出来（主屏中央黑块）
+        var arguments: [String]
+        if let displayIndex = (NSScreen.screens ?? []).firstIndex(where: {
+            abs($0.frame.width - rect.width) < 1 && abs($0.frame.height - rect.height) < 1
+        }) {
+            arguments = ["-x", "-D\(displayIndex + 1)", "-t", "png", tmpURL.path]
+        } else {
+            // AppKit 坐标 → screencapture -R 的主屏左上原点坐标
+            guard let mainFrame = NSScreen.screens.first?.frame else { return .failure(.captureFailed) }
+            let topY = mainFrame.maxY - (rect.origin.y + rect.height)
+            let rectText = "\(Int(rect.minX)),\(Int(topY)),\(Int(rect.width)),\(Int(rect.height))"
+            arguments = ["-x", "-R\(rectText)", "-t", "png", tmpURL.path]
+        }
+
+        process.arguments = arguments
         do {
             try process.run()
             process.waitUntilExit()

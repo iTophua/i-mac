@@ -24,6 +24,9 @@ struct Annotation: Identifiable, Equatable {
     var rect: CGRect
     /// 矩形/椭圆是否带半透明填充（创建时的开关状态随之固化）
     var filled: Bool = false
+    /// 线条是否虚线（矩形/椭圆/箭头/直线/画笔；dash 长度与线宽成比例，
+    /// 预览与导出自动保持一致）
+    var dashed: Bool = false
 
     static func == (lhs: Annotation, rhs: Annotation) -> Bool { lhs.id == rhs.id }
 }
@@ -87,6 +90,8 @@ final class AnnotationViewModel: ObservableObject {
     @Published var lineWidth: CGFloat = 4
     /// 矩形/椭圆填充开关（Snipaste 式：默认纯边框，需要时开半透明填充）
     @Published var fillShapes = false
+    /// 虚线开关（矩形/椭圆/箭头/直线/画笔生效）
+    @Published var dashedLines = false
     /// 下一个序号（number 工具自动递增）
     @Published private(set) var nextNumber = 1
 
@@ -129,7 +134,8 @@ final class AnnotationViewModel: ObservableObject {
             color: color,
             lineWidth: lineWidth,
             rect: CGRect(origin: point, size: .zero),
-            filled: fillShapes && (tool == .rectangle || tool == .ellipse)
+            filled: fillShapes && (tool == .rectangle || tool == .ellipse),
+            dashed: dashedLines
         )
     }
 

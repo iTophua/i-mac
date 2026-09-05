@@ -50,6 +50,8 @@ enum AnnotationExporter {
     ) {
         let color = annotation.color
         let lineWidth = max(2, annotation.lineWidth)
+        // 虚线 dash 与线宽成比例（预览端同公式），跨 Retina 缩放保持一致
+        let dashLengths: [CGFloat] = annotation.dashed ? [lineWidth * 3, lineWidth * 2] : []
 
         switch annotation.kind {
         case .rectangle:
@@ -60,8 +62,10 @@ enum AnnotationExporter {
             let path = CGPath(rect: pixelRect, transform: nil)
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
+            context.setLineDash(phase: 0, lengths: dashLengths)
             context.addPath(path)
             context.strokePath()
+            context.setLineDash(phase: 0, lengths: [])
 
         case .ellipse:
             if annotation.filled {
@@ -70,7 +74,9 @@ enum AnnotationExporter {
             }
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
+            context.setLineDash(phase: 0, lengths: dashLengths)
             context.strokeEllipse(in: pixelRect)
+            context.setLineDash(phase: 0, lengths: [])
 
         case .arrow:
             // 预览 Canvas 坐标（左上原点）里是从 rect 左上画到右下；
@@ -80,9 +86,11 @@ enum AnnotationExporter {
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.setLineCap(.round)
+            context.setLineDash(phase: 0, lengths: dashLengths)
             context.move(to: start)
             context.addLine(to: head)
             context.strokePath()
+            context.setLineDash(phase: 0, lengths: [])
             drawArrowHead(context, from: start, to: head, color: color, width: lineWidth)
 
         case .line:
@@ -91,9 +99,11 @@ enum AnnotationExporter {
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.setLineCap(.round)
+            context.setLineDash(phase: 0, lengths: dashLengths)
             context.move(to: start)
             context.addLine(to: end)
             context.strokePath()
+            context.setLineDash(phase: 0, lengths: [])
 
         case .pen(let points):
             guard points.count > 1 else { return }
@@ -101,11 +111,13 @@ enum AnnotationExporter {
             context.setLineWidth(lineWidth)
             context.setLineCap(.round)
             context.setLineJoin(.round)
+            context.setLineDash(phase: 0, lengths: dashLengths)
             context.move(to: denormalize(points[0], imageSize))
             for point in points.dropFirst() {
                 context.addLine(to: denormalize(point, imageSize))
             }
             context.strokePath()
+            context.setLineDash(phase: 0, lengths: [])
 
         case .text(let text):
             drawText(text, annotation: annotation, on: context, pixelRect: pixelRect)

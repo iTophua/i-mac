@@ -155,25 +155,41 @@ final class ScreenshotModule: AppModule {
         }
     }
 
+    /// 贴图「重新编辑」入口：在贴图原位重开标注编辑器
+    func reopenEditor(image: NSImage, at rect: CGRect) {
+        openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
+    }
+
+    /// 工具栏 + 间距的额外窗口高度（与编辑器布局约定一致）
+    private static let editorToolbarExtra: CGFloat = 58
+
     private func openEditor(shot: SelectionController.CapturedShot) {
         editorWindow?.close()
 
-        // 布局：画布（原选区尺寸）在上 + 工具栏在下；窗口加宽到工具栏最小需求
-        let toolbarExtraHeight: CGFloat = 58
+        let toolbarExtraHeight = Self.editorToolbarExtra
         let minToolbarWidth: CGFloat = 600
+
+        // 大图自动缩小 fit 可视区（全屏截图也能放下工具栏）
+        let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame
+            ?? NSScreen.main?.frame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let margin: CGFloat = 24
+        let initialScale = min(
+            1,
+            (visible.width - margin) / shot.rect.width,
+            (visible.height - toolbarExtraHeight - margin) / shot.rect.height
+        )
         let size = CGSize(
-            width: max(shot.rect.width, minToolbarWidth),
-            height: shot.rect.height + toolbarExtraHeight
+            width: max(shot.rect.width * initialScale, minToolbarWidth),
+            height: shot.rect.height * initialScale + toolbarExtraHeight
         )
         // 画布尽量贴回原选区位置（工具栏挂在选区下方）
         var origin = CGPoint(
             x: shot.rect.midX - size.width / 2,
-            y: shot.rect.minY - toolbarExtraHeight
+            y: shot.rect.minY + shot.rect.height * (1 - initialScale) / 2 - toolbarExtraHeight
         )
-        if let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame {
-            origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-            origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
-        }
+        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
+        origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
 
         let window = NSWindow(
             contentRect: NSRect(origin: origin, size: size),
@@ -191,22 +207,41 @@ final class ScreenshotModule: AppModule {
 
         let contentView = ScreenshotEditorView(
             shot: shot,
+            initialScale: initialScale,
+            onScaleChange: { [weak window] scale in
+                guard let window else { return }
+                let newSize = CGSize(
+                    width: max(shot.rect.width * scale, minToolbarWidth),
+                    height: shot.rect.height * scale + Self.editorToolbarExtra
+                )
+                let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+                let clampedX = min(max(center.x - newSize.width / 2, visible.minX), visible.maxX - newSize.width)
+                let clampedY = min(max(center.y - newSize.height / 2, visible.minY), visible.maxY - newSize.height)
+                window.setFrame(
+                    NSRect(x: clampedX, y: clampedY, width: newSize.width, height: newSize.height),
+                    display: true,
+                    animate: false
+                )
+            },
             onDismiss: { [weak window] in
                 window?.orderOut(nil)
                 self.editorWindow = nil
             },
             onPin: { image in
-                PinWindowManager.shared.pin(image: image, at: shot.rect.shotCenter)
+                // 1:1 原始选区尺寸贴图
+                PinWindowManager.shared.pin(
+                    image: image,
+                    preferredSize: shot.rect.size,
+                    at: shot.rect.shotCenter
+                )
             }
         )
         window.contentView = NSHostingView(rootView: contentView)
+        // 必须激活 app：nonactivating 面板不激活时键盘事件（Esc 退出、文字输入）
+        // 仍路由给前一个前台应用
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         editorWindow = window
-    }
-
-    /// 贴图「重新编辑」入口：在贴图原位重开标注编辑器
-    func reopenEditor(image: NSImage, at rect: CGRect) {
-        openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
     }
 
     @objc private func startCaptureFromMenu() {

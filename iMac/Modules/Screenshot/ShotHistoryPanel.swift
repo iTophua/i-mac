@@ -238,7 +238,13 @@ struct ShotHistoryView: View {
 
     private func pin(_ item: ShotHistoryStore.Item?) {
         guard let item, let image = store.image(for: item) else { return }
-        PinWindowManager.shared.pin(image: image)
+        // 历史存的是原始像素（Retina 2x），按屏幕 scale 折算成逻辑尺寸 1:1 贴图
+        let scale = max(1, NSScreen.main?.backingScaleFactor ?? 2)
+        let pointSize = CGSize(
+            width: CGFloat(item.pixelWidth) / scale,
+            height: CGFloat(item.pixelHeight) / scale
+        )
+        PinWindowManager.shared.pin(image: image, preferredSize: pointSize)
     }
 
     private func save(_ item: ShotHistoryStore.Item?) {

@@ -4,6 +4,10 @@ import SwiftUI
 /// 截图编辑器：原选区位置的无边框窗口，图片 + 标注画布 + 即时工具条。
 struct ScreenshotEditorView: View {
     let shot: SelectionController.CapturedShot
+    /// 初始显示缩放（大图自动 fit，由模块按可视区算好）
+    var initialScale: CGFloat = 1
+    /// 显示缩放变化时同步编辑器窗口尺寸（保持窗口中心）
+    var onScaleChange: ((CGFloat) -> Void)?
     let onDismiss: () -> Void
     let onPin: (NSImage) -> Void
 
@@ -22,6 +26,10 @@ struct ScreenshotEditorView: View {
     @State private var hoverHint: String?
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
+    /// 画布显示缩放（滚轮调节；nil = 未改动，用初始值。
+    /// 标注为归一化坐标，缩放不影响预览/导出一致性）
+    @State private var displayScale: CGFloat?
+    private var effectiveScale: CGFloat { displayScale ?? initialScale }
 
     var body: some View {
         VStack(spacing: DS.Space.s2) {
@@ -74,9 +82,13 @@ struct ScreenshotEditorView: View {
 
     // MARK: - 画布（图片 + 标注）
 
-    /// 画布尺寸 = 原选区尺寸（与截取内容 1:1，无 letterbox，
-    /// 保证归一化标注坐标与图片像素严格对应）
-    private var canvasSize: CGSize { shot.rect.size }
+    /// 画布尺寸 = 原选区尺寸 × 显示缩放（滚轮可调；大图初始自动缩小 fit）
+    private var canvasSize: CGSize {
+        CGSize(
+            width: shot.rect.size.width * effectiveScale,
+            height: shot.rect.size.height * effectiveScale
+        )
+    }
 
     private var editorCanvas: some View {
         GeometryReader { geometry in
@@ -108,6 +120,21 @@ struct ScreenshotEditorView: View {
             }
             .clipped()
             .contentShape(Rectangle())
+            .background {
+                // 滚轮缩放画布显示比例（窗口尺寸随 onScaleChange 同步）
+                ScrollWheelRepresentable { deltaY in
+                    let factor: CGFloat = deltaY > 0 ? 1.1 : 0.9
+                    let next = min(3, max(0.15, effectiveScale * factor))
+                    displayScale = next
+                    onScaleChange?(next)
+                }
+            }
+            .onTapGesture(count: 2) {
+                // 双击画布直接复制截图（文字工具除外，避免与点击输入冲突）
+                if viewModel.currentTool != .text {
+                    copyAction()
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
@@ -190,6 +217,8 @@ struct ScreenshotEditorView: View {
         )
         let color = Color(nsColor: annotation.color)
         let lineWidth = max(1.5, annotation.lineWidth * (canvasSize.width / shot.image.size.width))
+        // 虚线与线宽成比例（导出端同公式，缩放跨 Retina 一致）
+        let dash: [CGFloat] = annotation.dashed ? [lineWidth * 3, lineWidth * 2] : []
 
         switch annotation.kind {
         case .rectangle:
@@ -197,20 +226,20 @@ struct ScreenshotEditorView: View {
                 context.fill(Path(rect), with: .color(color.opacity(0.18)))
             }
             let path = Path(rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
-            context.stroke(path, with: .color(color), lineWidth: lineWidth)
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
 
         case .ellipse:
             if annotation.filled {
                 context.fill(Path(ellipseIn: rect), with: .color(color.opacity(0.18)))
             }
             let path = Path(ellipseIn: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
-            context.stroke(path, with: .color(color), lineWidth: lineWidth)
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
 
         case .arrow:
             var path = Path()
             path.move(to: CGPoint(x: rect.minX, y: rect.minY))
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
             drawPreviewArrowHead(&context, head: CGPoint(x: rect.maxX, y: rect.maxY),
                                  tail: CGPoint(x: rect.minX, y: rect.minY), color: color, width: lineWidth)
 
@@ -218,7 +247,7 @@ struct ScreenshotEditorView: View {
             var path = Path()
             path.move(to: CGPoint(x: rect.minX, y: rect.minY))
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
 
         case .pen(let points):
             var path = Path()
@@ -227,7 +256,7 @@ struct ScreenshotEditorView: View {
             for point in points.dropFirst() {
                 path.addLine(to: denormalize(point, canvasSize))
             }
-            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: dash))
 
         case .text(let text):
             // 色块底 + 白字，字号按框高反推（与导出公式一致）
@@ -390,6 +419,25 @@ struct ScreenshotEditorView: View {
                     .help("矩形/椭圆填充开关")
                     .onHover { hovering in
                         hoverHint = hovering ? (viewModel.fillShapes ? "填充开 · 矩形/椭圆带半透明底色" : "填充关 · 矩形/椭圆仅边框") : nil
+                    }
+
+                    // 虚线开关：矩形/椭圆/箭头/直线/画笔的线条样式
+                    Button {
+                        viewModel.dashedLines.toggle()
+                    } label: {
+                        Image(systemName: "rectangle.dashed")
+                            .font(.system(size: 13))
+                            .foregroundStyle(viewModel.dashedLines ? Color.white : Color.primary)
+                            .frame(width: 26, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.Radius.control)
+                                    .fill(viewModel.dashedLines ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("虚线/实线开关")
+                    .onHover { hovering in
+                        hoverHint = hovering ? (viewModel.dashedLines ? "虚线 · 形状与画笔以虚线绘制" : "实线 · 形状与画笔以实线绘制") : nil
                     }
                 }
 
