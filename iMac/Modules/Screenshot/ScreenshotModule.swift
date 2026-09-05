@@ -1,6 +1,45 @@
 import AppKit
 import SwiftUI
 
+/// 编辑器窗口：borderless NSWindow 默认 canBecomeKey == false，
+/// makeKeyAndOrderFront 不会真正持有键盘（Esc/文字输入全部失效），
+/// 必须覆写。这是编辑器键盘问题的确切根因。
+final class EditorWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
+/// 编辑器宿主视图：接管滚轮/触控板捏合（画布缩放）。
+/// 不能用 background NSView 收 scrollWheel——它被内容层挡住，
+/// hit-test 永远到不了；contentView 是 responder chain 顶端，事件必然冒泡到这里。
+final class EditorHostingView<Content: View>: NSHostingView<Content> {
+    var onScrollDelta: ((CGFloat) -> Void)?
+    var onMagnify: ((CGFloat) -> Void)?
+
+    override func scrollWheel(with event: NSEvent) {
+        onScrollDelta?(event.scrollingDeltaY)
+    }
+
+    override func magnify(with event: NSEvent) {
+        onMagnify?(event.magnification)
+    }
+}
+
+/// 编辑器显示缩放状态（module 持有，hosting 事件驱动，视图观察）
+@MainActor
+final class EditorScaleModel: ObservableObject {
+    @Published var scale: CGFloat
+
+    init(_ initial: CGFloat) {
+        scale = initial
+    }
+
+    static let range: ClosedRange<CGFloat> = 0.15...3
+
+    func apply(factor: CGFloat) {
+        scale = min(Self.range.upperBound, max(Self.range.lowerBound, scale * factor))
+    }
+}
+
 /// 截图模块：⌘⇧A 选区截图 → 编辑器（标注工具条）→ 复制/保存/贴图/OCR。
 @MainActor
 final class ScreenshotModule: AppModule {
@@ -191,7 +230,7 @@ final class ScreenshotModule: AppModule {
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
 
-        let window = NSWindow(
+        let window = EditorWindow(
             contentRect: NSRect(origin: origin, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -205,9 +244,10 @@ final class ScreenshotModule: AppModule {
         window.isReleasedWhenClosed = false
         // 无工具状态下拖动画布移动窗口（ScreenshotEditorView.moveWindow）
 
+        let scaleModel = EditorScaleModel(initialScale)
         let contentView = ScreenshotEditorView(
             shot: shot,
-            initialScale: initialScale,
+            scaleModel: scaleModel,
             onScaleChange: { [weak window] scale in
                 guard let window else { return }
                 let newSize = CGSize(
@@ -236,7 +276,16 @@ final class ScreenshotModule: AppModule {
                 )
             }
         )
-        window.contentView = NSHostingView(rootView: contentView)
+        let hosting = EditorHostingView(rootView: contentView)
+        // 滚轮/触控板捏合 → 画布缩放（工具栏 ScrollView 自己消费其区域内的滚轮）
+        hosting.onScrollDelta = { [weak scaleModel] delta in
+            let factor: CGFloat = delta > 0 ? 1.1 : 0.9
+            scaleModel?.apply(factor: factor)
+        }
+        hosting.onMagnify = { [weak scaleModel] magnification in
+            scaleModel?.apply(factor: 1 + magnification)
+        }
+        window.contentView = hosting
         // 必须激活 app：nonactivating 面板不激活时键盘事件（Esc 退出、文字输入）
         // 仍路由给前一个前台应用
         NSApp.activate(ignoringOtherApps: true)

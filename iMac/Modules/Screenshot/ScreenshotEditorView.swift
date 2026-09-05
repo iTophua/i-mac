@@ -4,8 +4,8 @@ import SwiftUI
 /// 截图编辑器：原选区位置的无边框窗口，图片 + 标注画布 + 即时工具条。
 struct ScreenshotEditorView: View {
     let shot: SelectionController.CapturedShot
-    /// 初始显示缩放（大图自动 fit，由模块按可视区算好）
-    var initialScale: CGFloat = 1
+    /// 显示缩放状态（module 的 hosting 事件驱动：滚轮/触控板捏合）
+    @ObservedObject var scaleModel: EditorScaleModel
     /// 显示缩放变化时同步编辑器窗口尺寸（保持窗口中心）
     var onScaleChange: ((CGFloat) -> Void)?
     let onDismiss: () -> Void
@@ -26,10 +26,6 @@ struct ScreenshotEditorView: View {
     @State private var hoverHint: String?
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
-    /// 画布显示缩放（滚轮调节；nil = 未改动，用初始值。
-    /// 标注为归一化坐标，缩放不影响预览/导出一致性）
-    @State private var displayScale: CGFloat?
-    private var effectiveScale: CGFloat { displayScale ?? initialScale }
 
     var body: some View {
         VStack(spacing: DS.Space.s2) {
@@ -82,11 +78,11 @@ struct ScreenshotEditorView: View {
 
     // MARK: - 画布（图片 + 标注）
 
-    /// 画布尺寸 = 原选区尺寸 × 显示缩放（滚轮可调；大图初始自动缩小 fit）
+    /// 画布尺寸 = 原选区尺寸 × 显示缩放（滚轮/捏合可调；大图初始自动缩小 fit）
     private var canvasSize: CGSize {
         CGSize(
-            width: shot.rect.size.width * effectiveScale,
-            height: shot.rect.size.height * effectiveScale
+            width: shot.rect.size.width * scaleModel.scale,
+            height: shot.rect.size.height * scaleModel.scale
         )
     }
 
@@ -120,20 +116,15 @@ struct ScreenshotEditorView: View {
             }
             .clipped()
             .contentShape(Rectangle())
-            .background {
-                // 滚轮缩放画布显示比例（窗口尺寸随 onScaleChange 同步）
-                ScrollWheelRepresentable { deltaY in
-                    let factor: CGFloat = deltaY > 0 ? 1.1 : 0.9
-                    let next = min(3, max(0.15, effectiveScale * factor))
-                    displayScale = next
-                    onScaleChange?(next)
-                }
-            }
             .onTapGesture(count: 2) {
                 // 双击画布直接复制截图（文字工具除外，避免与点击输入冲突）
                 if viewModel.currentTool != .text {
                     copyAction()
                 }
+            }
+            .onChange(of: scaleModel.scale) { _, newScale in
+                // 缩放由 hosting 的滚轮/捏合事件驱动，窗口尺寸在此同步
+                onScaleChange?(newScale)
             }
             .gesture(
                 DragGesture(minimumDistance: 1)

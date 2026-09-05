@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// 贴图浮窗：置顶、拖动、滚轮缩放、双击复制/关闭、单击选中后 Esc 关闭、
-/// 右键菜单（透明度/重新编辑/关闭）。多张共存，由 PinWindowManager 统一管理。
+/// 贴图浮窗：置顶、拖动、滚轮/捏合缩放、双击复制、角标点击关闭、
+/// 鼠标悬停时按 Esc 关闭、右键菜单（透明度/重新编辑/关闭）。
+/// 多张共存，由 PinWindowManager 统一管理。
 
-/// 贴图面板：borderless NSPanel 默认不能成为 key window，
-/// 覆写后单击贴图即可获取键盘焦点（Esc 关闭依赖此）
+/// 贴图面板：borderless NSPanel 默认不能成为 key window，覆写以支持单击聚焦
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -49,7 +49,15 @@ final class PinWindowController {
         panel.isMovableByWindowBackground = true
 
         let view = PinContentView(image: image, controller: self)
-        panel.contentView = NSHostingView(rootView: view)
+        // 滚轮/捏合缩放：contentView 层接管（background NSView 收不到 scrollWheel）
+        let hosting = EditorHostingView(rootView: view)
+        hosting.onScrollDelta = { [weak self] delta in
+            self?.zoom(delta > 0 ? 1.1 : 0.9)
+        }
+        hosting.onMagnify = { [weak self] magnification in
+            self?.zoom(1 + magnification)
+        }
+        panel.contentView = hosting
         panel.orderFrontRegardless()
     }
 
@@ -60,7 +68,7 @@ final class PinWindowController {
 
     /// 重新编辑：关掉贴图，在贴图当前位置打开标注编辑器
     func reopenInEditor() {
-        let image = (panel.contentView as? NSHostingView<PinContentView>)?.rootView.image
+        let image = (panel.contentView as? EditorHostingView<PinContentView>)?.rootView.image
         let rect = panel.frame
         close()
         guard let image else { return }
@@ -94,7 +102,7 @@ final class PinWindowController {
     }
 }
 
-/// 贴图内容视图（拖动窗口 + 滚轮缩放 + 单击选中 + 双击关闭 + 右键菜单）
+/// 贴图内容视图（拖动窗口 + 双击复制 + 角标关闭 + 右键菜单）
 private struct PinContentView: View {
     let image: NSImage
     let controller: PinWindowController
@@ -110,19 +118,17 @@ private struct PinContentView: View {
                     .strokeBorder(.primary.opacity(0.15))
             }
             .overlay(alignment: .topLeading) {
-                // 贴图角标：提示这是置顶贴图（可拖动/滚轮缩放/双击关闭）
+                // 贴图角标：点击关闭这张贴图（Esc 悬停也可关闭）
                 Image(systemName: "pin.fill")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.7), radius: 1.5)
-                    .padding(6)
-                    .allowsHitTesting(false)
-            }
-            .background {
-                // 滚轮缩放（SwiftUI 无原生 wheel 事件，NSView 层转发给 controller）
-                ScrollWheelRepresentable { deltaY in
-                    controller.zoom(deltaY > 0 ? 1.1 : 0.9)
-                }
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+                    .help("点击关闭贴图（或鼠标移到贴图上按 Esc）")
+                    .onTapGesture {
+                        controller.close()
+                    }
             }
             .contextMenu {
                 Slider(value: $opacity, in: 0.2...1) { editing in
@@ -142,62 +148,25 @@ private struct PinContentView: View {
                 Button("重新编辑…") {
                     controller.reopenInEditor()
                 }
-                Button("关闭贴图（双击 / Esc）", role: .destructive) {
+                Button("关闭贴图（点角标 / Esc）", role: .destructive) {
                     controller.close()
                 }
             }
-            .gesture(
-                MagnificationGesture().onEnded { value in
-                    controller.zoom(value)
-                }
-            )
-            // 双击声明在前（否则单击抢先消费，双击永不触发）
             .onTapGesture(count: 2) {
-                // Snipaste 惯例：双击关闭贴图
-                controller.close()
-            }
-            .onTapGesture {
-                // 单击：置为 key window，让 Esc 能关闭这张贴图
-                controller.panel.makeKey()
+                // 双击复制（不关闭贴图）；关闭走角标/Esc
+                controller.copyImage(image)
             }
     }
 }
 
-/// 滚轮事件转发（NSView + representable 包装；截图编辑器画布缩放共用）
-final class ScrollWheelView: NSView {
-    let onScroll: (CGFloat) -> Void
-
-    init(onScroll: @escaping (CGFloat) -> Void) {
-        self.onScroll = onScroll
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func scrollWheel(with event: NSEvent) {
-        onScroll(event.scrollingDeltaY)
-    }
-}
-
-struct ScrollWheelRepresentable: NSViewRepresentable {
-    let onScroll: (CGFloat) -> Void
-
-    func makeNSView(context: Context) -> ScrollWheelView {
-        ScrollWheelView(onScroll: onScroll)
-    }
-
-    func updateNSView(_ nsView: ScrollWheelView, context: Context) {}
-}
-
-/// 贴图窗口管理器：多张共存 + 统一 Esc 关闭当前选中的贴图
+/// 贴图窗口管理器：多张共存 + 鼠标悬停贴图时按 Esc 关闭
 @MainActor
 final class PinWindowManager: ObservableObject {
     static let shared = PinWindowManager()
 
     @Published private(set) var pins: [PinWindowController] = []
-    /// Esc 监听：key window 是贴图时关闭它（有贴图才安装）
-    private var escMonitor: Any?
+    /// Esc 监听（有贴图才安装）：不依赖窗口焦点——鼠标悬停在贴图上按 Esc 即关
+    private var escMonitors: [Any] = []
 
     func pin(image: NSImage, preferredSize: CGSize? = nil, at point: NSPoint? = nil) {
         let location = point ?? NSEvent.mouseLocation
@@ -224,22 +193,36 @@ final class PinWindowManager: ObservableObject {
         objectWillChange.send()
     }
 
+    /// 悬停命中的贴图（鼠标位置在某张贴图 frame 内）
+    private func hoveredPin() -> PinWindowController? {
+        let mouse = NSEvent.mouseLocation
+        return pins.first { $0.panel.frame.contains(mouse) }
+    }
+
     private func installEscMonitor() {
-        guard escMonitor == nil else { return }
-        escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.keyCode == 53, // VK.escape
-                  let panel = event.window as? PinPanel,
-                  let pin = PinWindowManager.shared.pins.first(where: { $0.panel === panel })
-            else { return event }
-            pin.close()
-            return nil
-        }
+        guard escMonitors.isEmpty else { return }
+        // app 激活时：仅当事件来自贴图窗口自身（编辑器打开时 Esc 归编辑器）
+        escMonitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53, // VK.escape
+               let panel = event.window as? PinPanel,
+               let pin = PinWindowManager.shared.pins.first(where: { $0.panel === panel }) {
+                DispatchQueue.main.async { pin.close() }
+            }
+            return event
+        })
+        // app 后台时（贴图常态：不抢焦点）：鼠标悬停贴图上按 Esc 即关
+        escMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return } // VK.escape
+            DispatchQueue.main.async {
+                if let pin = PinWindowManager.shared.hoveredPin() {
+                    pin.close()
+                }
+            }
+        })
     }
 
     private func uninstallEscMonitor() {
-        if let escMonitor {
-            NSEvent.removeMonitor(escMonitor)
-        }
-        escMonitor = nil
+        escMonitors.forEach { NSEvent.removeMonitor($0) }
+        escMonitors.removeAll()
     }
 }

@@ -125,7 +125,60 @@ final class SelectionController {
         }
         guard process.terminationStatus == 0 else { return .failure(.captureFailed) }
         guard let image = NSImage(contentsOf: tmpURL) else { return .failure(.captureFailed) }
+
+        // 主屏整屏：填充刘海（screencapture 输出在刘海处是黑块，
+        // 用菜单栏刘海左侧的邻近像素条拉伸填平，视觉上与菜单栏连续）
+        if let mainScreen = NSScreen.screens.first,
+           let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           let filled = Self.fillNotchIfNeeded(cgImage, screen: mainScreen) {
+            let size = NSSize(width: filled.width, height: filled.height)
+            return .success(CapturedShot(image: NSImage(cgImage: filled, size: size), rect: rect))
+        }
         return .success(CapturedShot(image: image, rect: rect))
+    }
+
+    /// 刘海屏整屏截图后处理：把刘海黑块用菜单栏邻近像素填平。
+    /// 无刘海屏（左右辅助区不存在或无缝衔接）原样返回。
+    private static func fillNotchIfNeeded(_ image: CGImage, screen: NSScreen) -> CGImage? {
+        guard let leftArea = screen.auxiliaryTopLeftArea,
+              let rightArea = screen.auxiliaryTopRightArea,
+              rightArea.minX - leftArea.maxX > 1
+        else { return nil }
+
+        let scale = CGFloat(image.width) / screen.frame.width
+        // 刘海矩形（CGImage 顶左原点，菜单栏位于图像顶部）
+        let notchRect = CGRect(
+            x: leftArea.maxX * scale,
+            y: 0,
+            width: (rightArea.minX - leftArea.maxX) * scale,
+            height: leftArea.height * scale
+        )
+        guard notchRect.minX > 4, notchRect.width > 1,
+              image.width > Int(notchRect.maxX)
+        else { return nil }
+
+        // 刘海左侧的 1px 像素条（菜单栏色）水平拉伸填充
+        let stripRect = CGRect(
+            x: notchRect.minX - 4,
+            y: 0,
+            width: 2,
+            height: notchRect.height
+        )
+
+        let output = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        guard let output else { return nil }
+        output.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+        output.interpolationQuality = .medium
+        output.draw(image.cropping(to: stripRect.integral) ?? image, in: notchRect)
+        return output.makeImage()
     }
 
     /// 供覆盖层命中检测：屏幕上可见的他人应用窗口（只取正常图层，
