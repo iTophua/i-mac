@@ -67,6 +67,17 @@ final class ScreenshotModule: AppModule {
                 PinWindowManager.shared.closeAll()
             }
         )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "screenshot.history",
+                title: "截图历史",
+                subtitle: "截图模块 · 查看与管理历史截图",
+                symbolName: "clock.arrow.circlepath",
+                keywords: ["history", "ls", "历史", "lishi", "records"]
+            ) { [weak self] in
+                self?.showHistory()
+            }
+        )
     }
 
     func deactivate() {
@@ -78,28 +89,11 @@ final class ScreenshotModule: AppModule {
         editorWindow?.close()
         CommandRegistry.shared.unregister(id: "screenshot.start")
         CommandRegistry.shared.unregister(id: "screenshot.closePins")
+        CommandRegistry.shared.unregister(id: "screenshot.history")
     }
 
     var settingsView: AnyView? {
-        AnyView(
-            Form {
-                ModuleHotkeySection(moduleID: "screenshot", entries: ModuleHotkeys.entries(for: "screenshot"))
-                Section("保存") {
-                    LabeledContent("截图目录") {
-                        Button("在 Finder 中打开") {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Pictures/iMac"))
-                        }
-                    }
-                }
-                Section("能力") {
-                    Text("区域截图（标注/马赛克/文字）、窗口截图、录屏（含系统音频）、滚动截屏、OCR 取词。工具条支持尺寸读数与像素级微调。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("截图")
-        )
+        AnyView(ScreenshotSettingsView())
     }
 
     func menuItems() -> [NSMenuItem] {
@@ -109,6 +103,13 @@ final class ScreenshotModule: AppModule {
             keyEquivalent: ""
         )
         captureItem.target = self
+
+        let historyItem = NSMenuItem(
+            title: "截图历史（\(ShotHistoryStore.shared.items.count)）",
+            action: #selector(showHistoryFromMenu),
+            keyEquivalent: ""
+        )
+        historyItem.target = self
 
         let scrollItem = NSMenuItem(
             title: "滚动长截图…",
@@ -130,7 +131,7 @@ final class ScreenshotModule: AppModule {
             keyEquivalent: ""
         )
         pinItem.target = self
-        return [captureItem, pinItem]
+        return [captureItem, historyItem, pinItem]
     }
 
     // MARK: - 截图流程
@@ -189,6 +190,16 @@ final class ScreenshotModule: AppModule {
         startCapture()
     }
 
+    // MARK: - 截图历史
+
+    func showHistory() {
+        ShotHistoryPanelController.shared.show()
+    }
+
+    @objc private func showHistoryFromMenu() {
+        showHistory()
+    }
+
     // MARK: - 滚动长截图
 
     func startScrollCapture() {
@@ -235,5 +246,53 @@ final class ScreenshotModule: AppModule {
 private extension CGRect {
     var shotCenter: CGPoint {
         CGPoint(x: midX, y: midY)
+    }
+}
+
+/// 截图设置页（独立 View：@AppStorage 变化驱动重绘，Slider 显隐即时生效）
+private struct ScreenshotSettingsView: View {
+    /// 圆角半径，0 = 关闭
+    @AppStorage("screenshot.cornerRadius") private var cornerRadius = 0.0
+
+    var body: some View {
+        Form {
+            ModuleHotkeySection(moduleID: "screenshot", entries: ModuleHotkeys.entries(for: "screenshot"))
+            Section("导出") {
+                Toggle("复制/保存时应用圆角", isOn: Binding(
+                    get: { cornerRadius > 0 },
+                    set: { on in cornerRadius = on ? 12.0 : 0.0 }
+                ))
+                if cornerRadius > 0 {
+                    LabeledContent("圆角半径") {
+                        Slider(value: $cornerRadius, in: 6...28, step: 2)
+                            .frame(width: 160)
+                    }
+                }
+            }
+            Section("历史") {
+                LabeledContent("已存 \(ShotHistoryStore.shared.items.count) 张（上限 \(ShotHistoryStore.limit)）") {
+                    HStack {
+                        Button("查看历史") { ScreenshotModule.shared.showHistory() }
+                        Button("打开文件夹") {
+                            NSWorkspace.shared.open(ShotHistoryStore.directory)
+                        }
+                    }
+                }
+            }
+            Section("保存") {
+                LabeledContent("截图目录") {
+                    Button("在 Finder 中打开") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Pictures/iMac"))
+                    }
+                }
+            }
+            Section("能力") {
+                Text("区域截图（矩形/椭圆/箭头/直线/画笔/文字/序号/马赛克/高斯模糊）、窗口智能检测与边缘磁吸、贴图（双击关闭）、截图历史、录屏（含系统音频）、滚动截屏、OCR 取词。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("截图")
     }
 }

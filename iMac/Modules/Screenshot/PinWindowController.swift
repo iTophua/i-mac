@@ -104,7 +104,7 @@ private struct PinContentView: View {
                 Button("放大") { controller.zoom(1.25) }
                 Button("缩小") { controller.zoom(0.8) }
                 Divider()
-                Button("关闭贴图", role: .destructive) {
+                Button("关闭贴图（双击也可关闭）", role: .destructive) {
                     controller.close()
                 }
             }
@@ -113,6 +113,10 @@ private struct PinContentView: View {
                     controller.zoom(value)
                 }
             )
+            .onTapGesture(count: 2) {
+                // Snipaste 惯例：双击关闭贴图
+                controller.close()
+            }
     }
 }
 

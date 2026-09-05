@@ -2,6 +2,19 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
+/// 可截取窗口（正常图层、有归属与标题）
+struct WindowHit {
+    let frame: CGRect
+    let ownerName: String
+    let title: String?
+
+    /// 悬停提示文案：App 名 · 窗口标题
+    var label: String {
+        if let title, !title.isEmpty { return "\(ownerName) · \(title)" }
+        return ownerName
+    }
+}
+
 /// 截图选区控制器：每屏一个覆盖层窗口，拖拽选区/悬停窗口高亮/空格全屏，
 /// 确认后经 screencapture CLI 抓取（MVP 路线，后续可换 ScreenCaptureKit）。
 @MainActor
@@ -29,12 +42,12 @@ final class SelectionController {
     private var overlayWindows: [NSWindow] = []
     private var keyMonitor: Any?
     /// 悬停窗口检测用的窗口列表（frame 为全局 AppKit 坐标）
-    private(set) var windowFrames: [CGRect] = []
+    private(set) var windowHits: [WindowHit] = []
 
     /// 开始选区；结果回调主线程
     func begin(completion: @escaping (Result<CapturedShot, SelectionError>) -> Void) {
         cancel()
-        gatherWindowFrames()
+        gatherWindowHits()
 
         let selectionState = SelectionState()
 
@@ -104,34 +117,53 @@ final class SelectionController {
         return .success(CapturedShot(image: image, rect: rect))
     }
 
-    /// 供覆盖层命中检测：屏幕上可见的他人窗口 frame（排除自身/桌面/菜单栏）
-    private func gatherWindowFrames() {
-        windowFrames = []
+    /// 供覆盖层命中检测：屏幕上可见的他人应用窗口（只取正常图层，
+    /// 排除自身/桌面/菜单栏/Dock 等系统层）
+    private func gatherWindowHits() {
+        windowHits = []
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         for info in infos {
-            guard let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
+            // 只截取正常应用窗口层，菜单栏(24)/Dock(4)/置顶浮层等一律排除
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let x = bounds["X"] as? Double,
                   let y = bounds["Y"] as? Double,
                   let w = bounds["Width"] as? Double,
                   let h = bounds["Height"] as? Double
             else { continue }
+            let ownerName = (info[kCGWindowOwnerName as String] as? String) ?? "未知应用"
+            let title = info[kCGWindowName as String] as? String
             // CGWindow 坐标（左上原点）→ AppKit（左下原点），相对主屏
             let appKitY = (NSScreen.screens.first?.frame.maxY ?? 0) - y - h
             let frame = CGRect(x: x, y: appKitY, width: w, height: h)
             if frame.width > 60, frame.height > 40 {
-                windowFrames.append(frame)
+                windowHits.append(WindowHit(frame: frame, ownerName: ownerName, title: title))
             }
         }
     }
 
-    /// 命中检测：包含点的最上层窗口 frame
-    func windowFrame(at point: NSPoint) -> CGRect? {
-        windowFrames.first { $0.insetBy(dx: 4, dy: 4).contains(point) }
+    /// 命中检测：包含点的最上层窗口
+    func windowHit(at point: NSPoint) -> WindowHit? {
+        windowHits.first { $0.frame.insetBy(dx: 4, dy: 4).contains(point) }
+    }
+
+    /// 选区边缘磁吸：把接近窗口边缘（≤ 阈值）的选区边吸到窗口边上
+    static func magnetized(_ rect: CGRect, to target: CGRect, threshold: CGFloat = 8) -> CGRect {
+        var result = rect
+        if abs(result.minX - target.minX) <= threshold { result.origin.x = target.minX }
+        if abs(result.maxX - target.maxX) <= threshold {
+            result.size.width = target.maxX - result.origin.x
+        }
+        if abs(result.minY - target.minY) <= threshold { result.origin.y = target.minY }
+        if abs(result.maxY - target.maxY) <= threshold {
+            result.size.height = target.maxY - result.origin.y
+        }
+        return result
     }
 }
 
@@ -142,9 +174,11 @@ final class SelectionState: ObservableObject {
     @Published var selectionRect: CGRect?
     @Published var dragStart: NSPoint?
     /// 悬停命中的窗口
-    @Published var hoveredWindowFrame: CGRect?
+    @Published var hoveredWindow: WindowHit?
     /// 空格切换的全屏模式（当前鼠标所在屏）
     @Published var fullScreenFrame: CGRect?
+
+    var hoveredWindowFrame: CGRect? { hoveredWindow?.frame }
 
     var effectiveRect: CGRect? {
         if let fullScreenFrame { return fullScreenFrame }

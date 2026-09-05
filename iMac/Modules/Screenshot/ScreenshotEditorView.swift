@@ -10,9 +10,12 @@ struct ScreenshotEditorView: View {
     @ObservedObject private var viewModel = AnnotationViewModel()
     @State private var textInput: String?
     @State private var textInputPosition: CGPoint?
+    @FocusState private var textFocused: Bool
     @State private var ocrRunning = false
     @State private var ocrResult: String?
-    @State private var mosaicCache: [UUID: NSImage] = [:]
+    /// 效果瓦片缓存（马赛克/模糊）。引用类型：Canvas 渲染闭包内只改对象内部，
+    /// 不触碰 SwiftUI state（渲染期写 @State 会触发 view-update 警告）。
+    @State private var effectCache = EffectTileCache()
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -41,6 +44,10 @@ struct ScreenshotEditorView: View {
         .onKeyPress(phases: .down) { press in
             if press.key == .return, press.modifiers.contains(.command) {
                 copyAction()
+                return .handled
+            }
+            if press.key == KeyEquivalent("s"), press.modifiers.contains(.command) {
+                saveAction()
                 return .handled
             }
             return .ignored
@@ -75,6 +82,7 @@ struct ScreenshotEditorView: View {
                         if viewModel.currentTool == .text {
                             textInputPosition = viewModel.draftStart
                             textInput = ""
+                            DispatchQueue.main.async { textFocused = true }
                         } else {
                             _ = viewModel.endDraft()
                         }
@@ -85,6 +93,7 @@ struct ScreenshotEditorView: View {
                 let normalized = normalize(location, in: geometry.size)
                 textInputPosition = normalized
                 textInput = ""
+                DispatchQueue.main.async { textFocused = true }
             }
         }
     }
@@ -128,6 +137,12 @@ struct ScreenshotEditorView: View {
             drawPreviewArrowHead(&context, head: CGPoint(x: rect.maxX, y: rect.maxY),
                                  tail: CGPoint(x: rect.minX, y: rect.minY), color: color, width: lineWidth)
 
+        case .line:
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+
         case .pen(let points):
             var path = Path()
             guard let first = points.first else { break }
@@ -138,16 +153,24 @@ struct ScreenshotEditorView: View {
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
 
         case .text(let text):
-            let fontSize = max(12, annotation.lineWidth * 6 * (canvasSize.width / shot.image.size.width))
-            context.draw(
+            // 色块底 + 白字，字号按框高反推（与导出公式一致）
+            let fontSize = max(11, rect.height - 14)
+            let box = Path(roundedRect: rect, cornerRadius: 5)
+            context.fill(box, with: .color(color.opacity(0.92)))
+            let resolved = context.resolve(
                 Text(text)
                     .font(.system(size: fontSize, weight: .bold))
-                    .foregroundColor(.black),
-                at: CGPoint(x: rect.minX, y: rect.minY + fontSize)
+                    .foregroundColor(.white)
+            )
+            // 足够宽的 proposal 防止长文换行（导出为单行，预览需一致）
+            let textSize = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
+            context.draw(
+                resolved,
+                at: CGPoint(x: rect.minX + 7 + textSize.width / 2, y: rect.midY)
             )
 
-        case .mosaic:
-            if let tile = mosaicTile(for: annotation, canvasSize: canvasSize) {
+        case .mosaic, .blur:
+            if let tile = effectTile(for: annotation) {
                 context.draw(Image(nsImage: tile), in: rect)
             } else {
                 context.fill(Path(rect), with: .color(.gray.opacity(0.5)))
@@ -189,25 +212,29 @@ struct ScreenshotEditorView: View {
         context.fill(path, with: .color(color))
     }
 
-    /// 马赛克预览瓦片（小图缓存）
-    private func mosaicTile(for annotation: Annotation, canvasSize: CGSize) -> NSImage? {
-        if let cached = mosaicCache[annotation.id] {
+    /// 马赛克/模糊瓦片：裁剪原图区域 → 与导出同一套 ImageEffects，所见即所得
+    private func effectTile(for annotation: Annotation) -> NSImage? {
+        let key = "\(annotation.id.uuidString)|\(annotation.rect)"
+        if let cached = effectCache.image(key: key) {
             return cached
         }
         guard let cgImage = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let pixelWidth = CGFloat(cgImage.width)
         let pixelHeight = CGFloat(cgImage.height)
-        let x = annotation.rect.minX * pixelWidth
-        let y = (1 - annotation.rect.maxY) * pixelHeight
-        let width = max(1, annotation.rect.width * pixelWidth)
-        let height = max(1, annotation.rect.height * pixelHeight)
-        let cropRect = CGRect(x: x, y: y, width: width, height: height)
+        let cropRect = CGRect(
+            x: annotation.rect.minX * pixelWidth,
+            y: (1 - annotation.rect.maxY) * pixelHeight,
+            width: max(1, annotation.rect.width * pixelWidth),
+            height: max(1, annotation.rect.height * pixelHeight)
+        )
         guard let cropped = cgImage.cropping(to: cropRect.integral) else { return nil }
-        let smallWidth = max(1, width / 12)
-        let smallHeight = max(1, height / 12)
-        let small = NSImage(cgImage: cropped, size: NSSize(width: smallWidth, height: smallHeight))
-        mosaicCache[annotation.id] = small
-        return small
+        let processed = annotation.kind == .mosaic
+            ? ImageEffects.pixelated(cropped)
+            : ImageEffects.blurred(cropped)
+        guard let processed else { return nil }
+        let tile = NSImage(cgImage: processed, size: cropRect.size)
+        effectCache.store(image: tile, key: key)
+        return tile
     }
 
     // MARK: - 工具条
@@ -235,15 +262,28 @@ struct ScreenshotEditorView: View {
 
             // 颜色粗细组
             toolGroup {
+                ForEach(AnnotationViewModel.palette, id: \.self) { paletteColor in
+                    Circle()
+                        .fill(Color(nsColor: paletteColor))
+                        .frame(width: 12, height: 12)
+                        .overlay {
+                            if isColorSelected(paletteColor) {
+                                Circle().strokeBorder(.white, lineWidth: 1.5)
+                            }
+                        }
+                        .onTapGesture { viewModel.color = paletteColor }
+                        .help("颜色")
+                }
                 ColorPicker("", selection: Binding(
                     get: { Color(nsColor: viewModel.color) },
                     set: { viewModel.color = NSColor($0) }
                 ))
                 .labelsHidden()
                 .frame(width: 22)
+                .help("自定义颜色")
 
                 Slider(value: $viewModel.lineWidth, in: 2...12)
-                    .frame(width: 64)
+                    .frame(width: 56)
                     .help("粗细")
             }
 
@@ -262,9 +302,9 @@ struct ScreenshotEditorView: View {
                         .background(Capsule().fill(Color.accentColor))
                 }
                 .buttonStyle(.plain)
-                .help("⌘↩")
+                .help("复制到剪贴板 (⌘↩)")
 
-                toolbarIcon("square.and.arrow.down", help: "保存") { saveAction() }
+                toolbarIcon("square.and.arrow.down", help: "保存 (⌘S)") { saveAction() }
                 toolbarIcon("pin", help: "贴图") { pinAction() }
                 toolbarIcon("text.viewfinder", help: "OCR 识别文字", disabled: ocrRunning) { ocrAction() }
                 toolbarIcon("xmark", help: "放弃 (Esc)", tint: .red) { onDismiss() }
@@ -278,6 +318,10 @@ struct ScreenshotEditorView: View {
                 .strokeBorder(DS.hairline, lineWidth: 1)
         }
         .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+    }
+
+    private func isColorSelected(_ paletteColor: NSColor) -> Bool {
+        Color(nsColor: viewModel.color) == Color(nsColor: paletteColor)
     }
 
     private var groupDivider: some View {
@@ -322,6 +366,10 @@ struct ScreenshotEditorView: View {
                         .frame(width: 18, height: 18)
                         .background(Circle().fill(isSelected ? Color.white : Color(nsColor: viewModel.color)))
                         .foregroundStyle(isSelected ? Color(nsColor: viewModel.color) : .white)
+                } else if tool == .blur {
+                    Image(systemName: "drop.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
                 } else {
                     Image(systemName: tool.symbolName)
                         .font(.system(size: 13))
@@ -344,15 +392,24 @@ struct ScreenshotEditorView: View {
     private func textEntryField(text: String, position: CGPoint) -> some View {
         GeometryReader { geometry in
             TextField("输入文字，↩ 确认", text: $textInput ?? "")
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 160)
+                .textFieldStyle(.plain)
+                .foregroundStyle(.white)
+                .font(.system(size: max(13, viewModel.lineWidth * 5), weight: .bold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color(nsColor: viewModel.color).opacity(0.92))
+                )
+                .focused($textFocused)
+                .frame(width: 200)
                 .position(
-                    x: min(max(80, position.x * geometry.size.width), geometry.size.width - 80),
+                    x: min(max(100, position.x * geometry.size.width), geometry.size.width - 100),
                     y: position.y * geometry.size.height
                 )
                 .onSubmit {
                     if let textInput {
-                        viewModel.addText(textInput, at: position)
+                        viewModel.addText(textInput, at: position, canvasSize: geometry.size)
                     }
                     self.textInput = nil
                     self.textInputPosition = nil
@@ -399,12 +456,22 @@ struct ScreenshotEditorView: View {
 
     // MARK: - 动作实现
 
+    /// 导出圆角（设置项，0 = 关闭）
+    private var exportCornerRadius: CGFloat {
+        CGFloat(UserDefaults.standard.double(forKey: "screenshot.cornerRadius"))
+    }
+
     private var finalImage: NSImage {
-        AnnotationExporter.render(base: shot.image, annotations: viewModel.annotations)
+        AnnotationExporter.render(
+            base: shot.image,
+            annotations: viewModel.annotations,
+            cornerRadius: exportCornerRadius
+        )
     }
 
     private func copyAction() {
         let image = finalImage
+        ShotHistoryStore.shared.record(image)
         // 写剪贴板（旁路，避免马上被记为"复制"来源混淆）→ 显式入库标记为截图来源
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
@@ -436,6 +503,7 @@ struct ScreenshotEditorView: View {
         ).first
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let image = finalImage
+        ShotHistoryStore.shared.record(image)
         if let tiff = image.tiffRepresentation,
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
@@ -445,7 +513,9 @@ struct ScreenshotEditorView: View {
     }
 
     private func pinAction() {
-        onPin(finalImage)
+        let image = finalImage
+        ShotHistoryStore.shared.record(image)
+        onPin(image)
         onDismiss()
     }
 
@@ -485,4 +555,21 @@ private func ?? <T>(lhs: Binding<T?>, rhs: T) -> Binding<T> {
         get: { lhs.wrappedValue ?? rhs },
         set: { lhs.wrappedValue = $0 }
     )
+}
+
+/// 效果瓦片缓存盒（引用类型，见 effectCache 注释）
+final class EffectTileCache {
+    private var storage: [String: NSImage] = [:]
+
+    func image(key: String) -> NSImage? {
+        storage[key]
+    }
+
+    func store(image: NSImage, key: String) {
+        // 防御上限：正常编辑会话远达不到
+        if storage.count > 400 {
+            storage.removeAll()
+        }
+        storage[key] = image
+    }
 }

@@ -6,9 +6,11 @@ enum AnnotationKind: Equatable {
     case rectangle
     case ellipse
     case arrow
+    case line
     case pen([CGPoint])   // 归一化坐标（0–1，相对图片）
     case text(String)
     case mosaic
+    case blur
     case number(Int)
 }
 
@@ -31,9 +33,11 @@ final class AnnotationViewModel: ObservableObject {
         case rectangle = "矩形"
         case ellipse = "椭圆"
         case arrow = "箭头"
+        case line = "直线"
         case pen = "画笔"
         case text = "文字"
         case mosaic = "马赛克"
+        case blur = "模糊"
         case number = "序号"
 
         var symbolName: String {
@@ -41,13 +45,21 @@ final class AnnotationViewModel: ObservableObject {
             case .rectangle: return "rectangle"
             case .ellipse: return "circle"
             case .arrow: return "arrow.up.right"
+            case .line: return "line.diagonal"
             case .pen: return "scribble"
             case .text: return "textformat"
             case .mosaic: return "checkerboard.rectangle"
-            case .number: return "badge.123.fill" // fallback 由视图处理
+            case .blur: return "drop.halffull" // fallback 由视图处理
+            case .number: return "1.circle"
             }
         }
     }
+
+    /// 快捷色板（常用标注色，一键切换）
+    static let palette: [NSColor] = [
+        .systemRed, .systemOrange, .systemYellow,
+        .systemGreen, .systemBlue, .systemPurple,
+    ]
 
     @Published var annotations: [Annotation] = []
     @Published var redoStack: [Annotation] = []
@@ -103,7 +115,9 @@ final class AnnotationViewModel: ObservableObject {
         case .rectangle: return .rectangle
         case .ellipse: return .ellipse
         case .arrow: return .arrow
+        case .line: return .line
         case .mosaic: return .mosaic
+        case .blur: return .blur
         default: return .rectangle
         }
     }
@@ -158,20 +172,26 @@ final class AnnotationViewModel: ObservableObject {
         redoStack.removeAll()
     }
 
-    /// 添加文本标注（视图输入完成后调用）
-    func addText(_ text: String, at point: CGPoint) {
-        guard !text.isEmpty else { return }
-        let estimate = CGRect(
-            x: point.x, y: point.y,
-            width: CGFloat(text.count) * 0.014,
-            height: 0.045
-        )
+    /// 添加文本标注（视图输入完成后调用）。
+    /// 字号约定 fontSize = lineWidth × 5（画布坐标），色块 = 文本 + 2×pad；
+    /// rect 携带色块尺寸，预览/导出按框高反推字号，保证两边一致。
+    func addText(_ text: String, at point: CGPoint, canvasSize: CGSize) {
+        guard !text.isEmpty, canvasSize.width > 0, canvasSize.height > 0 else { return }
+        let fontSize = max(13, lineWidth * 5)
+        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let textSize = NSAttributedString(string: text, attributes: [.font: font]).size()
+        let pad: CGFloat = 7
         commit(
             Annotation(
                 kind: .text(text),
                 color: color,
                 lineWidth: lineWidth,
-                rect: estimate
+                rect: CGRect(
+                    x: point.x,
+                    y: point.y,
+                    width: (textSize.width + pad * 2) / canvasSize.width,
+                    height: (textSize.height + pad * 2) / canvasSize.height
+                )
             )
         )
     }

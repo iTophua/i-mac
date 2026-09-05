@@ -3,21 +3,36 @@ import CoreGraphics
 import Foundation
 
 /// 标注导出：把标注渲染到原图上，生成最终 NSImage。
-/// 坐标约定：归一化 (0–1)，原点在左上（与预览 Canvas 一致）；导出时换算到像素。
+/// 坐标约定：归一化 (0–1)、原点左上（与预览 Canvas 一致）；
+/// AppKit 绘制上下文原点左下，转换时必须翻转 y（否则标注上下镜像错位）。
 enum AnnotationExporter {
-    static func render(base: NSImage, annotations: [Annotation]) -> NSImage {
+    /// 渲染最终图。cornerRadius > 0 时对四角做圆角裁剪（PNG 透明角）。
+    static func render(base: NSImage, annotations: [Annotation], cornerRadius: CGFloat = 0) -> NSImage {
         let size = base.size
         let output = NSImage(size: size)
         output.lockFocusFlipped(false) // AppKit 左下原点
         defer { output.unlockFocus() }
 
-        base.draw(in: NSRect(origin: .zero, size: size))
         guard let context = NSGraphicsContext.current?.cgContext else { return output }
 
+        if cornerRadius > 0 {
+            let path = CGPath(
+                roundedRect: CGRect(origin: .zero, size: size),
+                cornerWidth: cornerRadius,
+                cornerHeight: cornerRadius,
+                transform: nil
+            )
+            context.addPath(path)
+            context.clip()
+        }
+
+        base.draw(in: NSRect(origin: .zero, size: size))
+
         for annotation in annotations {
+            // 归一化 rect（左上原点）→ AppKit rect（左下原点）
             let pixelRect = CGRect(
                 x: annotation.rect.origin.x * size.width,
-                y: annotation.rect.origin.y * size.height,
+                y: (1 - annotation.rect.maxY) * size.height,
                 width: annotation.rect.width * size.width,
                 height: annotation.rect.height * size.height
             )
@@ -34,29 +49,31 @@ enum AnnotationExporter {
         pixelRect: CGRect
     ) {
         let color = annotation.color
-        let lineWidth = max(2, annotation.lineWidth * (imageSize.width / 800))
+        let lineWidth = max(2, annotation.lineWidth)
 
         switch annotation.kind {
         case .rectangle:
             let path = CGPath(rect: pixelRect, transform: nil)
             context.addPath(path)
+            context.setFillColor(color.withAlphaComponent(0.12).cgColor)
+            context.fillPath()
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
-            context.setFillColor(color.withAlphaComponent(0.12).cgColor)
-            context.fill(pixelRect)
+            context.addPath(path)
             context.strokePath()
 
         case .ellipse:
-            context.setStrokeColor(color.cgColor)
-            context.setLineWidth(lineWidth)
             context.setFillColor(color.withAlphaComponent(0.12).cgColor)
             context.fillEllipse(in: pixelRect)
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(lineWidth)
             context.strokeEllipse(in: pixelRect)
 
         case .arrow:
-            // 尾 → 头（包围盒对角线）
-            let start = CGPoint(x: pixelRect.minX, y: pixelRect.minY)
-            let head = CGPoint(x: pixelRect.maxX, y: pixelRect.maxY)
+            // 预览 Canvas 坐标（左上原点）里是从 rect 左上画到右下；
+            // 换到 AppKit 坐标后对应 (minX, maxY) → (maxX, minY)
+            let start = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
+            let head = CGPoint(x: pixelRect.maxX, y: pixelRect.minY)
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.setLineCap(.round)
@@ -65,46 +82,47 @@ enum AnnotationExporter {
             context.strokePath()
             drawArrowHead(context, from: start, to: head, color: color, width: lineWidth)
 
+        case .line:
+            let start = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
+            let end = CGPoint(x: pixelRect.maxX, y: pixelRect.minY)
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(lineWidth)
+            context.setLineCap(.round)
+            context.move(to: start)
+            context.addLine(to: end)
+            context.strokePath()
+
         case .pen(let points):
             guard points.count > 1 else { return }
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.setLineCap(.round)
             context.setLineJoin(.round)
-            for index in 0..<(points.count - 1) {
-                context.move(to: denormalize(points[index], imageSize))
-                context.addLine(to: denormalize(points[index + 1], imageSize))
+            context.move(to: denormalize(points[0], imageSize))
+            for point in points.dropFirst() {
+                context.addLine(to: denormalize(point, imageSize))
             }
             context.strokePath()
 
         case .text(let text):
-            let fontSize = max(14, annotation.lineWidth * 6)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.boldSystemFont(ofSize: fontSize),
-                .foregroundColor: NSColor.white,
-            ]
-            let attributed = NSAttributedString(string: text, attributes: attributes)
-            // 白底描边保证可读性
-            let textRect = NSRect(
-                origin: CGPoint(
-                    x: pixelRect.minX,
-                    y: imageSize.height - pixelRect.minY - fontSize * 1.3
-                ),
-                size: attributed.size()
-            )
-            NSColor.white.setFill()
-            textRect.insetBy(dx: -4, dy: -2).fill()
-            attributed.draw(in: textRect.offsetBy(dx: 0, dy: 2))
+            drawText(text, annotation: annotation, on: context, pixelRect: pixelRect)
 
-        case .mosaic:
-            drawMosaic(on: context, base: base, imageSize: imageSize, pixelRect: pixelRect)
+        case .mosaic, .blur:
+            drawEffect(
+                on: context,
+                base: base,
+                imageSize: imageSize,
+                pixelRect: pixelRect,
+                pixelated: annotation.kind == .mosaic
+            )
 
         case .number(let number):
             let diameter = max(22, lineWidth * 7)
-            let center = CGPoint(x: pixelRect.minX, y: imageSize.height - pixelRect.minY)
+            // 点按锚点 = 归一化 rect 左上角
+            let anchor = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
             let circle = CGRect(
-                x: center.x - diameter / 2,
-                y: center.y - diameter / 2,
+                x: anchor.x - diameter / 2,
+                y: anchor.y - diameter / 2,
                 width: diameter,
                 height: diameter
             )
@@ -123,6 +141,74 @@ enum AnnotationExporter {
                 )
             )
         }
+    }
+
+    /// 文字标注：色块底（所选色 92%）+ 白字，字号按色块框高反推（与预览一致）
+    private static func drawText(
+        _ text: String,
+        annotation: Annotation,
+        on context: CGContext,
+        pixelRect: CGRect
+    ) {
+        let pad: CGFloat = 7
+        let fontSize = max(13, pixelRect.height - pad * 2)
+        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: font,
+            .foregroundColor: NSColor.white,
+        ])
+
+        let path = CGPath(
+            roundedRect: pixelRect,
+            cornerWidth: 5,
+            cornerHeight: 5,
+            transform: nil
+        )
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        context.setFillColor(annotation.color.withAlphaComponent(0.92).cgColor)
+        context.fill(pixelRect)
+        context.restoreGState()
+
+        let textSize = attributed.size()
+        attributed.draw(
+            at: CGPoint(
+                x: pixelRect.minX + pad,
+                y: pixelRect.midY - textSize.height / 2
+            )
+        )
+    }
+
+    /// 区域效果：马赛克（像素化）或高斯模糊；裁剪/处理基于原图像素坐标（左上原点）
+    private static func drawEffect(
+        on context: CGContext,
+        base: NSImage,
+        imageSize: CGSize,
+        pixelRect: CGRect,
+        pixelated: Bool
+    ) {
+        guard let cgImage = base.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let scaleX = CGFloat(cgImage.width) / imageSize.width
+        let scaleY = CGFloat(cgImage.height) / imageSize.height
+        // pixelRect 是 AppKit 坐标（左下原点）；CGImage 原点左上
+        let cropRect = CGRect(
+            x: pixelRect.minX * scaleX,
+            y: (CGFloat(cgImage.height) - pixelRect.maxY * scaleY),
+            width: max(1, pixelRect.width * scaleX),
+            height: max(1, pixelRect.height * scaleY)
+        )
+        guard let cropped = cgImage.cropping(to: cropRect.integral) else { return }
+        guard let processed = pixelated
+            ? ImageEffects.pixelated(cropped)
+            : ImageEffects.blurred(cropped)
+        else { return }
+
+        context.saveGState()
+        context.clip(to: pixelRect)
+        context.interpolationQuality = pixelated ? .none : .high
+        context.draw(processed, in: pixelRect)
+        context.restoreGState()
     }
 
     private static func drawArrowHead(
@@ -150,30 +236,20 @@ enum AnnotationExporter {
         context.fillPath()
     }
 
-    private static func drawMosaic(
-        on context: CGContext,
-        base: NSImage,
-        imageSize: CGSize,
-        pixelRect: CGRect
-    ) {
-        guard let cgImage = base.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        // 注意：base 是 NSImage，其 cgImage 像素坐标原点与绘制上下文可能上下翻转；
-        // CI 坐标系（左下原点）与 lockFocusFlipped(false) 一致，此处按图像像素直接裁剪
-        let scaleX = CGFloat(cgImage.width) / imageSize.width
-        let scaleY = CGFloat(cgImage.height) / imageSize.height
-        let cropRect = CGRect(
-            x: pixelRect.minX * scaleX,
-            y: (imageSize.height - pixelRect.maxY) * scaleY,
-            width: max(1, pixelRect.width * scaleX),
-            height: max(1, pixelRect.height * scaleY)
-        )
-        guard let cropped = cgImage.cropping(to: cropRect.integral) else { return }
+    private static func denormalize(_ point: CGPoint, _ size: CGSize) -> CGPoint {
+        CGPoint(x: point.x * size.width, y: (1 - point.y) * size.height)
+    }
+}
 
-        // 缩到 1/12 再放大 = 像素化
-        let factor: CGFloat = 12
-        let smallWidth = max(1, cropRect.width / factor)
-        let smallHeight = max(1, cropRect.height / factor)
-        guard let smallContext = CGContext(
+/// 图像效果（预览与导出共用，保证所见即所得）
+enum ImageEffects {
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    /// 像素化（马赛克）：缩到 1/factor 再放大
+    static func pixelated(_ image: CGImage, factor: CGFloat = 12) -> CGImage? {
+        let smallWidth = max(1, CGFloat(image.width) / factor)
+        let smallHeight = max(1, CGFloat(image.height) / factor)
+        guard let context = CGContext(
             data: nil,
             width: Int(smallWidth),
             height: Int(smallHeight),
@@ -181,19 +257,25 @@ enum AnnotationExporter {
             bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
-        smallContext.interpolationQuality = .none
-        smallContext.draw(cropped, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
-        guard let smallImage = smallContext.makeImage() else { return }
-
-        context.saveGState()
-        context.clip(to: pixelRect)
+        ) else { return nil }
         context.interpolationQuality = .none
-        context.draw(smallImage, in: pixelRect)
-        context.restoreGState()
+        context.draw(image, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
+        return context.makeImage()
     }
 
-    private static func denormalize(_ point: CGPoint, _ size: CGSize) -> CGPoint {
-        CGPoint(x: point.x * size.width, y: (1 - point.y) * size.height)
+    /// 高斯模糊（先 clamp 边缘避免四周发虚透明，再裁回原尺寸防止错位）
+    static func blurred(_ image: CGImage, radius: CGFloat = 12) -> CGImage? {
+        let ciImage = CIImage(cgImage: image)
+        // CIAffineClamp 输出无限延伸，blur 后必须裁回输入 extent，
+        // 否则输出尺寸与裁剪区不一致，draw 回选区时会错位
+        guard let clamp = CIFilter(name: "CIAffineClamp") else { return nil }
+        clamp.setValue(ciImage, forKey: kCIInputImageKey)
+        clamp.setValue(CGAffineTransform.identity, forKey: kCIInputTransformKey)
+        guard let clamped = clamp.outputImage?.cropped(to: ciImage.extent) else { return nil }
+        guard let blur = CIFilter(name: "CIGaussianBlur") else { return nil }
+        blur.setValue(clamped, forKey: kCIInputImageKey)
+        blur.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let output = blur.outputImage?.cropped(to: ciImage.extent) else { return nil }
+        return ciContext.createCGImage(output, from: output.extent)
     }
 }

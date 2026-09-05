@@ -24,15 +24,13 @@ struct SelectionOverlayView: View {
             // 变暗遮罩（选区/悬停窗口挖空）
             dimMask
 
-            // 边框 + 尺寸标签
-            if let rect = highlightedRect {
-                selectionBorder(rect)
-            }
+            // 边框 + 尺寸标签 / 悬停窗口高亮 + 应用名标签
+            windowHighlight
 
             // 底部提示
             VStack {
                 Spacer()
-                Text("拖拽选区 · 悬停后点按截取窗口 · 空格全屏 · ↩ 确认 · Esc 取消")
+                Text("拖拽选区（贴窗口边缘自动磁吸）· 点按截取窗口 · 空格全屏 · ↩ 确认 · Esc 取消")
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -51,12 +49,17 @@ struct SelectionOverlayView: View {
                     let start = state.dragStart ?? toGlobal(value.startLocation)
                     state.dragStart = start
                     let current = toGlobal(value.location)
-                    state.selectionRect = CGRect(
+                    var rect = CGRect(
                         x: min(start.x, current.x),
                         y: min(start.y, current.y),
                         width: abs(current.x - start.x),
                         height: abs(current.y - start.y)
                     )
+                    // 磁吸：选区边接近窗口边（≤8pt）时吸附，参考 Snipaste
+                    if let target = state.hoveredWindowFrame {
+                        rect = SelectionController.magnetized(rect, to: target)
+                    }
+                    state.selectionRect = rect
                 }
                 .onEnded { _ in
                     isDragging = false
@@ -65,7 +68,7 @@ struct SelectionOverlayView: View {
         )
         .onHover { hovering in
             guard hovering else {
-                state.hoveredWindowFrame = nil
+                state.hoveredWindow = nil
                 return
             }
         }
@@ -112,6 +115,12 @@ struct SelectionOverlayView: View {
         return local
     }
 
+    /// 命中窗口的信息标签（本屏局部坐标）
+    private var hoveredWindowLocal: CGRect? {
+        guard let global = state.hoveredWindowFrame else { return nil }
+        return global.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+    }
+
     @ViewBuilder
     private var dimMask: some View {
         if let rect = highlightedRect {
@@ -121,10 +130,7 @@ struct SelectionOverlayView: View {
                 .reverseMask {
                     RoundedRectangle(cornerRadius: 2).path(in: rect).fill(.white)
                 }
-        } else if let hovered = state.hoveredWindowFrame?.offsetBy(
-            dx: -screen.frame.minX,
-            dy: -screen.frame.minY
-        ) {
+        } else if let hovered = hoveredWindowLocal {
             Rectangle()
                 .fill(.black.opacity(0.35))
                 .reverseMask {
@@ -152,6 +158,32 @@ struct SelectionOverlayView: View {
         .allowsHitTesting(false)
     }
 
+    /// 悬停窗口高亮框 + 应用·标题标签
+    @ViewBuilder
+    private var windowHighlight: some View {
+        if let rect = highlightedRect {
+            selectionBorder(rect)
+        } else if let hovered = hoveredWindowLocal {
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(.white, lineWidth: 2)
+                if let label = state.hoveredWindow?.label {
+                    Text(label)
+                        .font(.caption2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(.black.opacity(0.65)))
+                        .foregroundStyle(.white)
+                        .offset(y: -26)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: hovered.width, height: hovered.height)
+            .position(x: hovered.midX, y: hovered.midY)
+            .allowsHitTesting(false)
+        }
+    }
+
     // MARK: - 动作
 
     private func captureFullScreen() {
@@ -166,7 +198,7 @@ struct SelectionOverlayView: View {
         guard local.x >= 0, local.y >= 0,
               local.x <= screen.frame.width, local.y <= screen.frame.height
         else { return }
-        state.hoveredWindowFrame = controller.windowFrame(at: mouse)
+        state.hoveredWindow = controller.windowHit(at: mouse)
     }
 
     private func complete(rect: CGRect) async {
@@ -228,7 +260,7 @@ private final class HoverTracker: NSView {
             x: screen.frame.minX + event.locationInWindow.x,
             y: screen.frame.minY + event.locationInWindow.y
         )
-        state.hoveredWindowFrame = controller.windowFrame(at: global)
+        state.hoveredWindow = controller.windowHit(at: global)
     }
 }
 
