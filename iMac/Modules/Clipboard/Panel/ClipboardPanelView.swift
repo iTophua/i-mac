@@ -153,8 +153,10 @@ struct iMacClipboardPanelView: View {
 
     // MARK: - 中部：单行卡片带（横向长面板，内容一行更清晰）
 
+    /// 卡片带区域固定高度（176 卡 + 上下 8）：空态/任何筛选下面板结构恒定，
+    /// 不会出现「全部」是卡片带、其他 tab 变成撑满面板的居中空态的布局跳变
     private var cardRack: some View {
-        Group {
+        ZStack {
             if viewModel.items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "doc.on.clipboard")
@@ -163,13 +165,13 @@ struct iMacClipboardPanelView: View {
                     Text(viewModel.searchText.isEmpty ? "复制点什么吧" : "没有匹配的结果")
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         LazyHGrid(
                             rows: [GridItem(.fixed(176))],
-                            spacing: 6
+                            spacing: 8
                         ) {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
                                 iMacClipboardCardView(
@@ -180,6 +182,7 @@ struct iMacClipboardPanelView: View {
                                     onDelete: { viewModel.delete(item: $0) },
                                     onOCR: { item in copyOCR(item) }
                                 )
+                                .zIndex(index == viewModel.selectedIndex ? 1 : 0)
                                 .id(item.id)
                                 .onTapGesture {
                                     viewModel.selectedIndex = index
@@ -214,6 +217,8 @@ struct iMacClipboardPanelView: View {
                 }
             }
         }
+        .frame(height: 192)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: - OCR（图片卡识别文字并复制）
@@ -299,7 +304,7 @@ struct iMacClipboardCardView: View {
             }
         }
         .onHover { hover = $0 }
-        .scaleEffect(isSelected ? 1.03 : hover ? 1.015 : 1.0)
+        .scaleEffect(isSelected ? 1.02 : hover ? 1.01 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isSelected)
         .animation(.easeInOut(duration: 0.12), value: hover)
     }
