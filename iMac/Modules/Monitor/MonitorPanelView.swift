@@ -122,6 +122,7 @@ private struct MainPanel: View {
             Spacer()
             Button {
                 SettingsWindowController.shared.showWindow()
+                MonitorModule.shared.dismissPanel()
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 15, weight: .medium))
@@ -402,6 +403,7 @@ private struct MainPanel: View {
         ZStack {
             Button {
                 SettingsWindowController.shared.showWindow()
+                MonitorModule.shared.dismissPanel()
             } label: {
                 Text("打开 iMac 设置").font(.system(size: 12, weight: .medium)).foregroundStyle(CMM.textSub)
             }
@@ -415,6 +417,7 @@ private struct MainPanel: View {
                 Spacer()
                 Button {
                     CleanModule.shared.openScanWindowPublic(page: .smartScan)
+                    MonitorModule.shared.dismissPanel()
                 } label: {
                     Image(systemName: "sparkles").font(.system(size: 13)).foregroundStyle(CMM.textDim)
                 }

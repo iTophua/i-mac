@@ -106,6 +106,11 @@ final class MonitorModule: NSObject, AppModule {
 
     // MARK: - 面板呈现
 
+    /// 外部打开其他窗口后主动收起面板（深链/按钮跳转用）
+    func dismissPanel() {
+        closePanel()
+    }
+
     func presentPanel(from button: NSStatusBarButton?) {
         // 自愈：关闭流程被中断导致 isClosing 卡死而面板实际已隐藏时，直接复位
         if isClosing, panel?.isVisible != true {
