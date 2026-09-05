@@ -414,13 +414,12 @@ private struct MainPanel: View {
                 }
                 Spacer()
                 Button {
-                    iMacSettingsRouter.shared.selectedID = "systemcare"
-                    SettingsWindowController.shared.showWindow()
+                    CleanModule.shared.openScanWindowPublic(page: .smartScan)
                 } label: {
-                    Image(systemName: "sparkles.rectangle.stack").font(.system(size: 12)).foregroundStyle(CMM.textDim)
+                    Image(systemName: "sparkles").font(.system(size: 13)).foregroundStyle(CMM.textDim)
                 }
                 .buttonStyle(.plain)
-                .help("系统维护")
+                .help("智能扫描")
             }
         }
         .frame(height: 28)
