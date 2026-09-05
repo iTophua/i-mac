@@ -42,18 +42,18 @@ enum PasteService {
     }
 
     /// 面板 orderOut 后由关闭回调调用：有回贴请求才合成 ⌘V。
-    /// 先把焦点还原给打开面板前的前台 app（面板 makeKey 可能改变焦点归属），
-    /// 稍候事件流稳定后再合成，⌘V 精确落到用户光标处。
+    /// 先还原原 app 前台焦点，再把 ⌘V 定向投递到该进程——
+    /// postToPid 不依赖全局焦点归属，面板焦点污染不影响送达。
     static func synthesizeCommandVIfPending(restoringFocusTo app: NSRunningApplication?) {
         guard pendingSynthesis else { return }
         pendingSynthesis = false
         if let app {
             app.activate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                _ = synthesizeCommandV()
+                synthesizeCommandV(to: app)
             }
         } else {
-            _ = synthesizeCommandV()
+            synthesizeCommandV(to: nil)
         }
     }
 
@@ -114,7 +114,7 @@ enum PasteService {
 
     // MARK: - ⌘V 合成（需要辅助功能权限）
 
-    private static func synthesizeCommandV() -> Bool {
+    private static func synthesizeCommandV(to app: NSRunningApplication?) -> Bool {
         guard AXIsProcessTrusted() else {
             NSLog("[iMac] 缺少辅助功能权限，无法合成 ⌘V（内容已写入剪贴板）")
             return false
@@ -125,8 +125,14 @@ enum PasteService {
         guard let keyDown, let keyUp else { return false }
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+        if let app {
+            // 定向投递目标进程：事件直达其 key window 的光标处，绕过全局焦点路由
+            keyDown.postToPid(app.processIdentifier)
+            keyUp.postToPid(app.processIdentifier)
+        } else {
+            keyDown.post(tap: .cghidEventTap)
+            keyUp.post(tap: .cghidEventTap)
+        }
         return true
     }
 }

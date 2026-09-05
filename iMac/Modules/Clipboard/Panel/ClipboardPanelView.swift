@@ -40,6 +40,12 @@ struct iMacClipboardPanelView: View {
 
     // MARK: - 键盘处理
 
+    /// 输入法组字中（拼音候选未上屏）：按键属于输入法（空格选字/退格删字母），
+    /// 不做任何快捷键拦截。组字期间文本框看似为空，仅判断 searchText 会误拦。
+    private var imeComposing: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText == true
+    }
+
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
         let hasCommand = press.modifiers.contains(.command)
 
@@ -63,14 +69,14 @@ struct iMacClipboardPanelView: View {
             viewModel.enter(plain: press.modifiers.contains(.shift))
             return .handled
         case .space where !hasCommand:
-            // 搜索框有内容时空格归输入（中文输入法选字/英文单词间隔），
-            // 仅空框时空格切换多选
-            if viewModel.searchText.isEmpty {
+            // 搜索框有内容或输入法组字中时空格归输入；仅空框且非组字时切换多选
+            if viewModel.searchText.isEmpty, !imeComposing {
                 viewModel.toggleMultiSelect()
                 return .handled
             }
             return .ignored
         case .delete:
+            if imeComposing { return .ignored }
             return viewModel.deleteSelectedIfSearchEmpty() ? .handled : .ignored
         default:
             break
