@@ -35,17 +35,31 @@ final class MenuBarCoordinator: NSObject {
         installMainMenu()
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // 位置自愈：系统会把 item 位置持久化，但曾出现落到屏幕外（x=5866/-3985）
+        // 或深入前台 app 菜单文字区（x=303 被遮挡不可见）。每次启动重置，
+        // 让系统分配到可见的默认位置（系统图标左侧）。
+        UserDefaults.standard.removeObject(forKey: "NSStatusItem Preferred Position iMac.MainIcon")
+        UserDefaults.standard.removeObject(forKey: "NSStatusItem Visible iMac.MainIcon")
         // 显式 autosaveName：避免系统按创建顺序分配 Item-N 键，
-        // 多次重启/多屏坐标变化时把位置持久化到屏幕外（曾出现 x=5866 导致图标永不显示）
+        // 多次重启/多屏坐标变化时把位置持久化到屏幕外
         item.autosaveName = "iMac.MainIcon"
         statusItem = item
         buildMenu(into: menu)
 
         guard let button = item.button else { return }
-        button.image = NSImage(
-            systemSymbolName: "gauge.with.dots.needle.50percent",
-            accessibilityDescription: "iMac"
-        )
+        // 自绘灵动岛图标（scripts/make_appicon.swift 生成），与 app 图标同构；缺失时回退 SF Symbol
+        let statusIcon: NSImage
+        if let custom = NSImage(named: "StatusIcon") {
+            custom.isTemplate = true
+            custom.size = NSSize(width: 18, height: 18)
+            statusIcon = custom
+        } else {
+            statusIcon = NSImage(
+                systemSymbolName: "gauge.with.dots.needle.50percent",
+                accessibilityDescription: "iMac"
+            ) ?? NSImage()
+        }
+        button.image = statusIcon
         item.isVisible = true
 
         // 左/右键分派：不挂 item.menu（系统会拦截左键），改为按钮统一接收

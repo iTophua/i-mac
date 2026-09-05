@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0026914DE306FF82057E2880 /* SpotifyLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A895A9B860404C446EFF29CE /* SpotifyLoginSheet.swift */; };
+		0099DBAEA5BD940EFF4625D6 /* StatusIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = C732EEBD0E6AA6DC405642A8 /* StatusIcon.png */; };
 		00FD90DA7DCEE410A56A93EE /* ScreenAssistantPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16AFEBD04016F4AACEA660DF /* ScreenAssistantPanel.swift */; };
 		016372BB87EA3F083CE4C9B8 /* RunLoopLocalEventMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79221856CDBC0AA654EED67A /* RunLoopLocalEventMonitor.swift */; };
 		0168A6061325C781DFE03D03 /* DisplaySettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEF8B4BBD2E3902B590E52C5 /* DisplaySettingsPane.swift */; };
@@ -386,6 +387,7 @@
 		9A3EE584CB6AACA9E93FB184 /* LayoutBarItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B84FA07391B040C4D120471 /* LayoutBarItemView.swift */; };
 		9A953F79325DCE46A129D543 /* SystemVolumeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0674B3A5E59F8E93554BC4 /* SystemVolumeManager.swift */; };
 		9B16949C68DC8B12DDED4F97 /* DragDropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FDDFEBABC38344149546396 /* DragDropView.swift */; };
+		9B26C7A5C8F4F0DE11F33765 /* StatusIcon@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = EF01E355CB5BC874807837D8 /* StatusIcon@2x.png */; };
 		9B5F4174081C109F13F7B80A /* MenuBarItemManager+ControlItemOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761169A9B54740E6D2C2E7A8 /* MenuBarItemManager+ControlItemOrder.swift */; };
 		9B9E017CB9B4F312C57B25DB /* PinWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFA578FD3D4323F3BE8DA0F /* PinWindowController.swift */; };
 		9C6754D353BF84023FCF9780 /* IceBarLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D6B2FEC327E343F5E635F19 /* IceBarLayout.swift */; };
@@ -1114,6 +1116,7 @@
 		C67639E0F4504FE28B39A652 /* MenuBarLayoutSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarLayoutSettingsPane.swift; sourceTree = "<group>"; };
 		C6E40A7B5219D36598169980 /* ExtensionRPCService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionRPCService.swift; sourceTree = "<group>"; };
 		C7118EF1EC571E0FCCDE88AB /* MenuBarManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarManager.swift; sourceTree = "<group>"; };
+		C732EEBD0E6AA6DC405642A8 /* StatusIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = StatusIcon.png; sourceTree = "<group>"; };
 		C822137997271C0DE80E9A66 /* KeychainReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainReader.swift; sourceTree = "<group>"; };
 		C826A7C1996B5CCAE025B67B /* ExtensionLockScreenWidgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionLockScreenWidgetView.swift; sourceTree = "<group>"; };
 		C8633CCFB59CAA5CE7E79154 /* BottomRoundedRectangle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomRoundedRectangle.swift; sourceTree = "<group>"; };
@@ -1207,6 +1210,7 @@
 		EEABA70231E9D78E15EE1430 /* MenuBarAppearanceSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarAppearanceSettingsPane.swift; sourceTree = "<group>"; };
 		EEF17257165314372F980F8D /* AppNavigationState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigationState.swift; sourceTree = "<group>"; };
 		EEF70F55DF884B8C16090AD3 /* AnnotationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationView.swift; sourceTree = "<group>"; };
+		EF01E355CB5BC874807837D8 /* StatusIcon@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "StatusIcon@2x.png"; sourceTree = "<group>"; };
 		EF1815B1DE66D2E35FEEC029 /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
 		EF8C5AE155D34442D9C40ACF /* SpotifyAuthSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyAuthSettingsSection.swift; sourceTree = "<group>"; };
 		EFEC7D52C160960E2767270C /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
@@ -1313,6 +1317,8 @@
 			isa = PBXGroup;
 			children = (
 				D6E2FB714D495C83B6696081 /* icon.icns */,
+				C732EEBD0E6AA6DC405642A8 /* StatusIcon.png */,
+				EF01E355CB5BC874807837D8 /* StatusIcon@2x.png */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -2992,6 +2998,8 @@
 				085F1D28D85CF3D4C8F538F4 /* Localizable.xcstrings in Resources */,
 				AF866ED00CEC2870C56AF9B9 /* MediaRemoteAdapter.framework in Resources */,
 				D3C5571119E3856B1F5DD59F /* Preview Assets.xcassets in Resources */,
+				0099DBAEA5BD940EFF4625D6 /* StatusIcon.png in Resources */,
+				9B26C7A5C8F4F0DE11F33765 /* StatusIcon@2x.png in Resources */,
 				A8D6205B3619F87335E5FFF8 /* airpods.mov in Resources */,
 				8688ED34CC3A0960CF9310B7 /* airpodsGen3.mov in Resources */,
 				9625B3C9655454E81B7DCDF4 /* airpodsGen4.mov in Resources */,

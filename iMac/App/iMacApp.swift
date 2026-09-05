@@ -28,6 +28,13 @@ final class iMacAppDelegate: AppDelegate {
         // Atoll 完整启动：刘海窗口创建、LockScreen/Music/Shelf 等管理器初始化
         super.applicationDidFinishLaunching(notification)
 
+        // 显式装配应用图标：绕过 iconservices 缓存。开发期固定签名路径下系统缓存
+        // 不随 icns 更新失效，设置窗口/关于面板/Dock 会一直显示旧图。
+        if let iconURL = Bundle.main.url(forResource: "icon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = icon
+        }
+
         // iMac 自有功能模块（剪贴板/启动台/终端/截图/翻译/系统维护/菜单栏管理/灵动岛）
         ModuleRegistry.shared.register(ClipboardModule.shared)
         ModuleRegistry.shared.register(LauncherModule.shared)
