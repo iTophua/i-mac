@@ -11,11 +11,13 @@ struct SelectionOverlayView: View {
 
     @State private var isDragging = false
 
-    /// 本视图局部坐标 → 全局
+    /// 本视图局部坐标（SwiftUI，左上原点）→ 全局 AppKit（左下原点）。
+    /// 两个坐标系 y 轴方向相反，必须翻转；之前直加导致窗口高亮框随窗口
+    /// 屏幕位置上下偏移（越靠上偏得越多）。
     private func toGlobal(_ point: CGPoint) -> NSPoint {
         NSPoint(
             x: screen.frame.minX + point.x,
-            y: screen.frame.minY + point.y
+            y: screen.frame.maxY - point.y
         )
     }
 
@@ -102,12 +104,12 @@ struct SelectionOverlayView: View {
 
     // MARK: - 遮罩
 
-    /// 当前高亮区域（本屏局部坐标）
+    /// 当前高亮区域（本屏局部坐标，SwiftUI 左上原点）
     private var highlightedRect: CGRect? {
         guard let global = state.effectiveRect else { return nil }
         let local = CGRect(
             x: global.minX - screen.frame.minX,
-            y: global.minY - screen.frame.minY,
+            y: screen.frame.maxY - global.maxY, // AppKit 左下 → SwiftUI 左上
             width: global.width,
             height: global.height
         )
@@ -115,29 +117,34 @@ struct SelectionOverlayView: View {
         return local
     }
 
-    /// 命中窗口的信息标签（本屏局部坐标）
+    /// 命中窗口的 frame（本屏局部坐标，SwiftUI 左上原点）
     private var hoveredWindowLocal: CGRect? {
         guard let global = state.hoveredWindowFrame else { return nil }
-        return global.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+        return CGRect(
+            x: global.minX - screen.frame.minX,
+            y: screen.frame.maxY - global.maxY,
+            width: global.width,
+            height: global.height
+        )
     }
 
     @ViewBuilder
     private var dimMask: some View {
         if let rect = highlightedRect {
-            // 选区外变暗
+            // 选区外明显变暗，突出选区（参考 Snipaste 的对比度）
             Rectangle()
-                .fill(.black.opacity(0.35))
+                .fill(.black.opacity(0.55))
                 .reverseMask {
                     RoundedRectangle(cornerRadius: 2).path(in: rect).fill(.white)
                 }
         } else if let hovered = hoveredWindowLocal {
             Rectangle()
-                .fill(.black.opacity(0.35))
+                .fill(.black.opacity(0.55))
                 .reverseMask {
                     RoundedRectangle(cornerRadius: 4).path(in: hovered).fill(.white)
                 }
         } else {
-            Rectangle().fill(.black.opacity(0.2))
+            Rectangle().fill(.black.opacity(0.3))
         }
     }
 

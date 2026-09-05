@@ -16,21 +16,15 @@ struct ScreenshotEditorView: View {
     /// 效果瓦片缓存（马赛克/模糊）。引用类型：Canvas 渲染闭包内只改对象内部，
     /// 不触碰 SwiftUI state（渲染期写 @State 会触发 view-update 警告）。
     @State private var effectCache = EffectTileCache()
+    /// 无工具拖动窗口的起始 frame（AppKit 坐标）
+    @State private var windowDragStart: NSPoint?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        VStack(spacing: DS.Space.s2) {
             editorCanvas
 
             toolbar
-                .padding(.bottom, 12)
-
-            if let textInput, let position = textInputPosition {
-                textEntryField(text: textInput, position: position)
-            }
-
-            if ocrRunning || ocrResult != nil {
-                ocrOverlay
-            }
+                .padding(.bottom, DS.Space.s1)
         }
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 4))
         .onKeyPress(.escape) {
@@ -56,14 +50,26 @@ struct ScreenshotEditorView: View {
 
     // MARK: - 画布（图片 + 标注）
 
+    /// 画布尺寸 = 原选区尺寸（与截取内容 1:1，无 letterbox，
+    /// 保证归一化标注坐标与图片像素严格对应）
+    private var canvasSize: CGSize { shot.rect.size }
+
     private var editorCanvas: some View {
         GeometryReader { geometry in
-            ZStack {
+            ZStack(alignment: .bottom) {
                 Image(nsImage: shot.image)
                     .resizable()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
 
                 annotationLayer(geometry: geometry)
+
+                if let textInput, let position = textInputPosition {
+                    textEntryField(text: textInput, position: position, geometrySize: geometry.size)
+                }
+
+                if ocrRunning || ocrResult != nil {
+                    ocrOverlay
+                }
             }
             .clipped()
             .contentShape(Rectangle())
@@ -71,14 +77,21 @@ struct ScreenshotEditorView: View {
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
                         guard textInput == nil else { return }
-                        let start = normalize(value.startLocation, in: geometry.size)
-                        let current = normalize(value.location, in: geometry.size)
-                        if viewModel.draftStart == nil {
-                            viewModel.beginDraft(at: start)
+                        if viewModel.currentTool == nil {
+                            // 无工具：拖动画布 = 移动编辑器窗口（不误画标注）
+                            moveWindow(by: value.translation)
+                        } else {
+                            let start = normalize(value.startLocation, in: geometry.size)
+                            let current = normalize(value.location, in: geometry.size)
+                            if viewModel.draftStart == nil {
+                                viewModel.beginDraft(at: start)
+                            }
+                            viewModel.updateDraft(to: current)
                         }
-                        viewModel.updateDraft(to: current)
                     }
                     .onEnded { _ in
+                        windowDragStart = nil
+                        guard viewModel.currentTool != nil else { return }
                         if viewModel.currentTool == .text {
                             textInputPosition = viewModel.draftStart
                             textInput = ""
@@ -96,6 +109,22 @@ struct ScreenshotEditorView: View {
                 DispatchQueue.main.async { textFocused = true }
             }
         }
+        .frame(width: canvasSize.width, height: canvasSize.height)
+    }
+
+    /// 无工具状态下拖动：整窗平移（SwiftUI translation y 向下，AppKit y 向上）
+    private func moveWindow(by translation: CGSize) {
+        guard let window = NSApp.windows.first(where: { $0.contentView is NSHostingView<ScreenshotEditorView> })
+            ?? NSApp.keyWindow
+        else { return }
+        if windowDragStart == nil {
+            windowDragStart = window.frame.origin
+        }
+        guard let start = windowDragStart else { return }
+        window.setFrameOrigin(NSPoint(
+            x: start.x + translation.width,
+            y: start.y - translation.height
+        ))
     }
 
     @ViewBuilder
@@ -237,87 +266,107 @@ struct ScreenshotEditorView: View {
         return tile
     }
 
-    // MARK: - 工具条
+    // MARK: - 工具条（截图下方，横向可滚动防窄图溢出）
 
     private var toolbar: some View {
-        HStack(spacing: DS.Space.s2) {
-            // 标注工具组
-            toolGroup {
-                ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
-                    toolButton(tool)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: DS.Space.s2) {
+                // 标注工具组（无默认选中；再次点击已选中工具取消）
+                toolGroup {
+                    ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
+                        toolButton(tool)
+                    }
                 }
-            }
 
-            groupDivider
+                groupDivider
 
-            // 撤销重做组
-            toolGroup {
-                toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
-                    .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
-                toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
-                    .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
-            }
+                // 撤销重做组
+                toolGroup {
+                    toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
+                        .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
+                    toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
+                        .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
+                }
 
-            groupDivider
+                groupDivider
 
-            // 颜色粗细组
-            toolGroup {
-                ForEach(AnnotationViewModel.palette, id: \.self) { paletteColor in
-                    Circle()
-                        .fill(Color(nsColor: paletteColor))
-                        .frame(width: 12, height: 12)
-                        .overlay {
-                            if isColorSelected(paletteColor) {
-                                Circle().strokeBorder(.white, lineWidth: 1.5)
+                // 颜色粗细组
+                toolGroup {
+                    ForEach(AnnotationViewModel.palette, id: \.self) { paletteColor in
+                        Circle()
+                            .fill(Color(nsColor: paletteColor))
+                            .frame(width: 12, height: 12)
+                            .overlay {
+                                if isColorSelected(paletteColor) {
+                                    Circle().strokeBorder(.white, lineWidth: 1.5)
+                                }
                             }
-                        }
-                        .onTapGesture { viewModel.color = paletteColor }
-                        .help("颜色")
+                            .onTapGesture { viewModel.color = paletteColor }
+                            .help("颜色")
+                    }
+                    ColorPicker("", selection: Binding(
+                        get: { Color(nsColor: viewModel.color) },
+                        set: { viewModel.color = NSColor($0) }
+                    ))
+                    .labelsHidden()
+                    .frame(width: 22)
+                    .help("自定义颜色")
+
+                    Slider(value: $viewModel.lineWidth, in: 2...12)
+                        .frame(width: 56)
+                        .help("粗细")
                 }
-                ColorPicker("", selection: Binding(
-                    get: { Color(nsColor: viewModel.color) },
-                    set: { viewModel.color = NSColor($0) }
-                ))
-                .labelsHidden()
-                .frame(width: 22)
-                .help("自定义颜色")
 
-                Slider(value: $viewModel.lineWidth, in: 2...12)
-                    .frame(width: 56)
-                    .help("粗细")
-            }
+                groupDivider
 
-            groupDivider
-
-            // 动作组
-            toolGroup {
-                Button {
-                    copyAction()
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, DS.Space.s2)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.accentColor))
+                // 动作组（带文字标签，一眼可辨）
+                toolGroup {
+                    actionButton("复制", systemImage: "doc.on.doc", accent: true, help: "复制到剪贴板 (⌘↩)") {
+                        copyAction()
+                    }
+                    actionButton("保存", systemImage: "square.and.arrow.down", help: "保存为 PNG (⌘S)") {
+                        saveAction()
+                    }
+                    actionButton("贴图", systemImage: "pin", help: "钉在屏幕上置顶显示") {
+                        pinAction()
+                    }
+                    actionButton("OCR", systemImage: "text.viewfinder", disabled: ocrRunning, help: "识别截图中的文字") {
+                        ocrAction()
+                    }
+                    toolbarIcon("xmark", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
                 }
-                .buttonStyle(.plain)
-                .help("复制到剪贴板 (⌘↩)")
-
-                toolbarIcon("square.and.arrow.down", help: "保存 (⌘S)") { saveAction() }
-                toolbarIcon("pin", help: "贴图") { pinAction() }
-                toolbarIcon("text.viewfinder", help: "OCR 识别文字", disabled: ocrRunning) { ocrAction() }
-                toolbarIcon("xmark", help: "放弃 (Esc)", tint: .red) { onDismiss() }
             }
+            .padding(.horizontal, DS.Space.s3)
+            .padding(.vertical, DS.Space.s2)
+            .frame(minWidth: 0, maxWidth: .infinity)
         }
-        .padding(.horizontal, DS.Space.s3)
-        .padding(.vertical, DS.Space.s2)
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollBounceBehavior(.basedOnSize)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
                 .strokeBorder(DS.hairline, lineWidth: 1)
         }
         .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+        .padding(.horizontal, DS.Space.s2)
+    }
+
+    /// 动作按钮：图标 + 文字
+    private func actionButton(_ title: String, systemImage: String, accent: Bool = false, disabled: Bool = false, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(accent ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.primary))
+                .opacity(disabled ? 0.4 : 1)
+                .padding(.horizontal, DS.Space.s2)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule().fill(accent ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.06)))
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
     }
 
     private func isColorSelected(_ paletteColor: NSColor) -> Bool {
@@ -357,7 +406,8 @@ struct ScreenshotEditorView: View {
     private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
         let isSelected = viewModel.currentTool == tool
         return Button {
-            viewModel.currentTool = tool
+            // 再次点击已选中工具 → 取消选中（回到无工具的移动模式）
+            viewModel.currentTool = isSelected ? nil : tool
         } label: {
             Group {
                 if tool == .number {
@@ -383,38 +433,36 @@ struct ScreenshotEditorView: View {
             )
         }
         .buttonStyle(.plain)
-        .help(tool.rawValue)
+        .help(tool.rawValue + "（再次点击取消）")
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 
     // MARK: - 文本输入浮层
 
-    private func textEntryField(text: String, position: CGPoint) -> some View {
-        GeometryReader { geometry in
-            TextField("输入文字，↩ 确认", text: $textInput ?? "")
-                .textFieldStyle(.plain)
-                .foregroundStyle(.white)
-                .font(.system(size: max(13, viewModel.lineWidth * 5), weight: .bold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(Color(nsColor: viewModel.color).opacity(0.92))
-                )
-                .focused($textFocused)
-                .frame(width: 200)
-                .position(
-                    x: min(max(100, position.x * geometry.size.width), geometry.size.width - 100),
-                    y: position.y * geometry.size.height
-                )
-                .onSubmit {
-                    if let textInput {
-                        viewModel.addText(textInput, at: position, canvasSize: geometry.size)
-                    }
-                    self.textInput = nil
-                    self.textInputPosition = nil
+    private func textEntryField(text: String, position: CGPoint, geometrySize: CGSize) -> some View {
+        TextField("输入文字，↩ 确认", text: $textInput ?? "")
+            .textFieldStyle(.plain)
+            .foregroundStyle(.white)
+            .font(.system(size: max(13, viewModel.lineWidth * 5), weight: .bold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(Color(nsColor: viewModel.color).opacity(0.92))
+            )
+            .focused($textFocused)
+            .frame(width: 200)
+            .position(
+                x: min(max(100, position.x * geometrySize.width), geometrySize.width - 100),
+                y: position.y * geometrySize.height
+            )
+            .onSubmit {
+                if let textInput {
+                    viewModel.addText(textInput, at: position, canvasSize: geometrySize)
                 }
-        }
+                self.textInput = nil
+                self.textInputPosition = nil
+            }
     }
 
     // MARK: - OCR 浮层
@@ -451,7 +499,7 @@ struct ScreenshotEditorView: View {
         .frame(maxWidth: 320)
         .background(RoundedRectangle(cornerRadius: 10).fill(.ultraThickMaterial))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
-        .padding(.bottom, 60)
+        .padding(DS.Space.s2)
     }
 
     // MARK: - 动作实现

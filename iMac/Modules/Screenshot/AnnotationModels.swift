@@ -63,7 +63,9 @@ final class AnnotationViewModel: ObservableObject {
 
     @Published var annotations: [Annotation] = []
     @Published var redoStack: [Annotation] = []
-    @Published var currentTool: Tool = .rectangle
+    /// 当前工具；nil = 无工具（默认），画布拖动用于移动编辑器窗口，
+    /// 不会误画标注。再次点击已选中的工具也会回到 nil。
+    @Published var currentTool: Tool?
     @Published var color: NSColor = .systemRed
     @Published var lineWidth: CGFloat = 4
     /// 下一个序号（number 工具自动递增）
@@ -92,15 +94,16 @@ final class AnnotationViewModel: ObservableObject {
         annotations.append(next)
     }
 
-    /// 开始拖拽（归一化点）
+    /// 开始拖拽（归一化点）；无工具时不产生标注
     func beginDraft(at point: CGPoint) {
+        guard let tool = currentTool else { return }
         draftStart = point
         let kind: AnnotationKind
-        switch currentTool {
+        switch tool {
         case .pen: kind = .pen([point])
         case .text: kind = .text("")
         case .number: kind = .number(nextNumber)
-        default: kind = penKindForTool
+        default: kind = shapeKind(for: tool)
         }
         draftAnnotation = Annotation(
             kind: kind,
@@ -110,8 +113,8 @@ final class AnnotationViewModel: ObservableObject {
         )
     }
 
-    private var penKindForTool: AnnotationKind {
-        switch currentTool {
+    private func shapeKind(for tool: Tool) -> AnnotationKind {
+        switch tool {
         case .rectangle: return .rectangle
         case .ellipse: return .ellipse
         case .arrow: return .arrow

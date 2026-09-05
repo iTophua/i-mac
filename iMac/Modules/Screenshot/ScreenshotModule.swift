@@ -158,9 +158,26 @@ final class ScreenshotModule: AppModule {
     private func openEditor(shot: SelectionController.CapturedShot) {
         editorWindow?.close()
 
+        // 布局：画布（原选区尺寸）在上 + 工具栏在下；窗口加宽到工具栏最小需求
+        let toolbarExtraHeight: CGFloat = 58
+        let minToolbarWidth: CGFloat = 600
+        let size = CGSize(
+            width: max(shot.rect.width, minToolbarWidth),
+            height: shot.rect.height + toolbarExtraHeight
+        )
+        // 画布尽量贴回原选区位置（工具栏挂在选区下方）
+        var origin = CGPoint(
+            x: shot.rect.midX - size.width / 2,
+            y: shot.rect.minY - toolbarExtraHeight
+        )
+        if let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
+            origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
+        }
+
         let window = NSWindow(
-            contentRect: shot.rect,
-            styleMask: [.borderless, .resizable, .nonactivatingPanel],
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -170,6 +187,7 @@ final class ScreenshotModule: AppModule {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.isReleasedWhenClosed = false
+        // 无工具状态下拖动画布移动窗口（ScreenshotEditorView.moveWindow）
 
         let contentView = ScreenshotEditorView(
             shot: shot,
