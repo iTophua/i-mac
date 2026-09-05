@@ -1428,7 +1428,8 @@ extension HIDEventManager {
             guard
                 isMouseInsideEmptyMenuBarSpace(
                     appState: appState,
-                    screen: screen
+                    screen: screen,
+                    hoverReveal: true
                 ),
                 !isCursorOverForeignWidgetUIElement()
             else {
@@ -1463,7 +1464,8 @@ extension HIDEventManager {
                     isEnabled,
                     isMouseInsideEmptyMenuBarSpace(
                         appState: appState,
-                        screen: screen
+                        screen: screen,
+                        hoverReveal: true
                     )
                 else {
                     return
@@ -1718,7 +1720,11 @@ extension HIDEventManager {
 
     /// A Boolean value that indicates whether the mouse pointer is within
     /// the bounds of the menu bar.
-    func isMouseInsideMenuBar(appState _: AppState, screen: NSScreen) -> Bool {
+    func isMouseInsideMenuBar(
+        appState _: AppState,
+        screen: NSScreen,
+        verticalSlack: CGFloat = 0
+    ) -> Bool {
         guard
             let mouseLocation = MouseHelpers.locationAppKit,
             let menuBarHeight = screen.getMenuBarHeight()
@@ -1727,10 +1733,12 @@ extension HIDEventManager {
         }
 
         // Infer the menu bar frame from the screen frame and menu bar height.
+        // `verticalSlack` extends the region below the menu bar for the
+        // hover-reveal path, so hovering just under the bar also triggers.
         return mouseLocation.x >= screen.frame.minX
             && mouseLocation.x <= screen.frame.maxX
             && mouseLocation.y <= screen.frame.maxY
-            && mouseLocation.y >= screen.frame.maxY - menuBarHeight
+            && mouseLocation.y >= screen.frame.maxY - menuBarHeight - verticalSlack
     }
 
     /// A Boolean value that indicates whether the mouse pointer is within
@@ -1830,12 +1838,20 @@ extension HIDEventManager {
 
     /// A Boolean value that indicates whether the mouse pointer is within
     /// the bounds of an empty space in the menu bar.
-    func isMouseInsideEmptyMenuBarSpace(appState: AppState, screen: NSScreen)
+    func isMouseInsideEmptyMenuBarSpace(
+        appState: AppState,
+        screen: NSScreen,
+        hoverReveal: Bool = false
+    )
         -> Bool
     {
-        // Perform cheap geometric checks first.
+        // Perform cheap geometric checks first. Only the hover-reveal path
+        // extends below the menu bar; click/scroll keep the exact bar bounds.
         guard
-            isMouseInsideMenuBar(appState: appState, screen: screen),
+            isMouseInsideMenuBar(
+                appState: appState, screen: screen,
+                verticalSlack: hoverReveal ? 14 : 0
+            ),
             !isMouseInsideNotch(appState: appState, screen: screen)
         else {
             return false

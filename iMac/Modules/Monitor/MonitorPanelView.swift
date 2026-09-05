@@ -452,13 +452,25 @@ private struct DetailPanel: View {
     @ObservedObject var collector: MetricsCollector
 
     @ObservedObject private var state = MonitorPanelState.shared
+    /// 详情内容自然高度（滚动内容实测）：内容矮于窗口时卡贴内容收边，
+    /// 高于窗口时 ScrollView 占满可用高度滚动
+    @State private var contentNaturalHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(card.rawValue).font(.system(size: 19, weight: .bold))
             ScrollView(showsIndicators: false) {
                 content.padding(.bottom, 6)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { contentNaturalHeight = geo.size.height }
+                                .onChange(of: geo.size.height) { _, h in contentNaturalHeight = h }
+                        }
+                    )
             }
+            // maxHeight 语义 = min(提议高度, 此值)：内容矮→贴内容，内容高→吃满窗口滚动
+            .frame(maxHeight: contentNaturalHeight > 0 ? contentNaturalHeight + 12 : nil)
         }
         .padding(16)
         .background(

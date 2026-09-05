@@ -164,7 +164,8 @@ final class MonitorModule: NSObject, AppModule {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
         let width = MonitorPanelState.mainWidth
-        let height = max(480, panelState.contentHeight > 100 ? panelState.contentHeight : panel.frame.height)
+        let height = max(480, min(panelState.contentHeight > 100 ? panelState.contentHeight : panel.frame.height,
+                                  visible.height - 16))
         let finalFrame = NSRect(
             x: visible.maxX - width - 8,
             y: visible.maxY - height - 8,
@@ -200,7 +201,7 @@ final class MonitorModule: NSObject, AppModule {
         let width = panelState.selectedCard == nil
             ? MonitorPanelState.mainWidth
             : MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
-        let height = max(480, panelState.contentHeight)
+        let height = max(480, min(panelState.contentHeight, visible.height - 16))
         let target = NSRect(
             x: visible.maxX - width - 8,
             y: visible.maxY - height - 8,
