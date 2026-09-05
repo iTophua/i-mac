@@ -13,6 +13,8 @@ final class CleanModule: AppModule {
 
     private var scanWindow: NSWindow?
     private var windowDelegate: CleanWindowDelegateBox?
+    /// 打开清理窗口时的前台窗口（如设置窗口）——关闭时带回前台
+    private weak var originWindowOnOpen: NSWindow?
     private var trashSizeCache: Int64 = 0
 
     private init() {}
@@ -112,10 +114,16 @@ final class CleanModule: AppModule {
                 rootView: CleanScanView(scanner: scannerForWindow, initialPage: page)
             )
         }
+        // 记录来源窗口（从设置/其他窗口进入时，关闭后带回前台）
+        originWindowOnOpen = (NSApp.keyWindow != scanWindow) ? NSApp.keyWindow : nil
         // 窗口可见期间显示 Dock 图标（app 平时是 accessory 菜单栏应用）
         if windowDelegate == nil {
             let box = CleanWindowDelegateBox { [weak self] in
                 NSApp.setActivationPolicy(.accessory)
+                if let origin = self?.originWindowOnOpen, origin.isVisible {
+                    origin.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 self?.windowDelegate = nil
             }
             windowDelegate = box
