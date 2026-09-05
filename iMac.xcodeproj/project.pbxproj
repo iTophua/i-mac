@@ -377,6 +377,7 @@
 		964AB3B9D0BF94578B88DFD4 /* ShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEF2E9288A53350C188CE403 /* ShelfView.swift */; };
 		96B80C0ACC3F318252682E3F /* SettingsURIParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72785278879A395B5095A2E6 /* SettingsURIParser.swift */; };
 		96EEBB75F7FA35BF4E492C01 /* IceForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD911D929796A8F3072AC1DB /* IceForm.swift */; };
+		982006FB2285306794A8FDD3 /* UninstallPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2769771AC5573FF2AE784B9 /* UninstallPane.swift */; };
 		9905D953180D5E4849379A7A /* CapsLockManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51E414BC496F1B31EE7C5124 /* CapsLockManager.swift */; };
 		992673AA3945E591A55F9595 /* ThawCoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38CD82DC61B973B860C396F /* ThawCoreBridge.swift */; };
 		99AA2633CB1FB4F5ED29C839 /* ClipboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC67157A3C2ED8213F43F0DE /* ClipboardSettingsView.swift */; };
@@ -1181,6 +1182,7 @@
 		E074A17FBDA9B1DB793181F0 /* AXIdentityCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AXIdentityCatalog.swift; sourceTree = "<group>"; };
 		E163423B9292FA5B73070079 /* IcePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IcePicker.swift; sourceTree = "<group>"; };
 		E1F53FF182753A836A3E8EB2 /* IdleAnimationsSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdleAnimationsSettingsSection.swift; sourceTree = "<group>"; };
+		E2769771AC5573FF2AE784B9 /* UninstallPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallPane.swift; sourceTree = "<group>"; };
 		E323F4F5A42744F932BB8B64 /* LocalSendService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSendService.swift; sourceTree = "<group>"; };
 		E33C2801DB8C8A8D90BB60A2 /* ProfileSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSelectionView.swift; sourceTree = "<group>"; };
 		E3A12AA251B1FD7341AF20A1 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
@@ -1340,6 +1342,7 @@
 				B2C1EAD3B69D061A2354A893 /* CleanModule.swift */,
 				70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */,
 				03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */,
+				E2769771AC5573FF2AE784B9 /* UninstallPane.swift */,
 			);
 			path = Clean;
 			sourceTree = "<group>";
@@ -3574,6 +3577,7 @@
 				A32EC425397F298E19A933E6 /* TriggerScriptRunner.swift in Sources */,
 				ABE542E85393CB5730E85D8D /* TriggersSettingsPane.swift in Sources */,
 				DDA13899093695D82D2F6864 /* URL+SecurityScoped.swift in Sources */,
+				982006FB2285306794A8FDD3 /* UninstallPane.swift in Sources */,
 				DA9A4E0D6D636E05F9853CBD /* UninstallerService.swift in Sources */,
 				0B0C0E81E0D0ECC404215384 /* UpdateChannel.swift in Sources */,
 				A6C99D168629F229422CD0BC /* UpdateViews.swift in Sources */,

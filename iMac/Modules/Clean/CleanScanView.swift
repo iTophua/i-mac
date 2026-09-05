@@ -26,7 +26,6 @@ struct CleanScanView: View {
 
     @ObservedObject var scanner: CleanScanner
     @State private var selectedPage: Page = .smartScan
-    @State private var selectedCategories: Set<CleanCategory> = Set(CleanCategory.allCases)
     @State private var selectedIDs: Set<UUID> = []
     @State private var expandedCategory: CleanCategory?
     @State private var showConfirm = false
@@ -50,11 +49,11 @@ struct CleanScanView: View {
         static let buttonBottom = Color(red: 0.48, green: 0.18, blue: 0.97)
     }
 
-    /// 当前页生效的扫描类别（智能扫描=左栏勾选；垃圾清理=固定三类）
+    /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定三类）
     private var effectiveCategories: [CleanCategory] {
         switch selectedPage {
         case .smartScan:
-            return CleanCategory.allCases.filter { selectedCategories.contains($0) }
+            return CleanCategory.allCases
         case .junkClean:
             return [.systemJunk, .devJunk, .trash]
         case .appUninstall:
@@ -85,19 +84,6 @@ struct CleanScanView: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Page.allCases) { page in
                 pageRow(page)
-            }
-            Divider()
-                .background(Color.white.opacity(0.15))
-                .padding(.vertical, 10)
-            if selectedPage == .smartScan {
-                Text("扫描范围")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(CM.textSub)
-                    .padding(.leading, 12)
-                    .padding(.bottom, 4)
-                ForEach(CleanCategory.allCases) { category in
-                    sidebarRow(category)
-                }
             }
             Spacer()
         }
@@ -145,49 +131,6 @@ struct CleanScanView: View {
         }
     }
 
-    private func sidebarRow(_ category: CleanCategory) -> some View {
-        let isSelected = selectedCategories.contains(category)
-        let isCurrent = isScanning && currentCategory == category.rawValue
-        return Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                if isSelected {
-                    guard selectedCategories.count > 1 else { return } // 至少保留一类
-                    selectedCategories.remove(category)
-                } else {
-                    selectedCategories.insert(category)
-                }
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: category.symbolName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(categoryColor(category).opacity(isSelected ? 0.85 : 0.3))
-                    )
-                Text(category.rawValue)
-                    .font(.system(size: 13, weight: .medium))
-                Spacer()
-                if isCurrent {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(.white)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(isSelected ? 0.14 : 0.0))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isScanning)
-    }
-
     private var isScanning: Bool {
         if case .scanning = phase { return true }
         return false
@@ -212,7 +155,7 @@ struct CleanScanView: View {
     @ViewBuilder
     private var mainArea: some View {
         if selectedPage == .appUninstall {
-            UninstallerView()
+            UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
         } else {
             VStack(spacing: 0) {
@@ -269,14 +212,14 @@ struct CleanScanView: View {
                                 .frame(width: 28, height: 28)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(categoryColor(category).opacity(selectedCategories.contains(category) ? 0.9 : 0.28))
+                                        .fill(categoryColor(category).opacity(0.9))
                                 )
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(category.rawValue).font(.system(size: 14, weight: .semibold))
                                 Text(category.summary).font(.system(size: 12)).foregroundStyle(CM.textSub)
                             }
                         }
-                        .opacity(selectedPage == .junkClean || selectedCategories.contains(category) ? 1 : 0.4)
+                        .opacity(1)
                     }
                 }
                 Spacer()
@@ -338,7 +281,7 @@ struct CleanScanView: View {
     private var scanButtonEnabled: Bool {
         if isCleaning || isScanning { return false }
         if case .done = phase { return !selectedIDs.isEmpty }
-        return selectedPage == .junkClean || !selectedCategories.isEmpty
+        return true
     }
 
     private func handleScanButton() {
@@ -348,7 +291,7 @@ struct CleanScanView: View {
             selectedIDs = []
             let categories = selectedPage == .junkClean
                 ? [CleanCategory.systemJunk, .devJunk, .trash]
-                : CleanCategory.allCases.filter { selectedCategories.contains($0) }
+                : CleanCategory.allCases
             scanner.startScan(categories: categories)
         case .scanning:
             break

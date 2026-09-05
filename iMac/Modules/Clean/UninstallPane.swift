@@ -1,0 +1,417 @@
+import AppKit
+import SwiftUI
+
+/// 应用卸载面板（清理中心紫主题专用）：页头图标 + 应用列表（图标/大小）
+/// + 详情关联文件 + 底部中央大「卸载」圆钮 + 列表加载过渡动画。
+/// ConsoleModule 的 UninstallerView 保持原样，二者共用 UninstallerService。
+struct UninstallPane: View {
+    let accentTop: Color
+    let accentBottom: Color
+
+    init(accentTop: Color, accentBottom: Color) {
+        self.accentTop = accentTop
+        self.accentBottom = accentBottom
+    }
+
+    @State private var apps: [UninstallerService.AppRecord] = []
+    @State private var isLoadingApps = true
+    @State private var search = ""
+    @State private var selectedApp: UninstallerService.AppRecord?
+    @State private var related: [UninstallerService.RelatedFile] = []
+    @State private var scanningRelated = false
+    @State private var showConfirm = false
+    @State private var uninstallResult: UninstallerService.UninstallResult?
+    @State private var isUninstalling = false
+
+    private let textSub = Color.white.opacity(0.6)
+
+    private var filtered: [UninstallerService.AppRecord] {
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return apps }
+        return apps.filter {
+            $0.name.lowercased().contains(query) || $0.bundleID.lowercased().contains(query)
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                content
+            }
+            bigUninstallButton
+        }
+        .task { await loadApps() }
+        .confirmationDialog("确认卸载", isPresented: $showConfirm, presenting: selectedApp) { app in
+            Button("卸载「\(app.name)」与 \(related.count) 个关联项（进废纸篓）", role: .destructive) {
+                startUninstall(app)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("应用本体与关联文件将移入废纸篓，可随时找回。运行中的应用会先被退出。")
+        }
+    }
+
+    // MARK: 页头（CMM 式大标题 + 描述）
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Image(systemName: "app.badge.minus")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(LinearGradient(colors: [accentTop, accentBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    )
+                    .shadow(color: accentTop.opacity(0.5), radius: 12, y: 3)
+                Text("应用卸载")
+                    .font(.system(size: 34, weight: .bold))
+            }
+            Text("全面掌控你的应用程序：卸载应用并清除关联残留，均可从废纸篓找回。")
+                .font(.system(size: 14))
+                .foregroundStyle(textSub)
+        }
+    }
+
+    // MARK: 主体（列表 + 详情）
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoadingApps {
+            loadingView
+        } else {
+            HStack(spacing: 14) {
+                appList
+                detailPane
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    /// 加载态：转轮 + 骨架条（有节奏地呼吸）
+    private var loadingView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            ProgressView()
+                .controlSize(.large)
+                .tint(.white)
+            Text("正在扫描应用程序…")
+                .font(.system(size: 14))
+                .foregroundStyle(textSub)
+            VStack(spacing: 10) {
+                ForEach(0..<5, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(height: 34)
+                        .opacity(1 - Double(index) * 0.15)
+                }
+            }
+            .padding(.horizontal, 40)
+            .frame(maxWidth: 520)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var appList: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(textSub)
+                TextField("搜索应用…", text: $search)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Color.white.opacity(0.10)))
+
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 4) {
+                    ForEach(filtered) { app in
+                        appRow(app)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .animation(.easeOut(duration: 0.2), value: filtered)
+            .overlay {
+                if filtered.isEmpty {
+                    Text(search.isEmpty ? "没有找到应用程序" : "没有匹配的应用")
+                        .font(.system(size: 13))
+                        .foregroundStyle(textSub)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 300)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private func appRow(_ app: UninstallerService.AppRecord) -> some View {
+        let isSelected = selectedApp?.id == app.id
+        return Button {
+            selectedApp = app
+            loadRelated(app)
+        } label: {
+            HStack(spacing: 10) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(app.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Text(app.isAppleSystem ? "系统应用" : ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                        .font(.system(size: 11))
+                        .foregroundStyle(textSub)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isSelected ? Color.white.opacity(0.16) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var detailPane: some View {
+        if let app = selectedApp {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 64, height: 64)
+                            .shadow(radius: 4, y: 2)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(app.name).font(.system(size: 19, weight: .bold))
+                            Text(app.bundleID)
+                                .font(.system(size: 11).monospaced())
+                                .foregroundStyle(textSub)
+                            Text(app.isAppleSystem ? "系统应用 · 受保护不可卸载" : ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                                .font(.system(size: 12))
+                                .foregroundStyle(app.isAppleSystem ? Color.orange : textSub)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.white.opacity(0.09))
+                    )
+
+                    if app.isAppleSystem {
+                        Label("系统应用受保护，无法卸载", systemImage: "lock.shield")
+                            .font(.system(size: 13))
+                            .foregroundStyle(textSub)
+                            .padding(.vertical, 24)
+                            .frame(maxWidth: .infinity)
+                    } else if scanningRelated {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(.white)
+                            Text("正在查找关联文件…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(textSub)
+                        }
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("关联文件（\(related.count)）")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Spacer()
+                                if !related.isEmpty {
+                                    Text("共 \(ByteCountFormatter.string(fromByteCount: related.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))")
+                                        .font(.system(size: 12).monospacedDigit())
+                                        .foregroundStyle(textSub)
+                                }
+                            }
+                            if related.isEmpty {
+                                Text("没有发现关联残留")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(textSub)
+                                    .padding(.vertical, 14)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            ForEach(related) { file in
+                                HStack(spacing: 8) {
+                                    Text(file.kind)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                                    Text(file.path)
+                                        .font(.system(size: 11).monospaced())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .foregroundStyle(textSub)
+                                    Spacer()
+                                    Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(textSub)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color.white.opacity(0.05))
+                                )
+                            }
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+
+                    if isUninstalling {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(.white)
+                            Text("正在卸载…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(textSub)
+                        }
+                        .padding(.vertical, 10)
+                    } else if let result = uninstallResult {
+                        Label(
+                            "已卸载（\(result.recycledCount) 项成功\(result.failedCount > 0 ? "，\(result.failedCount) 项失败" : "")），可在废纸篓找回",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.green)
+                        .padding(.vertical, 8)
+                    }
+                }
+                .padding(.bottom, 120)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.22), value: scanningRelated)
+            .animation(.easeInOut(duration: 0.22), value: isUninstalling)
+        } else {
+            VStack(spacing: 12) {
+                Spacer()
+                Image(systemName: "square.and.arrow.down.on.square")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.white.opacity(0.3))
+                Text("选择一个应用")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("从左侧列表选择应用，查看并清理它的关联残留文件")
+                    .font(.system(size: 13))
+                    .foregroundStyle(textSub)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: 底部大圆钮（卸载）
+
+    private var canUninstall: Bool {
+        if let app = selectedApp, !app.isAppleSystem, !isUninstalling, !scanningRelated, isLoadingApps == false {
+            return true
+        }
+        return false
+    }
+
+    private var bigUninstallButton: some View {
+        Button {
+            if let app = selectedApp {
+                showConfirm = true
+                _ = app
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(
+                        colors: canUninstall ? [Color(red: 0.95, green: 0.35, blue: 0.40), Color(red: 0.85, green: 0.20, blue: 0.35)] : [Color.white.opacity(0.14), Color.white.opacity(0.10)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                Circle()
+                    .strokeBorder(Color.white.opacity(canUninstall ? 0.5 : 0.2), lineWidth: 2)
+                VStack(spacing: 2) {
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                    Text("卸载")
+                        .font(.system(size: 14, weight: .bold))
+                }
+                .foregroundStyle(.white)
+            }
+            .frame(width: 92, height: 92)
+            .shadow(color: canUninstall ? Color(red: 0.95, green: 0.35, blue: 0.40).opacity(0.6) : .clear, radius: 20, y: 4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!canUninstall)
+        .opacity(canUninstall ? 1 : 0.5)
+        .animation(.easeInOut(duration: 0.2), value: canUninstall)
+        .padding(.bottom, 26)
+    }
+
+    // MARK: 数据
+
+    private func loadApps() async {
+        isLoadingApps = true
+        let result = await Task.detached(priority: .userInitiated) {
+            UninstallerService.scanApps()
+        }.value
+        withAnimation(.easeOut(duration: 0.35)) {
+            apps = result
+            isLoadingApps = false
+        }
+    }
+
+    private func loadRelated(_ app: UninstallerService.AppRecord) {
+        scanningRelated = true
+        uninstallResult = nil
+        related = []
+        let target = app
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                UninstallerService.findRelated(for: target)
+            }.value
+            withAnimation(.easeOut(duration: 0.25)) {
+                related = result
+                scanningRelated = false
+            }
+        }
+    }
+
+    private func startUninstall(_ app: UninstallerService.AppRecord) {
+        isUninstalling = true
+        let target = app
+        let relatedFiles = related
+        Task {
+            let result = await UninstallerService.uninstall(app: target, related: relatedFiles)
+            let refreshed = await Task.detached(priority: .userInitiated) {
+                UninstallerService.scanApps()
+            }.value
+            withAnimation(.easeOut(duration: 0.25)) {
+                isUninstalling = false
+                uninstallResult = result
+                apps = refreshed
+                selectedApp = nil
+                related = []
+            }
+        }
+    }
+}
