@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 
 /// 剪贴板面板视图模型：查询/选择/多选/回贴/收藏/删除，以及键盘动作入口。
 @MainActor
@@ -16,6 +17,16 @@ final class ClipboardPanelViewModel: ObservableObject {
     /// 多选条目 id（保持勾选顺序，拼接粘贴用）
     @Published private(set) var multiSelection: [Int64] = []
     var isMultiSelecting: Bool { !multiSelection.isEmpty }
+
+    // OCR 状态（按条目）：识别中/完成（字数），驱动按钮转圈与提示
+    enum OcrStatus: Equatable {
+        case running
+        case done(Int)
+    }
+    @Published private(set) var ocrStatuses: [Int64: OcrStatus] = [:]
+    /// 面板浮层提示（识别结果等），自动消失
+    @Published private(set) var toastText: String?
+    private var toastTask: Task<Void, Never>?
 
     // 面板关闭回调（回贴完成后调用）
     var onDismiss: (() -> Void)?
@@ -161,6 +172,48 @@ final class ClipboardPanelViewModel: ObservableObject {
         store.delete(id: item.id)
         multiSelection.removeAll { $0 == item.id }
         reload()
+    }
+
+    // MARK: - OCR（图片识别文字并复制）
+
+    func runOCR(for item: iMacClipboardItem) {
+        guard ocrStatuses[item.id] != .running else { return }
+        ocrStatuses[item.id] = .running
+        Task { [weak self] in
+            guard let self else { return }
+            let text: String? = await Task.detached(priority: .utility) { () -> String? in
+                guard let path = item.imagePath,
+                      let data = ClipboardBlobStore.shared.load(path) else { return nil }
+                return await OCRService.recognizeText(in: data)
+            }.value
+            guard let text, !text.isEmpty else {
+                self.ocrStatuses[item.id] = nil
+                self.showToast("未能识别出文字")
+                return
+            }
+            ClipboardMonitor.shared.performProgrammaticWrite {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+            }
+            // 回写数据库，进搜索索引（与自动 OCR 同一入口）
+            ClipboardStore.shared.updateOCR(id: item.id, text: text)
+            self.ocrStatuses[item.id] = .done(text.count)
+            self.showToast("已识别 \(text.count) 字并复制")
+            try? await Task.sleep(for: .seconds(3))
+            guard self.ocrStatuses[item.id] == .done(text.count) else { return }
+            self.ocrStatuses[item.id] = nil
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.18)) { toastText = text }
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.2)) { self.toastText = nil }
+        }
     }
 
     // blob 仓共享实例（图片预览/回贴读取）

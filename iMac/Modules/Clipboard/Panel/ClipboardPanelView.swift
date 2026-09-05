@@ -24,6 +24,21 @@ struct iMacClipboardPanelView: View {
             searchBar
             Divider().opacity(0.5)
             cardRack
+                .overlay(alignment: .bottom) {
+                    if let toast = viewModel.toastText {
+                        Label(toast, systemImage: "text.viewfinder")
+                            .font(.caption)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(.ultraThinMaterial))
+                            .overlay {
+                                Capsule().strokeBorder(DS.hairline, lineWidth: 0.8)
+                            }
+                            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                            .padding(.bottom, 6)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
             Divider().opacity(0.5)
             footerBar
         }
@@ -183,13 +198,16 @@ struct iMacClipboardPanelView: View {
                             spacing: 8
                         ) {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
+                                let ocrStatus = viewModel.ocrStatuses[item.id]
                                 iMacClipboardCardView(
                                     item: item,
                                     isSelected: index == viewModel.selectedIndex,
                                     isMultiSelected: viewModel.multiSelection.contains(item.id),
+                                    ocrRunning: ocrStatus == .running,
+                                    ocrDone: { if case .done = ocrStatus { return true } else { return false } }(),
                                     onPin: { viewModel.togglePin(item: $0) },
                                     onDelete: { viewModel.delete(item: $0) },
-                                    onOCR: { item in copyOCR(item) }
+                                    onOCR: { viewModel.runOCR(for: $0) }
                                 )
                                 .zIndex(index == viewModel.selectedIndex ? 1 : 0)
                                 .id(item.id)
@@ -230,22 +248,6 @@ struct iMacClipboardPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    // MARK: - OCR（图片卡识别文字并复制）
-
-    private func copyOCR(_ item: iMacClipboardItem) {
-        Task {
-            guard let path = item.imagePath,
-                  let data = ClipboardBlobStore.shared.load(path),
-                  let text = await OCRService.recognizeText(in: data),
-                  !text.isEmpty else { return }
-            ClipboardMonitor.shared.performProgrammaticWrite {
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(text, forType: .string)
-            }
-        }
-    }
-
     // MARK: - 底部：键盘提示
 
     private var footerBar: some View {
@@ -270,6 +272,9 @@ struct iMacClipboardCardView: View {
     let item: iMacClipboardItem
     let isSelected: Bool
     let isMultiSelected: Bool
+    /// OCR 状态反馈：识别中转圈 / 完成短暂绿勾
+    var ocrRunning = false
+    var ocrDone = false
     /// 悬浮按钮回调——按卡片自身条目操作（无参版会错操作当前选中卡）
     var onPin: ((iMacClipboardItem) -> Void)?
     var onDelete: ((iMacClipboardItem) -> Void)?
@@ -293,8 +298,21 @@ struct iMacClipboardCardView: View {
             if hover {
                 HStack(spacing: 4) {
                     if item.type == .image {
-                        miniButton(icon: "text.viewfinder", tip: "识别文字并复制", tint: .secondary) {
-                            onOCR?(item)
+                        if ocrRunning {
+                            // 识别中：按钮变转圈
+                            ProgressView()
+                                .controlSize(.mini)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(.ultraThinMaterial))
+                                .help("正在识别文字…")
+                        } else {
+                            miniButton(
+                                icon: ocrDone ? "checkmark" : "text.viewfinder",
+                                tip: ocrDone ? "已复制识别文字" : "识别文字并复制",
+                                tint: ocrDone ? .green : .secondary
+                            ) {
+                                onOCR?(item)
+                            }
                         }
                     }
                     miniButton(
