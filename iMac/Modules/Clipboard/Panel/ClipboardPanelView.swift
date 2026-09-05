@@ -68,13 +68,10 @@ struct iMacClipboardPanelView: View {
         case .return:
             viewModel.enter(plain: press.modifiers.contains(.shift))
             return .handled
-        case .space where !hasCommand:
-            // 搜索框有内容或输入法组字中时空格归输入；仅空框且非组字时切换多选
-            if viewModel.searchText.isEmpty, !imeComposing {
-                viewModel.toggleMultiSelect()
-                return .handled
-            }
-            return .ignored
+        case .tab where !hasCommand:
+            // 多选用 Tab：空格会与中文输入法选字冲突，Tab 无输入语义
+            viewModel.toggleMultiSelect()
+            return .handled
         case .delete:
             if imeComposing { return .ignored }
             let deleted = viewModel.deleteSelectedIfSearchEmpty()
@@ -255,7 +252,7 @@ struct iMacClipboardPanelView: View {
         HStack {
             HintRow(pairs: [
                 ("←→↑↓", "选择"), ("⏎", "回贴"), ("⇧⏎", "纯文本"),
-                ("⌘⏎", "复制"), ("Space", "多选"), ("⌘P", "收藏"),
+                ("⌘⏎", "复制"), ("Tab", "多选"), ("⌘P", "收藏"),
             ])
             Spacer()
             Text(viewModel.footerCountText)
