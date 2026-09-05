@@ -43,7 +43,7 @@ struct iMacClipboardPanelView: View {
     /// 输入法组字中（拼音候选未上屏）：按键属于输入法（空格选字/退格删字母），
     /// 不做任何快捷键拦截。组字期间文本框看似为空，仅判断 searchText 会误拦。
     private var imeComposing: Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText == true
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
@@ -77,7 +77,8 @@ struct iMacClipboardPanelView: View {
             return .ignored
         case .delete:
             if imeComposing { return .ignored }
-            return viewModel.deleteSelectedIfSearchEmpty() ? .handled : .ignored
+            let deleted = viewModel.deleteSelectedIfSearchEmpty()
+            return deleted ? .handled : .ignored
         default:
             break
         }
