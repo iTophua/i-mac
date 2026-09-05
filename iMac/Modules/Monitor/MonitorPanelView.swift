@@ -71,6 +71,7 @@ struct MonitorPanelView: View {
 private struct MainPanel: View {
     @ObservedObject var collector: MetricsCollector
     @ObservedObject private var state = MonitorPanelState.shared
+    @State private var showReleaseSheet = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -86,6 +87,9 @@ private struct MainPanel: View {
             }
             suggestionSection
             footer
+        }
+        .sheet(isPresented: $showReleaseSheet) {
+            MemoryReleaseSheet(collector: collector)
         }
         .padding(16)
         // 点击空白处（非卡片/按钮）收起二级面板；卡片手势优先，不受影响
@@ -204,14 +208,19 @@ private struct MainPanel: View {
         }
     }
 
-    /// 全宽操作胶囊（点击由整卡接管进入对应详情）
-    private func actionPill(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(CMM.accent)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(CMM.accent.opacity(0.15)))
+    /// 全宽操作胶囊（真 Button：SwiftUI Button 手势优先于整卡 onTapGesture，
+    /// 点击只触发按钮动作；无动作时回退打开所属详情）
+    private func actionPill(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(CMM.accent)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(CMM.accent.opacity(0.15)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var storageCard: some View {
@@ -224,7 +233,9 @@ private struct MainPanel: View {
                     Text("可用 \(formatBytes(collector.latest.diskFree))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
-                actionPill("清理")
+                actionPill("清理") {
+                    CommandRegistry.shared.perform(id: "clean.smartScan")
+                }
             }
         }
     }
@@ -239,7 +250,7 @@ private struct MainPanel: View {
                     Text("已用 \(formatBytes(collector.latest.memoryUsed))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
-                actionPill("释放")
+                actionPill("释放") { showReleaseSheet = true }
             }
         }
     }
@@ -274,7 +285,7 @@ private struct MainPanel: View {
                     Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
-                actionPill("测速")
+                actionPill("测速") { select(.network) }
             }
         }
     }
@@ -297,7 +308,7 @@ private struct MainPanel: View {
                         }
                     }
                 }
-                actionPill("管理设备")
+                actionPill("管理设备") { select(.bluetooth) }
             }
         }
     }
