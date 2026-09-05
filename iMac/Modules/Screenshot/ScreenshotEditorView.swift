@@ -27,8 +27,6 @@ struct ScreenshotEditorView: View {
     @State private var annotationDragPoint: CGPoint?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
     @State private var hoverHint: String?
-    /// 样式上拉面板（颜色/线型/粗细/填充）
-    @State private var showStylePanel = false
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -40,12 +38,12 @@ struct ScreenshotEditorView: View {
                 .padding(.bottom, DS.Space.s1)
         }
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 4))
-        .overlay(alignment: .bottomTrailing) {
-            // 样式上拉面板（颜色/线型/粗细/填充/描边）
-            if showStylePanel {
-                stylePanel
-                    .padding(.trailing, DS.Space.s2)
-                    .padding(.bottom, 52)
+        .overlay(alignment: .bottom) {
+            // 工具二级属性条：点选工具 / 选中标注时，在工具栏上方浮出
+            // 该功能专属的属性（按类型定制），Esc 顺序在选中态之后
+            if propertyBarVisible {
+                toolPropertyBar
+                    .padding(.bottom, 54)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .zIndex(10)
             }
@@ -97,13 +95,11 @@ struct ScreenshotEditorView: View {
         if textInput != nil {
             textInput = nil
             textInputPosition = nil
-        } else if showStylePanel {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                showStylePanel = false
-            }
         } else if viewModel.selectedID != nil {
-            // 先取消选中，再按一次才退出（避免误关）
+            // 先取消选中（属性条随选中态消失），再按一次才退出（避免误关）
             viewModel.deselect()
+        } else if viewModel.currentTool != nil {
+            viewModel.currentTool = nil
         } else {
             onDismiss()
         }
@@ -175,11 +171,6 @@ struct ScreenshotEditorView: View {
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
-                        if showStylePanel {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                showStylePanel = false
-                            }
-                        }
                         guard textInput == nil else { return }
                         if viewModel.currentTool == nil {
                             // 无工具：按下点命中标注 → 拖动该标注；否则移动编辑器窗口
@@ -286,85 +277,146 @@ struct ScreenshotEditorView: View {
         return "拖动空白移动截图 · 点选标注可编辑 · 点选工具开始标注 · ⌘↩ 复制 Esc 退出"
     }
 
-    // MARK: - 样式上拉面板（颜色 / 线条类型 / 线条粗细 / 填充 / 文字描边）
+    // MARK: - 工具二级属性条（点选工具/选中标注时浮出，内容按类型定制）
 
-    private var stylePanel: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s2) {
-            // 颜色行
-            HStack(spacing: DS.Space.s2) {
-                ForEach(AnnotationViewModel.palette, id: \.self) { paletteColor in
-                    Circle()
-                        .fill(Color(nsColor: paletteColor))
-                        .frame(width: 16, height: 16)
-                        .overlay {
-                            if isColorSelected(paletteColor) {
-                                Circle().strokeBorder(.white, lineWidth: 1.5).padding(1)
-                            }
-                        }
-                        .onTapGesture { viewModel.applyColor(paletteColor) }
-                        .help("颜色")
-                }
-                ColorPicker("", selection: Binding(
-                    get: { Color(nsColor: viewModel.effectiveColor) },
-                    set: { viewModel.applyColor(NSColor($0)) }
-                ))
-                .labelsHidden()
-                .frame(width: 24)
+    /// 属性条的上下文类型：选中标注的类型优先，否则当前工具
+    private var propertyContextTool: AnnotationViewModel.Tool? {
+        if let selected = viewModel.selectedAnnotation {
+            switch selected.kind {
+            case .rectangle: return .rectangle
+            case .ellipse: return .ellipse
+            case .arrow: return .arrow
+            case .line: return .line
+            case .pen: return .pen
+            case .text: return .text
+            case .mosaic: return .mosaic
+            case .blur: return .blur
+            case .number: return .number
             }
+        }
+        return viewModel.currentTool
+    }
 
-            Divider().frame(height: 1)
+    private var propertyBarVisible: Bool {
+        guard let tool = propertyContextTool else { return false }
+        // 马赛克/模糊暂无可调属性，不弹条
+        switch tool {
+        case .mosaic, .blur: return false
+        default: return true
+        }
+    }
 
-            // 线型/填充/描边行
-            HStack(spacing: DS.Space.s2) {
-                styleToggle(
-                    icon: "rectangle.dashed",
-                    isOn: viewModel.effectiveDashed,
-                    help: viewModel.effectiveDashed ? "虚线" : "实线"
-                ) {
-                    viewModel.toggleDash()
-                }
-                styleToggle(
-                    icon: "square.fill",
-                    isOn: viewModel.effectiveFilled,
-                    help: "填充（矩形/椭圆底色，文字色块底）"
-                ) {
-                    viewModel.toggleFill()
-                }
-                if viewModel.currentTool == .text || viewModel.selectedAnnotation?.kind.isText == true {
+    @ViewBuilder
+    private var toolPropertyBar: some View {
+        if let tool = propertyContextTool {
+            HStack(spacing: DS.Space.s3) {
+                // 颜色（全部工具有）
+                colorRow
+
+                switch tool {
+                case .rectangle, .ellipse:
+                    groupDivider
+                    styleToggle(
+                        icon: "rectangle.dashed",
+                        isOn: viewModel.effectiveDashed,
+                        help: "虚线/实线"
+                    ) { viewModel.toggleDash() }
+                    styleToggle(
+                        icon: "square.fill",
+                        isOn: viewModel.effectiveFilled,
+                        help: "填充"
+                    ) { viewModel.toggleFill() }
+                    lineWidthRow
+
+                case .arrow, .line, .pen:
+                    groupDivider
+                    styleToggle(
+                        icon: "rectangle.dashed",
+                        isOn: viewModel.effectiveDashed,
+                        help: "虚线/实线"
+                    ) { viewModel.toggleDash() }
+                    lineWidthRow
+
+                case .text:
+                    groupDivider
+                    styleToggle(
+                        icon: "square.fill",
+                        isOn: viewModel.effectiveFilled,
+                        help: "色块底（开）/ 纯色字（关）"
+                    ) { viewModel.toggleFill() }
                     styleToggle(
                         icon: "textformat",
                         isOn: viewModel.effectiveTextStroke,
                         help: "文字描边"
-                    ) {
-                        viewModel.toggleTextStroke()
-                    }
-                }
-            }
+                    ) { viewModel.toggleTextStroke() }
+                    lineWidthRow
 
-            // 粗细行（文字工具时决定字号）
-            HStack(spacing: DS.Space.s2) {
-                Image(systemName: "lineweights")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                Slider(value: Binding(
-                    get: { viewModel.effectiveLineWidth },
-                    set: { viewModel.applyLineWidth($0) }
-                ), in: 2...12)
-                .frame(width: 150)
-                Text(String(format: "%.0f", viewModel.effectiveLineWidth))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24)
+                case .number:
+                    // 仅颜色
+                    EmptyView()
+
+                case .mosaic, .blur:
+                    EmptyView()
+                }
+
+                groupDivider
+
+                // 属性条标题（当前上下文）
+                Text(viewModel.selectedAnnotation != nil ? "选中标注" : tool.rawValue)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
+            .padding(.horizontal, DS.Space.s3)
+            .padding(.vertical, DS.Space.s2)
+            .background(.ultraThickMaterial, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(DS.hairline, lineWidth: 1)
+            }
+            .shadow(color: DS.floatShadow.color, radius: 12, y: 4)
         }
-        .padding(DS.Space.s3)
-        .frame(minWidth: 280)
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                .strokeBorder(DS.hairline, lineWidth: 1)
+    }
+
+    private var colorRow: some View {
+        HStack(spacing: 5) {
+            ForEach(AnnotationViewModel.palette, id: \.self) { paletteColor in
+                Circle()
+                    .fill(Color(nsColor: paletteColor))
+                    .frame(width: 14, height: 14)
+                    .overlay {
+                        if isColorSelected(paletteColor) {
+                            Circle().strokeBorder(.white, lineWidth: 1.5).padding(1)
+                        }
+                    }
+                    .onTapGesture { viewModel.applyColor(paletteColor) }
+                    .help("颜色")
+            }
+            ColorPicker("", selection: Binding(
+                get: { Color(nsColor: viewModel.effectiveColor) },
+                set: { viewModel.applyColor(NSColor($0)) }
+            ))
+            .labelsHidden()
+            .scaleEffect(0.8)
+            .frame(width: 18)
+            .help("自定义颜色")
         }
-        .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+    }
+
+    private var lineWidthRow: some View {
+        HStack(spacing: DS.Space.s1) {
+            Image(systemName: "lineweights")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Slider(value: Binding(
+                get: { viewModel.effectiveLineWidth },
+                set: { viewModel.applyLineWidth($0) }
+            ), in: 2...12)
+            .frame(width: 92)
+            Text(String(format: "%.0f", viewModel.effectiveLineWidth))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+        }
+        .help("粗细（文字工具 = 字号）")
     }
 
     private func styleToggle(icon: String, isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
@@ -580,21 +632,6 @@ struct ScreenshotEditorView: View {
                     .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
                 toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
                     .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
-            }
-
-            groupDivider
-
-            // 样式按钮（颜色/线型/粗细/填充的上拉面板）
-            toolGroup {
-                toolbarIcon(
-                    viewModel.effectiveDashed || viewModel.effectiveFilled ? "paintpalette.fill" : "paintpalette",
-                    help: "样式（颜色 · 线型 · 粗细 · 填充）"
-                ) {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        showStylePanel.toggle()
-                    }
-                }
-                .foregroundStyle(showStylePanel ? Color.accentColor : Color.primary)
             }
 
             groupDivider
