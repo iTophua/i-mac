@@ -179,7 +179,7 @@ struct LauncherPanelView: View {
         }
     }
 
-    /// 底栏：胶囊按钮（悬停微亮，点击/悬停展开全部）
+    /// 底栏：胶囊按钮（仅悬停按钮本身触发展开，同行空白不响应）
     private var expandFooter: some View {
         HStack {
             Spacer()
@@ -200,27 +200,27 @@ struct LauncherPanelView: View {
                 Capsule().fill(expandHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))
             )
             .contentShape(Capsule())
-            Spacer()
-        }
-        .padding(.vertical, 8)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.15)) { expandHovered = hovering }
-            if hovering {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    // 面板可能在静止光标下方弹出，onHover 会立刻误报一次；
-                    // 只有指针自呼出后真实移动过才允许悬停自动展开
-                    if expandHovered && !expanded && viewModel.pointerReallyMoved {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                            expanded = true
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.15)) { expandHovered = hovering }
+                if hovering {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        // 面板可能在静止光标下方弹出，onHover 会立刻误报一次；
+                        // 只有指针自呼出后真实移动过才允许悬停自动展开
+                        if expandHovered && !expanded && viewModel.pointerReallyMoved {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                                expanded = true
+                            }
                         }
                     }
                 }
             }
+            .onTapGesture {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { expanded = true }
+            }
+            .help("悬停或点击展开")
+            Spacer()
         }
-        .onTapGesture {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { expanded = true }
-        }
-        .help("悬停或点击展开")
+        .padding(.vertical, 8)
     }
 
     // MARK: - 展开态（全部应用 + 命令，滚动）
