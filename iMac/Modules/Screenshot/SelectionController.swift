@@ -145,6 +145,13 @@ final class SelectionController {
                 windowHits.append(WindowHit(frame: frame, ownerName: ownerName, title: title))
             }
         }
+
+        // 整屏兜底：鼠标不在任何应用窗口（桌面/菜单栏/Dock）时，
+        // 像 macOS 原生截图一样把整块屏幕作为可截对象高亮。
+        // 追加在列表末尾：命中检测取第一个，真实窗口（更上层）优先。
+        for screen in NSScreen.screens ?? [] {
+            windowHits.append(WindowHit(frame: screen.frame, ownerName: "整个屏幕", title: nil))
+        }
     }
 
     /// 命中检测：包含点的最上层窗口

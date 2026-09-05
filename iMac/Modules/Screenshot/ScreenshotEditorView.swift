@@ -18,6 +18,10 @@ struct ScreenshotEditorView: View {
     @State private var effectCache = EffectTileCache()
     /// 无工具拖动窗口的起始 frame（AppKit 坐标）
     @State private var windowDragStart: NSPoint?
+    /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
+    @State private var hoverHint: String?
+    /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
+    @State private var escMonitor: Any?
 
     var body: some View {
         VStack(spacing: DS.Space.s2) {
@@ -27,13 +31,21 @@ struct ScreenshotEditorView: View {
                 .padding(.bottom, DS.Space.s1)
         }
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 4))
-        .onKeyPress(.escape) {
-            if textInput != nil {
-                textInput = nil
-            } else {
-                onDismiss()
+        .onAppear {
+            escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, // VK.escape
+                      let window = event.window,
+                      window.contentView is NSHostingView<ScreenshotEditorView>
+                else { return event }
+                handleEscape()
+                return nil
             }
-            return .handled
+        }
+        .onDisappear {
+            if let escMonitor {
+                NSEvent.removeMonitor(escMonitor)
+            }
+            escMonitor = nil
         }
         .onKeyPress(phases: .down) { press in
             if press.key == .return, press.modifiers.contains(.command) {
@@ -44,7 +56,19 @@ struct ScreenshotEditorView: View {
                 saveAction()
                 return .handled
             }
+            if press.key == KeyEquivalent("p"), press.modifiers.contains(.command) {
+                pinAction()
+                return .handled
+            }
             return .ignored
+        }
+    }
+
+    private func handleEscape() {
+        if textInput != nil {
+            textInput = nil
+        } else {
+            onDismiss()
         }
     }
 
@@ -70,6 +94,17 @@ struct ScreenshotEditorView: View {
                 if ocrRunning || ocrResult != nil {
                     ocrOverlay
                 }
+
+                // 即时提示条：悬停按钮的说明 / 当前工具用法（不依赖系统 tooltip 的长延迟）
+                Text(statusHint)
+                    .font(.caption2)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.55)))
+                    .padding(.bottom, 6)
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.12), value: statusHint)
             }
             .clipped()
             .contentShape(Rectangle())
@@ -127,6 +162,15 @@ struct ScreenshotEditorView: View {
         ))
     }
 
+    /// 提示条文案：悬停中的按钮优先，否则显示当前工具用法
+    private var statusHint: String {
+        if let hoverHint { return hoverHint }
+        if let tool = viewModel.currentTool {
+            return "\(tool.hint) · 再次点击工具取消"
+        }
+        return "拖动可移动截图 · 点选工具开始标注 · ⌘↩ 复制 ⌘S 保存 ⌘P 贴图 Esc 退出"
+    }
+
     @ViewBuilder
     private func annotationLayer(geometry: GeometryProxy) -> some View {
         Canvas { context, size in
@@ -149,13 +193,17 @@ struct ScreenshotEditorView: View {
 
         switch annotation.kind {
         case .rectangle:
+            if annotation.filled {
+                context.fill(Path(rect), with: .color(color.opacity(0.18)))
+            }
             let path = Path(rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
-            context.fill(path, with: .color(color.opacity(0.12)))
             context.stroke(path, with: .color(color), lineWidth: lineWidth)
 
         case .ellipse:
-            let path = Path(ellipseIn: rect)
-            context.fill(path, with: .color(color.opacity(0.12)))
+            if annotation.filled {
+                context.fill(Path(ellipseIn: rect), with: .color(color.opacity(0.18)))
+            }
+            let path = Path(ellipseIn: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
             context.stroke(path, with: .color(color), lineWidth: lineWidth)
 
         case .arrow:
@@ -303,6 +351,9 @@ struct ScreenshotEditorView: View {
                             }
                             .onTapGesture { viewModel.color = paletteColor }
                             .help("颜色")
+                            .onHover { hovering in
+                                hoverHint = hovering ? "标注颜色" : nil
+                            }
                     }
                     ColorPicker("", selection: Binding(
                         get: { Color(nsColor: viewModel.color) },
@@ -311,10 +362,35 @@ struct ScreenshotEditorView: View {
                     .labelsHidden()
                     .frame(width: 22)
                     .help("自定义颜色")
+                    .onHover { hovering in
+                        hoverHint = hovering ? "自定义任意颜色" : nil
+                    }
 
                     Slider(value: $viewModel.lineWidth, in: 2...12)
                         .frame(width: 56)
-                        .help("粗细")
+                        .help("粗细（文字工具时同时决定字号）")
+                        .onHover { hovering in
+                            hoverHint = hovering ? "粗细 · 文字工具时同时决定字号" : nil
+                        }
+
+                    // 填充开关：矩形/椭圆是否带半透明底色
+                    Button {
+                        viewModel.fillShapes.toggle()
+                    } label: {
+                        Image(systemName: "square.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(viewModel.fillShapes ? Color.white : Color.primary)
+                            .frame(width: 26, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.Radius.control)
+                                    .fill(viewModel.fillShapes ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("矩形/椭圆填充开关")
+                    .onHover { hovering in
+                        hoverHint = hovering ? (viewModel.fillShapes ? "填充开 · 矩形/椭圆带半透明底色" : "填充关 · 矩形/椭圆仅边框") : nil
+                    }
                 }
 
                 groupDivider
@@ -327,7 +403,7 @@ struct ScreenshotEditorView: View {
                     actionButton("保存", systemImage: "square.and.arrow.down", help: "保存为 PNG (⌘S)") {
                         saveAction()
                     }
-                    actionButton("贴图", systemImage: "pin", help: "钉在屏幕上置顶显示") {
+                    actionButton("贴图", systemImage: "pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
                         pinAction()
                     }
                     actionButton("OCR", systemImage: "text.viewfinder", disabled: ocrRunning, help: "识别截图中的文字") {
@@ -367,6 +443,9 @@ struct ScreenshotEditorView: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
+        .onHover { hovering in
+            hoverHint = hovering ? help : nil
+        }
     }
 
     private func isColorSelected(_ paletteColor: NSColor) -> Bool {
@@ -401,6 +480,9 @@ struct ScreenshotEditorView: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
+        .onHover { hovering in
+            hoverHint = hovering ? help : nil
+        }
     }
 
     private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
@@ -410,17 +492,23 @@ struct ScreenshotEditorView: View {
             viewModel.currentTool = isSelected ? nil : tool
         } label: {
             Group {
-                if tool == .number {
+                switch tool {
+                case .number:
                     Text("\(viewModel.nextNumber)")
                         .font(.caption.bold())
                         .frame(width: 18, height: 18)
                         .background(Circle().fill(isSelected ? Color.white : Color(nsColor: viewModel.color)))
                         .foregroundStyle(isSelected ? Color(nsColor: viewModel.color) : .white)
-                } else if tool == .blur {
+                case .text:
+                    // 标注工具惯例的 T 字图标
+                    Text("T")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                case .blur:
                     Image(systemName: "drop.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(isSelected ? Color.white : Color.primary)
-                } else {
+                default:
                     Image(systemName: tool.symbolName)
                         .font(.system(size: 13))
                         .foregroundStyle(isSelected ? Color.white : Color.primary)
@@ -433,7 +521,10 @@ struct ScreenshotEditorView: View {
             )
         }
         .buttonStyle(.plain)
-        .help(tool.rawValue + "（再次点击取消）")
+        .help(tool.hint + "（再次点击取消）")
+        .onHover { hovering in
+            hoverHint = hovering ? tool.hint : nil
+        }
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 

@@ -53,18 +53,21 @@ enum AnnotationExporter {
 
         switch annotation.kind {
         case .rectangle:
+            if annotation.filled {
+                context.setFillColor(color.withAlphaComponent(0.18).cgColor)
+                context.fill(pixelRect)
+            }
             let path = CGPath(rect: pixelRect, transform: nil)
-            context.addPath(path)
-            context.setFillColor(color.withAlphaComponent(0.12).cgColor)
-            context.fillPath()
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.addPath(path)
             context.strokePath()
 
         case .ellipse:
-            context.setFillColor(color.withAlphaComponent(0.12).cgColor)
-            context.fillEllipse(in: pixelRect)
+            if annotation.filled {
+                context.setFillColor(color.withAlphaComponent(0.18).cgColor)
+                context.fillEllipse(in: pixelRect)
+            }
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.strokeEllipse(in: pixelRect)

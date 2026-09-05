@@ -22,6 +22,8 @@ struct Annotation: Identifiable, Equatable {
     var lineWidth: CGFloat
     /// 包围盒（归一化）
     var rect: CGRect
+    /// 矩形/椭圆是否带半透明填充（创建时的开关状态随之固化）
+    var filled: Bool = false
 
     static func == (lhs: Annotation, rhs: Annotation) -> Bool { lhs.id == rhs.id }
 }
@@ -53,6 +55,21 @@ final class AnnotationViewModel: ObservableObject {
             case .number: return "1.circle"
             }
         }
+
+        /// 状态条/悬停提示文案
+        var hint: String {
+            switch self {
+            case .rectangle: return "矩形 · 拖拽绘制边框（可开关填充）"
+            case .ellipse: return "椭圆 · 拖拽绘制（可开关填充）"
+            case .arrow: return "箭头 · 从起点拖向终点"
+            case .line: return "直线 · 拖拽绘制"
+            case .pen: return "画笔 · 按住自由绘制"
+            case .text: return "文字 · 点击画面输入，↩ 确认"
+            case .mosaic: return "马赛克 · 拖选要打码的区域"
+            case .blur: return "模糊 · 拖选要虚化的区域"
+            case .number: return "序号 · 点击画面放置自动递增数字"
+            }
+        }
     }
 
     /// 快捷色板（常用标注色，一键切换）
@@ -68,6 +85,8 @@ final class AnnotationViewModel: ObservableObject {
     @Published var currentTool: Tool?
     @Published var color: NSColor = .systemRed
     @Published var lineWidth: CGFloat = 4
+    /// 矩形/椭圆填充开关（Snipaste 式：默认纯边框，需要时开半透明填充）
+    @Published var fillShapes = false
     /// 下一个序号（number 工具自动递增）
     @Published private(set) var nextNumber = 1
 
@@ -109,7 +128,8 @@ final class AnnotationViewModel: ObservableObject {
             kind: kind,
             color: color,
             lineWidth: lineWidth,
-            rect: CGRect(origin: point, size: .zero)
+            rect: CGRect(origin: point, size: .zero),
+            filled: fillShapes && (tool == .rectangle || tool == .ellipse)
         )
     }
 

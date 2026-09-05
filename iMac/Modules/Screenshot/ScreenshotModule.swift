@@ -204,6 +204,11 @@ final class ScreenshotModule: AppModule {
         editorWindow = window
     }
 
+    /// 贴图「重新编辑」入口：在贴图原位重开标注编辑器
+    func reopenEditor(image: NSImage, at rect: CGRect) {
+        openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
+    }
+
     @objc private func startCaptureFromMenu() {
         startCapture()
     }
