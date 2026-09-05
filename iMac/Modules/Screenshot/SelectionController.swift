@@ -178,21 +178,27 @@ final class SelectionController {
         let intersection = notchGlobal.intersection(captureRect)
         guard !intersection.isNull, intersection.area > 0 else { return nil }
 
-        // 逻辑坐标 → 截图像素（CGImage 顶左原点）
+        // 逻辑坐标 → 截图像素。注意两套原点：cropping(to:) 用图像坐标（左上），
+        // CGContext.draw 的目标 rect 用 context 坐标（左下）——
+        // 刘海在图像顶部，画到 context 必须换算到 y = height - 顶偏移 - 高
         let scaleX = CGFloat(image.width) / captureRect.width
         let scaleY = CGFloat(image.height) / captureRect.height
+        let topOffsetPx = (captureRect.maxY - intersection.maxY) * scaleY
+        let fillWidthPx = intersection.width * scaleX
+        let fillHeightPx = intersection.height * scaleY
+        let fillX = (intersection.minX - captureRect.minX) * scaleX
         let fillRect = CGRect(
-            x: (intersection.minX - captureRect.minX) * scaleX,
-            y: (captureRect.maxY - intersection.maxY) * scaleY,
-            width: intersection.width * scaleX,
-            height: intersection.height * scaleY
+            x: fillX,
+            y: CGFloat(image.height) - topOffsetPx - fillHeightPx,
+            width: fillWidthPx,
+            height: fillHeightPx
         )
         guard fillRect.minX > 4, fillRect.width > 1,
               image.width > Int(fillRect.maxX), fillRect.maxY < CGFloat(image.height)
         else { return nil }
 
-        // 刘海左侧的窄像素条（菜单栏色）水平拉伸填充
-        let stripRect = CGRect(x: fillRect.minX - 4, y: fillRect.minY, width: 2, height: fillRect.height)
+        // 刘海左侧的窄像素条（菜单栏色）水平拉伸填充（图像坐标：左上原点）
+        let stripRect = CGRect(x: fillX - 4, y: topOffsetPx, width: 2, height: fillHeightPx)
 
         let output = CGContext(
             data: nil,

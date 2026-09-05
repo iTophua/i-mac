@@ -287,13 +287,14 @@ final class ScreenshotModule: AppModule {
             }
         )
         let hosting = EditorHostingView(rootView: contentView)
-        // 滚轮/触控板捏合 → 画布缩放（工具栏 ScrollView 自己消费其区域内的滚轮）
+        // 滚轮/触控板捏合 → 画布缩放（工具栏 ScrollView 自己消费其区域内的滚轮）。
+        // 步进放缓（1.05），避免一格滚轮跳太多
         hosting.onScrollDelta = { [weak scaleModel] delta in
-            let factor: CGFloat = delta > 0 ? 1.1 : 0.9
+            let factor: CGFloat = delta > 0 ? 1.05 : 0.952
             scaleModel?.apply(factor: factor)
         }
         hosting.onMagnify = { [weak scaleModel] magnification in
-            scaleModel?.apply(factor: 1 + magnification)
+            scaleModel?.apply(factor: 1 + magnification * 0.6)
         }
         window.contentView = hosting
         // 必须激活 app：nonactivating 面板不激活时键盘事件（Esc 退出、文字输入）
@@ -368,8 +369,8 @@ private extension CGRect {
 
 /// 截图设置页（独立 View：@AppStorage 变化驱动重绘，Slider 显隐即时生效）
 private struct ScreenshotSettingsView: View {
-    /// 圆角半径，0 = 关闭
-    @AppStorage("screenshot.cornerRadius") private var cornerRadius = 0.0
+    /// 导出圆角半径，默认 16（0 = 关闭）
+    @AppStorage("screenshot.cornerRadius") private var cornerRadius = 16.0
 
     var body: some View {
         Form {
@@ -377,11 +378,11 @@ private struct ScreenshotSettingsView: View {
             Section("导出") {
                 Toggle("复制/保存时应用圆角", isOn: Binding(
                     get: { cornerRadius > 0 },
-                    set: { on in cornerRadius = on ? 12.0 : 0.0 }
+                    set: { on in cornerRadius = on ? 16.0 : 0.0 }
                 ))
                 if cornerRadius > 0 {
                     LabeledContent("圆角半径") {
-                        Slider(value: $cornerRadius, in: 6...28, step: 2)
+                        Slider(value: $cornerRadius, in: 10...36, step: 2)
                             .frame(width: 160)
                     }
                 }
