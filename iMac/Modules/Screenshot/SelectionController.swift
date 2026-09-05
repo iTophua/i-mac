@@ -2,6 +2,10 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
+extension CGRect {
+    var area: CGFloat { width * height }
+}
+
 /// 可截取窗口（正常图层、有归属与标题）
 struct WindowHit {
     let frame: CGRect
@@ -101,13 +105,15 @@ final class SelectionController {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
 
-        // 整屏截取走按显示器模式：screencapture 全屏输出自动避开刘海区域，
-        // 而 -R 指定矩形会把刘海一起截出来（主屏中央黑块）
+        // 覆盖了某屏 ≥90% 面积视为整屏，走按显示器模式（-D），
+        // 手动拖满全屏（与屏幕 frame 差几像素）也能命中。
+        // -D 输出即整个屏，后续一律以屏 frame 为坐标基准
+        var effectiveRect = rect
         var arguments: [String]
-        if let displayIndex = (NSScreen.screens ?? []).firstIndex(where: {
-            abs($0.frame.width - rect.width) < 1 && abs($0.frame.height - rect.height) < 1
-        }) {
-            arguments = ["-x", "-D\(displayIndex + 1)", "-t", "png", tmpURL.path]
+        if let (_, screen) = Self.dominantScreen(for: rect) {
+            effectiveRect = screen.frame
+            let displayIndex = (NSScreen.screens ?? []).firstIndex(of: screen).map { $0 + 1 } ?? 1
+            arguments = ["-x", "-D\(displayIndex)", "-t", "png", tmpURL.path]
         } else {
             // AppKit 坐标 → screencapture -R 的主屏左上原点坐标
             guard let mainFrame = NSScreen.screens.first?.frame else { return .failure(.captureFailed) }
@@ -124,46 +130,69 @@ final class SelectionController {
             return .failure(.captureFailed)
         }
         guard process.terminationStatus == 0 else { return .failure(.captureFailed) }
-        guard let image = NSImage(contentsOf: tmpURL) else { return .failure(.captureFailed) }
+        guard var image = NSImage(contentsOf: tmpURL) else { return .failure(.captureFailed) }
 
-        // 主屏整屏：填充刘海（screencapture 输出在刘海处是黑块，
-        // 用菜单栏刘海左侧的邻近像素条拉伸填平，视觉上与菜单栏连续）
+        // 统一刘海后处理：整屏（-D）与区域（-R）截图，只要覆盖了主屏刘海
+        // 区域就把它用菜单栏邻近像素填平（系统输出在刘海处是黑块）
         if let mainScreen = NSScreen.screens.first,
            let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-           let filled = Self.fillNotchIfNeeded(cgImage, screen: mainScreen) {
-            let size = NSSize(width: filled.width, height: filled.height)
-            return .success(CapturedShot(image: NSImage(cgImage: filled, size: size), rect: rect))
+           let filled = Self.fillNotchIfNeeded(cgImage, captureRect: effectiveRect, mainScreen: mainScreen) {
+            image = NSImage(cgImage: filled, size: NSSize(width: filled.width, height: filled.height))
         }
-        return .success(CapturedShot(image: image, rect: rect))
+        return .success(CapturedShot(image: image, rect: effectiveRect))
     }
 
-    /// 刘海屏整屏截图后处理：把刘海黑块用菜单栏邻近像素填平。
-    /// 无刘海屏（左右辅助区不存在或无缝衔接）原样返回。
-    private static func fillNotchIfNeeded(_ image: CGImage, screen: NSScreen) -> CGImage? {
-        guard let leftArea = screen.auxiliaryTopLeftArea,
-              let rightArea = screen.auxiliaryTopRightArea,
+    /// 选区覆盖 ≥90% 面积的屏（用于整屏按显示器截取）
+    private static func dominantScreen(for rect: CGRect) -> (CGFloat, NSScreen)? {
+        var best: (CGFloat, NSScreen)?
+        for screen in NSScreen.screens ?? [] {
+            let intersection = rect.intersection(screen.frame)
+            guard !intersection.isNull else { continue }
+            let coverage = intersection.area / screen.frame.area
+            if coverage > 0.9, coverage > (best?.0 ?? 0) {
+                best = (coverage, screen)
+            }
+        }
+        return best
+    }
+
+    /// 刘海填充：captureRect 覆盖主屏刘海区域时，把对应像素块用
+    /// 左侧菜单栏像素条拉伸填平。非刘海屏 / 无交集返回 nil。
+    private static func fillNotchIfNeeded(
+        _ image: CGImage,
+        captureRect: CGRect,
+        mainScreen: NSScreen
+    ) -> CGImage? {
+        guard let leftArea = mainScreen.auxiliaryTopLeftArea,
+              let rightArea = mainScreen.auxiliaryTopRightArea,
               rightArea.minX - leftArea.maxX > 1
         else { return nil }
 
-        let scale = CGFloat(image.width) / screen.frame.width
-        // 刘海矩形（CGImage 顶左原点，菜单栏位于图像顶部）
-        let notchRect = CGRect(
-            x: leftArea.maxX * scale,
-            y: 0,
-            width: (rightArea.minX - leftArea.maxX) * scale,
-            height: leftArea.height * scale
+        // 刘海全局矩形（主屏 AppKit 坐标；主屏 origin 为 (0,0)）
+        let notchGlobal = CGRect(
+            x: leftArea.maxX,
+            y: leftArea.minY,
+            width: rightArea.minX - leftArea.maxX,
+            height: leftArea.height
         )
-        guard notchRect.minX > 4, notchRect.width > 1,
-              image.width > Int(notchRect.maxX)
+        let intersection = notchGlobal.intersection(captureRect)
+        guard !intersection.isNull, intersection.area > 0 else { return nil }
+
+        // 逻辑坐标 → 截图像素（CGImage 顶左原点）
+        let scaleX = CGFloat(image.width) / captureRect.width
+        let scaleY = CGFloat(image.height) / captureRect.height
+        let fillRect = CGRect(
+            x: (intersection.minX - captureRect.minX) * scaleX,
+            y: (captureRect.maxY - intersection.maxY) * scaleY,
+            width: intersection.width * scaleX,
+            height: intersection.height * scaleY
+        )
+        guard fillRect.minX > 4, fillRect.width > 1,
+              image.width > Int(fillRect.maxX), fillRect.maxY < CGFloat(image.height)
         else { return nil }
 
-        // 刘海左侧的 1px 像素条（菜单栏色）水平拉伸填充
-        let stripRect = CGRect(
-            x: notchRect.minX - 4,
-            y: 0,
-            width: 2,
-            height: notchRect.height
-        )
+        // 刘海左侧的窄像素条（菜单栏色）水平拉伸填充
+        let stripRect = CGRect(x: fillRect.minX - 4, y: fillRect.minY, width: 2, height: fillRect.height)
 
         let output = CGContext(
             data: nil,
@@ -174,10 +203,12 @@ final class SelectionController {
             space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
-        guard let output else { return nil }
+        guard let output,
+              let strip = image.cropping(to: stripRect.integral)
+        else { return nil }
         output.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
         output.interpolationQuality = .medium
-        output.draw(image.cropping(to: stripRect.integral) ?? image, in: notchRect)
+        output.draw(strip, in: fillRect)
         return output.makeImage()
     }
 

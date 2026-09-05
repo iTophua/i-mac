@@ -12,6 +12,11 @@ enum AnnotationKind: Equatable {
     case mosaic
     case blur
     case number(Int)
+
+    var isText: Bool {
+        if case .text = self { return true }
+        return false
+    }
 }
 
 /// 单个标注（归一化到 0–1 图片坐标系，导出时按图片像素还原）
@@ -27,6 +32,8 @@ struct Annotation: Identifiable, Equatable {
     /// 线条是否虚线（矩形/椭圆/箭头/直线/画笔；dash 长度与线宽成比例，
     /// 预览与导出自动保持一致）
     var dashed: Bool = false
+    /// 文字是否描边（仅文字标注）
+    var stroked: Bool = false
 
     static func == (lhs: Annotation, rhs: Annotation) -> Bool { lhs.id == rhs.id }
 }
@@ -67,7 +74,7 @@ final class AnnotationViewModel: ObservableObject {
             case .arrow: return "箭头 · 从起点拖向终点"
             case .line: return "直线 · 拖拽绘制"
             case .pen: return "画笔 · 按住自由绘制"
-            case .text: return "文字 · 点击画面输入，↩ 确认"
+            case .text: return "文字 · 点击画面输入；Enter 换行，⌘Enter/点击空白确认，Esc 取消；粗细决定字号"
             case .mosaic: return "马赛克 · 拖选要打码的区域"
             case .blur: return "模糊 · 拖选要虚化的区域"
             case .number: return "序号 · 点击画面放置自动递增数字"
@@ -92,6 +99,79 @@ final class AnnotationViewModel: ObservableObject {
     @Published var fillShapes = false
     /// 虚线开关（矩形/椭圆/箭头/直线/画笔生效）
     @Published var dashedLines = false
+    /// 文字描边开关（仅文字标注）
+    @Published var textStroke = false
+    /// 选中的标注（nil = 未选中）。选中后颜色/线型/粗细/填充的修改
+    /// 直接作用于该标注，否则作用于新建默认值
+    @Published var selectedID: UUID?
+
+    var selectedIndex: Int? { annotations.firstIndex(where: { $0.id == selectedID }) }
+    var selectedAnnotation: Annotation? { selectedIndex.map { annotations[$0] } }
+
+    /// 命中检测（后绘制的优先）；返回是否命中并更新选中态
+    @discardableResult
+    func select(at point: CGPoint) -> Bool {
+        for annotation in annotations.reversed() {
+            if annotation.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) {
+                selectedID = annotation.id
+                return true
+            }
+        }
+        selectedID = nil
+        return false
+    }
+
+    func deselect() { selectedID = nil }
+
+    // 属性显示/应用：选中标注优先，无选中时读写全局默认
+    var effectiveColor: NSColor { selectedAnnotation?.color ?? color }
+    var effectiveLineWidth: CGFloat { selectedAnnotation?.lineWidth ?? lineWidth }
+    var effectiveFilled: Bool { selectedAnnotation?.filled ?? fillShapes }
+    var effectiveDashed: Bool { selectedAnnotation?.dashed ?? dashedLines }
+    var effectiveTextStroke: Bool { selectedAnnotation?.stroked ?? textStroke }
+
+    func applyColor(_ newColor: NSColor) {
+        if let index = selectedIndex { annotations[index].color = newColor } else { color = newColor }
+    }
+
+    func applyLineWidth(_ value: CGFloat) {
+        if let index = selectedIndex { annotations[index].lineWidth = value } else { lineWidth = value }
+    }
+
+    func toggleFill() {
+        if let index = selectedIndex { annotations[index].filled.toggle() } else { fillShapes.toggle() }
+    }
+
+    func toggleDash() {
+        if let index = selectedIndex { annotations[index].dashed.toggle() } else { dashedLines.toggle() }
+    }
+
+    func toggleTextStroke() {
+        if let index = selectedIndex { annotations[index].stroked.toggle() } else { textStroke.toggle() }
+    }
+
+    func deleteSelected() {
+        guard let index = selectedIndex else { return }
+        let removed = annotations.remove(at: index)
+        redoStack.append(removed)
+        if case .number = removed.kind {
+            nextNumber = max(1, nextNumber - 1)
+        }
+        selectedID = nil
+    }
+
+    /// 平移选中标注（delta 归一化坐标；画笔需平移全部轨迹点）
+    func moveSelected(by delta: CGPoint) {
+        guard let index = selectedIndex else { return }
+        var annotation = annotations[index]
+        annotation.rect.origin.x += delta.x
+        annotation.rect.origin.y += delta.y
+        if case .pen(var points) = annotation.kind {
+            points = points.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
+            annotation.kind = .pen(points)
+        }
+        annotations[index] = annotation
+    }
     /// 下一个序号（number 工具自动递增）
     @Published private(set) var nextNumber = 1
 
@@ -201,9 +281,8 @@ final class AnnotationViewModel: ObservableObject {
         redoStack.removeAll()
     }
 
-    /// 添加文本标注（视图输入完成后调用）。
-    /// 字号约定 fontSize = lineWidth × 5（画布坐标），色块 = 文本 + 2×pad；
-    /// rect 携带色块尺寸，预览/导出按框高反推字号，保证两边一致。
+    /// 添加文本标注（多行）。字号 = lineWidth × 5（画布坐标），
+    /// rect 携带色块/文本尺寸，预览/导出按同公式还原，保证一致。
     func addText(_ text: String, at point: CGPoint, canvasSize: CGSize) {
         guard !text.isEmpty, canvasSize.width > 0, canvasSize.height > 0 else { return }
         let fontSize = max(13, lineWidth * 5)
@@ -220,7 +299,10 @@ final class AnnotationViewModel: ObservableObject {
                     y: point.y,
                     width: (textSize.width + pad * 2) / canvasSize.width,
                     height: (textSize.height + pad * 2) / canvasSize.height
-                )
+                ),
+                filled: fillShapes,
+                dashed: false,
+                stroked: textStroke
             )
         )
     }

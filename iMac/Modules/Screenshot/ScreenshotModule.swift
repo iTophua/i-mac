@@ -199,14 +199,16 @@ final class ScreenshotModule: AppModule {
         openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
     }
 
-    /// 工具栏 + 间距的额外窗口高度（与编辑器布局约定一致）
-    private static let editorToolbarExtra: CGFloat = 58
+    /// 工具栏 + 间距的额外窗口高度（与编辑器布局约定一致，留足余量防挤压）
+    private static let editorToolbarExtra: CGFloat = 68
+    /// 工具栏最小需求宽度（窄截图时窗口加宽到此值，画布居中）
+    private static let editorMinWidth: CGFloat = 680
 
     private func openEditor(shot: SelectionController.CapturedShot) {
         editorWindow?.close()
 
         let toolbarExtraHeight = Self.editorToolbarExtra
-        let minToolbarWidth: CGFloat = 600
+        let minToolbarWidth = Self.editorMinWidth
 
         // 大图自动缩小 fit 可视区（全屏截图也能放下工具栏）
         let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame
@@ -222,10 +224,11 @@ final class ScreenshotModule: AppModule {
             width: max(shot.rect.width * initialScale, minToolbarWidth),
             height: shot.rect.height * initialScale + toolbarExtraHeight
         )
-        // 画布尽量贴回原选区位置（工具栏挂在选区下方）
+        // 画布左上角对齐原选区位置：窗口顶 = 选区顶，工具栏垂在选区下方；
+        // 窗口比画布宽时画布居中（水平中心 = 选区中心）
         var origin = CGPoint(
             x: shot.rect.midX - size.width / 2,
-            y: shot.rect.minY + shot.rect.height * (1 - initialScale) / 2 - toolbarExtraHeight
+            y: shot.rect.minY
         )
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
@@ -254,11 +257,18 @@ final class ScreenshotModule: AppModule {
                     width: max(shot.rect.width * scale, minToolbarWidth),
                     height: shot.rect.height * scale + Self.editorToolbarExtra
                 )
-                let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
-                let clampedX = min(max(center.x - newSize.width / 2, visible.minX), visible.maxX - newSize.width)
-                let clampedY = min(max(center.y - newSize.height / 2, visible.minY), visible.maxY - newSize.height)
+                // 缩放保持画布左上角不动（窗口顶 = 画布顶）
+                var newOrigin = window.frame.origin
+                if newOrigin.y + newSize.height > visible.maxY {
+                    newOrigin.y = visible.maxY - newSize.height
+                }
+                newOrigin.y = max(newOrigin.y, visible.minY)
+                if newOrigin.x + newSize.width > visible.maxX {
+                    newOrigin.x = visible.maxX - newSize.width
+                }
+                newOrigin.x = max(newOrigin.x, visible.minX)
                 window.setFrame(
-                    NSRect(x: clampedX, y: clampedY, width: newSize.width, height: newSize.height),
+                    NSRect(origin: newOrigin, size: newSize),
                     display: true,
                     animate: false
                 )

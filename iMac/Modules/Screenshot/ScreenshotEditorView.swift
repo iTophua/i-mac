@@ -22,6 +22,9 @@ struct ScreenshotEditorView: View {
     @State private var effectCache = EffectTileCache()
     /// 无工具拖动窗口的起始 frame（AppKit 坐标）
     @State private var windowDragStart: NSPoint?
+    /// 无工具拖动标注时的目标与上次位置（归一化）
+    @State private var annotationDragID: UUID?
+    @State private var annotationDragPoint: CGPoint?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
     @State private var hoverHint: String?
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
@@ -53,7 +56,17 @@ struct ScreenshotEditorView: View {
         }
         .onKeyPress(phases: .down) { press in
             if press.key == .return, press.modifiers.contains(.command) {
-                copyAction()
+                // ⌘Enter：确认文字输入；无输入时复制截图
+                if textInput != nil {
+                    commitTextInput()
+                } else {
+                    copyAction()
+                }
+                return .handled
+            }
+            if press.key == .delete, textInput == nil {
+                // 删除选中的标注
+                viewModel.deleteSelected()
                 return .handled
             }
             if press.key == KeyEquivalent("s"), press.modifiers.contains(.command) {
@@ -71,6 +84,10 @@ struct ScreenshotEditorView: View {
     private func handleEscape() {
         if textInput != nil {
             textInput = nil
+            textInputPosition = nil
+        } else if viewModel.selectedID != nil {
+            // 先取消选中，再按一次才退出（避免误关）
+            viewModel.deselect()
         } else {
             onDismiss()
         }
@@ -131,8 +148,26 @@ struct ScreenshotEditorView: View {
                     .onChanged { value in
                         guard textInput == nil else { return }
                         if viewModel.currentTool == nil {
-                            // 无工具：拖动画布 = 移动编辑器窗口（不误画标注）
-                            moveWindow(by: value.translation)
+                            // 无工具：按下点命中标注 → 拖动该标注；否则移动编辑器窗口
+                            if annotationDragID == nil && windowDragStart == nil {
+                                let start = normalize(value.startLocation, in: geometry.size)
+                                if viewModel.select(at: start) {
+                                    annotationDragID = viewModel.selectedID
+                                    annotationDragPoint = start
+                                }
+                            }
+                            if annotationDragID != nil, viewModel.selectedID == annotationDragID {
+                                let current = normalize(value.location, in: geometry.size)
+                                if let last = annotationDragPoint {
+                                    viewModel.moveSelected(by: CGPoint(
+                                        x: current.x - last.x,
+                                        y: current.y - last.y
+                                    ))
+                                }
+                                annotationDragPoint = current
+                            } else {
+                                moveWindow(by: value.translation)
+                            }
                         } else {
                             let start = normalize(value.startLocation, in: geometry.size)
                             let current = normalize(value.location, in: geometry.size)
@@ -144,25 +179,47 @@ struct ScreenshotEditorView: View {
                     }
                     .onEnded { _ in
                         windowDragStart = nil
+                        annotationDragID = nil
+                        annotationDragPoint = nil
                         guard viewModel.currentTool != nil else { return }
                         if viewModel.currentTool == .text {
-                            textInputPosition = viewModel.draftStart
-                            textInput = ""
-                            DispatchQueue.main.async { textFocused = true }
+                            openTextInput(at: viewModel.draftStart)
                         } else {
                             _ = viewModel.endDraft()
                         }
                     }
             )
             .onTapGesture { location in
-                guard viewModel.currentTool == .text else { return }
                 let normalized = normalize(location, in: geometry.size)
-                textInputPosition = normalized
-                textInput = ""
-                DispatchQueue.main.async { textFocused = true }
+                if viewModel.currentTool == .text {
+                    // 文字工具：点击别处 = 确认当前文字并在新位置开输入框
+                    commitTextInput()
+                    openTextInput(at: normalized)
+                } else if viewModel.currentTool == nil {
+                    // 无工具：点选标注（空白处取消选中）
+                    viewModel.select(at: normalized)
+                }
             }
         }
         .frame(width: canvasSize.width, height: canvasSize.height)
+    }
+
+    /// 开启文字输入（归一化位置）
+    private func openTextInput(at point: CGPoint?) {
+        guard let point else { return }
+        textInputPosition = point
+        textInput = ""
+        DispatchQueue.main.async { textFocused = true }
+    }
+
+    /// 确认当前文字输入（⌘Enter / 点击别处时调用）
+    private func commitTextInput() {
+        defer {
+            textInput = nil
+            textInputPosition = nil
+        }
+        guard let text = textInput, !text.isEmpty, let position = textInputPosition else { return }
+        viewModel.addText(text, at: position, canvasSize: canvasSize)
     }
 
     /// 无工具状态下拖动：整窗平移（SwiftUI translation y 向下，AppKit y 向上）
@@ -183,10 +240,16 @@ struct ScreenshotEditorView: View {
     /// 提示条文案：悬停中的按钮优先，否则显示当前工具用法
     private var statusHint: String {
         if let hoverHint { return hoverHint }
+        if textInput != nil {
+            return "Enter 换行 · ⌘Enter 或点击空白确认 · Esc 取消"
+        }
+        if viewModel.selectedAnnotation != nil {
+            return "已选中标注 · 拖动移动 · 改颜色/线型/粗细/填充 · ⌫ 删除 · 点空白取消"
+        }
         if let tool = viewModel.currentTool {
             return "\(tool.hint) · 再次点击工具取消"
         }
-        return "拖动可移动截图 · 点选工具开始标注 · ⌘↩ 复制 ⌘S 保存 ⌘P 贴图 Esc 退出"
+        return "拖动空白移动截图 · 点选标注可编辑 · 点选工具开始标注 · ⌘↩ 复制 Esc 退出"
     }
 
     @ViewBuilder
@@ -194,6 +257,20 @@ struct ScreenshotEditorView: View {
         Canvas { context, size in
             for annotation in viewModel.annotations + (viewModel.draftAnnotation.map { [$0] } ?? []) {
                 draw(annotation, in: &context, canvasSize: size)
+            }
+            // 选中标注的虚线包围框（提示属性修改/拖动/删除目标）
+            if let selected = viewModel.selectedAnnotation {
+                let rect = CGRect(
+                    x: selected.rect.minX * size.width - 3,
+                    y: selected.rect.minY * size.height - 3,
+                    width: selected.rect.width * size.width + 6,
+                    height: selected.rect.height * size.height + 6
+                )
+                context.stroke(
+                    Path(rect),
+                    with: .color(.accentColor),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
             }
         }
         .allowsHitTesting(false)
@@ -250,21 +327,38 @@ struct ScreenshotEditorView: View {
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: dash))
 
         case .text(let text):
-            // 色块底 + 白字，字号按框高反推（与导出公式一致）
-            let fontSize = max(11, rect.height - 14)
-            let box = Path(roundedRect: rect, cornerRadius: 5)
-            context.fill(box, with: .color(color.opacity(0.92)))
+            // 字号 = lineWidth×5（导出同公式）；filled = 色块+白字，否则纯色字；
+            // stroked = 8 向偏移描边（近似 NSAttributedString 外描边）
+            let fontSize = max(11, annotation.lineWidth * 5 * (canvasSize.width / shot.image.size.width))
+            let pad: CGFloat = 7
+            if annotation.filled {
+                let box = Path(roundedRect: rect, cornerRadius: 5)
+                context.fill(box, with: .color(color.opacity(0.92)))
+            }
+            let textColor: Color = annotation.filled ? .white : color
             let resolved = context.resolve(
                 Text(text)
                     .font(.system(size: fontSize, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(textColor)
             )
-            // 足够宽的 proposal 防止长文换行（导出为单行，预览需一致）
+            // 宽裕 proposal：仅在文字自身含 \n 处换行（多行）
             let textSize = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
-            context.draw(
-                resolved,
-                at: CGPoint(x: rect.minX + 7 + textSize.width / 2, y: rect.midY)
-            )
+            let center = CGPoint(x: rect.minX + pad + textSize.width / 2, y: rect.minY + pad + textSize.height / 2)
+            if annotation.stroked {
+                let strokeColor: Color = annotation.filled ? .black : .white
+                let strokeText = context.resolve(
+                    Text(text)
+                        .font(.system(size: fontSize, weight: .bold))
+                        .foregroundColor(strokeColor)
+                )
+                for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    context.draw(
+                        strokeText,
+                        at: CGPoint(x: center.x + dx * 1.2, y: center.y + dy * 1.2)
+                    )
+                }
+            }
+            context.draw(resolved, at: center)
 
         case .mosaic, .blur:
             if let tile = effectTile(for: annotation) {
@@ -358,7 +452,8 @@ struct ScreenshotEditorView: View {
 
                 groupDivider
 
-                // 颜色粗细组
+                // 样式组：颜色 → 线条类型 → 线条粗细 → 填充（文字工具时含描边）。
+                // 有选中标注时全部作用于该标注，否则作用于新建默认值
                 toolGroup {
                     ForEach(AnnotationViewModel.palette, id: \.self) { paletteColor in
                         Circle()
@@ -369,66 +464,91 @@ struct ScreenshotEditorView: View {
                                     Circle().strokeBorder(.white, lineWidth: 1.5)
                                 }
                             }
-                            .onTapGesture { viewModel.color = paletteColor }
+                            .onTapGesture { viewModel.applyColor(paletteColor) }
                             .help("颜色")
                             .onHover { hovering in
-                                hoverHint = hovering ? "标注颜色" : nil
+                                hoverHint = hovering ? styleTargetHint("标注颜色") : nil
                             }
                     }
                     ColorPicker("", selection: Binding(
-                        get: { Color(nsColor: viewModel.color) },
-                        set: { viewModel.color = NSColor($0) }
+                        get: { Color(nsColor: viewModel.effectiveColor) },
+                        set: { viewModel.applyColor(NSColor($0)) }
                     ))
                     .labelsHidden()
                     .frame(width: 22)
                     .help("自定义颜色")
                     .onHover { hovering in
-                        hoverHint = hovering ? "自定义任意颜色" : nil
+                        hoverHint = hovering ? styleTargetHint("自定义任意颜色") : nil
                     }
 
-                    Slider(value: $viewModel.lineWidth, in: 2...12)
-                        .frame(width: 56)
-                        .help("粗细（文字工具时同时决定字号）")
-                        .onHover { hovering in
-                            hoverHint = hovering ? "粗细 · 文字工具时同时决定字号" : nil
-                        }
-
-                    // 填充开关：矩形/椭圆是否带半透明底色
+                    // 线条类型：虚线/实线
                     Button {
-                        viewModel.fillShapes.toggle()
-                    } label: {
-                        Image(systemName: "square.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(viewModel.fillShapes ? Color.white : Color.primary)
-                            .frame(width: 26, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: DS.Radius.control)
-                                    .fill(viewModel.fillShapes ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("矩形/椭圆填充开关")
-                    .onHover { hovering in
-                        hoverHint = hovering ? (viewModel.fillShapes ? "填充开 · 矩形/椭圆带半透明底色" : "填充关 · 矩形/椭圆仅边框") : nil
-                    }
-
-                    // 虚线开关：矩形/椭圆/箭头/直线/画笔的线条样式
-                    Button {
-                        viewModel.dashedLines.toggle()
+                        viewModel.toggleDash()
                     } label: {
                         Image(systemName: "rectangle.dashed")
                             .font(.system(size: 13))
-                            .foregroundStyle(viewModel.dashedLines ? Color.white : Color.primary)
+                            .foregroundStyle(viewModel.effectiveDashed ? Color.white : Color.primary)
                             .frame(width: 26, height: 24)
                             .background(
                                 RoundedRectangle(cornerRadius: DS.Radius.control)
-                                    .fill(viewModel.dashedLines ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                                    .fill(viewModel.effectiveDashed ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("虚线/实线开关")
+                    .help("虚线/实线")
                     .onHover { hovering in
-                        hoverHint = hovering ? (viewModel.dashedLines ? "虚线 · 形状与画笔以虚线绘制" : "实线 · 形状与画笔以实线绘制") : nil
+                        hoverHint = hovering ? styleTargetHint(viewModel.effectiveDashed ? "虚线 · 形状与画笔以虚线绘制" : "实线 · 形状与画笔以实线绘制") : nil
+                    }
+
+                    // 线条粗细（文字工具时同时决定字号）
+                    Slider(value: Binding(
+                        get: { viewModel.effectiveLineWidth },
+                        set: { viewModel.applyLineWidth($0) }
+                    ), in: 2...12)
+                    .frame(width: 56)
+                    .help("粗细（文字工具时同时决定字号）")
+                    .onHover { hovering in
+                        hoverHint = hovering ? styleTargetHint("粗细 · 文字工具时同时决定字号") : nil
+                    }
+
+                    // 填充：矩形/椭圆半透明底色；文字 = 色块底
+                    Button {
+                        viewModel.toggleFill()
+                    } label: {
+                        Image(systemName: "square.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(viewModel.effectiveFilled ? Color.white : Color.primary)
+                            .frame(width: 26, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.Radius.control)
+                                    .fill(viewModel.effectiveFilled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("填充开关")
+                    .onHover { hovering in
+                        hoverHint = hovering ? styleTargetHint("填充 · 矩形/椭圆底色，文字色块底") : nil
+                    }
+
+                    // 文字描边（仅文字工具有意义）
+                    if viewModel.currentTool == .text || viewModel.selectedAnnotation?.kind.isText == true {
+                        Button {
+                            viewModel.toggleTextStroke()
+                        } label: {
+                            Image(systemName: "textformat.size") 
+                                .font(.system(size: 12))
+                                .foregroundStyle(viewModel.effectiveTextStroke ? Color.white : Color.primary)
+                                .frame(width: 26, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DS.Radius.control)
+                                        .fill(viewModel.effectiveTextStroke ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("文字描边")
+                        .onHover { hovering in
+                            hoverHint = hovering ? styleTargetHint("文字描边 · 对比色外描边") : nil
+                        }
                     }
                 }
 
@@ -488,7 +608,12 @@ struct ScreenshotEditorView: View {
     }
 
     private func isColorSelected(_ paletteColor: NSColor) -> Bool {
-        Color(nsColor: viewModel.color) == Color(nsColor: paletteColor)
+        Color(nsColor: viewModel.effectiveColor) == Color(nsColor: paletteColor)
+    }
+
+    /// 样式提示前缀：作用于选中标注 / 作用于新标注
+    private func styleTargetHint(_ text: String) -> String {
+        viewModel.selectedAnnotation != nil ? "选中标注 · \(text)" : text
     }
 
     private var groupDivider: some View {
@@ -569,30 +694,36 @@ struct ScreenshotEditorView: View {
 
     // MARK: - 文本输入浮层
 
+    // MARK: - 文本输入浮层（多行：Enter 换行，⌘Enter/点击别处确认，Esc 取消）
+
     private func textEntryField(text: String, position: CGPoint, geometrySize: CGSize) -> some View {
-        TextField("输入文字，↩ 确认", text: $textInput ?? "")
-            .textFieldStyle(.plain)
-            .foregroundStyle(.white)
-            .font(.system(size: max(13, viewModel.lineWidth * 5), weight: .bold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+        let fontSize = max(13, viewModel.effectiveLineWidth * 5)
+        let filled = viewModel.effectiveFilled
+        return TextEditor(text: $textInput ?? "")
+            .font(.system(size: fontSize, weight: .bold))
+            .foregroundStyle(filled ? .white : Color(nsColor: viewModel.effectiveColor))
+            .scrollContentBackground(.hidden)
+            .frame(width: 220, height: fontSize + 34)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: 5)
-                    .fill(Color(nsColor: viewModel.color).opacity(0.92))
+                    .fill(
+                        filled
+                            ? Color(nsColor: viewModel.effectiveColor).opacity(0.92)
+                            : Color.black.opacity(0.25)
+                    )
             )
-            .focused($textFocused)
-            .frame(width: 200)
-            .position(
-                x: min(max(100, position.x * geometrySize.width), geometrySize.width - 100),
-                y: position.y * geometrySize.height
-            )
-            .onSubmit {
-                if let textInput {
-                    viewModel.addText(textInput, at: position, canvasSize: geometrySize)
-                }
-                self.textInput = nil
-                self.textInputPosition = nil
+            .overlay {
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5)
             }
+            .focused($textFocused)
+            .position(
+                x: min(max(110, position.x * geometrySize.width), geometrySize.width - 110),
+                y: min(position.y * geometrySize.height, geometrySize.height - (fontSize + 34) / 2)
+            )
     }
 
     // MARK: - OCR 浮层

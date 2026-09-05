@@ -158,7 +158,8 @@ enum AnnotationExporter {
         }
     }
 
-    /// 文字标注：色块底（所选色 92%）+ 白字，字号按色块框高反推（与预览一致）
+    /// 文字标注：支持多行；filled = 色块底+白字，否则纯色字；
+    /// stroked = 文字外描边（对比色）。字号 = lineWidth × 5（与预览一致）
     private static func drawText(
         _ text: String,
         annotation: Annotation,
@@ -166,33 +167,47 @@ enum AnnotationExporter {
         pixelRect: CGRect
     ) {
         let pad: CGFloat = 7
-        let fontSize = max(13, pixelRect.height - pad * 2)
-        let font = NSFont.boldSystemFont(ofSize: fontSize)
-        let attributed = NSAttributedString(string: text, attributes: [
-            .font: font,
-            .foregroundColor: NSColor.white,
-        ])
+        let fontSize = max(13, annotation.lineWidth * 5)
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.boldSystemFont(ofSize: fontSize),
+        ]
+        if annotation.filled {
+            attributes[.foregroundColor] = NSColor.white
+            if annotation.stroked {
+                attributes[.strokeWidth] = -3.0
+                attributes[.strokeColor] = NSColor.black
+            }
+        } else {
+            attributes[.foregroundColor] = annotation.color
+            if annotation.stroked {
+                attributes[.strokeWidth] = -3.0
+                attributes[.strokeColor] = NSColor.white
+            }
+        }
+        let attributed = NSAttributedString(string: text, attributes: attributes)
 
-        let path = CGPath(
-            roundedRect: pixelRect,
-            cornerWidth: 5,
-            cornerHeight: 5,
-            transform: nil
-        )
-        context.saveGState()
-        context.addPath(path)
-        context.clip()
-        context.setFillColor(annotation.color.withAlphaComponent(0.92).cgColor)
-        context.fill(pixelRect)
-        context.restoreGState()
-
-        let textSize = attributed.size()
-        attributed.draw(
-            at: CGPoint(
-                x: pixelRect.minX + pad,
-                y: pixelRect.midY - textSize.height / 2
+        if annotation.filled {
+            let path = CGPath(
+                roundedRect: pixelRect,
+                cornerWidth: 5,
+                cornerHeight: 5,
+                transform: nil
             )
+            context.saveGState()
+            context.addPath(path)
+            context.clip()
+            context.setFillColor(annotation.color.withAlphaComponent(0.92).cgColor)
+            context.fill(pixelRect)
+            context.restoreGState()
+        }
+
+        let textRect = CGRect(
+            x: pixelRect.minX + pad,
+            y: pixelRect.minY + 2,
+            width: pixelRect.width - pad * 2,
+            height: pixelRect.height - 4
         )
+        attributed.draw(in: textRect)
     }
 
     /// 区域效果：马赛克（像素化）或高斯模糊；裁剪/处理基于原图像素坐标（左上原点）
