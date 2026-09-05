@@ -65,18 +65,18 @@ private struct SystemCareSettingsView: View {
                 Button("打开监控面板") { CommandRegistry.shared.perform(id: "monitor.panel") }
             }
             case .clean: SubPageView(title: "智能清理", icon: "sparkles", tint: .cyan, back: { subpage = .overview }) {
-                Text("扫描系统垃圾（缓存/日志/下载残留）、大文件定位、废纸篓清理，全部执行前可预览清单。")
+                Text("扫描系统垃圾、开发垃圾、废纸篓与大文件，执行前逐项预览；「垃圾清理」菜单聚焦系统垃圾、开发垃圾与废纸篓三类。")
                     .font(.callout).foregroundStyle(.secondary)
                 Text("扫描结果按大小排序，勾选后一键安全清理。")
                     .font(.callout).foregroundStyle(.secondary)
-                Button("立即智能扫描") { CommandRegistry.shared.perform(id: "clean.smartScan") }
+                Button("打开智能扫描") { CleanModule.shared.openScanWindowPublic(page: .smartScan) }
             }
             case .uninstall: SubPageView(title: "应用卸载", icon: "trash.slash", tint: .indigo, back: { subpage = .overview }) {
-                Text("按应用彻底卸载：可执行文件 + 偏好设置 + 缓存 + 容器残留一并清理，卸载前预览全部将删除的文件。")
+                Text("勾选一个或多个应用批量卸载：应用本体与偏好、缓存、容器等关联残留一并移入废纸篓，可随时找回。运行中的应用会先被退出。")
                     .font(.callout).foregroundStyle(.secondary)
-                Text("内置磁盘透视可按体积浏览大文件分布。")
+                Text("卸载入口在清理中心窗口的「应用卸载」菜单。")
                     .font(.callout).foregroundStyle(.secondary)
-                Button("打开卸载器") { CommandRegistry.shared.perform(id: "console.open") }
+                Button("打开应用卸载") { CleanModule.shared.openScanWindowPublic(page: .appUninstall) }
             }
             }
         }
@@ -98,17 +98,17 @@ private struct SystemCareSettingsView: View {
                 card(
                     icon: "sparkles", tint: .cyan,
                     title: "智能清理",
-                    detail: "垃圾扫描 · 大文件定位 · 废纸篓 · 清理前预览",
-                    action: "立即扫描", secondary: "了解详情",
-                    primaryAction: { CommandRegistry.shared.perform(id: "clean.smartScan") },
+                    detail: "系统垃圾 · 开发垃圾 · 废纸篓 · 大文件，清理前预览",
+                    action: "打开垃圾清理", secondary: "了解详情",
+                    primaryAction: { CleanModule.shared.openScanWindowPublic(page: .junkClean) },
                     enter: { subpage = .clean }
                 )
                 card(
-                    icon: "trash.slash", tint: .indigo,
+                    icon: "arrow.down.app.fill", tint: .indigo,
                     title: "应用卸载",
-                    detail: "彻底卸载（含残留文件） · 磁盘透视",
-                    action: "打开卸载器", secondary: "了解详情",
-                    primaryAction: { CommandRegistry.shared.perform(id: "console.open") },
+                    detail: "多选批量卸载 · 关联残留一并清理（进废纸篓可找回）",
+                    action: "打开应用卸载", secondary: "了解详情",
+                    primaryAction: { CleanModule.shared.openScanWindowPublic(page: .appUninstall) },
                     enter: { subpage = .uninstall }
                 )
 
