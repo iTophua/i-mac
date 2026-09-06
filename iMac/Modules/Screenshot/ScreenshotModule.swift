@@ -214,24 +214,23 @@ final class ScreenshotModule: AppModule {
             NSSound.beep()
             return
         }
-        // 历史窗口若开着：截图期间临时隐藏（NSApp.activate 会把它拉到
-        // 最前，挡住用户要截的目标窗口），流程结束恢复
-        ShotHistoryPanelController.shared.hideForCapture()
+        // 历史窗口若开着：记录层级，activate 顶起后压回原位
+        // （保持可见可截，不影响目标窗口）
+        ShotHistoryPanelController.shared.stashZOrder()
         selectionController.begin { [weak self] result in
             switch result {
             case .success(let shot):
                 self?.openEditor(shot: shot)
             case .failure(let error):
-                if case .cancelled = error {
-                    ShotHistoryPanelController.shared.restoreAfterCapture()
-                    return
-                }
-                ShotHistoryPanelController.shared.restoreAfterCapture()
+                if case .cancelled = error { return }
                 let alert = NSAlert()
                 alert.messageText = "截图失败"
                 alert.informativeText = error.localizedDescription
                 alert.runModal()
             }
+        }
+        DispatchQueue.main.async {
+            ShotHistoryPanelController.shared.reassertZOrder()
         }
     }
 
@@ -317,8 +316,6 @@ final class ScreenshotModule: AppModule {
             onDismiss: { [weak window] in
                 window?.orderOut(nil)
                 self.editorWindow = nil
-                // 截图流程结束：恢复临时隐藏的历史窗口
-                ShotHistoryPanelController.shared.restoreAfterCapture()
             },
             onPin: { image in
                 // 1:1 原始选区尺寸贴图

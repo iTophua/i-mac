@@ -8,23 +8,42 @@ final class ShotHistoryPanelController {
     static let shared = ShotHistoryPanelController()
 
     private var window: NSWindow?
-    /// 截图期间临时隐藏（截图启动会激活本 app，可见的历史窗口会被
-    /// 拉到最前盖住用户要截的目标窗口）
-    private var hiddenForCapture = false
+    /// 截图激活 app 前记录历史窗口在全局窗口栈的位置（其下方第一个
+    /// 窗口 number；0 = 已在最底），激活后压回原层级——窗口保持可见
+    /// 可截，也不会被 activate 顶到最前挡住目标
+    private var zBelowNumber: Int = -1
 
-    func hideForCapture() {
-        // 历史窗口是当前 key window（用户正在与它交互，可能就要截它）
-        // → 不隐藏，保持原层序可被框选截取；在后台（用户在操作其他 app，
-        // activate 会把它顶到最前挡住目标）→ 临时隐藏
-        guard let window, window.isVisible, !window.isKeyWindow else { return }
-        hiddenForCapture = true
-        window.orderOut(nil)
+    /// activate 前调用：记录当前全局层序
+    func stashZOrder() {
+        guard let window, window.isVisible else {
+            zBelowNumber = -1
+            return
+        }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let numbers = list.compactMap { $0[kCGWindowNumber as String] as? Int }
+        if let idx = numbers.firstIndex(of: window.windowNumber), idx + 1 < numbers.count {
+            zBelowNumber = numbers[idx + 1]
+        } else {
+            zBelowNumber = 0 // 已在最底
+        }
     }
 
-    func restoreAfterCapture() {
-        guard hiddenForCapture else { return }
-        hiddenForCapture = false
-        window?.makeKeyAndOrderFront(nil)
+    /// activate 后调用（建议 async）：把窗口压回 stash 时的层级
+    func reassertZOrder() {
+        guard let window, window.isVisible, zBelowNumber >= 0 else { return }
+        let target = zBelowNumber
+        zBelowNumber = -1
+        if target == 0 {
+            window.orderBack(nil)
+            return
+        }
+        // 目标窗口若已消失则退化为压底
+        let exists = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], CGWindowID(target)) as? [[String: Any]])?.isEmpty == false
+        if exists {
+            window.order(.below, relativeTo: target)
+        } else {
+            window.orderBack(nil)
+        }
     }
 
     func show() {
