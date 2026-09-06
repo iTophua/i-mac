@@ -83,8 +83,17 @@ struct SelectionOverlayView: View {
             captureFullScreen()
         }
         .onTapGesture {
-            // 单击：悬停窗口 → 截窗口；否则忽略（需拖拽）
-            if let frame = state.hoveredWindowFrame {
+            // 已有拖拽选区：单击 = 确认该选区（此前误走"截悬停窗口"，
+            // 悬停桌面时直接输出整屏）
+            if let rect = state.effectiveRect, state.fullScreenFrame == nil {
+                Task { await complete(rect: rect) }
+                return
+            }
+            // 无选区：单击 = 截取悬停窗口；整屏伪窗口除外
+            // （单击桌面误触整屏；整屏走双击/空格专属入口）
+            if let frame = state.hoveredWindowFrame,
+               frame.width < screen.frame.width * 0.98
+                || frame.height < screen.frame.height * 0.98 {
                 Task { await complete(rect: frame) }
             }
         }

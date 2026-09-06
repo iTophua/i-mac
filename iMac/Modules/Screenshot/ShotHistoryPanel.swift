@@ -29,10 +29,19 @@ final class ShotHistoryPanelController {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.contentView = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
+        // 玻璃材质由 AppKit 层承载（NSVisualEffectView behindWindow）；
+        // SwiftUI Material 在 NSHostingView 清底场景渲染不可靠
+        let hosting = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
             ShotHistoryQuickLook.shared.hide()
             window?.orderOut(nil)
         }))
+        hosting.autoresizingMask = [.width, .height]
+        let effect = NSVisualEffectView()
+        effect.material = .sidebar
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.addSubview(hosting)
+        window.contentView = effect
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -84,8 +93,6 @@ struct ShotHistoryView: View {
         ZStack {
             gridPane
         }
-        .background(.ultraThickMaterial)
-        .ignoresSafeArea(edges: .top)
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()
