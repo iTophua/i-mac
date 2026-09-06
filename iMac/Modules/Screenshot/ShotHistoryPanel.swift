@@ -111,7 +111,7 @@ struct ShotHistoryView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: DS.Space.s1)], spacing: DS.Space.s1) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: DS.Space.s3)], spacing: DS.Space.s3) {
                         ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                             ThumbnailCell(
                                 item: item,
