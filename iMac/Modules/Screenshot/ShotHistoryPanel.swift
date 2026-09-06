@@ -263,14 +263,7 @@ private struct ThumbnailCell: View {
     @State private var image: NSImage?
 
     var body: some View {
-        VStack(spacing: 2) {
-            // 时间置顶
-            HStack(spacing: 4) {
-                Text(ShotHistoryView.dateFormatter.string(from: item.date))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
+        VStack(spacing: 0) {
             ZStack {
                 Group {
                     if let image {
@@ -284,10 +277,7 @@ private struct ThumbnailCell: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 155)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(DS.hairline)
-                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 // 悬停操作条
                 if hovering {
@@ -316,7 +306,35 @@ private struct ThumbnailCell: View {
                 Button("删除", role: .destructive) { onDelete() }
             }
 
+            // 卡片底部信息条：时间 + 像素尺寸
+            HStack(spacing: 6) {
+                Image(systemName: "photo")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                Text(ShotHistoryView.dateFormatter.string(from: item.date))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(item.pixelWidth)×\(item.pixelHeight)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.045))
         }
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(DS.hairline)
+        }
+        .shadow(
+            color: .black.opacity(hovering ? 0.22 : 0.07),
+            radius: hovering ? 8 : 3,
+            y: hovering ? 4 : 1
+        )
+        .scaleEffect(hovering ? 1.012 : 1)
+        .animation(.easeOut(duration: 0.15), value: hovering)
         .task {
             image = ShotHistoryStore.shared.thumbnail(for: item)
         }
