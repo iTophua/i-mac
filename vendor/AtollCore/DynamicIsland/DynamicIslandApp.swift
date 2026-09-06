@@ -772,6 +772,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }.store(in: &cancellables)
 
+        Defaults.publisher(.enableSneakPeek, options: []).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateFeatureShortcutAvailability()
+            }
+        }.store(in: &cancellables)
+
         // Pin/unpin the notch above all spaces when the hide option changes:
         // "Never hide" joins the max-level CGSSpace, the hide options leave it.
         Defaults.publisher(.hideNotchOption, options: []).sink { [weak self] _ in
@@ -1317,6 +1323,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateShortcut(.colorPickerPanel, isEnabled: Defaults[.enableShortcuts] && Defaults[.enableColorPickerFeature])
         updateShortcut(.screenAssistantPanel, isEnabled: Defaults[.enableShortcuts] && Defaults[.enableScreenAssistant])
         updateShortcut(.toggleTerminalTab, isEnabled: Defaults[.enableShortcuts] && Defaults[.enableTerminalFeature])
+        // SneakPeek 热键此前不受功能开关管控：功能默认关闭但 ⌘⇧H 仍全局
+        // 注册占用（且弹出的速览面板易被误认为剪贴板）。关闭即释放热键
+        updateShortcut(.toggleSneakPeek, isEnabled: Defaults[.enableShortcuts] && Defaults[.enableSneakPeek])
     }
 
     @MainActor
