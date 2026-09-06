@@ -111,7 +111,7 @@ struct ShotHistoryView: View {
                 emptyState
             } else {
                 ScrollView {
-                    FlowLayout(spacing: DS.Space.s1) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: DS.Space.s1)], spacing: DS.Space.s1) {
                         ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                             ThumbnailCell(
                                 item: item,
@@ -239,15 +239,14 @@ private struct ThumbnailCell: View {
                     if let image {
                         Image(nsImage: image)
                             .resizable()
-                            .scaledToFit()
+                            .scaledToFill()
                     } else {
                         Rectangle()
                             .fill(Color.primary.opacity(0.05))
                     }
                 }
-                .frame(height: 150)
                 .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: 155)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8).strokeBorder(DS.hairline)
@@ -296,43 +295,5 @@ private struct ThumbnailCell: View {
         }
         .buttonStyle(.plain)
         .help(help)
-    }
-}
-
-/// 简单流式布局：子项按自身尺寸紧凑换行（无拉伸/无填充分布的空隙）
-private struct FlowLayout: Layout {
-    var spacing: CGFloat = 4
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: width, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            sub.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }
