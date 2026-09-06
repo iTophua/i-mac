@@ -59,10 +59,17 @@ struct ScreenshotEditorView: View {
     @State private var regionNewRect: CGRect?
     /// 工具栏实际高度（hosting 的 AppKit 坐标（左下原点）判定画布区域用）
     @State private var toolbarHeight: CGFloat = 46
-    /// 导出圆角设置（编辑器显示与导出一致）
+    /// 导出圆角设置（仅作用于导出；编辑期画布直角完整显示）
     @AppStorage("screenshot.cornerRadius") private var cornerRadius = 16.0
+    /// 选区边框颜色（与遮罩阶段一致）
+    @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = "3478F6"
+    private var selectionBorderColor: Color {
+        Color(hex: borderColorHex) ?? .blue
+    }
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
+    /// 窗口移动监听（拖画布=移动整个区域框：松手重裁剪到新位置）
+    @State private var windowMoveObserver: NSObjectProtocol?
 
     var body: some View {
         // 紧贴：截图与工具栏间距收紧到 2pt
@@ -114,12 +121,44 @@ struct ScreenshotEditorView: View {
                 handleEscape()
                 return nil
             }
+            // 拖画布空白 = 移动整个区域框：原生拖窗松手（didMove）后
+            // 从冻结帧按画布新位置重裁剪（内容/标注跟随）
+            windowMoveObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification,
+                object: nil,
+                queue: .main
+            ) { [self] note in
+                guard (note.object as? NSWindow)?.contentView is NSHostingView<ScreenshotEditorView>,
+                      textInput == nil,
+                      regionH == nil, regionV == nil,  // 区域手柄拖动触发的 setFrame 不响应
+                      canvasWindowFrame.width > 1
+                else { return }
+                // 新选区 = 画布当前全局位置（SwiftUI 左上原点）；
+                // 与当前区域差异 <1pt 视为重裁剪 setFrame 回声，跳过
+                let old = activeShot.rect
+                let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+                let dx = abs(canvasWindowFrame.minX - old.minX)
+                let dy = abs(canvasWindowFrame.minY - (mainMaxY - old.maxY))
+                guard dx + dy > 1 else { return }
+                let newRect = canvasWindowFrame
+                Task { @MainActor in
+                    if let newShot = await onRegionChange?(newRect) {
+                        viewModel.migrateAnnotations(from: old, to: newShot.rect)
+                        regionShot = newShot
+                        effectCache.removeAll()
+                    }
+                }
+            }
         }
         .onDisappear {
             if let escMonitor {
                 NSEvent.removeMonitor(escMonitor)
             }
             escMonitor = nil
+            if let windowMoveObserver {
+                NotificationCenter.default.removeObserver(windowMoveObserver)
+            }
+            windowMoveObserver = nil
         }
         .onKeyPress(phases: .down) { press in
             if press.key == .return, press.modifiers.contains(.command) {
@@ -174,9 +213,14 @@ struct ScreenshotEditorView: View {
             ZStack(alignment: .bottom) {
                 Image(nsImage: activeShot.image)
                     .resizable()
-                    .interpolation(.medium) // 显示用中质插值,降低大图缩放开销
+                    .interpolation(.high) // 高质插值：完整还原原区域内容
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: max(0, cornerRadius)))
+                    // 选区边框（设置色；不裁圆角——编辑期完整直角显示，
+                    // 圆角仅作用于导出）
+                    .overlay {
+                        Rectangle()
+                            .strokeBorder(selectionBorderColor, lineWidth: 1.5)
+                    }
 
                 annotationLayer(geometry: geometry)
 

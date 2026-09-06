@@ -291,7 +291,8 @@ final class ScreenshotModule: AppModule {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
+        // 无窗口阴影：选区内完整还原原画面（阴影在画布边缘形成暗带）
+        window.hasShadow = false
         window.isReleasedWhenClosed = false
         // 无工具状态下拖动画布移动窗口（ScreenshotEditorView.moveWindow）
 
