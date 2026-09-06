@@ -24,8 +24,11 @@ final class ShotHistoryPanelController {
         window.title = "截图历史"
         window.minSize = NSSize(width: 640, height: 440)
         window.isReleasedWhenClosed = false
-        // 玻璃材质主题：透明标题栏 + 清底（内容由 ultraThickMaterial 承载）
+        // 玻璃材质主题：fullSizeContentView 让 NSVisualEffectView 铺满
+        // 整窗（含标题栏区域），红绿灯浮于玻璃上，标题栏不再透底分层
+        window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true
+        window.titleVisibility = .visible
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
