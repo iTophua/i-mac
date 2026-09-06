@@ -130,31 +130,32 @@ struct SelectionOverlayView: View {
 
     @ViewBuilder
     private var dimMask: some View {
-        // 变暗遮罩：4 个矩形拼出选区外的区域（不用 mask/compositingGroup，
-        // 拖拽每帧重建时开销大幅低于 mask 方案）
+        // 变暗遮罩：单个 Canvas + even-odd 填充画出圆角洞
+        // （比 mask 合成高效，又保留圆角观感）
         let hole = highlightedRect ?? hoveredWindowLocal
-        if let hole {
-            dimOverlay(around: hole)
-        } else {
-            Rectangle().fill(.black.opacity(0.3))
-        }
-    }
-
-    /// 用上/下/左/右四个矩形把 hole 之外的区域涂暗（局部坐标）
-    private func dimOverlay(around hole: CGRect) -> some View {
-        let bounds = CGRect(origin: .zero, size: screen.frame.size)
-        let top = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, hole.minY))
-        let bottom = CGRect(x: 0, y: hole.maxY, width: bounds.width, height: max(0, bounds.height - hole.maxY))
-        let left = CGRect(x: 0, y: hole.minY, width: max(0, hole.minX), height: hole.height)
-        let right = CGRect(x: hole.maxX, y: hole.minY, width: max(0, bounds.width - hole.maxX), height: hole.height)
-        return ZStack(alignment: .topLeading) {
-            ForEach([top, bottom, left, right], id: \.self) { rect in
-                Rectangle()
-                    .fill(.black.opacity(0.55))
-                    .frame(width: rect.width, height: rect.height)
-                    .offset(x: rect.minX, y: rect.minY)
+        let holeCoversScreen = hole.map {
+            $0.width * $0.height > screen.frame.width * screen.frame.height * 0.95
+        } ?? false
+        Canvas { context, size in
+            let bounds = CGRect(origin: .zero, size: size)
+            if let hole, !holeCoversScreen {
+                var path = Path(bounds)
+                path.addRoundedRect(
+                    in: hole,
+                    cornerSize: CGSize(width: 3, height: 3),
+                    style: .continuous
+                )
+                context.fill(
+                    path,
+                    with: .color(.black.opacity(0.55)),
+                    style: FillStyle(eoFill: true)
+                )
+            } else {
+                // 无选区 / 悬停整屏：保持基础暗度（避免悬停桌面时遮罩突变）
+                context.fill(Path(bounds), with: .color(.black.opacity(0.3)))
             }
         }
+        .allowsHitTesting(false)
     }
 
     private func selectionBorder(_ rect: CGRect) -> some View {

@@ -211,8 +211,8 @@ final class ScreenshotModule: AppModule {
         openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
     }
 
-    /// 工具栏 + 间距的额外窗口高度（与编辑器布局约定一致，留足余量防挤压）
-    private static let editorToolbarExtra: CGFloat = 68
+    /// 工具栏 + 间距的额外窗口高度（与编辑器紧凑布局约定一致）
+    private static let editorToolbarExtra: CGFloat = 44
     /// 工具栏最小需求宽度（窄截图时窗口加宽到此值，画布居中）
     private static let editorMinWidth: CGFloat = 680
 

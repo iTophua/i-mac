@@ -29,12 +29,12 @@ struct ScreenshotEditorView: View {
     @State private var escMonitor: Any?
 
     var body: some View {
-        VStack(spacing: DS.Space.s2) {
+        // 紧贴：截图与工具栏间距收紧到 2pt
+        VStack(spacing: 2) {
             // 截图内容直出（无外层包裹），工具栏浮岛直接贴在下面
             editorCanvas
 
             toolbar
-                .padding(.bottom, DS.Space.s1)
         }
         .onAppear {
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -286,14 +286,6 @@ struct ScreenshotEditorView: View {
         return viewModel.currentTool
     }
 
-    var styleMenuVisible: Bool {
-        guard let tool = propertyContextTool else { return false }
-        switch tool {
-        case .mosaic, .blur: return false
-        default: return true
-        }
-    }
-
     /// 常用颜色（级联菜单用，带名字）
     private static let colorOptions: [(name: String, color: NSColor)] = [
         ("红色", .systemRed), ("橙色", .systemOrange), ("黄色", .systemYellow),
@@ -304,86 +296,89 @@ struct ScreenshotEditorView: View {
     /// 粗细档位
     private static let weightOptions: [CGFloat] = [2, 4, 7, 11]
 
-    /// 级联菜单：颜色 / 线条样式 / 粗细 / 填充 / 文字描边（按工具定制一级项）
+    /// 级联菜单内容：颜色 / 线条样式 / 粗细 / 填充 / 文字描边（按工具定制一级项）
     @ViewBuilder
-    private var styleMenu: some View {
-        if let tool = propertyContextTool {
-            Menu {
-                // 颜色（所有工具）
-                Menu("颜色") {
-                    ForEach(Self.colorOptions, id: \.name) { option in
-                        Button(action: { viewModel.applyColor(option.color) }) {
-                            if isColorSelected(option.color) {
-                                Label(option.name, systemImage: "checkmark")
-                            } else {
-                                Text(option.name)
-                            }
-                        }
+    private func styleMenuContent(for tool: AnnotationViewModel.Tool) -> some View {
+        // 颜色（所有工具）
+        Menu("颜色") {
+            ForEach(Self.colorOptions, id: \.name) { option in
+                Button(action: { viewModel.applyColor(option.color) }) {
+                    if isColorSelected(option.color) {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
                     }
                 }
-
-                switch tool {
-                case .rectangle, .ellipse, .arrow, .line, .pen:
-                    Menu("线条样式") {
-                        ForEach(LineStyle.allCases, id: \.rawValue) { style in
-                            Button(action: { viewModel.applyLineStyle(style) }) {
-                                if viewModel.effectiveLineStyle == style {
-                                    Label(style.label, systemImage: "checkmark")
-                                } else {
-                                    Text(style.label)
-                                }
-                            }
-                        }
-                    }
-                default:
-                    EmptyView()
-                }
-
-                // 粗细（文字 = 字号）
-                Menu(tool == .text ? "字号" : "粗细") {
-                    ForEach(Self.weightOptions, id: \.self) { weight in
-                        Button(action: { viewModel.applyLineWidth(weight) }) {
-                            if abs(viewModel.effectiveLineWidth - weight) < 0.5 {
-                                Label("\(Int(weight))", systemImage: "checkmark")
-                            } else {
-                                Text("\(Int(weight))")
-                            }
-                        }
-                    }
-                }
-
-                switch tool {
-                case .rectangle, .ellipse:
-                    Toggle("填充", isOn: Binding(
-                        get: { viewModel.effectiveFilled },
-                        set: { _ in viewModel.toggleFill() }
-                    ))
-                case .text:
-                    Toggle("色块底", isOn: Binding(
-                        get: { viewModel.effectiveFilled },
-                        set: { _ in viewModel.toggleFill() }
-                    ))
-                    Toggle("文字描边", isOn: Binding(
-                        get: { viewModel.effectiveTextStroke },
-                        set: { _ in viewModel.toggleTextStroke() }
-                    ))
-                default:
-                    EmptyView()
-                }
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 28, height: 26)
-                    .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("工具设置（颜色 · 线型 · 粗细 · 填充）")
-            .onHover { hovering in
-                hoverHint = hovering ? styleTargetHint("工具设置 · 颜色/线型/粗细/填充") : nil
+        }
+
+        switch tool {
+        case .rectangle, .ellipse, .arrow, .line, .pen:
+            Menu("线条样式") {
+                ForEach(LineStyle.allCases, id: \.rawValue) { style in
+                    Button(action: { viewModel.applyLineStyle(style) }) {
+                        if viewModel.effectiveLineStyle == style {
+                            Label(style.label, systemImage: "checkmark")
+                        } else {
+                            Text(style.label)
+                        }
+                    }
+                }
             }
+        default:
+            EmptyView()
+        }
+
+        // 粗细（文字 = 字号）
+        Menu(tool == .text ? "字号" : "粗细") {
+            ForEach(Self.weightOptions, id: \.self) { weight in
+                Button(action: { viewModel.applyLineWidth(weight) }) {
+                    if abs(viewModel.effectiveLineWidth - weight) < 0.5 {
+                        Label("\(Int(weight))", systemImage: "checkmark")
+                    } else {
+                        Text("\(Int(weight))")
+                    }
+                }
+            }
+        }
+
+        switch tool {
+        case .rectangle, .ellipse:
+            Toggle("填充", isOn: Binding(
+                get: { viewModel.effectiveFilled },
+                set: { _ in viewModel.toggleFill() }
+            ))
+        case .text:
+            Toggle("色块底", isOn: Binding(
+                get: { viewModel.effectiveFilled },
+                set: { _ in viewModel.toggleFill() }
+            ))
+            Toggle("文字描边", isOn: Binding(
+                get: { viewModel.effectiveTextStroke },
+                set: { _ in viewModel.toggleTextStroke() }
+            ))
+        default:
+            EmptyView()
+        }
+    }
+
+    /// 挂在工具按钮右侧的级联入口（小箭头，点开工具设置菜单）
+    private func toolStyleChevron(for tool: AnnotationViewModel.Tool) -> some View {
+        Menu {
+            styleMenuContent(for: tool)
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.55))
+                .frame(width: 12, height: 26)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("工具设置（颜色 · 线型 · 粗细 · 填充）")
+        .onHover { hovering in
+            hoverHint = hovering ? styleTargetHint("工具设置 · 颜色/线型/粗细/填充") : nil
         }
     }
 
@@ -566,24 +561,27 @@ struct ScreenshotEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: DS.Space.s2) {
-            // 标注工具组（无默认选中；再次点击已选中工具取消）
-            toolGroup {
-                ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
-                    toolButton(tool)
+                // 标注工具组（无默认选中；再次点击已选中工具取消；
+                // 选中工具/对应类型标注时，按钮右侧出现 ▸ 级联设置入口）
+                toolGroup {
+                    ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
+                        HStack(spacing: 0) {
+                            toolButton(tool)
+                            if propertyContextTool == tool, tool != .mosaic, tool != .blur {
+                                toolStyleChevron(for: tool)
+                            }
+                        }
+                    }
                 }
-            }
 
                 groupDivider
 
-                // 撤销重做 + 工具设置级联菜单（选中工具/标注时出现）
+                // 撤销重做组
                 toolGroup {
                     toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
                         .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
                     toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
                         .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
-                    if styleMenuVisible {
-                        styleMenu
-                    }
                 }
 
             groupDivider
@@ -605,8 +603,8 @@ struct ScreenshotEditorView: View {
                 toolbarIcon("xmark", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
             }
         }
-        .padding(.horizontal, DS.Space.s3)
-        .padding(.vertical, DS.Space.s2)
+        .padding(.horizontal, DS.Space.s2)
+        .padding(.vertical, 4)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
@@ -615,7 +613,8 @@ struct ScreenshotEditorView: View {
         .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
         // 浮岛：背景只包住内容本身，外层 HStack 负责靠右（不横跨窗口全宽）
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.horizontal, DS.Space.s2)
+        .padding(.trailing, DS.Space.s2)
+        .padding(.bottom, 2)
     }
 
     private func isColorSelected(_ paletteColor: NSColor) -> Bool {
