@@ -21,24 +21,30 @@ enum AnnotationKind: Equatable {
 
 /// 线条样式
 enum LineStyle: Int, CaseIterable {
-    case solid = 0   // 实线
-    case dashed = 1  // 虚线
-    case dotted = 2  // 点线
+    case solid = 0       // 实线
+    case dashed = 1      // 虚线（短划）
+    case longDash = 2    // 长虚线
+    case dotted = 3      // 点线
+    case dashDot = 4     // 点划线
 
     var label: String {
         switch self {
         case .solid: return "实线"
         case .dashed: return "虚线"
+        case .longDash: return "长虚线"
         case .dotted: return "点线"
+        case .dashDot: return "点划线"
         }
     }
 
-    /// dash 参数（与线宽成比例，预览/导出同公式）
+    /// dash 参数（与线宽成比例，预览/导出同公式；点类依赖 round cap）
     func dash(for lineWidth: CGFloat) -> [CGFloat] {
         switch self {
         case .solid: return []
         case .dashed: return [lineWidth * 3, lineWidth * 2]
-        case .dotted: return [lineWidth * 0.5, lineWidth * 1.6]
+        case .longDash: return [lineWidth * 7, lineWidth * 3]
+        case .dotted: return [0.01, lineWidth * 2.2]
+        case .dashDot: return [lineWidth * 4, lineWidth * 2, 0.01, lineWidth * 2]
         }
     }
 }
@@ -51,8 +57,8 @@ struct Annotation: Identifiable, Equatable {
     var lineWidth: CGFloat
     /// 包围盒（归一化）
     var rect: CGRect
-    /// 矩形/椭圆是否带半透明填充（创建时的开关状态随之固化）
-    var filled: Bool = false
+    /// 填充颜色（nil = 不填充；矩形/椭圆半透明填充，文字色块底）
+    var fillColor: NSColor? = nil
     /// 线条样式（矩形/椭圆/箭头/直线/画笔）
     var lineStyle: LineStyle = .solid
     /// 文字是否描边（仅文字标注）
@@ -111,7 +117,7 @@ final class AnnotationViewModel: ObservableObject {
     struct ToolStyle {
         var color: NSColor = .systemRed
         var lineWidth: CGFloat = 4
-        var filled = false
+        var fillColor: NSColor? = nil
         var lineStyle: LineStyle = .solid
         var stroked = false
     }
@@ -186,7 +192,7 @@ final class AnnotationViewModel: ObservableObject {
 
     var effectiveColor: NSColor { selectedAnnotation?.color ?? contextStyle.color }
     var effectiveLineWidth: CGFloat { selectedAnnotation?.lineWidth ?? contextStyle.lineWidth }
-    var effectiveFilled: Bool { selectedAnnotation?.filled ?? contextStyle.filled }
+    var effectiveFillColor: NSColor? { selectedAnnotation?.fillColor ?? contextStyle.fillColor }
     var effectiveLineStyle: LineStyle { selectedAnnotation?.lineStyle ?? contextStyle.lineStyle }
     var effectiveTextStroke: Bool { selectedAnnotation?.stroked ?? contextStyle.stroked }
 
@@ -214,11 +220,12 @@ final class AnnotationViewModel: ObservableObject {
         }
     }
 
-    func toggleFill() {
+    /// 填充颜色（nil = 取消填充）
+    func applyFillColor(_ newColor: NSColor?) {
         if let index = selectedIndex {
-            annotations[index].filled.toggle()
+            annotations[index].fillColor = newColor
         } else if let tool = contextTool {
-            mutateStyle(for: tool) { $0.filled.toggle() }
+            mutateStyle(for: tool) { $0.fillColor = newColor }
         }
     }
 
@@ -296,7 +303,7 @@ final class AnnotationViewModel: ObservableObject {
             color: style.color,
             lineWidth: style.lineWidth,
             rect: CGRect(origin: point, size: .zero),
-            filled: style.filled && (tool == .rectangle || tool == .ellipse),
+            fillColor: style.fillColor,
             lineStyle: style.lineStyle,
             stroked: style.stroked
         )
@@ -384,7 +391,7 @@ final class AnnotationViewModel: ObservableObject {
                     width: (textSize.width + pad * 2) / canvasSize.width,
                     height: (textSize.height + pad * 2) / canvasSize.height
                 ),
-                filled: style.filled,
+                fillColor: style.fillColor,
                 lineStyle: .solid,
                 stroked: style.stroked
             )

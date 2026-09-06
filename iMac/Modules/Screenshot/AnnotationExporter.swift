@@ -55,25 +55,27 @@ enum AnnotationExporter {
 
         switch annotation.kind {
         case .rectangle:
-            if annotation.filled {
-                context.setFillColor(color.withAlphaComponent(0.18).cgColor)
+            if let fillColor = annotation.fillColor {
+                context.setFillColor(fillColor.withAlphaComponent(0.35).cgColor)
                 context.fill(pixelRect)
             }
             let path = CGPath(rect: pixelRect, transform: nil)
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
+            context.setLineCap(.round)
             context.setLineDash(phase: 0, lengths: dashLengths)
             context.addPath(path)
             context.strokePath()
             context.setLineDash(phase: 0, lengths: [])
 
         case .ellipse:
-            if annotation.filled {
-                context.setFillColor(color.withAlphaComponent(0.18).cgColor)
+            if let fillColor = annotation.fillColor {
+                context.setFillColor(fillColor.withAlphaComponent(0.35).cgColor)
                 context.fillEllipse(in: pixelRect)
             }
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
+            context.setLineCap(.round)
             context.setLineDash(phase: 0, lengths: dashLengths)
             context.strokeEllipse(in: pixelRect)
             context.setLineDash(phase: 0, lengths: [])
@@ -158,7 +160,7 @@ enum AnnotationExporter {
         }
     }
 
-    /// 文字标注：支持多行；filled = 色块底+白字，否则纯色字；
+    /// 文字标注：支持多行；fillColor = 色块底+白字，否则纯色字；
     /// stroked = 文字外描边（对比色）。字号 = lineWidth × 5（与预览一致）
     private static func drawText(
         _ text: String,
@@ -171,7 +173,7 @@ enum AnnotationExporter {
         var attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.boldSystemFont(ofSize: fontSize),
         ]
-        if annotation.filled {
+        if annotation.fillColor != nil {
             attributes[.foregroundColor] = NSColor.white
             if annotation.stroked {
                 attributes[.strokeWidth] = -3.0
@@ -186,7 +188,7 @@ enum AnnotationExporter {
         }
         let attributed = NSAttributedString(string: text, attributes: attributes)
 
-        if annotation.filled {
+        if let fillColor = annotation.fillColor {
             let path = CGPath(
                 roundedRect: pixelRect,
                 cornerWidth: 5,
@@ -196,7 +198,7 @@ enum AnnotationExporter {
             context.saveGState()
             context.addPath(path)
             context.clip()
-            context.setFillColor(annotation.color.withAlphaComponent(0.92).cgColor)
+            context.setFillColor(fillColor.withAlphaComponent(0.92).cgColor)
             context.fill(pixelRect)
             context.restoreGState()
         }

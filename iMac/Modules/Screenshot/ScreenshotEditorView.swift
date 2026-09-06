@@ -25,6 +25,8 @@ struct ScreenshotEditorView: View {
     @State private var annotationDragPoint: CGPoint?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
     @State private var hoverHint: String?
+    /// 自定义粗细浮层（级联菜单「自定义…」打开）
+    @State private var showCustomWeight = false
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -35,6 +37,15 @@ struct ScreenshotEditorView: View {
             editorCanvas
 
             toolbar
+        }
+        .overlay(alignment: .bottom) {
+            // 自定义粗细浮层（工具栏上方，示例线实时跟随）
+            if showCustomWeight {
+                customWeightPopover
+                    .padding(.bottom, 46)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .zIndex(10)
+            }
         }
         .onAppear {
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -296,18 +307,15 @@ struct ScreenshotEditorView: View {
     /// 粗细档位
     private static let weightOptions: [CGFloat] = [2, 4, 7, 11]
 
-    /// 级联菜单内容：颜色 / 线条样式 / 粗细 / 填充 / 文字描边（按工具定制一级项）
+    /// 级联菜单内容：颜色 / 线条样式 / 粗细 / 填充（全部带可视化示例）
     @ViewBuilder
     private func styleMenuContent(for tool: AnnotationViewModel.Tool) -> some View {
-        // 颜色（所有工具）
+        // 颜色（所有工具，色块示例）
         Menu("颜色") {
             ForEach(Self.colorOptions, id: \.name) { option in
                 Button(action: { viewModel.applyColor(option.color) }) {
-                    if isColorSelected(option.color) {
-                        Label(option.name, systemImage: "checkmark")
-                    } else {
-                        Text(option.name)
-                    }
+                    colorItemLabel(name: option.name, color: option.color,
+                                   selected: isColorSelected(option.color))
                 }
             }
         }
@@ -317,11 +325,7 @@ struct ScreenshotEditorView: View {
             Menu("线条样式") {
                 ForEach(LineStyle.allCases, id: \.rawValue) { style in
                     Button(action: { viewModel.applyLineStyle(style) }) {
-                        if viewModel.effectiveLineStyle == style {
-                            Label(style.label, systemImage: "checkmark")
-                        } else {
-                            Text(style.label)
-                        }
+                        lineStyleItemLabel(style: style, selected: viewModel.effectiveLineStyle == style)
                     }
                 }
             }
@@ -329,30 +333,54 @@ struct ScreenshotEditorView: View {
             EmptyView()
         }
 
-        // 粗细（文字 = 字号）
+        // 粗细（示例线 + 自定义）
         Menu(tool == .text ? "字号" : "粗细") {
             ForEach(Self.weightOptions, id: \.self) { weight in
                 Button(action: { viewModel.applyLineWidth(weight) }) {
-                    if abs(viewModel.effectiveLineWidth - weight) < 0.5 {
-                        Label("\(Int(weight))", systemImage: "checkmark")
-                    } else {
-                        Text("\(Int(weight))")
-                    }
+                    weightItemLabel(weight: weight,
+                                    selected: abs(viewModel.effectiveLineWidth - weight) < 0.5)
                 }
+            }
+            Divider()
+            Button(action: { showCustomWeight = true }) {
+                Label("自定义…", systemImage: "slider.horizontal.3")
             }
         }
 
+        // 填充（颜色可选，色块示例）
         switch tool {
         case .rectangle, .ellipse:
-            Toggle("填充", isOn: Binding(
-                get: { viewModel.effectiveFilled },
-                set: { _ in viewModel.toggleFill() }
-            ))
+            Menu("填充") {
+                Button(action: { viewModel.applyFillColor(nil) }) {
+                    if viewModel.effectiveFillColor == nil {
+                        Label("无填充", systemImage: "checkmark")
+                    } else {
+                        Text("无填充")
+                    }
+                }
+                ForEach(Self.colorOptions, id: \.name) { option in
+                    Button(action: { viewModel.applyFillColor(option.color) }) {
+                        colorItemLabel(name: option.name, color: option.color,
+                                       selected: viewModel.effectiveFillColor == option.color)
+                    }
+                }
+            }
         case .text:
-            Toggle("色块底", isOn: Binding(
-                get: { viewModel.effectiveFilled },
-                set: { _ in viewModel.toggleFill() }
-            ))
+            Menu("色块底") {
+                Button(action: { viewModel.applyFillColor(nil) }) {
+                    if viewModel.effectiveFillColor == nil {
+                        Label("无（纯色字）", systemImage: "checkmark")
+                    } else {
+                        Text("无（纯色字）")
+                    }
+                }
+                ForEach(Self.colorOptions, id: \.name) { option in
+                    Button(action: { viewModel.applyFillColor(option.color) }) {
+                        colorItemLabel(name: option.name, color: option.color,
+                                       selected: viewModel.effectiveFillColor == option.color)
+                    }
+                }
+            }
             Toggle("文字描边", isOn: Binding(
                 get: { viewModel.effectiveTextStroke },
                 set: { _ in viewModel.toggleTextStroke() }
@@ -362,14 +390,131 @@ struct ScreenshotEditorView: View {
         }
     }
 
-    /// 挂在工具按钮右侧的级联入口（小箭头，点开工具设置菜单）
+    /// 菜单项：颜色（色块 + 名称）
+    private func colorItemLabel(name: String, color: NSColor, selected: Bool) -> some View {
+        HStack {
+            if selected { Image(systemName: "checkmark") }
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(nsColor: color))
+                .frame(width: 16, height: 12)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 3)
+                        .strokeBorder(.primary.opacity(0.25), lineWidth: 0.5)
+                }
+            Text(name)
+        }
+    }
+
+    /// 菜单项：线条样式（按样式拼点/划示意）
+    private func lineStyleItemLabel(style: LineStyle, selected: Bool) -> some View {
+        HStack {
+            if selected { Image(systemName: "checkmark") }
+            lineExample(style: style)
+                .frame(width: 44, height: 10)
+            Text(style.label)
+        }
+    }
+
+    /// 线条样式示意（点/划手拼，任何菜单渲染环境可见）
+    private func lineExample(style: LineStyle) -> some View {
+        let ink = Color.primary.opacity(0.75)
+        return HStack(spacing: 2) {
+            switch style {
+            case .solid:
+                Capsule().fill(ink).frame(width: 40, height: 2.5)
+            case .dashed:
+                ForEach(0..<4, id: \.self) { _ in
+                    Capsule().fill(ink).frame(width: 5, height: 2.5)
+                }
+            case .longDash:
+                ForEach(0..<3, id: \.self) { _ in
+                    Capsule().fill(ink).frame(width: 10, height: 2.5)
+                }
+            case .dotted:
+                ForEach(0..<8, id: \.self) { _ in
+                    Circle().fill(ink).frame(width: 2.5, height: 2.5)
+                }
+            case .dashDot:
+                Capsule().fill(ink).frame(width: 7, height: 2.5)
+                Circle().fill(ink).frame(width: 2.5, height: 2.5)
+                Capsule().fill(ink).frame(width: 7, height: 2.5)
+                Circle().fill(ink).frame(width: 2.5, height: 2.5)
+            }
+        }
+    }
+
+    /// 菜单项：粗细（实际粗细示例 + 数值）
+    private func weightItemLabel(weight: CGFloat, selected: Bool) -> some View {
+        HStack {
+            if selected { Image(systemName: "checkmark") }
+            ZStack {
+                Capsule()
+                    .fill(Color.primary.opacity(0.15))
+                    .frame(height: 12)
+                Capsule()
+                    .fill(Color.primary.opacity(0.75))
+                    .frame(height: weight)
+            }
+            .frame(width: 30)
+            Text("\(Int(weight))")
+        }
+    }
+
+    /// 自定义粗细浮层（示例线实时跟随）
+    private var customWeightPopover: some View {
+        HStack(spacing: DS.Space.s3) {
+            // 实时示例线（高度 = 当前值）
+            ZStack {
+                Capsule().fill(Color.primary.opacity(0.12)).frame(height: 22)
+                Capsule()
+                    .fill(Color(nsColor: viewModel.effectiveColor))
+                    .frame(height: min(viewModel.effectiveLineWidth, 20))
+            }
+            .frame(width: 80)
+
+            Slider(
+                value: Binding(
+                    get: { viewModel.effectiveLineWidth },
+                    set: { viewModel.applyLineWidth($0) }
+                ),
+                in: 2...24
+            )
+            .frame(width: 140)
+
+            Text(String(format: "%.0f", viewModel.effectiveLineWidth))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    showCustomWeight = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("完成")
+        }
+        .padding(DS.Space.s3)
+        .background(.ultraThickMaterial, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(DS.hairline, lineWidth: 1)
+        }
+        .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
+    }
+
+    /// 挂在工具按钮右侧的级联入口（实心小箭头，点开工具设置菜单；
+    /// 子级悬停展开由系统菜单原生支持）
     private func toolStyleChevron(for tool: AnnotationViewModel.Tool) -> some View {
         Menu {
             styleMenuContent(for: tool)
         } label: {
-            Image(systemName: "chevron.right")
-                .font(.system(size: 8, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(0.55))
+            Image(systemName: "arrowtriangle.right.fill")
+                .font(.system(size: 7, weight: .bold))
+                .foregroundStyle(Color.primary.opacity(0.6))
                 .frame(width: 12, height: 26)
                 .contentShape(Rectangle())
         }
@@ -414,20 +559,21 @@ struct ScreenshotEditorView: View {
             height: annotation.rect.height * canvasSize.height
         )
         let color = Color(nsColor: annotation.color)
+        let fillColor = annotation.fillColor.map { Color(nsColor: $0) }
         let lineWidth = max(1.5, annotation.lineWidth * (canvasSize.width / shot.image.size.width))
         let dash = annotation.lineStyle.dash(for: lineWidth)
 
         switch annotation.kind {
         case .rectangle:
-            if annotation.filled {
-                context.fill(Path(rect), with: .color(color.opacity(0.18)))
+            if let fillColor {
+                context.fill(Path(rect), with: .color(fillColor.opacity(0.35)))
             }
             let path = Path(rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
 
         case .ellipse:
-            if annotation.filled {
-                context.fill(Path(ellipseIn: rect), with: .color(color.opacity(0.18)))
+            if let fillColor {
+                context.fill(Path(ellipseIn: rect), with: .color(fillColor.opacity(0.35)))
             }
             let path = Path(ellipseIn: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
@@ -456,15 +602,15 @@ struct ScreenshotEditorView: View {
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: dash))
 
         case .text(let text):
-            // 字号 = lineWidth×5（导出同公式）；filled = 色块+白字，否则纯色字；
+            // 字号 = lineWidth×5（导出同公式）；fillColor = 色块+白字，否则纯色字；
             // stroked = 8 向偏移描边（近似 NSAttributedString 外描边）
             let fontSize = max(11, annotation.lineWidth * 5 * (canvasSize.width / shot.image.size.width))
             let pad: CGFloat = 7
-            if annotation.filled {
+            if let fillColor {
                 let box = Path(roundedRect: rect, cornerRadius: 5)
-                context.fill(box, with: .color(color.opacity(0.92)))
+                context.fill(box, with: .color(fillColor.opacity(0.92)))
             }
-            let textColor: Color = annotation.filled ? .white : color
+            let textColor: Color = fillColor != nil ? .white : color
             let resolved = context.resolve(
                 Text(text)
                     .font(.system(size: fontSize, weight: .bold))
@@ -474,7 +620,7 @@ struct ScreenshotEditorView: View {
             let textSize = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
             let center = CGPoint(x: rect.minX + pad + textSize.width / 2, y: rect.minY + pad + textSize.height / 2)
             if annotation.stroked {
-                let strokeColor: Color = annotation.filled ? .black : .white
+                let strokeColor: Color = fillColor != nil ? .black : .white
                 let strokeText = context.resolve(
                     Text(text)
                         .font(.system(size: fontSize, weight: .bold))
@@ -703,16 +849,14 @@ struct ScreenshotEditorView: View {
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 
-    // MARK: - 文本输入浮层
-
     // MARK: - 文本输入浮层（多行：Enter 换行，⌘Enter/点击别处确认，Esc 取消）
 
     private func textEntryField(text: String, position: CGPoint, geometrySize: CGSize) -> some View {
         let fontSize = max(13, viewModel.effectiveLineWidth * 5)
-        let filled = viewModel.effectiveFilled
+        let fillColor = viewModel.effectiveFillColor
         return TextEditor(text: $textInput ?? "")
             .font(.system(size: fontSize, weight: .bold))
-            .foregroundStyle(filled ? .white : Color(nsColor: viewModel.effectiveColor))
+            .foregroundStyle(fillColor != nil ? .white : Color(nsColor: viewModel.effectiveColor))
             .scrollContentBackground(.hidden)
             .frame(width: 220, height: fontSize + 34)
             .fixedSize(horizontal: false, vertical: true)
@@ -721,8 +865,8 @@ struct ScreenshotEditorView: View {
             .background(
                 RoundedRectangle(cornerRadius: 5)
                     .fill(
-                        filled
-                            ? Color(nsColor: viewModel.effectiveColor).opacity(0.92)
+                        fillColor != nil
+                            ? Color(nsColor: fillColor!).opacity(0.92)
                             : Color.black.opacity(0.25)
                     )
             )
