@@ -31,11 +31,12 @@ struct SelectionOverlayView: View {
         )
     }
 
-    /// 按鼠标位置切换微调光标（边缘热区与手势层 adjustKind 判定一致 8pt；
-    /// 悬停窗口框同样支持）
+    /// 切换微调光标（全系统系光标——自制 NSCursor 曾致光标"消失"，
+    /// 已弃用）：基线=十字准星（Snipaste 同款）；边缘=水平/垂直调整；
+    /// 角=十字；选区/窗口框内部=抓手（可拖动）
     private func updateAdjustCursor(at p: NSPoint) {
         guard let rect = state.selectionRect ?? state.hoveredWindowFrame else {
-            NSCursor.arrow.set()
+            NSCursor.crosshair.set()
             return
         }
         let tol: CGFloat = 8
@@ -43,44 +44,19 @@ struct SelectionOverlayView: View {
         let nearMaxX = abs(p.x - rect.maxX) <= tol
         let nearMaxY = abs(p.y - rect.maxY) <= tol // AppKit y 向上：maxY 是视觉上边
         let nearMinY = abs(p.y - rect.minY) <= tol
-        let h = nearMinX ? -1 : nearMaxX ? 1 : 0
-        let v = nearMaxY ? 1 : nearMinY ? -1 : 0
-        switch (h, v) {
-        case (1, 1), (-1, -1): // 视觉右上↔左下（↗↙）
-            Self.diagCursor("arrow.up.right.and.arrow.left").set()
-        case (1, -1), (-1, 1): // 视觉右下↔左上（↘↖）
-            Self.diagCursor("arrow.up.left.and.arrow.down.right").set()
-        case (1, 0), (-1, 0):
+        let h = nearMinX || nearMaxX
+        let v = nearMaxY || nearMinY
+        if h && !v {
             NSCursor.resizeLeftRight.set()
-        case (0, 1), (0, -1):
+        } else if v && !h {
             NSCursor.resizeUpDown.set()
-        case (0, 0) where rect.insetBy(dx: -tol, dy: -tol).contains(p):
-            Self.diagCursor("move").set()
-        default:
-            NSCursor.arrow.set()
+        } else if h && v {
+            NSCursor.crosshair.set()
+        } else if rect.insetBy(dx: -tol, dy: -tol).contains(p) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.crosshair.set()
         }
-    }
-
-    /// 自制方向光标（NSCursor 无对角/移动系统属性；SF Symbol 渲染，缓存）。
-    /// 注意：symbol 直接 draw 到位图上下文会渲染成全透明（实测像素和=0，
-    /// 光标"消失"）——必须先设填充色 + isTemplate=false 才有像素
-    private static let diagCursorCache = NSCache<NSString, NSCursor>()
-    private static func diagCursor(_ symbolName: String) -> NSCursor {
-        if let cached = diagCursorCache.object(forKey: symbolName as NSString) {
-            return cached
-        }
-        let size = NSSize(width: 24, height: 24)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        NSColor.black.set()
-        let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 20, weight: .bold))
-        symbol?.isTemplate = false
-        symbol?.draw(in: NSRect(origin: .zero, size: size))
-        image.unlockFocus()
-        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
-        diagCursorCache.setObject(cursor, forKey: symbolName as NSString)
-        return cursor
     }
 
     var body: some View {
@@ -214,7 +190,7 @@ struct SelectionOverlayView: View {
             }
         }
         .onContinuousHover { phase in
-            // 选区边缘/角 → 方向调整光标（内部 → 移动光标）；
+            // 选区边缘/角 → 方向调整光标（内部 → 抓掌）；基线十字准星；
             // 编辑锁定期间恢复箭头
             switch phase {
             case .active(let location):
@@ -224,7 +200,7 @@ struct SelectionOverlayView: View {
                 }
                 updateAdjustCursor(at: toGlobal(location))
             case .ended:
-                NSCursor.arrow.set()
+                NSCursor.crosshair.set()
             @unknown default:
                 break
             }
@@ -251,26 +227,6 @@ struct SelectionOverlayView: View {
         }
         .background {
             HoverTrackerRepresentable(screen: screen, state: state, controller: controller)
-        }
-        .onKeyPress(.space) {
-            guard !state.locked else { return .ignored }
-            captureFullScreen()
-            return .handled
-        }
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
-            // 方向键像素级微调选区（Snipaste：1px，⇧ 加速 10px）
-            guard !state.locked, var rect = state.selectionRect
-            else { return .ignored }
-            let step: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
-            switch press.key {
-            case .leftArrow: rect.origin.x -= step
-            case .rightArrow: rect.origin.x += step
-            case .upArrow: rect.origin.y += step // AppKit y 向上
-            case .downArrow: rect.origin.y -= step
-            default: return .ignored
-            }
-            state.selectionRect = rect
-            return .handled
         }
     }
 

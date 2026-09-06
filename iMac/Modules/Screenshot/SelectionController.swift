@@ -66,6 +66,20 @@ final class SelectionController {
             await self?.freezeScreens()
         }
 
+        // 统一的完成语义（视图手势与键盘 monitor 两条确认路径共用）：
+        // success → 锁遮罩保持（编辑期）；failure → 取消收尾
+        let wrappedCompletion: (Result<CapturedShot, SelectionError>) -> Void = { [weak self] result in
+            switch result {
+            case .success:
+                // 编辑阶段遮罩保持（Snipaste 行为）：锁交互，
+                // 等编辑器关闭时 finishSession 收尾
+                self?.suspendInteraction()
+            case .failure:
+                self?.cancel()
+            }
+            completion(result)
+        }
+
         for screen in NSScreen.screens ?? [] {
             let window = SelectionOverlayWindow(screen: screen)
             let hosting = NSHostingView(
@@ -73,17 +87,7 @@ final class SelectionController {
                     screen: screen,
                     state: selectionState,
                     controller: self,
-                    completion: { [weak self] result in
-                        switch result {
-                        case .success:
-                            // 编辑阶段遮罩保持（Snipaste 行为）：解除 Esc/交互，
-                            // 等编辑器关闭时 finishSession 收尾
-                            self?.suspendInteraction()
-                        case .failure:
-                            self?.cancel()
-                        }
-                        completion(result)
-                    }
+                    completion: wrappedCompletion
                 )
             )
             window.contentView = hosting
@@ -92,15 +96,44 @@ final class SelectionController {
         }
         NSApp.activate(ignoringOtherApps: true)
 
-        // Esc 取消（覆盖层是 key window，本地监控即可；
-        // 编辑锁定期间放行——编辑器自己的 Esc 处理"回遮罩"）
+        // 键盘（覆盖层是 key window，本地监控即可；比 SwiftUI onKeyPress
+        // 焦点链可靠——空格曾收不到）：
+        // Esc 取消 / 空格全屏截 / 方向键像素级微调选区（⇧ 10px）
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, self?.selectionState?.locked != true { // VK.escape
-                self?.cancel()
+            guard let self, self.selectionState?.locked != true else { return event }
+            switch event.keyCode {
+            case 53: // VK.escape
+                self.cancel()
                 completion(.failure(.cancelled))
                 return nil
+            case 49: // VK.space → 全屏截取（鼠标所在屏）
+                let mouse = NSEvent.mouseLocation
+                let screen = (NSScreen.screens ?? []).first { $0.frame.contains(mouse) }
+                    ?? NSScreen.main
+                if let screen {
+                    Task { @MainActor in
+                        if let state = self.selectionState, !state.completing {
+                            state.completing = true
+                            let result = await self.capture(rect: screen.frame)
+                            wrappedCompletion(result)
+                        }
+                    }
+                }
+                return nil
+            case 123, 124, 125, 126: // 方向键
+                guard var rect = self.selectionState?.selectionRect else { return event }
+                let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+                switch event.keyCode {
+                case 123: rect.origin.x -= step
+                case 124: rect.origin.x += step
+                case 126: rect.origin.y += step // AppKit y 向上
+                default: rect.origin.y -= step
+                }
+                self.selectionState?.selectionRect = rect
+                return nil
+            default:
+                return event
             }
-            return event
         }
     }
 
@@ -144,7 +177,8 @@ final class SelectionController {
             }) else { continue }
             guard let (filter, config) = Self.streamSetup(for: screen.frame) else { continue }
             do {
-                let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                let raw = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                let cg = Self.colorMatched(raw, rect: screen.frame)
                 state.frozenFrames[display.displayID] = NSImage(cgImage: cg, size: screen.frame.size)
             } catch {
                 // 单屏失败静默：该屏遮罩保持实时透出，不影响其他屏
@@ -194,11 +228,12 @@ final class SelectionController {
         // 用 effectiveRect：与实时路径一致的整屏判定语义
         if let frozen = frozenCGImage(for: effectiveRect) {
             cgImage = frozen
-        } else if let (filter, config) = Self.streamSetup(for: effectiveRect) {
-            cgImage = try? await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: config
-            )
+        } else if let (filter, config) = Self.streamSetup(for: effectiveRect),
+                  let captured = try? await SCScreenshotManager.captureImage(
+                      contentFilter: filter,
+                      configuration: config
+                  ) {
+            cgImage = Self.colorMatched(captured, rect: effectiveRect)
         }
         if cgImage == nil {
             cgImage = Self.captureFallback(rect: effectiveRect)
@@ -216,6 +251,14 @@ final class SelectionController {
     }
 
     /// ScreenCaptureKit 抓帧配置（filter + 输出配置）
+    /// 抓帧色彩空间按屏幕标记：SCK 输出的 CGImage 若与屏幕色彩
+    /// 特性不匹配（如 P3 屏按 sRGB 解释），显示/导出都会偏色
+    private static func colorMatched(_ image: CGImage, rect: CGRect) -> CGImage {
+        let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(rect) }
+        guard let cs = screen?.colorSpace?.cgColorSpace else { return image }
+        return image.copy(colorSpace: cs) ?? image
+    }
+
     private static func streamSetup(
         for rect: CGRect
     ) -> (SCContentFilter, SCStreamConfiguration)? {

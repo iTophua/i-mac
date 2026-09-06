@@ -254,33 +254,20 @@ final class ScreenshotModule: AppModule {
         editorWindow?.close()
 
         let toolbarExtraHeight = Self.editorToolbarExtra
-        let minToolbarWidth = Self.editorMinWidth
 
-        // 大图自动缩小 fit 可视区（全屏截图也能放下工具栏）
-        let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame
-            ?? NSScreen.main?.frame
-            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        // 全屏透明窗口 + 自由布局：画布/工具栏在窗口内独立定位
+        // （拖画布=只移画布，工具栏原地不动，无裁剪）
+        let screen = (ScreenPicker.preferred() ?? NSScreen.main) ?? NSScreen.screens[0]
+        let visible = screen.visibleFrame
         let margin: CGFloat = 24
         let initialScale = min(
             1,
             (visible.width - margin) / shot.rect.width,
             (visible.height - toolbarExtraHeight - margin) / shot.rect.height
         )
-        let size = CGSize(
-            width: max(shot.rect.width * initialScale, minToolbarWidth),
-            height: shot.rect.height * initialScale + toolbarExtraHeight
-        )
-        // 画布左上角对齐原选区位置：窗口顶 = 选区顶，工具栏垂在选区下方；
-        // 窗口比画布宽时画布居中（水平中心 = 选区中心）
-        var origin = CGPoint(
-            x: shot.rect.midX - size.width / 2,
-            y: shot.rect.minY
-        )
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
 
         let window = EditorWindow(
-            contentRect: NSRect(origin: origin, size: size),
+            contentRect: screen.frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -294,45 +281,42 @@ final class ScreenshotModule: AppModule {
         // 无窗口阴影：选区内完整还原原画面（阴影在画布边缘形成暗带）
         window.hasShadow = false
         window.isReleasedWhenClosed = false
-        // 无工具状态下拖动画布移动窗口（ScreenshotEditorView.moveWindow）
+
+        // 画布初始显示 rect（SwiftUI 全局左上原点）：原选区位置
+        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        let initialCanvas = CGRect(
+            x: shot.rect.minX,
+            y: mainMaxY - shot.rect.maxY,
+            width: shot.rect.width * initialScale,
+            height: shot.rect.height * initialScale
+        )
+        // 窗口在 SwiftUI 全局坐标的原点（窗口=屏 frame，恒定不动）
+        let windowSwiftOrigin = CGPoint(
+            x: screen.frame.minX,
+            y: mainMaxY - screen.frame.maxY
+        )
+        // hosting 坐标换算（窗口内容 AppKit 左下原点 → 判定用）
+        let windowAppKitOrigin = screen.frame.origin
 
         let scaleModel = EditorScaleModel(initialScale)
         currentEditorRect = shot.rect
         let contentView = ScreenshotEditorView(
             shot: shot,
             scaleModel: scaleModel,
-            onScaleChange: { [weak self, weak window] scale in
-                guard let window, let self else { return }
-                let newSize = CGSize(
-                    width: max(self.currentEditorRect.width * scale, minToolbarWidth),
-                    height: self.currentEditorRect.height * scale + Self.editorToolbarExtra
-                )
-                // 缩放保持画布左上角不动（窗口顶 = 画布顶）
-                var newOrigin = window.frame.origin
-                if newOrigin.y + newSize.height > visible.maxY {
-                    newOrigin.y = visible.maxY - newSize.height
-                }
-                newOrigin.y = max(newOrigin.y, visible.minY)
-                if newOrigin.x + newSize.width > visible.maxX {
-                    newOrigin.x = visible.maxX - newSize.width
-                }
-                newOrigin.x = max(newOrigin.x, visible.minX)
-                window.setFrame(
-                    NSRect(origin: newOrigin, size: newSize),
-                    display: true,
-                    animate: false
-                )
-            },
+            initialCanvas: initialCanvas,
+            windowSwiftOrigin: windowSwiftOrigin,
+            windowAppKitOrigin: windowAppKitOrigin,
             onDismiss: { [weak window] in
                 window?.orderOut(nil)
                 self.editorWindow = nil
                 // 编辑完成：收尾保持中的选区遮罩
                 self.selectionController.finishSession()
             },
-            onRegionChange: { [weak self, weak window] swiftRect in
-                // 画布边缘手柄调整截图区域：冻结帧重裁剪 + 窗口同步。
-                // 编辑器传 SwiftUI 全局（左上原点）→ AppKit（左下）
-                guard let self, let window else { return nil }
+            onRegionChange: { [weak self] swiftRect in
+                // 区域手柄调整/拖画布移动：冻结帧重裁剪（窗口不动，
+                // 编辑器自由布局内更新画布位置）。
+                // SwiftUI 全局（左上原点）→ AppKit（左下）
+                guard let self else { return nil }
                 let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
                 let newRect = CGRect(
                     x: swiftRect.minX,
@@ -345,26 +329,6 @@ final class ScreenshotModule: AppModule {
                 // 遮罩挖洞跟随新区域
                 self.selectionController.selectionState?.selectionRect = newShot.rect
                 self.currentEditorRect = newShot.rect
-                let scale = scaleModel.scale
-                let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame
-                    ?? NSScreen.main?.frame
-                    ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-                let newSize = CGSize(
-                    width: max(newShot.rect.width * scale, minToolbarWidth),
-                    height: newShot.rect.height * scale + Self.editorToolbarExtra
-                )
-                // 与 openEditor 同款布局：窗口底 = 选区底，水平居中于选区
-                var origin = CGPoint(
-                    x: newShot.rect.midX - newSize.width / 2,
-                    y: newShot.rect.minY
-                )
-                origin.x = min(max(origin.x, visible.minX), visible.maxX - newSize.width)
-                origin.y = min(max(origin.y, visible.minY), visible.maxY - newSize.height)
-                window.setFrame(
-                    NSRect(origin: origin, size: newSize),
-                    display: true,
-                    animate: false
-                )
                 return newShot
             },
             onPin: { [weak self] image in
@@ -378,10 +342,6 @@ final class ScreenshotModule: AppModule {
             }
         )
         let hosting = EditorHostingView(rootView: contentView)
-        // 无工具且点击处无标注 → 系统原生拖窗（不闪动）；否则事件给 SwiftUI
-        hosting.wantsNativeWindowDrag = { [weak hosting] point in
-            hosting?.rootView.wantsWindowDrag(at: point) ?? false
-        }
         // 缩放仅画布区域生效（工具栏区域滚轮/捏合还给系统）
         hosting.zoomHitTest = { [weak hosting] point in
             hosting?.rootView.isZoomPoint(point) ?? false
