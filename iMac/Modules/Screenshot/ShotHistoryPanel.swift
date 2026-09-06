@@ -131,7 +131,7 @@ struct ShotHistoryView: View {
                             )
                         }
                     }
-                    .padding(DS.Space.s1)
+                    .padding(DS.Space.s3)
                 }
             }
 
