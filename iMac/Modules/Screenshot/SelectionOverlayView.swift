@@ -11,6 +11,16 @@ struct SelectionOverlayView: View {
 
     @State private var isDragging = false
 
+    /// 已有选区的微调模式（首帧判定）：边缘/角调整大小、内部移动、外部重画
+    private enum AdjustKind {
+        case newDraw
+        case move
+        case resize(h: AdjustEdge?, v: AdjustEdge?)
+    }
+    private enum AdjustEdge { case leading, trailing, top, bottom }
+    @State private var adjustKind: AdjustKind?
+    @State private var adjustOrigin: CGRect = .zero
+
     /// 本视图局部坐标（SwiftUI，左上原点）→ 全局 AppKit（左下原点）。
     /// 两个坐标系 y 轴方向相反，必须翻转；之前直加导致窗口高亮框随窗口
     /// 屏幕位置上下偏移（越靠上偏得越多）。
@@ -39,7 +49,7 @@ struct SelectionOverlayView: View {
             // 底部提示
             VStack {
                 Spacer()
-                Text("拖拽选区（贴窗口边缘自动磁吸）· 点按截取窗口 · 空格全屏 · ↩ 确认 · Esc 取消")
+                Text("拖拽选区 · 拖边缘/角微调 · 拖内部移动 · ↩ 确认 · 空格全屏 · Esc 取消")
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -55,28 +65,81 @@ struct SelectionOverlayView: View {
                 .onChanged { value in
                     isDragging = true
                     state.fullScreenFrame = nil
-                    let start = state.dragStart ?? toGlobal(value.startLocation)
-                    state.dragStart = start
+                    let start = toGlobal(value.startLocation)
                     let current = toGlobal(value.location)
-                    var rect = CGRect(
-                        x: min(start.x, current.x),
-                        y: min(start.y, current.y),
-                        width: abs(current.x - start.x),
-                        height: abs(current.y - start.y)
-                    )
-                    // 磁吸：选区边接近窗口边（≤8pt）时吸附，参考 Snipaste。
-                    // 整屏伪窗口除外：贴屏幕边拖选区会被逐步吸成整屏，
-                    // 最终命中"≥90% 屏 = 整屏"判定导致区域截图变整屏
-                    if let target = state.hoveredWindowFrame,
-                       target.width < screen.frame.width * 0.98
-                        || target.height < screen.frame.height * 0.98 {
-                        rect = SelectionController.magnetized(rect, to: target)
+
+                    // 首次回调判定微调模式（对已有选区）：
+                    // 边缘(≤8pt)/四角 → 调整大小；内部 → 整体移动；外部 → 重新画
+                    if adjustKind == nil {
+                        if let existing = state.selectionRect {
+                            let tol: CGFloat = 8
+                            let nearMinX = abs(start.x - existing.minX) <= tol
+                            let nearMaxX = abs(start.x - existing.maxX) <= tol
+                            // AppKit y 向上：maxY 是视觉上边
+                            let nearMaxY = abs(start.y - existing.maxY) <= tol
+                            let nearMinY = abs(start.y - existing.minY) <= tol
+                            if nearMinX || nearMaxX || nearMaxY || nearMinY {
+                                adjustKind = .resize(
+                                    h: nearMinX ? .leading : nearMaxX ? .trailing : nil,
+                                    v: nearMaxY ? .top : nearMinY ? .bottom : nil
+                                )
+                            } else if existing.contains(start) {
+                                adjustKind = .move
+                            } else {
+                                adjustKind = .newDraw
+                            }
+                            adjustOrigin = existing
+                        } else {
+                            adjustKind = .newDraw
+                        }
                     }
-                    state.selectionRect = rect
+
+                    switch adjustKind {
+                    case .move:
+                        state.selectionRect = adjustOrigin.offsetBy(
+                            dx: current.x - start.x,
+                            dy: current.y - start.y
+                        )
+                    case .resize(let h, let v):
+                        var rect = adjustOrigin
+                        let minSide: CGFloat = 8
+                        if h == .leading {
+                            rect.origin.x = min(current.x, adjustOrigin.maxX - minSide)
+                            rect.size.width = adjustOrigin.maxX - rect.minX
+                        } else if h == .trailing {
+                            rect.size.width = max(minSide, current.x - adjustOrigin.minX)
+                        }
+                        if v == .top {
+                            let top = max(current.y, adjustOrigin.minY + minSide)
+                            rect.size.height = top - adjustOrigin.minY
+                        } else if v == .bottom {
+                            rect.origin.y = min(current.y, adjustOrigin.maxY - minSide)
+                            rect.size.height = adjustOrigin.maxY - rect.minY
+                        }
+                        state.selectionRect = rect
+                    case .newDraw, nil, .none:
+                        var rect = CGRect(
+                            x: min(start.x, current.x),
+                            y: min(start.y, current.y),
+                            width: abs(current.x - start.x),
+                            height: abs(current.y - start.y)
+                        )
+                        // 磁吸：选区边接近窗口边（≤8pt）时吸附，参考 Snipaste。
+                        // 整屏伪窗口除外：贴屏幕边拖选区会被逐步吸成整屏，
+                        // 最终命中"≥90% 屏 = 整屏"判定导致区域截图变整屏
+                        if let target = state.hoveredWindowFrame,
+                           target.width < screen.frame.width * 0.98
+                            || target.height < screen.frame.height * 0.98 {
+                            rect = SelectionController.magnetized(rect, to: target)
+                        }
+                        state.selectionRect = rect
+                    }
                 }
                 .onEnded { _ in
                     isDragging = false
                     state.dragStart = nil
+                    adjustKind = nil
+                    adjustOrigin = .zero
                 }
         )
         .onHover { hovering in
