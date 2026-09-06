@@ -27,6 +27,13 @@ struct ScreenshotEditorView: View {
     @State private var hoverHint: String?
     /// 自定义粗细浮层（级联菜单「自定义…」打开）
     @State private var showCustomWeight = false
+
+    /// 工具设置内联面板（hover 三角即弹；系统级联菜单两种 API 实测
+    /// hover 会话下 submenu 均不展开，改为自绘面板，交互完全可控）
+    @State private var settingsTool: AnnotationViewModel.Tool?
+    @State private var settingsChevronHover = false
+    @State private var settingsPanelHover = false
+    @State private var settingsDismissTask: Task<Void, Never>?
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -45,6 +52,17 @@ struct ScreenshotEditorView: View {
                     .padding(.bottom, 46)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .zIndex(10)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            // 工具设置内联面板（右对齐贴合工具栏，hover 三角弹出；
+            // 编辑器窗口无工具栏下方空间，面板盖在画布底部上层）
+            if let tool = settingsTool {
+                toolSettingsPanel(for: tool)
+                    .padding(.bottom, 46)
+                    .padding(.trailing, 6)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .zIndex(9)
             }
         }
         .onAppear {
@@ -94,6 +112,10 @@ struct ScreenshotEditorView: View {
         if textInput != nil {
             textInput = nil
             textInputPosition = nil
+        } else if settingsTool != nil {
+            settingsTool = nil
+        } else if showCustomWeight {
+            showCustomWeight = false
         } else if viewModel.selectedID != nil {
             // 先取消选中（属性条随选中态消失），再按一次才退出（避免误关）
             viewModel.deselect()
@@ -359,124 +381,233 @@ struct ScreenshotEditorView: View {
         .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
     }
 
-    /// 挂在工具按钮右侧的级联入口：极小实心三角，鼠标移上去直接弹出
-    /// NSMenu（子级悬停展开是系统原生行为；菜单项示例图用 NSImage 绘制）
+    /// 挂在工具按钮右侧的设置入口：极小实心三角，hover 直接弹出内联设置面板
     private func toolStyleChevron(for tool: AnnotationViewModel.Tool) -> some View {
-        ToolChevronMenu(
-            makeMenu: { self.buildStyleMenu(for: tool) },
-            onHover: { hovering in
-                hoverHint = hovering ? styleTargetHint("工具设置 · 颜色/线型/粗细/填充") : nil
+        SettingsChevronShape()
+            .fill(Color.primary.opacity(settingsTool != nil ? 0.95 : 0.5))
+            .frame(width: 7, height: 9)
+            .frame(width: 14, height: 26)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                settingsChevronHover = hovering
+                if hovering {
+                    settingsTool = tool
+                    settingsDismissTask?.cancel()
+                    hoverHint = styleTargetHint("工具设置 · 颜色/线型/粗细/填充")
+                } else {
+                    scheduleSettingsDismiss()
+                    hoverHint = nil
+                }
             }
-        )
-        .frame(width: 12, height: 26)
+            .help("工具设置（颜色 · 线型 · 粗细 · 填充）")
     }
 
-    /// 构建工具设置的 NSMenu（颜色/线条样式/粗细/填充，项内带真实示例图）
-    private func buildStyleMenu(for tool: AnnotationViewModel.Tool) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
+    // MARK: - 工具设置内联面板
 
-        func addItem(
-            _ target: NSMenu,
-            title: String,
-            image: NSImage? = nil,
-            state: Bool = false,
-            handler: @escaping () -> Void
-        ) {
-            let item = NSMenuItem(title: title, action: #selector(MenuActionRouter.invoke(_:)), keyEquivalent: "")
-            item.target = MenuActionRouter.shared
-            item.representedObject = MenuHandlerBox(handler)
-            item.image = image
-            item.state = state ? .on : .off
-            target.addItem(item)
-        }
-
-        func addSubmenu(_ title: String, build: (NSMenu) -> Void) {
-            let sub = NSMenu()
-            sub.autoenablesItems = false
-            build(sub)
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.submenu = sub
-            menu.addItem(item)
-        }
-
-        // 颜色（所有工具，色块示例）
-        addSubmenu("颜色") { sub in
-            for option in Self.colorOptions {
-                addItem(sub, title: option.name,
-                        image: MenuExampleImages.swatch(option.color),
-                        state: isColorSelected(option.color)) {
-                    viewModel.applyColor(option.color)
-                }
+    /// 三角与面板之间的移动间隙去抖关闭
+    private func scheduleSettingsDismiss() {
+        settingsDismissTask?.cancel()
+        settingsDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            if settingsTool != nil && !settingsChevronHover && !settingsPanelHover {
+                withAnimation(.easeOut(duration: 0.12)) { settingsTool = nil }
             }
         }
+    }
 
-        // 线条样式（形状类，点/划示例线）
-        switch tool {
-        case .rectangle, .ellipse, .arrow, .line, .pen:
-            addSubmenu("线条样式") { sub in
-                for style in LineStyle.allCases {
-                    addItem(sub, title: style.label,
-                            image: MenuExampleImages.line(style),
-                            state: viewModel.effectiveLineStyle == style) {
-                        viewModel.applyLineStyle(style)
+    private func toolSettingsPanel(for tool: AnnotationViewModel.Tool) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            // 颜色（所有工具）
+            panelRow("颜色") {
+                ForEach(Self.colorOptions, id: \.name) { option in
+                    panelSwatch(option.color, name: option.name, selected: isColorSelected(option.color)) {
+                        viewModel.applyColor(option.color)
                     }
                 }
             }
-        default:
-            break
-        }
 
-        // 粗细/字号（粗细示例条 + 自定义）
-        addSubmenu(tool == .text ? "字号" : "粗细") { sub in
-            for weight in Self.weightOptions {
-                addItem(sub, title: "\(Int(weight))",
-                        image: MenuExampleImages.weight(weight),
-                        state: abs(viewModel.effectiveLineWidth - weight) < 0.5) {
-                    viewModel.applyLineWidth(weight)
-                }
-            }
-            sub.addItem(.separator())
-            addItem(sub, title: "自定义…") {
-                showCustomWeight = true
-            }
-        }
-
-        // 填充（颜色可选，色块示例）
-        switch tool {
-        case .rectangle, .ellipse:
-            addSubmenu("填充") { sub in
-                addItem(sub, title: "无填充", state: viewModel.effectiveFillColor == nil) {
-                    viewModel.applyFillColor(nil)
-                }
-                for option in Self.colorOptions {
-                    addItem(sub, title: option.name,
-                            image: MenuExampleImages.swatch(option.color),
-                            state: viewModel.effectiveFillColor == option.color) {
-                        viewModel.applyFillColor(option.color)
+            // 线型（形状类，真实绘制的示例线）
+            if [.rectangle, .ellipse, .arrow, .line, .pen].contains(tool) {
+                panelRow("线型") {
+                    ForEach(LineStyle.allCases, id: \.rawValue) { style in
+                        lineStyleSample(style, selected: viewModel.effectiveLineStyle == style) {
+                            viewModel.applyLineStyle(style)
+                        }
                     }
                 }
             }
-        case .text:
-            addSubmenu("色块底") { sub in
-                addItem(sub, title: "无（纯色字）", state: viewModel.effectiveFillColor == nil) {
-                    viewModel.applyFillColor(nil)
-                }
-                for option in Self.colorOptions {
-                    addItem(sub, title: option.name,
-                            image: MenuExampleImages.swatch(option.color),
-                            state: viewModel.effectiveFillColor == option.color) {
-                        viewModel.applyFillColor(option.color)
+
+            // 粗细/字号（示例条 + 自定义入口）
+            panelRow(tool == .text ? "字号" : "粗细") {
+                ForEach(Self.weightOptions, id: \.self) { weight in
+                    weightSample(weight, selected: abs(viewModel.effectiveLineWidth - weight) < 0.5) {
+                        viewModel.applyLineWidth(weight)
                     }
                 }
+                Text("\(Int(viewModel.effectiveLineWidth))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26)
+                Button {
+                    showCustomWeight = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("自定义\(tool == .text ? "字号" : "粗细")")
             }
-            addItem(menu, title: "文字描边", state: viewModel.effectiveTextStroke) {
-                viewModel.toggleTextStroke()
+
+            // 填充（矩形/椭圆）或 色块底+描边（文字）
+            if tool == .rectangle || tool == .ellipse {
+                panelRow("填充") {
+                    noFillSample(selected: viewModel.effectiveFillColor == nil) {
+                        viewModel.applyFillColor(nil)
+                    }
+                    ForEach(Self.colorOptions, id: \.name) { option in
+                        panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
+                            viewModel.applyFillColor(option.color)
+                        }
+                    }
+                }
+            } else if tool == .text {
+                panelRow("色块底") {
+                    noFillSample(selected: viewModel.effectiveFillColor == nil) {
+                        viewModel.applyFillColor(nil)
+                    }
+                    ForEach(Self.colorOptions, id: \.name) { option in
+                        panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
+                            viewModel.applyFillColor(option.color)
+                        }
+                    }
+                    Image(systemName: "circle.dashed")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Button {
+                        viewModel.toggleTextStroke()
+                    } label: {
+                        Image(systemName: viewModel.effectiveTextStroke ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 13))
+                            .foregroundStyle(viewModel.effectiveTextStroke ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("文字描边")
+                }
             }
-        default:
-            break
         }
-        return menu
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(DS.hairline)
+        }
+        .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
+        .onHover { hovering in
+            settingsPanelHover = hovering
+            if hovering {
+                settingsDismissTask?.cancel()
+            } else {
+                scheduleSettingsDismiss()
+            }
+        }
+    }
+
+    /// 面板行：左侧固定宽度标题 + 内容横排
+    private func panelRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .leading)
+            content()
+        }
+    }
+
+    /// 颜色色块（选中带外圈高亮）
+    private func panelSwatch(_ color: NSColor, name: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Color(nsColor: color))
+                .frame(width: 18, height: 18)
+                .overlay {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 4)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .padding(-3)
+                    } else {
+                        RoundedRectangle(cornerRadius: 4)
+                            .strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.5)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(name)
+    }
+
+    /// 线型示例（Canvas 真实绘制点/划线）
+    private func lineStyleSample(_ style: LineStyle, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Canvas { context, size in
+                var path = Path()
+                path.move(to: CGPoint(x: 4, y: size.height / 2))
+                path.addLine(to: CGPoint(x: size.width - 4, y: size.height / 2))
+                let width: CGFloat = style == .solid ? 2.5 : 2
+                context.stroke(
+                    path,
+                    with: .color(.primary),
+                    style: StrokeStyle(lineWidth: width, lineCap: .round, dash: style.dash(for: width))
+                )
+            }
+            .frame(width: 40, height: 16)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 2)
+            .background {
+                if selected { Capsule().fill(Color.accentColor.opacity(0.16)) }
+            }
+            .overlay {
+                if selected { Capsule().strokeBorder(Color.accentColor, lineWidth: 1) }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(style.label)
+    }
+
+    /// 粗细示例条（高度随档位变化，下方标注数值）
+    private func weightSample(_ weight: CGFloat, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: min(weight, 13) / 2)
+                    .fill(Color.primary.opacity(0.8))
+                    .frame(width: 22, height: min(weight, 13))
+                Text("\(Int(weight))")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 30, height: 26)
+            .background {
+                if selected { Capsule().fill(Color.accentColor.opacity(0.16)) }
+            }
+            .overlay {
+                if selected { Capsule().strokeBorder(Color.accentColor, lineWidth: 1) }
+            }
+        }
+        .buttonStyle(.plain)
+        .help("粗细 \(Int(weight))")
+    }
+
+    /// 无填充按钮
+    private func noFillSample(selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "slash.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .frame(width: 18, height: 18)
+        }
+        .buttonStyle(.plain)
+        .help("无填充")
     }
 
     @ViewBuilder
@@ -992,173 +1123,16 @@ final class EffectTileCache {
         storage[key] = image
     }
 }
+// MARK: - 工具设置三角
 
-// MARK: - 工具设置级联菜单（NSMenu 原生：项内示例图 + 子级悬停展开）
-
-/// 菜单项动作闭包盒子（放 representedObject，被 NSMenuItem 强持有；
-/// NSMenuItem.target 不会持有对象，直接挂临时 target 会悬垂失效）
-final class MenuHandlerBox: NSObject {
-    let handler: () -> Void
-
-    init(_ handler: @escaping () -> Void) {
-        self.handler = handler
-    }
-}
-
-/// 共享菜单动作路由
-final class MenuActionRouter: NSObject {
-    static let shared = MenuActionRouter()
-
-    @objc func invoke(_ sender: NSMenuItem) {
-        (sender.representedObject as? MenuHandlerBox)?.handler()
-    }
-}
-
-/// 菜单项示例图（NSImage 绘制：色块 / 点划线 / 粗细条）
-enum MenuExampleImages {
-    /// 颜色色块
-    static func swatch(_ color: NSColor) -> NSImage {
-        let size = NSSize(width: 22, height: 13)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        let border = NSBezierPath(roundedRect: NSRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
-        NSColor.labelColor.withAlphaComponent(0.25).setStroke()
-        border.stroke()
-        let fill = NSBezierPath(roundedRect: NSRect(origin: .zero, size: size).insetBy(dx: 1.8, dy: 1.8), xRadius: 2, yRadius: 2)
-        color.setFill()
-        fill.fill()
-        image.unlockFocus()
-        return image
-    }
-
-    /// 线条样式示意（按样式画点/划，labelColor 随明暗外观）
-    static func line(_ style: LineStyle) -> NSImage {
-        let size = NSSize(width: 46, height: 12)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: 3, y: 6))
-        path.line(to: NSPoint(x: size.width - 3, y: 6))
-        let width: CGFloat = style == .solid ? 2.5 : 2
-        path.lineWidth = width
-        path.lineCapStyle = .round
-        var dash = style.dash(for: width)
-        if !dash.isEmpty {
-            path.setLineDash(&dash, count: dash.count, phase: 0)
-        }
-        NSColor.labelColor.setStroke()
-        path.stroke()
-        image.unlockFocus()
-        return image
-    }
-
-    /// 粗细示意条
-    static func weight(_ weight: CGFloat) -> NSImage {
-        let size = NSSize(width: 34, height: 15)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        let h = min(weight, size.height - 3)
-        let rect = NSRect(x: 2, y: size.height / 2 - h / 2, width: size.width - 4, height: h)
-        let path = NSBezierPath(roundedRect: rect, xRadius: h / 2, yRadius: h / 2)
-        NSColor.labelColor.withAlphaComponent(0.8).setFill()
-        path.fill()
-        image.unlockFocus()
-        return image
-    }
-}
-
-/// 极小实心三角按钮：鼠标移上去直接弹出菜单（无需点击）
-final class ToolChevronButton: NSView {
-    var menuProvider: () -> NSMenu = { NSMenu() }
-    var onHoverChange: (Bool) -> Void = { _ in }
-    private var trackingArea: NSTrackingArea?
-    private var menuIsUp = false
-    private var isHovering = false
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        onHoverChange(true)
-        guard !menuIsUp, bounds.width > 0 else { return }
-        isHovering = true
-        // 异步弹出：tracking 回调里同步启动菜单事件追踪会话
-        // 会与 tracking area 相互干扰（子级悬停展开失效）
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isHovering, !self.menuIsUp else { return }
-            self.menuIsUp = true
-            // 实测：hover 启动的 popUp(positioning:) 会话子菜单不展开
-            // （一级高亮跟随正常，submenu 悬停展开失效）；
-            // 改走系统右键菜单路径 popUpContextMenu，子级展开由系统保证，
-            // 菜单出现在光标（三角）下方
-            let menu = self.menuProvider()
-            let location = NSEvent.mouseLocation
-            let event = NSEvent.mouseEvent(
-                with: .rightMouseDown,
-                location: location,
-                modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: self.window?.windowNumber ?? 0,
-                context: nil,
-                eventNumber: 0,
-                clickCount: 1,
-                pressure: 0
-            )
-            if let event {
-                NSMenu.popUpContextMenu(menu, with: event, for: self)
-            } else {
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: self.bounds.height), in: self)
-            }
-            self.menuIsUp = false
-        }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovering = false
-        onHoverChange(false)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        // 极小实心三角（约 5×7pt，垂直居中）
-        let cx = bounds.midX
-        let cy = bounds.midY
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: cx - 2.5, y: cy - 3.5))
-        path.line(to: NSPoint(x: cx - 2.5, y: cy + 3.5))
-        path.line(to: NSPoint(x: cx + 3.5, y: cy))
-        path.close()
-        NSColor.labelColor.withAlphaComponent(0.55).setFill()
-        path.fill()
-    }
-}
-
-/// SwiftUI 包装
-struct ToolChevronMenu: NSViewRepresentable {
-    let makeMenu: () -> NSMenu
-    let onHover: (Bool) -> Void
-
-    func makeNSView(context: Context) -> ToolChevronButton {
-        let view = ToolChevronButton()
-        view.onHoverChange = onHover
-        view.menuProvider = makeMenu
-        return view
-    }
-
-    func updateNSView(_ nsView: ToolChevronButton, context: Context) {
-        // 闭包捕获最新视图状态（tool/选中态在弹出瞬间取值）
-        nsView.menuProvider = makeMenu
-        nsView.onHoverChange = onHover
+/// 极小实心右三角（hover 弹出内联设置面板的入口）
+struct SettingsChevronShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.12))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - rect.height * 0.12))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.closeSubpath()
+        return path
     }
 }
