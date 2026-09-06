@@ -74,7 +74,14 @@ final class SelectionController {
                     state: selectionState,
                     controller: self,
                     completion: { [weak self] result in
-                        self?.cancel()
+                        switch result {
+                        case .success:
+                            // 编辑阶段遮罩保持（Snipaste 行为）：解除 Esc/交互，
+                            // 等编辑器关闭时 finishSession 收尾
+                            self?.suspendInteraction()
+                        case .failure:
+                            self?.cancel()
+                        }
                         completion(result)
                     }
                 )
@@ -101,6 +108,25 @@ final class SelectionController {
             NSEvent.removeMonitor(keyMonitor)
         }
         keyMonitor = nil
+        overlayWindows.forEach { $0.orderOut(nil) }
+        overlayWindows.removeAll()
+        selectionState = nil
+    }
+
+    /// 进入编辑阶段：遮罩保持显示但停止交互（Esc 归编辑器、遮罩视图
+    /// 不响应手势——防止编辑期间拖出新选区/重复确认；窗口仍拦截点击，
+    /// 不穿透到下层应用）
+    private func suspendInteraction() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+        keyMonitor = nil
+        selectionState?.locked = true
+    }
+
+    /// 编辑器关闭后收尾遮罩（编辑期遮罩保持，见 begin 的 success 分支）
+    func finishSession() {
+        selectionState?.locked = false
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
         selectionState = nil
@@ -424,6 +450,8 @@ final class SelectionState: ObservableObject {
     @Published var fullScreenFrame: CGRect?
     /// 各屏冻结帧（开始截图时抓取；遮罩下显示定格画面）
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
+    /// 编辑阶段锁定（遮罩保持显示但手势/悬停/光标全部停用）
+    @Published var locked = false
 
     func frozenImage(for screen: NSScreen) -> NSImage? {
         guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init) else {

@@ -279,7 +279,9 @@ final class ScreenshotModule: AppModule {
             backing: .buffered,
             defer: false
         )
-        window.level = .floating
+        // 高于选区遮罩（screenSaver 1000）：编辑期遮罩保持显示，
+        // 编辑器浮于其上交互
+        window.level = NSWindow.Level(rawValue: 1001)
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -316,6 +318,8 @@ final class ScreenshotModule: AppModule {
             onDismiss: { [weak window] in
                 window?.orderOut(nil)
                 self.editorWindow = nil
+                // 编辑完成：收尾保持中的选区遮罩
+                self.selectionController.finishSession()
             },
             onPin: { image in
                 // 1:1 原始选区尺寸贴图

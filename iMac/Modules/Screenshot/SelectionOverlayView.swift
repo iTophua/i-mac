@@ -31,6 +31,52 @@ struct SelectionOverlayView: View {
         )
     }
 
+    /// 按鼠标位置切换微调光标（边缘热区与手势层 adjustKind 判定一致 8pt）
+    private func updateAdjustCursor(at p: NSPoint) {
+        guard let rect = state.selectionRect, state.fullScreenFrame == nil else {
+            NSCursor.arrow.set()
+            return
+        }
+        let tol: CGFloat = 8
+        let nearMinX = abs(p.x - rect.minX) <= tol
+        let nearMaxX = abs(p.x - rect.maxX) <= tol
+        let nearMaxY = abs(p.y - rect.maxY) <= tol // AppKit y 向上：maxY 是视觉上边
+        let nearMinY = abs(p.y - rect.minY) <= tol
+        let h = nearMinX ? -1 : nearMaxX ? 1 : 0
+        let v = nearMaxY ? 1 : nearMinY ? -1 : 0
+        switch (h, v) {
+        case (1, 1), (-1, -1): // 视觉右上↔左下（↗↙）
+            Self.diagCursor("arrow.up.right.and.arrow.left").set()
+        case (1, -1), (-1, 1): // 视觉右下↔左上（↘↖）
+            Self.diagCursor("arrow.up.left.and.arrow.down.right").set()
+        case (1, 0), (-1, 0):
+            NSCursor.resizeLeftRight.set()
+        case (0, 1), (0, -1):
+            NSCursor.resizeUpDown.set()
+        case (0, 0) where rect.insetBy(dx: -tol, dy: -tol).contains(p):
+            Self.diagCursor("move").set()
+        default:
+            NSCursor.arrow.set()
+        }
+    }
+
+    /// 自制方向光标（NSCursor 无对角/移动系统属性；SF Symbol 渲染，缓存）
+    private static let diagCursorCache = NSCache<NSString, NSCursor>()
+    private static func diagCursor(_ symbolName: String) -> NSCursor {
+        if let cached = diagCursorCache.object(forKey: symbolName as NSString) {
+            return cached
+        }
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .draw(in: NSRect(origin: .zero, size: size))
+        image.unlockFocus()
+        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
+        diagCursorCache.setObject(cursor, forKey: symbolName as NSString)
+        return cursor
+    }
+
     var body: some View {
         ZStack {
             // 冻结帧垫底：开始截图瞬间定格画面（抓帧完成前透出实时内容）
@@ -63,6 +109,7 @@ struct SelectionOverlayView: View {
         .gesture(
             DragGesture(minimumDistance: 2)
                 .onChanged { value in
+                    guard !state.locked else { return }
                     isDragging = true
                     state.fullScreenFrame = nil
                     let start = toGlobal(value.startLocation)
@@ -148,11 +195,29 @@ struct SelectionOverlayView: View {
                 return
             }
         }
+        .onContinuousHover { phase in
+            // 选区边缘/角 → 方向调整光标（内部 → 移动光标）；
+            // 编辑锁定期间恢复箭头
+            switch phase {
+            case .active(let location):
+                guard !state.locked else {
+                    NSCursor.arrow.set()
+                    return
+                }
+                updateAdjustCursor(at: toGlobal(location))
+            case .ended:
+                NSCursor.arrow.set()
+            @unknown default:
+                break
+            }
+        }
         .onTapGesture(count: 2) {
+            guard !state.locked else { return }
             // 双击 → 全屏
             captureFullScreen()
         }
         .onTapGesture {
+            guard !state.locked else { return }
             // 已有拖拽选区：单击 = 确认该选区（此前误走"截悬停窗口"，
             // 悬停桌面时直接输出整屏）
             if let rect = state.effectiveRect, state.fullScreenFrame == nil {
@@ -174,10 +239,12 @@ struct SelectionOverlayView: View {
             HoverTrackerRepresentable(screen: screen, state: state, controller: controller)
         }
         .onKeyPress(.space) {
+            guard !state.locked else { return .ignored }
             captureFullScreen()
             return .handled
         }
         .onKeyPress(.return) {
+            guard !state.locked else { return .ignored }
             if let rect = state.effectiveRect {
                 Task { await complete(rect: rect) }
             }
@@ -251,6 +318,10 @@ struct SelectionOverlayView: View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 2)
                 .strokeBorder(selectionBorderColor, lineWidth: 1.5)
+
+            // 8 个拖动手柄（四角 + 四边中点，视觉提示可微调）
+            selectionHandles(in: rect)
+
             Text("\(Int(rect.width)) × \(Int(rect.height))")
                 .font(.caption2.monospacedDigit())
                 .padding(.horizontal, 6)
@@ -262,6 +333,27 @@ struct SelectionOverlayView: View {
         .frame(width: rect.width, height: rect.height)
         .position(x: rect.midX, y: rect.midY)
         .allowsHitTesting(false)
+    }
+
+    /// 选区手柄（白底蓝边小方块；命中判定由手势层的 8pt 边缘热区负责）
+    private func selectionHandles(in rect: CGRect) -> some View {
+        let points: [(CGFloat, CGFloat)] = [
+            (rect.minX, rect.minY), (rect.midX, rect.minY), (rect.maxX, rect.minY),
+            (rect.minX, rect.midY), (rect.maxX, rect.midY),
+            (rect.minX, rect.maxY), (rect.midX, rect.maxY), (rect.maxX, rect.maxY),
+        ]
+        return ZStack {
+            ForEach(0..<8, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.white)
+                    .frame(width: 8, height: 8)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 2)
+                            .strokeBorder(selectionBorderColor, lineWidth: 1.5)
+                    }
+                    .position(x: points[i].0, y: points[i].1)
+            }
+        }
     }
 
     /// 悬停窗口高亮框 + 应用·标题标签
@@ -300,8 +392,8 @@ struct SelectionOverlayView: View {
     }
 
     private func updateHover() {
-        // 拖拽中不更新悬停
-        guard !isDragging, state.fullScreenFrame == nil else { return }
+        // 拖拽中/编辑锁定时不更新悬停
+        guard !isDragging, !state.locked, state.fullScreenFrame == nil else { return }
         let mouse = NSEvent.mouseLocation
         let local = CGPoint(x: mouse.x - screen.frame.minX, y: mouse.y - screen.frame.minY)
         guard local.x >= 0, local.y >= 0,
