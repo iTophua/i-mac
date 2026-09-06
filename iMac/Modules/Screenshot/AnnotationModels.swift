@@ -98,15 +98,15 @@ final class AnnotationViewModel: ObservableObject {
         /// 状态条/悬停提示文案
         var hint: String {
             switch self {
-            case .rectangle: return "矩形 · 拖拽绘制边框（可开关填充）"
-            case .ellipse: return "椭圆 · 拖拽绘制（可开关填充）"
-            case .arrow: return "箭头 · 从起点拖向终点"
-            case .line: return "直线 · 拖拽绘制"
+            case .rectangle: return "矩形 · 拖拽绘制（⇧ 正方形，可填充）"
+            case .ellipse: return "椭圆 · 拖拽绘制（⇧ 正圆，可填充）"
+            case .arrow: return "箭头 · 从起点拖向终点（⇧ 锁定角度）"
+            case .line: return "直线 · 拖拽绘制（⇧ 锁定角度）"
             case .pen: return "画笔 · 按住自由绘制"
             case .text: return "文字 · 点击画面输入；Enter 换行，⌘Enter/点击空白确认，Esc 取消；粗细决定字号"
-            case .mosaic: return "马赛克 · 拖选要打码的区域"
-            case .blur: return "模糊 · 拖选要虚化的区域"
-            case .number: return "序号 · 点击画面放置自动递增数字"
+            case .mosaic: return "马赛克 · 拖选区域；粗细=粒度"
+            case .blur: return "模糊 · 拖选区域；粗细=强度"
+            case .number: return "序号 · 点击放置递增数字；面板可改起始值"
             }
         }
     }
@@ -165,6 +165,20 @@ final class AnnotationViewModel: ObservableObject {
     /// 无副作用命中检测（供 NSView 层决定 mouseDown 走拖窗还是传给 SwiftUI）
     func containsAnnotation(at point: CGPoint) -> Bool {
         annotations.contains { $0.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) }
+    }
+
+    /// hover 命中测试（仅返回 id，不改选中状态；无工具态高亮提示用）
+    func hoverTest(at point: CGPoint) -> UUID? {
+        annotations.last { $0.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) }?.id
+    }
+
+    /// 清空全部标注（工具栏"清除"按钮）
+    func clearAnnotations() {
+        guard !annotations.isEmpty else { return }
+        annotations.removeAll()
+        redoStack.removeAll()
+        selectedID = nil
+        nextNumber = 1
     }
 
     // 属性显示/应用：选中标注优先；无选中时读写当前工具的独立样式
@@ -241,15 +255,103 @@ final class AnnotationViewModel: ObservableObject {
         guard let index = selectedIndex else { return }
         let removed = annotations.remove(at: index)
         redoStack.append(removed)
-        if case .number = removed.kind {
-            nextNumber = max(1, nextNumber - 1)
+        if case .number(let n) = removed.kind {
+            nextNumber = max(1, n)
         }
         selectedID = nil
     }
 
-    /// 平移选中标注（delta 归一化坐标；画笔需平移全部轨迹点）
+    /// 可调尺寸的标注（文字/序号尺寸由字号决定，走面板调节）
+    func isResizable(_ annotation: Annotation) -> Bool {
+        switch annotation.kind {
+        case .rectangle, .ellipse, .arrow, .line, .mosaic, .blur, .pen:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 手柄方位：该轴上拖动哪条边（none = 此轴不动）
+    enum ResizeAxisH { case leading, trailing, none }
+    enum ResizeAxisV { case top, bottom, none }
+
+    /// 调整选中标注尺寸。point = 拖动到的归一化点；original = 拖动开始
+    /// 时的 rect 快照（锚取 original 的对边/对角）。矩形/椭圆/箭头/直线/
+    /// 马赛克/模糊直接改 rect（箭头直线端点由 rect 推导自动跟随）；
+    /// 画笔轨迹点按包围盒重映射；⇧ 拖角等比
+    func resizeSelected(
+        to point: CGPoint,
+        from original: CGRect,
+        horizontal: ResizeAxisH,
+        vertical: ResizeAxisV
+    ) {
+        guard let index = selectedIndex else { return }
+        var annotation = annotations[index]
+        let minSize: CGFloat = 0.004
+
+        var minX = original.minX, maxX = original.maxX
+        var minY = original.minY, maxY = original.maxY
+        switch horizontal {
+        case .leading: minX = min(point.x, original.maxX - minSize)
+        case .trailing: maxX = max(point.x, original.minX + minSize)
+        case .none: break
+        }
+        switch vertical {
+        case .top: minY = min(point.y, original.maxY - minSize)
+        case .bottom: maxY = max(point.y, original.minY + minSize)
+        case .none: break
+        }
+
+        // ⇧ 拖角：等比（以对角为锚保持原宽高比，宽度主导）
+        if NSEvent.modifierFlags.contains(.shift),
+           horizontal != .none, vertical != .none,
+           original.height > 0 {
+            let aspect = original.width / original.height
+            let height = (maxX - minX) / aspect
+            if vertical == .top { minY = maxY - height } else { maxY = minY + height }
+        }
+
+        let newRect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+
+        if case .pen(let points) = annotation.kind {
+            let sx = original.width > 0 ? newRect.width / original.width : 1
+            let sy = original.height > 0 ? newRect.height / original.height : 1
+            annotation.kind = .pen(points.map {
+                CGPoint(
+                    x: newRect.minX + ($0.x - original.minX) * sx,
+                    y: newRect.minY + ($0.y - original.minY) * sy
+                )
+            })
+        }
+        annotation.rect = newRect
+        annotations[index] = annotation
+    }
+
+    /// 复制选中标注（⌥ 拖动 = 拖出副本）并选中新副本
+    func duplicateSelected() {
+        guard let selected = selectedAnnotation else { return }
+        let copy = Annotation(
+            kind: selected.kind,
+            color: selected.color,
+            lineWidth: selected.lineWidth,
+            rect: selected.rect.offsetBy(dx: 0.01, dy: 0.01),
+            fillColor: selected.fillColor,
+            lineStyle: selected.lineStyle,
+            stroked: selected.stroked
+        )
+        annotations.append(copy)
+        redoStack.removeAll()
+        selectedID = copy.id
+    }
+
+    /// 平移选中标注（delta 归一化坐标；画笔需平移全部轨迹点；
+    /// ⇧ 按住锁水平/垂直主轴）
     func moveSelected(by delta: CGPoint) {
         guard let index = selectedIndex else { return }
+        var delta = delta
+        if NSEvent.modifierFlags.contains(.shift) {
+            if abs(delta.x) > abs(delta.y) { delta.y = 0 } else { delta.x = 0 }
+        }
         var annotation = annotations[index]
         annotation.rect.origin.x += delta.x
         annotation.rect.origin.y += delta.y
@@ -259,8 +361,8 @@ final class AnnotationViewModel: ObservableObject {
         }
         annotations[index] = annotation
     }
-    /// 下一个序号（number 工具自动递增）
-    @Published private(set) var nextNumber = 1
+    /// 下一个序号（默认自动递增；面板可改，实现"从任意数字开始标"）
+    @Published var nextNumber = 1
 
     // 拖拽中的预览
     @Published var draftAnnotation: Annotation?
@@ -271,16 +373,16 @@ final class AnnotationViewModel: ObservableObject {
 
     func undo() {
         guard let last = annotations.popLast() else { return }
-        if case .number = last.kind {
-            nextNumber = max(1, nextNumber - 1)
+        if case .number(let n) = last.kind {
+            nextNumber = max(1, n)
         }
         redoStack.append(last)
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        if case .number = next.kind {
-            nextNumber += 1
+        if case .number(let n) = next.kind {
+            nextNumber = max(1, n + 1)
         }
         annotations.append(next)
     }
@@ -334,6 +436,40 @@ final class AnnotationViewModel: ObservableObject {
             let maxY = points.map(\.y).max() ?? 0
             draft.rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         } else if let start = draftStart {
+            // ⇧ 约束：矩形/椭圆 → 正方形/圆；箭头/直线 → 45° 角度吸附
+            let shift = NSEvent.modifierFlags.contains(.shift)
+            switch draft.kind {
+            case .rectangle, .ellipse:
+                if shift {
+                    let side = max(abs(point.x - start.x), abs(point.y - start.y))
+                    draft.rect = CGRect(
+                        x: point.x >= start.x ? start.x : start.x - side,
+                        y: point.y >= start.y ? start.y : start.y - side,
+                        width: side,
+                        height: side
+                    )
+                    draftAnnotation = draft
+                    return
+                }
+            case .arrow, .line:
+                if shift {
+                    let dx = point.x - start.x
+                    let dy = point.y - start.y
+                    let length = sqrt(dx * dx + dy * dy)
+                    let rawAngle = atan2(dy, dx)
+                    let snapped = (rawAngle / (.pi / 4)).rounded() * (.pi / 4)
+                    draft.rect = CGRect(
+                        x: min(start.x, start.x + length * cos(snapped)),
+                        y: min(start.y, start.y + length * sin(snapped)),
+                        width: abs(length * cos(snapped)),
+                        height: abs(length * sin(snapped))
+                    )
+                    draftAnnotation = draft
+                    return
+                }
+            default:
+                break
+            }
             draft.rect = CGRect(
                 x: min(start.x, point.x),
                 y: min(start.y, point.y),
@@ -368,8 +504,8 @@ final class AnnotationViewModel: ObservableObject {
     }
 
     func commit(_ annotation: Annotation) {
-        if case .number = annotation.kind {
-            nextNumber += 1
+        if case .number(let n) = annotation.kind {
+            nextNumber = max(1, n + 1)
         }
         annotations.append(annotation)
         redoStack.removeAll()

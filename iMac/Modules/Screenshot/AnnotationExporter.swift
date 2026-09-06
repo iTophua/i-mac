@@ -130,7 +130,8 @@ enum AnnotationExporter {
                 base: base,
                 imageSize: imageSize,
                 pixelRect: pixelRect,
-                pixelated: annotation.kind == .mosaic
+                pixelated: annotation.kind == .mosaic,
+                strength: max(3, annotation.lineWidth)
             )
 
         case .number(let number):
@@ -218,7 +219,8 @@ enum AnnotationExporter {
         base: NSImage,
         imageSize: CGSize,
         pixelRect: CGRect,
-        pixelated: Bool
+        pixelated: Bool,
+        strength: CGFloat
     ) {
         guard let cgImage = base.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         let scaleX = CGFloat(cgImage.width) / imageSize.width
@@ -232,8 +234,8 @@ enum AnnotationExporter {
         )
         guard let cropped = cgImage.cropping(to: cropRect.integral) else { return }
         guard let processed = pixelated
-            ? ImageEffects.pixelated(cropped)
-            : ImageEffects.blurred(cropped)
+            ? ImageEffects.pixelated(cropped, factor: strength)
+            : ImageEffects.blurred(cropped, radius: strength)
         else { return }
 
         context.saveGState()

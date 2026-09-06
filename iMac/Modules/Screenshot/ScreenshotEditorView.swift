@@ -35,6 +35,10 @@ struct ScreenshotEditorView: View {
     /// 各工具三角在编辑器坐标系的位置（面板水平对齐到触发三角正上方）
     @State private var chevronFrames: [AnnotationViewModel.Tool: CGRect] = [:]
     private static let settingsPanelWidth: CGFloat = 320
+    /// 无工具态 hover 到的标注（高亮提示可点选/可删除）
+    @State private var hoverAnnotationID: UUID?
+    /// resize 拖动中：开始时的 rect 快照（锚定对边/对角用）
+    @State private var resizeOriginal: CGRect?
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -134,6 +138,14 @@ struct ScreenshotEditorView: View {
 
                 annotationLayer(geometry: geometry)
 
+                // 选中标注的浮动删除按钮 + 尺寸调整手柄
+                if let selected = viewModel.selectedAnnotation {
+                    deleteHandle(for: selected.rect, geometrySize: geometry.size)
+                    if viewModel.isResizable(selected) {
+                        resizeHandles(for: selected.rect, geometrySize: geometry.size)
+                    }
+                }
+
                 if let textInput, let position = textInputPosition {
                     textEntryField(text: textInput, position: position, geometrySize: geometry.size)
                 }
@@ -188,6 +200,10 @@ struct ScreenshotEditorView: View {
                             if annotationDragID == nil {
                                 let start = normalize(value.startLocation, in: geometry.size)
                                 if viewModel.select(at: start) {
+                                    if NSEvent.modifierFlags.contains(.option) {
+                                        // ⌥ 拖动 = 拖出副本（原件留在原地）
+                                        viewModel.duplicateSelected()
+                                    }
                                     annotationDragID = viewModel.selectedID
                                     annotationDragPoint = start
                                 }
@@ -236,8 +252,124 @@ struct ScreenshotEditorView: View {
                     viewModel.select(at: normalized)
                 }
             }
+            .onContinuousHover { phase in
+                // 无工具态：hover 标注高亮提示可点选（其余状态清除）
+                guard viewModel.currentTool == nil, textInput == nil else {
+                    if hoverAnnotationID != nil { hoverAnnotationID = nil }
+                    return
+                }
+                switch phase {
+                case .active(let location):
+                    hoverAnnotationID = viewModel.hoverTest(at: normalize(location, in: geometry.size))
+                case .ended:
+                    hoverAnnotationID = nil
+                @unknown default:
+                    break
+                }
+            }
         }
         .frame(width: canvasSize.width, height: canvasSize.height)
+    }
+
+    /// 选中标注的浮动删除按钮（选中框右上角，clamp 在画布内）
+    private func deleteHandle(for rect: CGRect, geometrySize: CGSize) -> some View {
+        Button {
+            viewModel.deleteSelected()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.red.opacity(0.9)))
+                .overlay {
+                    Circle().strokeBorder(.white.opacity(0.6), lineWidth: 0.5)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("删除此标注（⌫）")
+        .position(
+            x: min(max(rect.maxX * geometrySize.width + 2, 12), geometrySize.width - 4),
+            y: min(max(rect.minY * geometrySize.height - 12, 12), geometrySize.height - 4)
+        )
+        .zIndex(6)
+    }
+
+    /// 选中标注的尺寸手柄：4 角 + 4 边中点（⇧ 拖角等比）
+    private func resizeHandles(for rect: CGRect, geometrySize: CGSize) -> some View {
+        ZStack {
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .leading, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .trailing, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .leading, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .trailing, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.midX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .none, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.midX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .none, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.midY * geometrySize.height),
+                horizontal: .leading, vertical: .none, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.midY * geometrySize.height),
+                horizontal: .trailing, vertical: .none, geometrySize: geometrySize
+            )
+        }
+        .zIndex(7)
+    }
+
+    /// 单个尺寸手柄（白底蓝边小方块，热区外扩）
+    private func resizeHandle(
+        at point: CGPoint,
+        horizontal: AnnotationViewModel.ResizeAxisH,
+        vertical: AnnotationViewModel.ResizeAxisV,
+        geometrySize: CGSize
+    ) -> some View {
+        RoundedRectangle(cornerRadius: 2)
+            .fill(Color.white)
+            .frame(width: 9, height: 9)
+            .overlay {
+                RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            }
+            .padding(4) // 热区外扩
+            .contentShape(Rectangle())
+            .position(point)
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        // 首次回调快照原 rect（锚 = original 的对边/对角）
+                        if resizeOriginal == nil, let selected = viewModel.selectedAnnotation {
+                            resizeOriginal = selected.rect
+                        }
+                        guard let original = resizeOriginal else { return }
+                        viewModel.resizeSelected(
+                            to: normalize(value.location, in: geometrySize),
+                            from: original,
+                            horizontal: horizontal,
+                            vertical: vertical
+                        )
+                    }
+                    .onEnded { _ in
+                        resizeOriginal = nil
+                    }
+            )
     }
 
     /// 开启文字输入（归一化位置）
@@ -287,7 +419,7 @@ struct ScreenshotEditorView: View {
             return "Enter 换行 · ⌘Enter 或点击空白确认 · Esc 取消"
         }
         if viewModel.selectedAnnotation != nil {
-            return "已选中标注 · 拖动移动 · ⚙ 菜单改样式 · ⌫ 删除 · 点空白取消"
+            return "已选中 · 拖动移动（⇧锁轴/⌥复制）· 手柄调大小（⇧等比）· ⌫ 删除 · 点空白取消"
         }
         if let tool = viewModel.currentTool {
             return "\(tool.hint) · 再次点击工具取消"
@@ -379,105 +511,12 @@ struct ScreenshotEditorView: View {
 
     private func toolSettingsPanel(for tool: AnnotationViewModel.Tool) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            // 颜色（所有工具）
-            panelRow("颜色") {
-                HStack(spacing: 3) {
-                    ForEach(Self.colorOptions, id: \.name) { option in
-                        panelSwatch(option.color, name: option.name, selected: isColorSelected(option.color)) {
-                            viewModel.applyColor(option.color)
-                        }
-                    }
-                }
-            }
-
-            // 线型（形状类，真实绘制的示例线）
-            if [.rectangle, .ellipse, .arrow, .line, .pen].contains(tool) {
-                panelRow("线型") {
-                    HStack(spacing: 3) {
-                        ForEach(LineStyle.allCases, id: \.rawValue) { style in
-                            lineStyleSample(style, selected: viewModel.effectiveLineStyle == style) {
-                                viewModel.applyLineStyle(style)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 粗细/字号（示例条 + 自定义滑杆内联）
-            panelRow(tool == .text ? "字号" : "粗细") {
-                ForEach(Self.weightOptions, id: \.self) { weight in
-                    weightSample(weight, selected: abs(viewModel.effectiveLineWidth - weight) < 0.5) {
-                        viewModel.applyLineWidth(weight)
-                    }
-                }
-            }
-
-            // 自定义滑杆（拖动实时生效；值不落在档位上时各档不选中）
-            panelRow("自定义") {
-                // 实时示例线：颜色随当前颜色、高度随当前粗细
-                ZStack {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.1))
-                        .frame(width: 44, height: 22)
-                    Capsule()
-                        .fill(Color(nsColor: viewModel.effectiveColor))
-                        .frame(width: 44, height: min(viewModel.effectiveLineWidth, 20))
-                }
-                .frame(width: 44, height: 22)
-                Slider(
-                    value: Binding(
-                        get: { viewModel.effectiveLineWidth },
-                        set: { viewModel.applyLineWidth($0) }
-                    ),
-                    in: 2...24,
-                    step: 1
-                )
-                .frame(width: 130)
-                Text("\(Int(viewModel.effectiveLineWidth))")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, alignment: .trailing)
-            }
-
-            // 填充（矩形/椭圆）或 色块底+描边（文字）
-            if tool == .rectangle || tool == .ellipse {
-                panelRow("填充") {
-                    HStack(spacing: 3) {
-                        noFillSample(selected: viewModel.effectiveFillColor == nil) {
-                            viewModel.applyFillColor(nil)
-                        }
-                        ForEach(Self.colorOptions, id: \.name) { option in
-                            panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
-                                viewModel.applyFillColor(option.color)
-                            }
-                        }
-                    }
-                }
-            } else if tool == .text {
-                panelRow("色块底") {
-                    HStack(spacing: 3) {
-                        noFillSample(selected: viewModel.effectiveFillColor == nil) {
-                            viewModel.applyFillColor(nil)
-                        }
-                        ForEach(Self.colorOptions, id: \.name) { option in
-                            panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
-                                viewModel.applyFillColor(option.color)
-                            }
-                        }
-                    }
-                    Button {
-                        viewModel.toggleTextStroke()
-                    } label: {
-                        Image(systemName: viewModel.effectiveTextStroke ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 13))
-                            .foregroundStyle(viewModel.effectiveTextStroke ? Color.accentColor : Color.secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("文字描边开关")
-                }
-            }
+            settingsColorRow(for: tool)
+            settingsLineStyleRow(for: tool)
+            settingsWeightRow(for: tool)
+            settingsNextNumberRow(for: tool)
+            settingsCustomRow
+            settingsFillRow(for: tool)
         }
         .frame(width: Self.settingsPanelWidth, alignment: .leading)
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
@@ -492,6 +531,151 @@ struct ScreenshotEditorView: View {
                 settingsDismissTask?.cancel()
             } else {
                 scheduleSettingsDismiss()
+            }
+        }
+    }
+
+    /// 颜色行（马赛克/模糊无颜色属性，只有强度）
+    @ViewBuilder
+    private func settingsColorRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool != .mosaic && tool != .blur {
+            panelRow("颜色") {
+                HStack(spacing: 3) {
+                    ForEach(Self.colorOptions, id: \.name) { option in
+                        panelSwatch(option.color, name: option.name, selected: isColorSelected(option.color)) {
+                            viewModel.applyColor(option.color)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 线型行（形状类，真实绘制的示例线）
+    @ViewBuilder
+    private func settingsLineStyleRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if [.rectangle, .ellipse, .arrow, .line, .pen].contains(tool) {
+            panelRow("线型") {
+                HStack(spacing: 3) {
+                    ForEach(LineStyle.allCases, id: \.rawValue) { style in
+                        lineStyleSample(style, selected: viewModel.effectiveLineStyle == style) {
+                            viewModel.applyLineStyle(style)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 粗细/字号/强度档位行
+    private func settingsWeightRow(for tool: AnnotationViewModel.Tool) -> some View {
+        let label = tool == .text ? "字号" : (tool == .mosaic || tool == .blur) ? "强度" : "粗细"
+        return panelRow(label) {
+            ForEach(Self.weightOptions, id: \.self) { weight in
+                weightSample(weight, selected: abs(viewModel.effectiveLineWidth - weight) < 0.5) {
+                    viewModel.applyLineWidth(weight)
+                }
+            }
+        }
+    }
+
+    /// 序号工具：下一个数字（自动递增，可手动改/直接输入）
+    @ViewBuilder
+    private func settingsNextNumberRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool == .number {
+            panelRow("下一个") {
+                TextField(
+                    "",
+                    value: Binding<Int>(
+                        get: { max(1, viewModel.nextNumber) },
+                        set: { viewModel.nextNumber = max(1, $0) }
+                    ),
+                    format: .number
+                )
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.center)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(width: 54)
+                Stepper(
+                    "",
+                    value: Binding(
+                        get: { max(1, viewModel.nextNumber) },
+                        set: { viewModel.nextNumber = max(1, $0) }
+                    )
+                )
+                .frame(width: 56)
+                .help("下一个序号；放置后自动 +1，撤销/删除自动回退")
+            }
+        }
+    }
+
+    /// 自定义滑杆行（拖动实时生效；示例线颜色/粗细实时跟随）
+    private var settingsCustomRow: some View {
+        panelRow("自定义") {
+            ZStack {
+                Capsule()
+                    .fill(Color.primary.opacity(0.1))
+                    .frame(width: 44, height: 22)
+                Capsule()
+                    .fill(Color(nsColor: viewModel.effectiveColor))
+                    .frame(width: 44, height: min(viewModel.effectiveLineWidth, 20))
+            }
+            .frame(width: 44, height: 22)
+            Slider(
+                value: Binding(
+                    get: { viewModel.effectiveLineWidth },
+                    set: { viewModel.applyLineWidth($0) }
+                ),
+                in: 2...24,
+                step: 1
+            )
+            .frame(width: 130)
+            Text("\(Int(viewModel.effectiveLineWidth))")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, alignment: .trailing)
+        }
+    }
+
+    /// 填充行（矩形/椭圆）或 色块底+描边（文字）
+    @ViewBuilder
+    private func settingsFillRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool == .rectangle || tool == .ellipse {
+            panelRow("填充") {
+                HStack(spacing: 3) {
+                    noFillSample(selected: viewModel.effectiveFillColor == nil) {
+                        viewModel.applyFillColor(nil)
+                    }
+                    ForEach(Self.colorOptions, id: \.name) { option in
+                        panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
+                            viewModel.applyFillColor(option.color)
+                        }
+                    }
+                }
+            }
+        } else if tool == .text {
+            panelRow("色块底") {
+                HStack(spacing: 3) {
+                    noFillSample(selected: viewModel.effectiveFillColor == nil) {
+                        viewModel.applyFillColor(nil)
+                    }
+                    ForEach(Self.colorOptions, id: \.name) { option in
+                        panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
+                            viewModel.applyFillColor(option.color)
+                        }
+                    }
+                }
+                Button {
+                    viewModel.toggleTextStroke()
+                } label: {
+                    Image(systemName: viewModel.effectiveTextStroke ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 13))
+                        .foregroundStyle(viewModel.effectiveTextStroke ? Color.accentColor : Color.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("文字描边开关")
             }
         }
     }
@@ -615,6 +799,22 @@ struct ScreenshotEditorView: View {
                     Path(rect),
                     with: .color(.accentColor),
                     style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
+            }
+            // hover 标注的浅色提示框（无工具态，未选中的）
+            if let hoverID = hoverAnnotationID,
+               hoverID != viewModel.selectedID,
+               let hovered = viewModel.annotations.first(where: { $0.id == hoverID }) {
+                let rect = CGRect(
+                    x: hovered.rect.minX * size.width - 2,
+                    y: hovered.rect.minY * size.height - 2,
+                    width: hovered.rect.width * size.width + 4,
+                    height: hovered.rect.height * size.height + 4
+                )
+                context.stroke(
+                    Path(rect),
+                    with: .color(.white.opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
                 )
             }
         }
@@ -750,8 +950,9 @@ struct ScreenshotEditorView: View {
     }
 
     /// 马赛克/模糊瓦片：裁剪原图区域 → 与导出同一套 ImageEffects，所见即所得
+    /// 强度 = lineWidth（面板可调），缓存键含强度
     private func effectTile(for annotation: Annotation) -> NSImage? {
-        let key = "\(annotation.id.uuidString)|\(annotation.rect)"
+        let key = "\(annotation.id.uuidString)|\(annotation.rect)|\(annotation.lineWidth)"
         if let cached = effectCache.image(key: key) {
             return cached
         }
@@ -766,8 +967,8 @@ struct ScreenshotEditorView: View {
         )
         guard let cropped = cgImage.cropping(to: cropRect.integral) else { return nil }
         let processed = annotation.kind == .mosaic
-            ? ImageEffects.pixelated(cropped)
-            : ImageEffects.blurred(cropped)
+            ? ImageEffects.pixelated(cropped, factor: max(3, annotation.lineWidth))
+            : ImageEffects.blurred(cropped, radius: max(3, annotation.lineWidth))
         guard let processed else { return nil }
         let tile = NSImage(cgImage: processed, size: cropRect.size)
         effectCache.store(image: tile, key: key)
@@ -793,12 +994,14 @@ struct ScreenshotEditorView: View {
 
                 groupDivider
 
-                // 撤销重做组
+                // 撤销重做 + 清空标注组
                 toolGroup {
                     toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
                         .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
                     toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
                         .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
+                    toolbarIcon("trash", help: "清除全部标注") { viewModel.clearAnnotations() }
+                        .foregroundStyle(viewModel.annotations.isEmpty ? Color.primary.opacity(0.25) : Color.red.opacity(0.8))
                 }
 
             groupDivider
