@@ -30,7 +30,9 @@ final class EditorHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if let zoomHitTest, zoomHitTest(event.locationInWindow) {
+        // ⌘+滚轮 = 缩放（仅画布区域；纯滚轮不拦截，避免误触缩放）
+        if event.modifierFlags.contains(.command),
+           let zoomHitTest, zoomHitTest(event.locationInWindow) {
             onScrollDelta?(event.scrollingDeltaY)
         } else {
             super.scrollWheel(with: event)

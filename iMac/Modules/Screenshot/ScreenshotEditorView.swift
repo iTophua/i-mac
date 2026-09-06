@@ -424,7 +424,7 @@ struct ScreenshotEditorView: View {
         if let tool = viewModel.currentTool {
             return "\(tool.hint) · 再次点击工具取消"
         }
-        return "拖动空白移动截图 · 点选标注可编辑 · 点选工具开始标注 · ⌘↩ 复制 Esc 退出"
+        return "⌘滚轮缩放 · 拖动空白移动 · 点选标注可编辑 · ⌘↩ 复制 · Esc 退出"
     }
 
     // MARK: - 工具设置级联菜单（选中工具/标注时出现在工具栏）
