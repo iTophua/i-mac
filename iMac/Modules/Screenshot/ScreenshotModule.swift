@@ -399,10 +399,32 @@ private extension CGRect {
     }
 }
 
+extension Color {
+    /// "#RRGGBB"（无 #）解析；非法输入返回 nil
+    init?(hex: String) {
+        var value: UInt64 = 0
+        guard Scanner(string: hex).scanHexInt64(&value), hex.count == 6 else { return nil }
+        self.init(
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
+    }
+}
+
 /// 截图设置页（独立 View：@AppStorage 变化驱动重绘，Slider 显隐即时生效）
 private struct ScreenshotSettingsView: View {
+    /// 选区边框可选色板
+    static let borderPalette: [(name: String, hex: String)] = [
+        ("蓝色", "3478F6"), ("红色", "FF453A"), ("橙色", "FF9F0A"),
+        ("黄色", "FFD60A"), ("绿色", "30D158"), ("紫色", "BF5AF2"),
+        ("白色", "FFFFFF"), ("黑色", "000000"),
+    ]
+
     /// 导出圆角半径，默认 16（0 = 关闭）
     @AppStorage("screenshot.cornerRadius") private var cornerRadius = 16.0
+    /// 选区/窗口高亮边框颜色（hex，默认系统蓝）
+    @AppStorage("screenshot.selectionBorderColor") private var borderColor = "3478F6"
 
     var body: some View {
         Form {
@@ -416,6 +438,29 @@ private struct ScreenshotSettingsView: View {
                     LabeledContent("圆角半径") {
                         Slider(value: $cornerRadius, in: 10...36, step: 2)
                             .frame(width: 160)
+                    }
+                }
+            }
+            Section("选区") {
+                LabeledContent("边框颜色") {
+                    HStack(spacing: 6) {
+                        ForEach(Self.borderPalette, id: \.hex) { option in
+                            Button {
+                                borderColor = option.hex
+                            } label: {
+                                Circle()
+                                    .fill(Color(hex: option.hex) ?? .blue)
+                                    .frame(width: 16, height: 16)
+                                    .overlay {
+                                        if option.hex == borderColor {
+                                            Circle().strokeBorder(Color.primary.opacity(0.6), lineWidth: 1.5).padding(-3)
+                                        }
+                                    }
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(option.name)
+                        }
                     }
                 }
             }

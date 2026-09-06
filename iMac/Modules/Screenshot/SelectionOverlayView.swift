@@ -158,10 +158,16 @@ struct SelectionOverlayView: View {
         .allowsHitTesting(false)
     }
 
+    /// 选区/窗口高亮边框颜色（设置页可调，默认系统蓝）
+    @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = "3478F6"
+    private var selectionBorderColor: Color {
+        Color(hex: borderColorHex) ?? .blue
+    }
+
     private func selectionBorder(_ rect: CGRect) -> some View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 2)
-                .strokeBorder(.white, lineWidth: 1.5)
+                .strokeBorder(selectionBorderColor, lineWidth: 1.5)
             Text("\(Int(rect.width)) × \(Int(rect.height))")
                 .font(.caption2.monospacedDigit())
                 .padding(.horizontal, 6)
@@ -183,7 +189,7 @@ struct SelectionOverlayView: View {
         } else if let hovered = hoveredWindowLocal {
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(.white, lineWidth: 2)
+                    .strokeBorder(selectionBorderColor, lineWidth: 2)
                 if let label = state.hoveredWindow?.label {
                     Text(label)
                         .font(.caption2)
