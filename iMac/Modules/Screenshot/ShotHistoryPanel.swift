@@ -24,6 +24,11 @@ final class ShotHistoryPanelController {
         window.title = "截图历史"
         window.minSize = NSSize(width: 640, height: 440)
         window.isReleasedWhenClosed = false
+        // 玻璃材质主题：透明标题栏 + 清底（内容由 ultraThickMaterial 承载）
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
         window.contentView = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
             ShotHistoryQuickLook.shared.hide()
             window?.orderOut(nil)
@@ -72,15 +77,15 @@ struct ShotHistoryView: View {
     @State private var confirmClear = false
 
     private let columns = [
-        GridItem(.adaptive(minimum: 240), spacing: DS.Space.s2)
+        GridItem(.adaptive(minimum: 240), spacing: DS.Space.s1)
     ]
 
     var body: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor)
-
             gridPane
         }
+        .background(.ultraThickMaterial)
+        .ignoresSafeArea(edges: .top)
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()
@@ -100,7 +105,7 @@ struct ShotHistoryView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: DS.Space.s2) {
+                    LazyVGrid(columns: columns, spacing: DS.Space.s1) {
                         ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                             ThumbnailCell(
                                 item: item,
@@ -120,7 +125,7 @@ struct ShotHistoryView: View {
                             )
                         }
                     }
-                    .padding(DS.Space.s2)
+                    .padding(DS.Space.s1)
                 }
             }
 
@@ -215,7 +220,7 @@ private struct ThumbnailCell: View {
     @State private var image: NSImage?
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             // 时间置顶
             HStack(spacing: 4) {
                 Text(ShotHistoryView.dateFormatter.string(from: item.date))

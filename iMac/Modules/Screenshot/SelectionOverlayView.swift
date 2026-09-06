@@ -57,8 +57,12 @@ struct SelectionOverlayView: View {
                         width: abs(current.x - start.x),
                         height: abs(current.y - start.y)
                     )
-                    // 磁吸：选区边接近窗口边（≤8pt）时吸附，参考 Snipaste
-                    if let target = state.hoveredWindowFrame {
+                    // 磁吸：选区边接近窗口边（≤8pt）时吸附，参考 Snipaste。
+                    // 整屏伪窗口除外：贴屏幕边拖选区会被逐步吸成整屏，
+                    // 最终命中"≥90% 屏 = 整屏"判定导致区域截图变整屏
+                    if let target = state.hoveredWindowFrame,
+                       target.width < screen.frame.width * 0.98
+                        || target.height < screen.frame.height * 0.98 {
                         rect = SelectionController.magnetized(rect, to: target)
                     }
                     state.selectionRect = rect
