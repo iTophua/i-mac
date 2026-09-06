@@ -111,7 +111,8 @@ final class SelectionController {
         guard let state = selectionState else { return }
         for display in Self.sharedDisplays {
             guard let screen = (NSScreen.screens ?? []).first(where: {
-                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
+                // NSNumber 只能桥接 Int 等；as? UInt32 恒 nil
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init) == display.displayID
             }), let (filter, config) = Self.streamSetup(for: screen.frame) else { continue }
             if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
                 state.frozenFrames[display.displayID] = NSImage(cgImage: cg, size: screen.frame.size)
@@ -125,7 +126,7 @@ final class SelectionController {
         let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
         for screen in NSScreen.screens ?? [] {
             guard screen.frame.contains(rect),
-                  let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                  let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init),
                   let nsImage = state.frozenFrames[displayID],
                   let cg = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
             let scaleX = CGFloat(cg.width) / screen.frame.width
@@ -411,8 +412,10 @@ final class SelectionState: ObservableObject {
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
 
     func frozenImage(for screen: NSScreen) -> NSImage? {
-        let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        return id.flatMap { frozenFrames[$0] }
+        guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init) else {
+            return nil
+        }
+        return frozenFrames[id]
     }
 
     var hoveredWindowFrame: CGRect? { hoveredWindow?.frame }
