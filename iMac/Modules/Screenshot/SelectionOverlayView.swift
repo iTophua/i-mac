@@ -340,12 +340,13 @@ struct SelectionOverlayView: View {
         .allowsHitTesting(false)
     }
 
-    /// 选区手柄（白底蓝边小方块；命中判定由手势层的 8pt 边缘热区负责）
+    /// 选区手柄（白底蓝边小方块；命中判定由手势层的 8pt 边缘热区负责）。
+    /// position 相对手柄层布局空间（= 选区尺寸），必须用相对坐标
     private func selectionHandles(in rect: CGRect) -> some View {
         let points: [(CGFloat, CGFloat)] = [
-            (rect.minX, rect.minY), (rect.midX, rect.minY), (rect.maxX, rect.minY),
-            (rect.minX, rect.midY), (rect.maxX, rect.midY),
-            (rect.minX, rect.maxY), (rect.midX, rect.maxY), (rect.maxX, rect.maxY),
+            (0, 0), (rect.width / 2, 0), (rect.width, 0),
+            (0, rect.height / 2), (rect.width, rect.height / 2),
+            (0, rect.height), (rect.width / 2, rect.height), (rect.width, rect.height),
         ]
         return ZStack {
             ForEach(0..<8, id: \.self) { i in
@@ -372,22 +373,22 @@ struct SelectionOverlayView: View {
         let aboveY = localMaxY - barHeight / 2 - 10
         let y = belowY + barHeight / 2 <= screen.frame.height ? belowY : aboveY
 
-        return HStack(spacing: DS.Space.s1) {
-            barButton("square.and.pencil", "编辑标注") {
+        return HStack(spacing: DS.Space.s2) {
+            barButton("square.and.pencil", "编辑", {
                 Task { await complete(rect: globalRect) }
-            }
-            barButton("doc.on.doc", "复制") {
+            })
+            barButton("doc.on.doc", "复制", {
                 state.quickAction = .copy
                 Task { await complete(rect: globalRect) }
-            }
-            barButton("square.and.arrow.down", "保存") {
+            })
+            barButton("square.and.arrow.down", "保存", {
                 state.quickAction = .save
                 Task { await complete(rect: globalRect) }
-            }
-            barButton("pin", "贴图") {
+            })
+            barButton("pin", "贴图", {
                 state.quickAction = .pin
                 Task { await complete(rect: globalRect) }
-            }
+            })
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -400,16 +401,20 @@ struct SelectionOverlayView: View {
         .zIndex(5)
     }
 
-    private func barButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+    private func barButton(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary)
-                .frame(width: 30, height: 24)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12))
+                Text(title)
+                    .font(.system(size: 12))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
     }
 
     /// 悬停窗口高亮框 + 应用·标题标签

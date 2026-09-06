@@ -1027,21 +1027,21 @@ struct ScreenshotEditorView: View {
 
             groupDivider
 
-            // 动作组（纯图标，悬停提示见底部提示条）
+            // 动作组（图标 + 文字，直读不猜）
             toolGroup {
-                toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩) · 双击画布同样复制", tint: .accentColor) {
+                toolbarLabeledIcon("doc.on.doc", "复制", help: "复制到剪贴板 (⌘↩) · 双击画布同样复制", tint: .accentColor) {
                     copyAction()
                 }
-                toolbarIcon("square.and.arrow.down", help: "保存为 PNG (⌘S)") {
+                toolbarLabeledIcon("square.and.arrow.down", "保存", help: "保存为 PNG (⌘S)") {
                     saveAction()
                 }
-                toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
+                toolbarLabeledIcon("pin", "贴图", help: "直接钉在屏幕上置顶显示 (⌘P)") {
                     pinAction()
                 }
-                toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
+                toolbarLabeledIcon("text.viewfinder", "识别", help: "识别截图中的文字", disabled: ocrRunning) {
                     ocrAction()
                 }
-                toolbarIcon("xmark", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
+                toolbarLabeledIcon("xmark", "退出", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
             }
         }
         .padding(.horizontal, DS.Space.s2)
@@ -1091,6 +1091,28 @@ struct ScreenshotEditorView: View {
                 .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
                 .frame(width: 26, height: 24)
                 .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+        .onHover { hovering in
+            hoverHint = hovering ? help : nil
+        }
+    }
+
+    /// 带文字的动作按钮（图标 + 小字直读）
+    private func toolbarLabeledIcon(_ icon: String, _ title: String, help: String, disabled: Bool = false, tint: Color = .primary, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                Text(title)
+                    .font(.system(size: 12))
+            }
+            .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
