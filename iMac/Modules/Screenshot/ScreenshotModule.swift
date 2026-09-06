@@ -88,7 +88,7 @@ final class ScreenshotModule: AppModule {
             self?.startCapture()
         }
         historyHotkeyID = HotkeyCenter.shared.register(
-            HotkeyCenter.resolveCombo(key: "screenshot.history", default: KeyCombo(keyCode: VK.h, modifiers: [.command, .shift]))
+            HotkeyCenter.resolveCombo(key: "screenshot.history", default: KeyCombo(keyCode: VK.l, modifiers: [.command, .shift]))
         ) { [weak self] in
             self?.showHistory()
         }
