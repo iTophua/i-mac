@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import SwiftUI
 
 /// 截图历史面板：大图网格（悬停操作条）+ 单击全窗预览 + 复制/贴图/保存/删除。
@@ -24,6 +25,7 @@ final class ShotHistoryPanelController {
         window.minSize = NSSize(width: 640, height: 440)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
+            ShotHistoryQuickLook.shared.hide()
             window?.orderOut(nil)
         }))
         window.center()
@@ -34,16 +36,43 @@ final class ShotHistoryPanelController {
     }
 }
 
+/// 系统快速预览（QuickLook）：真实尺寸 + 滚轮/捏合缩放 + 全库翻页
+@MainActor
+final class ShotHistoryQuickLook: NSObject, QLPreviewPanelDataSource {
+    static let shared = ShotHistoryQuickLook()
+    private var items: [URL] = []
+
+    /// 从第 index 张打开全库预览
+    func show(items: [URL], at index: Int) {
+        self.items = items
+        guard let panel = QLPreviewPanel.shared() else { return }
+        panel.dataSource = self
+        panel.reloadData()
+        panel.currentPreviewItemIndex = min(max(0, index), max(0, items.count - 1))
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func hide() {
+        QLPreviewPanel.shared()?.close()
+    }
+
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel) -> Int { MainActor.assumeIsolated { items.count } }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel, previewItemAt index: Int) -> QLPreviewItem {
+        MainActor.assumeIsolated { items[index] as NSURL }
+    }
+}
+
 /// 历史视图：大图网格铺满 + 全窗预览遮罩
 struct ShotHistoryView: View {
     var onClose: (() -> Void)?
 
     @ObservedObject private var store = ShotHistoryStore.shared
-    @State private var previewIndex: Int?
     @State private var confirmClear = false
 
     private let columns = [
-        GridItem(.adaptive(minimum: 240), spacing: DS.Space.s3)
+        GridItem(.adaptive(minimum: 240), spacing: DS.Space.s2)
     ]
 
     var body: some View {
@@ -51,17 +80,11 @@ struct ShotHistoryView: View {
             Color(nsColor: .windowBackgroundColor)
 
             gridPane
-
-            if previewIndex != nil {
-                previewOverlay
-                    .zIndex(10)
-                    .transition(.opacity)
-            }
         }
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()
-                previewIndex = nil
+                ShotHistoryQuickLook.shared.hide()
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -77,22 +100,27 @@ struct ShotHistoryView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: DS.Space.s3) {
+                    LazyVGrid(columns: columns, spacing: DS.Space.s2) {
                         ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                             ThumbnailCell(
                                 item: item,
-                                onPreview: { previewIndex = index },
+                                onPreview: {
+                                    ShotHistoryQuickLook.shared.show(
+                                        items: store.items.map(\.fileURL),
+                                        at: index
+                                    )
+                                },
                                 onCopy: { copyItem(item) },
                                 onPin: { pin(item) },
                                 onSave: { save(item) },
                                 onDelete: {
                                     store.remove(item)
-                                    previewIndex = nil
+                                    ShotHistoryQuickLook.shared.hide()
                                 }
                             )
                         }
                     }
-                    .padding(DS.Space.s3)
+                    .padding(DS.Space.s2)
                 }
             }
 
@@ -128,98 +156,6 @@ struct ShotHistoryView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - 全窗预览
-
-    private var previewOverlay: some View {
-        let items = store.items
-        let index = previewIndex.flatMap { items.indices.contains($0) ? $0 : nil }
-        return ZStack {
-            Color.black.opacity(0.88)
-                .ignoresSafeArea()
-                .onTapGesture { previewIndex = nil }
-
-            if let index {
-                let item = items[index]
-                VStack(spacing: 0) {
-                    // 顶栏：尺寸 + 操作
-                    HStack(spacing: DS.Space.s2) {
-                        Text("\(index + 1) / \(items.count)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.7))
-                        Text("\(item.pixelWidth) × \(item.pixelHeight)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.7))
-                        Text(Self.dateFormatter.string(from: item.date))
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
-                        Spacer()
-                        overlayButton("doc.on.doc", "复制") { copyItem(item) }
-                        overlayButton("pin", "贴图") { pin(item) }
-                        overlayButton("square.and.arrow.down", "保存") { save(item) }
-                        overlayButton("trash", "删除") {
-                            store.remove(item)
-                            if items.isEmpty { previewIndex = nil } else { previewIndex = min(index, items.count - 2) }
-                        }
-                        overlayButton("xmark", "关闭") { previewIndex = nil }
-                    }
-                    .padding(.horizontal, DS.Space.s3)
-                    .padding(.vertical, DS.Space.s2)
-
-                    // 大图 + 左右切换
-                    HStack(spacing: DS.Space.s2) {
-                        Button {
-                            if let i = previewIndex, i > 0 { previewIndex = i - 1 }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.8))
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(.white.opacity(0.12)))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(index == 0)
-                        .keyboardShortcut(.leftArrow, modifiers: [])
-                        .help("上一张（←）")
-
-                        PreviewImage(item: item)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.vertical, DS.Space.s2)
-
-                        Button {
-                            if let i = previewIndex, i < items.count - 1 { previewIndex = i + 1 }
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.8))
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(.white.opacity(0.12)))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(index == items.count - 1)
-                        .keyboardShortcut(.rightArrow, modifiers: [])
-                        .help("下一张（→）")
-                    }
-                    .padding(.horizontal, DS.Space.s3)
-                    .padding(.bottom, DS.Space.s3)
-                }
-            }
-        }
-    }
-
-    private func overlayButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(width: 30, height: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 
     // MARK: - 操作
@@ -279,7 +215,14 @@ private struct ThumbnailCell: View {
     @State private var image: NSImage?
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
+            // 时间置顶
+            HStack(spacing: 4) {
+                Text(ShotHistoryView.dateFormatter.string(from: item.date))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
             ZStack {
                 Group {
                     if let image {
@@ -324,9 +267,6 @@ private struct ThumbnailCell: View {
                 Button("删除", role: .destructive) { onDelete() }
             }
 
-            Text(ShotHistoryView.dateFormatter.string(from: item.date))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
         }
         .task {
             image = ShotHistoryStore.shared.thumbnail(for: item)
@@ -343,28 +283,5 @@ private struct ThumbnailCell: View {
         }
         .buttonStyle(.plain)
         .help(help)
-    }
-}
-
-/// 预览大图（原图按需解码）
-private struct PreviewImage: View {
-    let item: ShotHistoryStore.Item
-    @State private var image: NSImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                ScrollView([.horizontal, .vertical]) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                }
-            } else {
-                ProgressView()
-            }
-        }
-        .task(id: item.id) {
-            image = ShotHistoryStore.shared.image(for: item)
-        }
     }
 }
