@@ -31,9 +31,10 @@ struct SelectionOverlayView: View {
         )
     }
 
-    /// 按鼠标位置切换微调光标（边缘热区与手势层 adjustKind 判定一致 8pt）
+    /// 按鼠标位置切换微调光标（边缘热区与手势层 adjustKind 判定一致 8pt；
+    /// 悬停窗口框同样支持）
     private func updateAdjustCursor(at p: NSPoint) {
-        guard let rect = state.selectionRect, state.fullScreenFrame == nil else {
+        guard let rect = state.selectionRect ?? state.hoveredWindowFrame, state.fullScreenFrame == nil else {
             NSCursor.arrow.set()
             return
         }
@@ -92,15 +93,10 @@ struct SelectionOverlayView: View {
             // 边框 + 尺寸标签 / 悬停窗口高亮 + 应用名标签
             windowHighlight
 
-            // 选区操作条（框选松手即出现：编辑进标注器，其余快捷输出）
-            if !isDragging, !state.locked, let rect = state.effectiveRect {
-                selectionActionBar(for: rect)
-            }
-
             // 底部提示
             VStack {
                 Spacer()
-                Text("拖拽选区 · 拖边缘/角微调 · 拖内部移动 · ↩ 编辑 · 空格全屏 · Esc 取消")
+                Text("松手即编辑 · 拖边缘/角微调 · 拖内部移动 · 空格全屏 · Esc 取消")
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -120,10 +116,18 @@ struct SelectionOverlayView: View {
                     let start = toGlobal(value.startLocation)
                     let current = toGlobal(value.location)
 
-                    // 首次回调判定微调模式（对已有选区）：
-                    // 边缘(≤8pt)/四角 → 调整大小；内部 → 整体移动；外部 → 重新画
+                    // 首次回调判定微调模式（对已有选区/悬停窗口框）：
+                    // 边缘(≤8pt)/四角 → 调整大小；内部 → 整体移动；外部 → 重新画。
+                    // 拖动悬停窗口框时先固化为选区（同样可移动/调边）
                     if adjustKind == nil {
-                        if let existing = state.selectionRect {
+                        var base = state.selectionRect
+                        if base == nil,
+                           let hovered = state.hoveredWindowFrame,
+                           hovered.insetBy(dx: -8, dy: -8).contains(start) {
+                            base = hovered
+                            state.selectionRect = hovered
+                        }
+                        if let existing = base {
                             let tol: CGFloat = 8
                             let nearMinX = abs(start.x - existing.minX) <= tol
                             let nearMaxX = abs(start.x - existing.maxX) <= tol
@@ -192,6 +196,11 @@ struct SelectionOverlayView: View {
                     state.dragStart = nil
                     adjustKind = nil
                     adjustOrigin = .zero
+                    // 松手即确认：选区/微调完成直接进编辑器（Snipaste 式，
+                    // 无需再点确认）。Esc 从编辑器返回后可继续微调重截
+                    if let rect = state.effectiveRect, state.fullScreenFrame == nil {
+                        Task { await complete(rect: rect) }
+                    }
                 }
         )
         .onHover { hovering in
@@ -362,61 +371,6 @@ struct SelectionOverlayView: View {
         }
     }
 
-    /// 选区操作条：编辑（进标注器）/ 复制 / 保存 / 贴图。
-    /// 位置跟随选区（下方贴边；贴屏底时翻到选区上方）
-    private func selectionActionBar(for globalRect: CGRect) -> some View {
-        // 全局 AppKit → 本屏 SwiftUI 局部（左上原点）
-        let localMinY = screen.frame.maxY - globalRect.minY // 选区视觉底边
-        let localMaxY = screen.frame.maxY - globalRect.maxY // 视觉顶边
-        let barHeight: CGFloat = 34
-        let belowY = localMinY + barHeight / 2 + 10
-        let aboveY = localMaxY - barHeight / 2 - 10
-        let y = belowY + barHeight / 2 <= screen.frame.height ? belowY : aboveY
-
-        return HStack(spacing: DS.Space.s2) {
-            barButton("square.and.pencil", "编辑", {
-                Task { await complete(rect: globalRect) }
-            })
-            barButton("doc.on.doc", "复制", {
-                state.quickAction = .copy
-                Task { await complete(rect: globalRect) }
-            })
-            barButton("square.and.arrow.down", "保存", {
-                state.quickAction = .save
-                Task { await complete(rect: globalRect) }
-            })
-            barButton("pin", "贴图", {
-                state.quickAction = .pin
-                Task { await complete(rect: globalRect) }
-            })
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(.ultraThinMaterial))
-        .overlay {
-            Capsule().strokeBorder(DS.hairline)
-        }
-        .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
-        .position(x: globalRect.midX - screen.frame.minX, y: y)
-        .zIndex(5)
-    }
-
-    private func barButton(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12))
-                Text(title)
-                    .font(.system(size: 12))
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
     /// 悬停窗口高亮框 + 应用·标题标签
     @ViewBuilder
     private var windowHighlight: some View {
@@ -432,6 +386,10 @@ struct SelectionOverlayView: View {
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: coversScreen ? 0 : 10)
                     .strokeBorder(selectionBorderColor, lineWidth: 2)
+                if !coversScreen {
+                    // 窗口框同样提供拖动手柄（拖动即固化为选区可微调）
+                    selectionHandles(in: hovered)
+                }
                 if let label = state.hoveredWindow?.label {
                     Text(label)
                         .font(.caption2)
@@ -452,7 +410,8 @@ struct SelectionOverlayView: View {
     // MARK: - 动作
 
     private func captureFullScreen() {
-        state.fullScreenFrame = screen.frame
+        // 空格/双击：直接截全屏进编辑器（不再停留遮罩）
+        Task { await complete(rect: screen.frame) }
     }
 
     private func updateHover() {

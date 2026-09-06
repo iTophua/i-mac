@@ -92,9 +92,10 @@ final class SelectionController {
         }
         NSApp.activate(ignoringOtherApps: true)
 
-        // Esc 取消（覆盖层是 key window，本地监控即可）
+        // Esc 取消（覆盖层是 key window，本地监控即可；
+        // 编辑锁定期间放行——编辑器自己的 Esc 处理"回遮罩"）
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { // VK.escape
+            if event.keyCode == 53, self?.selectionState?.locked != true { // VK.escape
                 self?.cancel()
                 completion(.failure(.cancelled))
                 return nil
@@ -115,15 +116,16 @@ final class SelectionController {
 
     /// 进入编辑阶段：遮罩保持显示但停止交互（Esc 归编辑器、遮罩视图
     /// 不响应手势——防止编辑期间拖出新选区/重复确认；窗口仍拦截点击，
-    /// 不穿透到下层应用）
+    /// 不穿透到下层应用）。Esc monitor 保留（locked 放行策略）
     private func suspendInteraction() {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-        }
-        keyMonitor = nil
-        // 清残留悬停高亮 + 锁定（边框/手柄/操作条随 locked 隐藏）
+        // 清残留悬停高亮 + 锁定（边框/手柄随 locked 隐藏）
         selectionState?.hoveredWindow = nil
         selectionState?.locked = true
+    }
+
+    /// 编辑器"退出/放弃标注"：恢复遮罩选区态（选区保留可微调重截）
+    func resumeInteraction() {
+        selectionState?.locked = false
     }
 
     /// 编辑器关闭后收尾遮罩（编辑期遮罩保持，见 begin 的 success 分支）

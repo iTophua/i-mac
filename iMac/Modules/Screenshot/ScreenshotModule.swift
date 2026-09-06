@@ -220,19 +220,7 @@ final class ScreenshotModule: AppModule {
         selectionController.begin { [weak self] result in
             switch result {
             case .success(let shot):
-                // 选区操作条的快捷动作：直接输出，不进编辑器
-                let quick = self?.selectionController.selectionState?.quickAction
-                self?.selectionController.selectionState?.quickAction = nil
-                switch quick {
-                case .copy:
-                    self?.quickOutput(shot: shot, action: .copy)
-                case .save:
-                    self?.quickOutput(shot: shot, action: .save)
-                case .pin:
-                    self?.quickOutput(shot: shot, action: .pin)
-                default:
-                    self?.openEditor(shot: shot)
-                }
+                self?.openEditor(shot: shot)
             case .failure(let error):
                 if case .cancelled = error { return }
                 let alert = NSAlert()
@@ -249,44 +237,6 @@ final class ScreenshotModule: AppModule {
     /// 贴图「重新编辑」入口：在贴图原位重开标注编辑器
     func reopenEditor(image: NSImage, at rect: CGRect) {
         openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
-    }
-
-    /// 选区操作条快捷输出（复制/保存/贴图：不进编辑器，直接收尾）
-    private func quickOutput(shot: SelectionController.CapturedShot, action: SelectionState.QuickAction) {
-        switch action {
-        case .copy:
-            ClipboardMonitor.shared.performProgrammaticWrite {
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.writeObjects([shot.image])
-            }
-            ShotHistoryStore.shared.record(shot.image)
-        case .save:
-            ShotHistoryStore.shared.record(shot.image)
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.png]
-            panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
-            if panel.runModal() == .OK, let url = panel.url,
-               let data = shot.image.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: data),
-               let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: url)
-            }
-        case .pin:
-            ShotHistoryStore.shared.record(shot.image)
-            PinWindowManager.shared.pin(
-                image: shot.image,
-                preferredSize: shot.rect.size,
-                at: shot.rect.shotCenter
-            )
-        }
-        selectionController.finishSession()
-    }
-
-    private static func timestamp() -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        return formatter.string(from: Date())
     }
 
     /// 工具栏 + 间距的额外窗口高度（与编辑器紧凑布局约定一致）
@@ -370,6 +320,12 @@ final class ScreenshotModule: AppModule {
                 self.editorWindow = nil
                 // 编辑完成：收尾保持中的选区遮罩
                 self.selectionController.finishSession()
+            },
+            onCancel: { [weak window] in
+                window?.orderOut(nil)
+                self.editorWindow = nil
+                // 放弃标注：遮罩恢复选区态（选区保留可微调重截）
+                self.selectionController.resumeInteraction()
             },
             onPin: { image in
                 // 1:1 原始选区尺寸贴图

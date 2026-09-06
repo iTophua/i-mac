@@ -9,6 +9,8 @@ struct ScreenshotEditorView: View {
     /// 显示缩放变化时同步编辑器窗口尺寸（保持窗口中心）
     var onScaleChange: ((CGFloat) -> Void)?
     let onDismiss: () -> Void
+    /// 放弃标注回到遮罩（Esc/退出按钮）：选区保留可微调重截
+    var onCancel: (() -> Void)?
     let onPin: (NSImage) -> Void
 
     @ObservedObject private var viewModel = AnnotationViewModel()
@@ -127,8 +129,12 @@ struct ScreenshotEditorView: View {
             textInput = nil
             textInputPosition = nil
         } else {
-            // Esc 直接退出截图
-            onDismiss()
+            // Esc 放弃标注 → 回遮罩重调选区（无宿主则彻底退出）
+            if let onCancel {
+                onCancel()
+            } else {
+                onDismiss()
+            }
         }
     }
 
@@ -1041,7 +1047,13 @@ struct ScreenshotEditorView: View {
                 toolbarLabeledIcon("text.viewfinder", "识别", help: "识别截图中的文字", disabled: ocrRunning) {
                     ocrAction()
                 }
-                toolbarLabeledIcon("xmark", "退出", help: "放弃本次截图 (Esc)", tint: .red) { onDismiss() }
+                toolbarLabeledIcon("xmark", "退出", help: "放弃标注，回遮罩重调选区 (Esc)", tint: .red) {
+                    if let onCancel {
+                        onCancel()
+                    } else {
+                        onDismiss()
+                    }
+                }
             }
         }
         .padding(.horizontal, DS.Space.s2)
