@@ -83,7 +83,10 @@ enum ModuleHotkeys {
         case "clipboard":
             return [.init(key: "clipboard.openPanel", title: "打开剪贴板面板", defaultCombo: KeyCombo(keyCode: VK.v, modifiers: [.command, .shift]))]
         case "screenshot":
-            return [.init(key: "screenshot.start", title: "开始截图", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift]))]
+            return [
+                .init(key: "screenshot.start", title: "开始截图", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])),
+                .init(key: "screenshot.history", title: "呼出截图历史", defaultCombo: KeyCombo(keyCode: VK.h, modifiers: [.command, .shift])),
+            ]
         case "translate":
             return [
                 .init(key: "translate.selection", title: "划词翻译", defaultCombo: KeyCombo(keyCode: VK.d, modifiers: [.option])),

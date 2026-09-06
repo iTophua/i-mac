@@ -75,6 +75,7 @@ final class ScreenshotModule: AppModule {
     var requiresScreenRecording: Bool { true }
 
     private var hotkeyID: UInt32?
+    private var historyHotkeyID: UInt32?
     private let selectionController = SelectionController()
     private var editorWindow: NSWindow?
 
@@ -85,6 +86,11 @@ final class ScreenshotModule: AppModule {
             HotkeyCenter.resolveCombo(key: "screenshot.start", default: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift]))
         ) { [weak self] in
             self?.startCapture()
+        }
+        historyHotkeyID = HotkeyCenter.shared.register(
+            HotkeyCenter.resolveCombo(key: "screenshot.history", default: KeyCombo(keyCode: VK.h, modifiers: [.command, .shift]))
+        ) { [weak self] in
+            self?.showHistory()
         }
         CommandRegistry.shared.register(
             CommandRegistry.Command(
@@ -148,6 +154,10 @@ final class ScreenshotModule: AppModule {
             HotkeyCenter.shared.unregister(hotkeyID)
         }
         hotkeyID = nil
+        if let historyHotkeyID {
+            HotkeyCenter.shared.unregister(historyHotkeyID)
+        }
+        historyHotkeyID = nil
         selectionController.cancel()
         editorWindow?.close()
         CommandRegistry.shared.unregister(id: "screenshot.start")
