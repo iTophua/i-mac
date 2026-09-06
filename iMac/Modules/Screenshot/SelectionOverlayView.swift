@@ -23,6 +23,13 @@ struct SelectionOverlayView: View {
 
     var body: some View {
         ZStack {
+            // 冻结帧垫底：开始截图瞬间定格画面（抓帧完成前透出实时内容）
+            if let frozen = state.frozenImage(for: screen) {
+                Image(nsImage: frozen)
+                    .resizable()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
             // 变暗遮罩（选区/悬停窗口挖空）
             dimMask
 

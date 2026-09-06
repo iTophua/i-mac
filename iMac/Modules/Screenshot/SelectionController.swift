@@ -46,6 +46,8 @@ final class SelectionController {
 
     private var overlayWindows: [NSWindow] = []
     private var keyMonitor: Any?
+    /// 当前选区会话状态（冻结帧挂在上面；begin 设置 / cancel 清除）
+    private(set) var selectionState: SelectionState?
     /// 悬停窗口检测用的窗口列表（frame 为全局 AppKit 坐标）
     private(set) var windowHits: [WindowHit] = []
 
@@ -56,6 +58,13 @@ final class SelectionController {
         gatherWindowHits()
 
         let selectionState = SelectionState()
+        self.selectionState = selectionState
+
+        // 画面冻结：抓各屏一帧垫在遮罩下（Snipaste 行为）——选区阶段
+        // 内容不再变化（视频/监控数值定格），确认时直接从冻结帧裁剪
+        Task { [weak self] in
+            await self?.freezeScreens()
+        }
 
         for screen in NSScreen.screens ?? [] {
             let window = SelectionOverlayWindow(screen: screen)
@@ -94,9 +103,45 @@ final class SelectionController {
         keyMonitor = nil
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
+        selectionState = nil
     }
 
-    /// 确认选区 → 抓取。
+    /// 抓取各屏冻结帧（SCK 每屏一帧；失败静默——遮罩保持实时透出）
+    private func freezeScreens() async {
+        guard let state = selectionState else { return }
+        for display in Self.sharedDisplays {
+            guard let screen = (NSScreen.screens ?? []).first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
+            }), let (filter, config) = Self.streamSetup(for: screen.frame) else { continue }
+            if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
+                state.frozenFrames[display.displayID] = NSImage(cgImage: cg, size: screen.frame.size)
+            }
+        }
+    }
+
+    /// 从冻结帧裁剪选区（选区完全在某屏内时可用；否则回退实时抓取）
+    private func frozenCGImage(for rect: CGRect) -> CGImage? {
+        guard let state = selectionState, !state.frozenFrames.isEmpty else { return nil }
+        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        for screen in NSScreen.screens ?? [] {
+            guard screen.frame.contains(rect),
+                  let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                  let nsImage = state.frozenFrames[displayID],
+                  let cg = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+            let scaleX = CGFloat(cg.width) / screen.frame.width
+            let scaleY = CGFloat(cg.height) / screen.frame.height
+            // AppKit rect（左下原点）→ 冻结帧图像坐标（CG 左上原点、屏内）
+            let crop = CGRect(
+                x: (rect.minX - screen.frame.minX) * scaleX,
+                y: (mainMaxY - rect.maxY - screen.frame.minY) * scaleY,
+                width: rect.width * scaleX,
+                height: rect.height * scaleY
+            ).integral
+            return cg.cropping(to: crop)
+        }
+        return nil
+    }
+
     /// 主路径 ScreenCaptureKit（进程零启动、零磁盘 IO，~100ms），
     /// 失败兜底 screencapture CLI（~1s）。
     func capture(rect: CGRect) async -> Result<CapturedShot, SelectionError> {
@@ -111,7 +156,11 @@ final class SelectionController {
         }
 
         var cgImage: CGImage?
-        if let (filter, config) = Self.streamSetup(for: effectiveRect) {
+        // 冻结帧优先：所见（遮罩下定格画面）即所得，确认零延迟
+        // 用 effectiveRect：与实时路径一致的整屏判定语义
+        if let frozen = frozenCGImage(for: effectiveRect) {
+            cgImage = frozen
+        } else if let (filter, config) = Self.streamSetup(for: effectiveRect) {
             cgImage = try? await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: config
@@ -299,8 +348,10 @@ final class SelectionController {
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         for info in infos {
-            // 只截取正常应用窗口层，菜单栏(24)/Dock(4)/置顶浮层等一律排除
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
+            // 应用窗口层：normal(0) + floating(3)——含监控面板等浮层
+            // NSPanel；菜单栏(24)/Dock(25)/更高置顶层仍排除
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            guard layer == 0 || layer == 3,
                   let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let x = bounds["X"] as? Double,
@@ -356,6 +407,13 @@ final class SelectionState: ObservableObject {
     @Published var hoveredWindow: WindowHit?
     /// 空格切换的全屏模式（当前鼠标所在屏）
     @Published var fullScreenFrame: CGRect?
+    /// 各屏冻结帧（开始截图时抓取；遮罩下显示定格画面）
+    @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
+
+    func frozenImage(for screen: NSScreen) -> NSImage? {
+        let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        return id.flatMap { frozenFrames[$0] }
+    }
 
     var hoveredWindowFrame: CGRect? { hoveredWindow?.frame }
 
