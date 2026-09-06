@@ -217,15 +217,13 @@ final class SelectionController {
             return .failure(.noPermission)
         }
 
-        // 覆盖了某屏 ≥90% 面积视为整屏（输出以屏 frame 为坐标基准）
-        var effectiveRect = rect
-        if let (_, screen) = Self.dominantScreen(for: rect) {
-            effectiveRect = screen.frame
-        }
+        // 所截即所选：不再做"≥90% 屏自动放大整屏"（编辑器自由布局下
+        // 会造成区域突变——画布 rect 与重裁剪结果不一致，布局错乱；
+        // Snipaste 同样拉到 99% 就是 99%）
+        let effectiveRect = rect
 
         var cgImage: CGImage?
         // 冻结帧优先：所见（遮罩下定格画面）即所得，确认零延迟
-        // 用 effectiveRect：与实时路径一致的整屏判定语义
         if let frozen = frozenCGImage(for: effectiveRect) {
             cgImage = frozen
         } else if let (filter, config) = Self.streamSetup(for: effectiveRect),

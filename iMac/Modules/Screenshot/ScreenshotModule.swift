@@ -305,6 +305,7 @@ final class ScreenshotModule: AppModule {
             scaleModel: scaleModel,
             initialCanvas: initialCanvas,
             windowSwiftOrigin: windowSwiftOrigin,
+            windowSwiftSize: screen.frame.size,
             windowAppKitOrigin: windowAppKitOrigin,
             onDismiss: { [weak window] in
                 window?.orderOut(nil)

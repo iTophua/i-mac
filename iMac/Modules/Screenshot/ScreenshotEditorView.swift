@@ -10,6 +10,8 @@ struct ScreenshotEditorView: View {
     let initialCanvas: CGRect
     /// 全屏窗口在 SwiftUI 全局坐标的原点（恒定；画布 position 换算）
     let windowSwiftOrigin: CGPoint
+    /// 全屏窗口尺寸（= 所在屏 frame 尺寸；画布拖动 clamp 用）
+    let windowSwiftSize: CGSize
     /// 全屏窗口 AppKit 原点（hosting 坐标判定换算）
     let windowAppKitOrigin: CGPoint
     let onDismiss: () -> Void
@@ -60,9 +62,15 @@ struct ScreenshotEditorView: View {
     @State private var canvasPanStart: CGRect?
     /// 工具栏屏幕锚点（画布下方；拖画布期间不跟随，重裁剪后更新）
     @State private var toolbarAnchorPos: CGPoint = .zero
-    /// 工具栏锚点 = 当前画布正下方（贴边 10pt）
+    /// 工具栏锚点 = 当前画布正下方（贴边 10pt；clamp 屏内——
+    /// 整屏截图时画布底部+间距会超出屏幕，工具栏被推到屏外不可见）
     private var toolbarAnchorBelowCanvas: CGPoint {
-        CGPoint(x: canvasScreenRect.midX, y: canvasScreenRect.maxY + toolbarHeight / 2 + 10)
+        let screenMaxX = windowSwiftOrigin.x + windowSwiftSize.width
+        let screenMaxY = windowSwiftOrigin.y + windowSwiftSize.height
+        return CGPoint(
+            x: min(max(canvasScreenRect.midX, windowSwiftOrigin.x + 200), screenMaxX - 200),
+            y: min(canvasScreenRect.maxY + toolbarHeight / 2 + 10, screenMaxY - toolbarHeight / 2 - 6)
+        )
     }
     /// didMove/旧布局残留 state 已废弃
     /// 截图区域手柄拖动：轴 + 原全局 rect + 预览框（画布局部）+ 新全局 rect
@@ -95,11 +103,6 @@ struct ScreenshotEditorView: View {
                     x: canvasScreenRect.midX - windowSwiftOrigin.x,
                     y: canvasScreenRect.midY - windowSwiftOrigin.y
                 )
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .global)
-                } action: { frame in
-                    canvasScreenRect = frame
-                }
 
             toolbar
                 .position(
@@ -131,26 +134,44 @@ struct ScreenshotEditorView: View {
                 canvasScreenRect = initialCanvas
             }
             if toolbarAnchorPos == .zero {
-                toolbarAnchorPos = CGPoint(
-                    x: initialCanvas.midX,
-                    y: initialCanvas.maxY + toolbarHeight / 2 + 10
-                )
+                canvasScreenRect = initialCanvas
+                toolbarAnchorPos = toolbarAnchorBelowCanvas
             }
+            // 键盘统一走 NSEvent monitor（SwiftUI onKeyPress 依赖焦点链，
+            // 焦点在滑杆/按钮/输入框时收不到——空格曾因此失效）
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard let window = event.window,
                       window.contentView is NSHostingView<ScreenshotEditorView>
                 else { return event }
-                if event.keyCode == 43, // ⌘, 直达截图设置
-                   event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+                let cmd = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+                switch event.keyCode {
+                case 43 where cmd: // ⌘, 直达截图设置
                     ModuleSettingsShortcut.open(moduleID: "screenshot")
                     return nil
+                case 1 where cmd: // ⌘S 保存
+                    saveAction()
+                    return nil
+                case 35 where cmd: // ⌘P 贴图
+                    pinAction()
+                    return nil
+                case 36 where cmd: // ⌘↩ 确认文字/复制
+                    if textInput != nil {
+                        commitTextInput()
+                    } else {
+                        copyAction()
+                    }
+                    return nil
+                case 51 where textInput == nil: // ⌫ 删除选中标注
+                    viewModel.deleteSelected()
+                    return nil
+                case 53: // VK.escape
+                    // 鼠标悬停贴图时 Esc 只关贴图（global monitor 处理）
+                    guard PinWindowManager.shared.hoveredPin() == nil else { return event }
+                    handleEscape()
+                    return nil
+                default:
+                    return event
                 }
-                guard event.keyCode == 53 else { return event } // VK.escape
-                // 鼠标悬停贴图时 Esc 只关贴图（global monitor 处理），
-                // 编辑器不放行退出
-                guard PinWindowManager.shared.hoveredPin() == nil else { return event }
-                handleEscape()
-                return nil
             }
         }
         .onDisappear {
@@ -162,31 +183,6 @@ struct ScreenshotEditorView: View {
                 NotificationCenter.default.removeObserver(windowMoveObserver)
             }
             windowMoveObserver = nil
-        }
-        .onKeyPress(phases: .down) { press in
-            if press.key == .return, press.modifiers.contains(.command) {
-                // ⌘Enter：确认文字输入；无输入时复制截图
-                if textInput != nil {
-                    commitTextInput()
-                } else {
-                    copyAction()
-                }
-                return .handled
-            }
-            if press.key == .delete, textInput == nil {
-                // 删除选中的标注
-                viewModel.deleteSelected()
-                return .handled
-            }
-            if press.key == KeyEquivalent("s"), press.modifiers.contains(.command) {
-                saveAction()
-                return .handled
-            }
-            if press.key == KeyEquivalent("p"), press.modifiers.contains(.command) {
-                pinAction()
-                return .handled
-            }
-            return .ignored
         }
     }
 
@@ -352,12 +348,26 @@ struct ScreenshotEditorView: View {
                             }
                             viewModel.updateDraft(to: current)
                         }
-                        // 拖画布：只移画布显示 rect（工具栏不动）
+                        // 拖画布：只移画布显示 rect（工具栏不动）；
+                        // clamp 在屏幕内（拖出屏会导致重裁剪越界）
                         if let panStart = canvasPanStart {
-                            canvasScreenRect = panStart.offsetBy(
+                            let screenSwift = CGRect(
+                                origin: windowSwiftOrigin,
+                                size: windowSwiftSize
+                            )
+                            var moved = panStart.offsetBy(
                                 dx: value.translation.width,
                                 dy: value.translation.height
                             )
+                            moved.origin.x = min(
+                                max(moved.minX, screenSwift.minX),
+                                max(screenSwift.maxX - moved.width, screenSwift.minX)
+                            )
+                            moved.origin.y = min(
+                                max(moved.minY, screenSwift.minY),
+                                max(screenSwift.maxY - moved.height, screenSwift.minY)
+                            )
+                            canvasScreenRect = moved
                         }
                     }
                     .onEnded { _ in
