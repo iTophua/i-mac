@@ -26,14 +26,15 @@ struct ScreenshotEditorView: View {
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
     @State private var hoverHint: String?
     /// 自定义粗细浮层（级联菜单「自定义…」打开）
-    @State private var showCustomWeight = false
-
     /// 工具设置内联面板（hover 三角即弹；系统级联菜单两种 API 实测
     /// hover 会话下 submenu 均不展开，改为自绘面板，交互完全可控）
     @State private var settingsTool: AnnotationViewModel.Tool?
     @State private var settingsChevronHover = false
     @State private var settingsPanelHover = false
     @State private var settingsDismissTask: Task<Void, Never>?
+    /// 各工具三角在编辑器坐标系的位置（面板水平对齐到触发三角正上方）
+    @State private var chevronFrames: [AnnotationViewModel.Tool: CGRect] = [:]
+    private static let settingsPanelWidth: CGFloat = 274
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -45,25 +46,19 @@ struct ScreenshotEditorView: View {
 
             toolbar
         }
-        .overlay(alignment: .bottom) {
-            // 自定义粗细浮层（工具栏上方，示例线实时跟随）
-            if showCustomWeight {
-                customWeightPopover
-                    .padding(.bottom, 46)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .zIndex(10)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            // 工具设置内联面板（右对齐贴合工具栏，hover 三角弹出；
-            // 编辑器窗口无工具栏下方空间，面板盖在画布底部上层）
+        .overlay(alignment: .bottomLeading) {
+            // 工具设置内联面板（水平对齐触发三角的正上方，盖在画布底部上层）
             if let tool = settingsTool {
                 toolSettingsPanel(for: tool)
                     .padding(.bottom, 46)
-                    .padding(.trailing, 6)
+                    .padding(.leading, settingsPanelLeading)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .zIndex(9)
             }
+        }
+        .coordinateSpace(name: "editor")
+        .onPreferenceChange(ChevronFramePreference.self) { frames in
+            chevronFrames = frames
         }
         .onAppear {
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -114,8 +109,6 @@ struct ScreenshotEditorView: View {
             textInputPosition = nil
         } else if settingsTool != nil {
             settingsTool = nil
-        } else if showCustomWeight {
-            showCustomWeight = false
         } else if viewModel.selectedID != nil {
             // 先取消选中（属性条随选中态消失），再按一次才退出（避免误关）
             viewModel.deselect()
@@ -334,58 +327,20 @@ struct ScreenshotEditorView: View {
     /// 粗细档位
     private static let weightOptions: [CGFloat] = [2, 4, 7, 11]
 
-
-    /// 自定义粗细浮层（示例线实时跟随）
-    private var customWeightPopover: some View {
-        HStack(spacing: DS.Space.s3) {
-            // 实时示例线（高度 = 当前值）
-            ZStack {
-                Capsule().fill(Color.primary.opacity(0.12)).frame(height: 22)
-                Capsule()
-                    .fill(Color(nsColor: viewModel.effectiveColor))
-                    .frame(height: min(viewModel.effectiveLineWidth, 20))
-            }
-            .frame(width: 80)
-
-            Slider(
-                value: Binding(
-                    get: { viewModel.effectiveLineWidth },
-                    set: { viewModel.applyLineWidth($0) }
-                ),
-                in: 2...24
-            )
-            .frame(width: 140)
-
-            Text(String(format: "%.0f", viewModel.effectiveLineWidth))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 24)
-
-            Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    showCustomWeight = false
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("完成")
-        }
-        .padding(DS.Space.s3)
-        .background(.ultraThickMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(DS.hairline, lineWidth: 1)
-        }
-        .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
+    /// 面板左缘 x：触发三角中心 - 面板半宽，clamp 在编辑器可视范围内
+    private var settingsPanelLeading: CGFloat {
+        guard let tool = settingsTool, let frame = chevronFrames[tool] else { return 6 }
+        let editorWidth = max(canvasSize.width, Self.settingsPanelWidth + 12)
+        let x = frame.midX - Self.settingsPanelWidth / 2
+        return min(max(x, 6), editorWidth - Self.settingsPanelWidth - 6)
     }
 
-    /// 挂在工具按钮右侧的设置入口：极小实心三角，hover 直接弹出内联设置面板
+    /// 挂在工具按钮右侧的设置入口：小圆角箭头，hover 直接弹出内联设置面板；
+    /// 上报自身在编辑器坐标系的位置（面板水平对齐到三角正上方）
     private func toolStyleChevron(for tool: AnnotationViewModel.Tool) -> some View {
-        SettingsChevronShape()
-            .fill(Color.primary.opacity(settingsTool != nil ? 0.95 : 0.5))
-            .frame(width: 7, height: 9)
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(settingsTool != nil ? Color.accentColor : Color.primary.opacity(0.45))
             .frame(width: 14, height: 26)
             .contentShape(Rectangle())
             .onHover { hovering in
@@ -400,6 +355,14 @@ struct ScreenshotEditorView: View {
                 }
             }
             .help("工具设置（颜色 · 线型 · 粗细 · 填充）")
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: ChevronFramePreference.self,
+                        value: [tool: geo.frame(in: .named("editor"))]
+                    )
+                }
+            )
     }
 
     // MARK: - 工具设置内联面板
@@ -438,28 +401,30 @@ struct ScreenshotEditorView: View {
                 }
             }
 
-            // 粗细/字号（示例条 + 自定义入口）
+            // 粗细/字号（示例条 + 自定义滑杆内联）
             panelRow(tool == .text ? "字号" : "粗细") {
                 ForEach(Self.weightOptions, id: \.self) { weight in
                     weightSample(weight, selected: abs(viewModel.effectiveLineWidth - weight) < 0.5) {
                         viewModel.applyLineWidth(weight)
                     }
                 }
+            }
+
+            // 自定义滑杆（拖动实时生效；值不落在档位上时各档不选中）
+            panelRow("自定义") {
+                Slider(
+                    value: Binding(
+                        get: { viewModel.effectiveLineWidth },
+                        set: { viewModel.applyLineWidth($0) }
+                    ),
+                    in: 2...24,
+                    step: 1
+                )
+                .frame(width: 148)
                 Text("\(Int(viewModel.effectiveLineWidth))")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
-                    .frame(width: 26)
-                Button {
-                    showCustomWeight = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("自定义\(tool == .text ? "字号" : "粗细")")
+                    .frame(width: 26, alignment: .trailing)
             }
 
             // 填充（矩形/椭圆）或 色块底+描边（文字）
@@ -499,6 +464,7 @@ struct ScreenshotEditorView: View {
                 }
             }
         }
+        .frame(width: Self.settingsPanelWidth, alignment: .leading)
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
@@ -1123,16 +1089,13 @@ final class EffectTileCache {
         storage[key] = image
     }
 }
-// MARK: - 工具设置三角
+// MARK: - 工具三角位置上报
 
-/// 极小实心右三角（hover 弹出内联设置面板的入口）
-struct SettingsChevronShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.12))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - rect.height * 0.12))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        path.closeSubpath()
-        return path
+/// 各工具三角在编辑器坐标系（"editor"）的 frame（面板水平定位用）
+struct ChevronFramePreference: PreferenceKey {
+    static var defaultValue: [AnnotationViewModel.Tool: CGRect] = [:]
+
+    static func reduce(value: inout [AnnotationViewModel.Tool: CGRect], nextValue: () -> [AnnotationViewModel.Tool: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
     }
 }
