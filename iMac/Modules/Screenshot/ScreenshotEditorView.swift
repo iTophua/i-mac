@@ -39,6 +39,10 @@ struct ScreenshotEditorView: View {
     @State private var hoverAnnotationID: UUID?
     /// resize 拖动中：开始时的 rect 快照（锚定对边/对角用）
     @State private var resizeOriginal: CGRect?
+    /// 工具栏实际高度（hosting 的 AppKit 坐标（左下原点）判定画布区域用）
+    @State private var toolbarHeight: CGFloat = 46
+    /// 导出圆角设置（编辑器显示与导出一致）
+    @AppStorage("screenshot.cornerRadius") private var cornerRadius = 16.0
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -49,6 +53,11 @@ struct ScreenshotEditorView: View {
             editorCanvas
 
             toolbar
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    toolbarHeight = height
+                }
         }
         .overlay(alignment: .bottomLeading) {
             // 工具设置内联面板（水平对齐触发三角的正上方，盖在画布底部上层）
@@ -140,6 +149,7 @@ struct ScreenshotEditorView: View {
                     .resizable()
                     .interpolation(.medium) // 显示用中质插值,降低大图缩放开销
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: max(0, cornerRadius)))
 
                 annotationLayer(geometry: geometry)
 
@@ -395,20 +405,24 @@ struct ScreenshotEditorView: View {
         viewModel.addText(text, at: position, canvasSize: canvasSize)
     }
 
-    /// 滚轮/捏合缩放命中判定：仅画布区域生效（工具栏区域还给系统处理滚动）
+    /// 滚轮/捏合缩放命中判定：仅画布区域生效（工具栏区域还给系统处理滚动）。
+    /// point 为窗口内容坐标（AppKit 左下原点）：画布位于工具栏上方
     func isZoomPoint(_ point: CGPoint) -> Bool {
-        point.y < canvasSize.height
+        let canvasBottom = toolbarHeight + 2
+        return point.y >= canvasBottom && point.y <= canvasBottom + canvasSize.height
     }
 
     /// 无工具且点击处无标注 → 系统原生拖窗（hosting mouseDown 调用，
     /// point 为窗口内容坐标）。命中工具栏区域（画布下方）不拦截；
     /// 点画布空白时先取消选中（拖窗路径收不到 SwiftUI 手势）
     func wantsWindowDrag(at point: CGPoint) -> Bool {
-        guard point.y < canvasSize.height else { return false }
+        // AppKit 左下原点：画布在 [toolbarHeight+2, +canvasHeight] 区间
+        let canvasBottom = toolbarHeight + 2
+        guard point.y >= canvasBottom, point.y <= canvasBottom + canvasSize.height else { return false }
         guard textInput == nil, viewModel.currentTool == nil else { return false }
         let normalized = CGPoint(
             x: point.x / max(canvasSize.width, 1),
-            y: point.y / max(canvasSize.height, 1)
+            y: (point.y - canvasBottom) / max(canvasSize.height, 1)
         )
         if viewModel.containsAnnotation(at: normalized) { return false }
         if viewModel.selectedID != nil {

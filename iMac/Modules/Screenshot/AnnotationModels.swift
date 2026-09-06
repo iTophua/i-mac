@@ -423,6 +423,7 @@ final class AnnotationViewModel: ObservableObject {
     /// 样式取当前工具的独立快照（按工具隔离）
     func beginDraft(at point: CGPoint) {
         guard let tool = currentTool else { return }
+        selectedID = nil
         draftStart = point
         let style = style(for: tool)
         let kind: AnnotationKind
@@ -541,6 +542,8 @@ final class AnnotationViewModel: ObservableObject {
         }
         annotations.append(annotation)
         redoStack.removeAll()
+        // 画完即选中（Snipaste 式：立即可拖动/调大小/删除）
+        selectedID = annotation.id
     }
 
     /// 点击放置序号（number 工具主路径：点一下放一个自动递增数字）。
