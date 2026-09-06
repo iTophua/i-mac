@@ -452,6 +452,11 @@ final class SelectionState: ObservableObject {
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
     /// 编辑阶段锁定（遮罩保持显示但手势/悬停/光标全部停用）
     @Published var locked = false
+    /// 选区操作条的快捷动作（复制/保存/贴图：确认后不进编辑器直接输出）
+    var quickAction: QuickAction?
+
+    enum QuickAction { case copy, save, pin }
+
 
     func frozenImage(for screen: NSScreen) -> NSImage? {
         guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init) else {

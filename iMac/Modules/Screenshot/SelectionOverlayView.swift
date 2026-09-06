@@ -92,10 +92,15 @@ struct SelectionOverlayView: View {
             // 边框 + 尺寸标签 / 悬停窗口高亮 + 应用名标签
             windowHighlight
 
+            // 选区操作条（框选松手即出现：编辑进标注器，其余快捷输出）
+            if !isDragging, !state.locked, let rect = state.effectiveRect {
+                selectionActionBar(for: rect)
+            }
+
             // 底部提示
             VStack {
                 Spacer()
-                Text("拖拽选区 · 拖边缘/角微调 · 拖内部移动 · ↩ 确认 · 空格全屏 · Esc 取消")
+                Text("拖拽选区 · 拖边缘/角微调 · 拖内部移动 · ↩ 编辑 · 空格全屏 · Esc 取消")
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -354,6 +359,57 @@ struct SelectionOverlayView: View {
                     .position(x: points[i].0, y: points[i].1)
             }
         }
+    }
+
+    /// 选区操作条：编辑（进标注器）/ 复制 / 保存 / 贴图。
+    /// 位置跟随选区（下方贴边；贴屏底时翻到选区上方）
+    private func selectionActionBar(for globalRect: CGRect) -> some View {
+        // 全局 AppKit → 本屏 SwiftUI 局部（左上原点）
+        let localMinY = screen.frame.maxY - globalRect.minY // 选区视觉底边
+        let localMaxY = screen.frame.maxY - globalRect.maxY // 视觉顶边
+        let barHeight: CGFloat = 34
+        let belowY = localMinY + barHeight / 2 + 10
+        let aboveY = localMaxY - barHeight / 2 - 10
+        let y = belowY + barHeight / 2 <= screen.frame.height ? belowY : aboveY
+
+        return HStack(spacing: DS.Space.s1) {
+            barButton("square.and.pencil", "编辑标注") {
+                Task { await complete(rect: globalRect) }
+            }
+            barButton("doc.on.doc", "复制") {
+                state.quickAction = .copy
+                Task { await complete(rect: globalRect) }
+            }
+            barButton("square.and.arrow.down", "保存") {
+                state.quickAction = .save
+                Task { await complete(rect: globalRect) }
+            }
+            barButton("pin", "贴图") {
+                state.quickAction = .pin
+                Task { await complete(rect: globalRect) }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .overlay {
+            Capsule().strokeBorder(DS.hairline)
+        }
+        .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+        .position(x: globalRect.midX - screen.frame.minX, y: y)
+        .zIndex(5)
+    }
+
+    private func barButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+                .frame(width: 30, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     /// 悬停窗口高亮框 + 应用·标题标签
