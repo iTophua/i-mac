@@ -245,6 +245,11 @@ struct ScreenshotEditorView: View {
         viewModel.addText(text, at: position, canvasSize: canvasSize)
     }
 
+    /// 滚轮/捏合缩放命中判定：仅画布区域生效（工具栏区域还给系统处理滚动）
+    func isZoomPoint(_ point: CGPoint) -> Bool {
+        point.y < canvasSize.height
+    }
+
     /// 无工具且点击处无标注 → 系统原生拖窗（hosting mouseDown 调用，
     /// point 为窗口内容坐标）。命中工具栏区域（画布下方）不拦截；
     /// 点画布空白时先取消选中（拖窗路径收不到 SwiftUI 手势）
@@ -378,8 +383,9 @@ struct ScreenshotEditorView: View {
             state: Bool = false,
             handler: @escaping () -> Void
         ) {
-            let item = NSMenuItem(title: title, action: #selector(MenuActionTarget.invoke), keyEquivalent: "")
-            item.target = MenuActionTarget(handler)
+            let item = NSMenuItem(title: title, action: #selector(MenuActionRouter.invoke(_:)), keyEquivalent: "")
+            item.target = MenuActionRouter.shared
+            item.representedObject = MenuHandlerBox(handler)
             item.image = image
             item.state = state ? .on : .off
             target.addItem(item)
@@ -989,16 +995,22 @@ final class EffectTileCache {
 
 // MARK: - 工具设置级联菜单（NSMenu 原生：项内示例图 + 子级悬停展开）
 
-/// 菜单项执行目标（NSMenuItem target/action 转发闭包）
-final class MenuActionTarget: NSObject {
-    private let handler: () -> Void
+/// 菜单项动作闭包盒子（放 representedObject，被 NSMenuItem 强持有；
+/// NSMenuItem.target 不会持有对象，直接挂临时 target 会悬垂失效）
+final class MenuHandlerBox: NSObject {
+    let handler: () -> Void
 
     init(_ handler: @escaping () -> Void) {
         self.handler = handler
     }
+}
 
-    @objc func invoke() {
-        handler()
+/// 共享菜单动作路由
+final class MenuActionRouter: NSObject {
+    static let shared = MenuActionRouter()
+
+    @objc func invoke(_ sender: NSMenuItem) {
+        (sender.representedObject as? MenuHandlerBox)?.handler()
     }
 }
 
@@ -1061,6 +1073,7 @@ final class ToolChevronButton: NSView {
     var onHoverChange: (Bool) -> Void = { _ in }
     private var trackingArea: NSTrackingArea?
     private var menuIsUp = false
+    private var isHovering = false
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1080,13 +1093,20 @@ final class ToolChevronButton: NSView {
     override func mouseEntered(with event: NSEvent) {
         onHoverChange(true)
         guard !menuIsUp, bounds.width > 0 else { return }
-        menuIsUp = true
-        // 弹出位置：三角左上角，菜单向下展开（工具栏下方的屏幕空间）
-        menuProvider().popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
-        menuIsUp = false
+        isHovering = true
+        // 异步弹出：tracking 回调里同步启动菜单事件追踪会话
+        // 会与 tracking area 相互干扰（子级悬停展开失效）
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isHovering, !self.menuIsUp else { return }
+            self.menuIsUp = true
+            // 弹出位置：三角左上角，菜单向下展开（工具栏下方的屏幕空间）
+            self.menuProvider().popUp(positioning: nil, at: NSPoint(x: 0, y: self.bounds.height), in: self)
+            self.menuIsUp = false
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
+        isHovering = false
         onHoverChange(false)
     }
 

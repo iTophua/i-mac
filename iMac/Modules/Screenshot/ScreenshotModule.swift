@@ -15,6 +15,8 @@ final class EditorWindow: NSWindow {
 final class EditorHostingView<Content: View>: NSHostingView<Content> {
     /// 是否走原生拖窗（module 提供：无工具 + 文字输入关闭 + 点击处无标注）
     var wantsNativeWindowDrag: ((NSPoint) -> Bool)?
+    /// 滚轮/捏合是否作用于画布缩放（false 时事件还给 SwiftUI，如工具栏区域）
+    var zoomHitTest: ((NSPoint) -> Bool)?
     var onScrollDelta: ((CGFloat) -> Void)?
     var onMagnify: ((CGFloat) -> Void)?
 
@@ -28,11 +30,19 @@ final class EditorHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        onScrollDelta?(event.scrollingDeltaY)
+        if let zoomHitTest, zoomHitTest(event.locationInWindow) {
+            onScrollDelta?(event.scrollingDeltaY)
+        } else {
+            super.scrollWheel(with: event)
+        }
     }
 
     override func magnify(with event: NSEvent) {
-        onMagnify?(event.magnification)
+        if let zoomHitTest, zoomHitTest(event.locationInWindow) {
+            onMagnify?(event.magnification)
+        } else {
+            super.magnify(with: event)
+        }
     }
 }
 
@@ -302,6 +312,10 @@ final class ScreenshotModule: AppModule {
         // 无工具且点击处无标注 → 系统原生拖窗（不闪动）；否则事件给 SwiftUI
         hosting.wantsNativeWindowDrag = { [weak hosting] point in
             hosting?.rootView.wantsWindowDrag(at: point) ?? false
+        }
+        // 缩放仅画布区域生效（工具栏区域滚轮/捏合还给系统）
+        hosting.zoomHitTest = { [weak hosting] point in
+            hosting?.rootView.isZoomPoint(point) ?? false
         }
         // 滚轮/触控板捏合 → 画布缩放（工具栏区域滚轮仍归工具栏滚动）。
         // 步进放缓（1.05），避免一格滚轮跳太多
