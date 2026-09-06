@@ -1087,7 +1087,7 @@ struct ScreenshotEditorView: View {
         return Button {
             viewModel.currentTool = nil
         } label: {
-            Image(systemName: "macwindow.on.rectangle")
+            Image(systemName: "cursorarrow.click")
                 .font(.system(size: 13))
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .frame(width: 28, height: 26)
