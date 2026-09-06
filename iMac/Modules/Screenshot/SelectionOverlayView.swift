@@ -187,8 +187,11 @@ struct SelectionOverlayView: View {
         if let rect = highlightedRect {
             selectionBorder(rect)
         } else if let hovered = hoveredWindowLocal {
+            // 圆角贴合：macOS 标准窗口圆角 10pt；全屏窗口（伪窗口）无圆角
+            let coversScreen = hovered.width >= screen.frame.width * 0.995
+                && hovered.height >= screen.frame.height * 0.995
             ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: coversScreen ? 0 : 10)
                     .strokeBorder(selectionBorderColor, lineWidth: 2)
                 if let label = state.hoveredWindow?.label {
                     Text(label)
