@@ -8,6 +8,21 @@ final class ShotHistoryPanelController {
     static let shared = ShotHistoryPanelController()
 
     private var window: NSWindow?
+    /// 截图期间临时隐藏（截图启动会激活本 app，可见的历史窗口会被
+    /// 拉到最前盖住用户要截的目标窗口）
+    private var hiddenForCapture = false
+
+    func hideForCapture() {
+        guard let window, window.isVisible else { return }
+        hiddenForCapture = true
+        window.orderOut(nil)
+    }
+
+    func restoreAfterCapture() {
+        guard hiddenForCapture else { return }
+        hiddenForCapture = false
+        window?.makeKeyAndOrderFront(nil)
+    }
 
     func show() {
         if let window {
