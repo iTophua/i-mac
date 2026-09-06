@@ -13,7 +13,10 @@ final class ShotHistoryPanelController {
     private var hiddenForCapture = false
 
     func hideForCapture() {
-        guard let window, window.isVisible else { return }
+        // 历史窗口是当前 key window（用户正在与它交互，可能就要截它）
+        // → 不隐藏，保持原层序可被框选截取；在后台（用户在操作其他 app，
+        // activate 会把它顶到最前挡住目标）→ 临时隐藏
+        guard let window, window.isVisible, !window.isKeyWindow else { return }
         hiddenForCapture = true
         window.orderOut(nil)
     }
