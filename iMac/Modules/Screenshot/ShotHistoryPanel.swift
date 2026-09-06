@@ -29,6 +29,7 @@ final class ShotHistoryPanelController {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        ModuleSettingsShortcut.install(for: window, moduleID: "screenshot")
         self.window = window
     }
 }

@@ -87,6 +87,8 @@ final class LauncherModule: AppModule {
             )
             panel.isFloatingPanel = true
             panel.level = .floating
+            // ⌘, 直达启动台设置
+            ModuleSettingsShortcut.install(for: panel, moduleID: "launcher")
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             panel.isOpaque = false
             panel.backgroundColor = .clear

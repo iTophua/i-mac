@@ -515,3 +515,34 @@ final class iMacSettingsRouter: ObservableObject {
         "notch": "刘海灵动岛（媒体/日历/计时器/Shelf）",
     ]
 }
+
+// MARK: - 模块面板 ⌘, 直达设置
+
+/// 模块面板内按 ⌘,（macOS 偏好设置惯例）打开设置并直达该模块页。
+/// local monitor + 窗口判定（无焦点依赖，面板内任意状态可靠生效）；
+/// 常驻面板 install 一次即可，短命窗口重复 install 也安全（weak 窗口）
+@MainActor
+enum ModuleSettingsShortcut {
+    private static var monitors: [ObjectIdentifier: Any] = [:]
+
+    /// 为指定窗口安装 ⌘, 监听（同窗口幂等）
+    static func install(for window: NSWindow, moduleID: String) {
+        let key = ObjectIdentifier(window)
+        guard monitors[key] == nil else { return }
+        monitors[key] = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+            guard let window,
+                  event.keyCode == 43, // kVK_ANSI_Comma
+                  event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+                  event.window === window
+            else { return event }
+            open(moduleID: moduleID)
+            return nil
+        }
+    }
+
+    /// 路由到模块设置页并前置设置窗口
+    static func open(moduleID: String) {
+        iMacSettingsRouter.shared.selectedID = moduleID
+        SettingsWindowController.shared.showWindow()
+    }
+}

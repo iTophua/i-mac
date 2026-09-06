@@ -130,6 +130,8 @@ final class TerminalModule: NSObject, AppModule {
             defer: false
         )
         window.title = "终端"
+        // ⌘, 直达终端设置
+        ModuleSettingsShortcut.install(for: window, moduleID: "terminal")
         // 每个普通窗口独立一套标签会话
         let windowSessions = TerminalSessionsViewModel()
         window.contentView = NSHostingView(

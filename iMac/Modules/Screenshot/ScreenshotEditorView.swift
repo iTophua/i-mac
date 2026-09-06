@@ -75,10 +75,15 @@ struct ScreenshotEditorView: View {
         }
         .onAppear {
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == 53, // VK.escape
-                      let window = event.window,
+                guard let window = event.window,
                       window.contentView is NSHostingView<ScreenshotEditorView>
                 else { return event }
+                if event.keyCode == 43, // ⌘, 直达截图设置
+                   event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+                    ModuleSettingsShortcut.open(moduleID: "screenshot")
+                    return nil
+                }
+                guard event.keyCode == 53 else { return event } // VK.escape
                 handleEscape()
                 return nil
             }
