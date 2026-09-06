@@ -121,6 +121,8 @@ final class SelectionController {
             NSEvent.removeMonitor(keyMonitor)
         }
         keyMonitor = nil
+        // 清残留悬停高亮 + 锁定（边框/手柄/操作条随 locked 隐藏）
+        selectionState?.hoveredWindow = nil
         selectionState?.locked = true
     }
 

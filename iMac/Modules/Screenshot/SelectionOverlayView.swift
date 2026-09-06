@@ -415,7 +415,10 @@ struct SelectionOverlayView: View {
     /// 悬停窗口高亮框 + 应用·标题标签
     @ViewBuilder
     private var windowHighlight: some View {
-        if let rect = highlightedRect {
+        if state.locked {
+            // 编辑阶段：遮罩只保留暗背景+挖洞（编辑器已就位），
+            // 边框/标签/手柄/悬停高亮全部隐藏
+        } else if let rect = highlightedRect {
             selectionBorder(rect)
         } else if let hovered = hoveredWindowLocal {
             // 圆角贴合：macOS 标准窗口圆角 10pt；全屏窗口（伪窗口）无圆角
