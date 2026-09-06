@@ -108,14 +108,22 @@ final class SelectionController {
 
     /// 抓取各屏冻结帧（SCK 每屏一帧；失败静默——遮罩保持实时透出）
     private func freezeScreens() async {
+        // 枚举与抓帧的竞态：begin 里 warmUp 是 fire-and-forget，首次截图
+        // 时 Task 跑到这里列表仍为空（实测 displays=0）——先等枚举完成
+        await loadSharedDisplays()
         guard let state = selectionState else { return }
         for display in Self.sharedDisplays {
             guard let screen = (NSScreen.screens ?? []).first(where: {
                 // NSNumber 只能桥接 Int 等；as? UInt32 恒 nil
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init) == display.displayID
-            }), let (filter, config) = Self.streamSetup(for: screen.frame) else { continue }
-            if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
+            }) else { continue }
+            guard let (filter, config) = Self.streamSetup(for: screen.frame) else { continue }
+            do {
+                let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                 state.frozenFrames[display.displayID] = NSImage(cgImage: cg, size: screen.frame.size)
+            } catch {
+                // 单屏失败静默：该屏遮罩保持实时透出，不影响其他屏
+                continue
             }
         }
     }
@@ -225,9 +233,15 @@ final class SelectionController {
     func warmUpScreenCaptureKit() {
         guard Self.sharedDisplays.isEmpty else { return }
         Task {
-            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
-                Self.sharedDisplays = content.displays
-            }
+            await loadSharedDisplays()
+        }
+    }
+
+    /// 枚举 SCK 显示器（幂等；冻结帧等依赖完整列表的调用方 await 它）
+    private func loadSharedDisplays() async {
+        guard Self.sharedDisplays.isEmpty else { return }
+        if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+            Self.sharedDisplays = content.displays
         }
     }
 
