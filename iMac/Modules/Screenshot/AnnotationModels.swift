@@ -105,11 +105,7 @@ final class AnnotationViewModel: ObservableObject {
         }
     }
 
-    /// 快捷色板（常用标注色，一键切换）
-    static let palette: [NSColor] = [
-        .systemRed, .systemOrange, .systemYellow,
-        .systemGreen, .systemBlue, .systemPurple,
-    ]
+    // 快捷色板已并入编辑器级联菜单（colorOptions），此处不再单独维护
 
     /// 各工具的样式快照（按工具隔离：改矩形的颜色不影响文字）
     struct ToolStyle {
