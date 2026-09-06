@@ -130,21 +130,30 @@ struct SelectionOverlayView: View {
 
     @ViewBuilder
     private var dimMask: some View {
-        if let rect = highlightedRect {
-            // 选区外明显变暗，突出选区（参考 Snipaste 的对比度）
-            Rectangle()
-                .fill(.black.opacity(0.55))
-                .reverseMask {
-                    RoundedRectangle(cornerRadius: 2).path(in: rect).fill(.white)
-                }
-        } else if let hovered = hoveredWindowLocal {
-            Rectangle()
-                .fill(.black.opacity(0.55))
-                .reverseMask {
-                    RoundedRectangle(cornerRadius: 4).path(in: hovered).fill(.white)
-                }
+        // 变暗遮罩：4 个矩形拼出选区外的区域（不用 mask/compositingGroup，
+        // 拖拽每帧重建时开销大幅低于 mask 方案）
+        let hole = highlightedRect ?? hoveredWindowLocal
+        if let hole {
+            dimOverlay(around: hole)
         } else {
             Rectangle().fill(.black.opacity(0.3))
+        }
+    }
+
+    /// 用上/下/左/右四个矩形把 hole 之外的区域涂暗（局部坐标）
+    private func dimOverlay(around hole: CGRect) -> some View {
+        let bounds = CGRect(origin: .zero, size: screen.frame.size)
+        let top = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, hole.minY))
+        let bottom = CGRect(x: 0, y: hole.maxY, width: bounds.width, height: max(0, bounds.height - hole.maxY))
+        let left = CGRect(x: 0, y: hole.minY, width: max(0, hole.minX), height: hole.height)
+        let right = CGRect(x: hole.maxX, y: hole.minY, width: max(0, bounds.width - hole.maxX), height: hole.height)
+        return ZStack(alignment: .topLeading) {
+            ForEach([top, bottom, left, right], id: \.self) { rect in
+                Rectangle()
+                    .fill(.black.opacity(0.55))
+                    .frame(width: rect.width, height: rect.height)
+                    .offset(x: rect.minX, y: rect.minY)
+            }
         }
     }
 

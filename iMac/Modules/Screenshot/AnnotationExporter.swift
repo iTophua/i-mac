@@ -51,7 +51,7 @@ enum AnnotationExporter {
         let color = annotation.color
         let lineWidth = max(2, annotation.lineWidth)
         // 虚线 dash 与线宽成比例（预览端同公式），跨 Retina 缩放保持一致
-        let dashLengths: [CGFloat] = annotation.dashed ? [lineWidth * 3, lineWidth * 2] : []
+        let dashLengths: [CGFloat] = annotation.lineStyle.dash(for: lineWidth)
 
         switch annotation.kind {
         case .rectangle:

@@ -20,9 +20,7 @@ struct ScreenshotEditorView: View {
     /// 效果瓦片缓存（马赛克/模糊）。引用类型：Canvas 渲染闭包内只改对象内部，
     /// 不触碰 SwiftUI state（渲染期写 @State 会触发 view-update 警告）。
     @State private var effectCache = EffectTileCache()
-    /// 无工具拖动窗口的起始 frame（AppKit 坐标）
-    @State private var windowDragStart: NSPoint?
-    /// 无工具拖动标注时的目标与上次位置（归一化）
+    /// 无工具拖动选中标注时的目标与上次位置（归一化）
     @State private var annotationDragID: UUID?
     @State private var annotationDragPoint: CGPoint?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
@@ -120,6 +118,7 @@ struct ScreenshotEditorView: View {
             ZStack(alignment: .bottom) {
                 Image(nsImage: shot.image)
                     .resizable()
+                    .interpolation(.medium) // 显示用中质插值,降低大图缩放开销
                     .frame(width: geometry.size.width, height: geometry.size.height)
 
                 annotationLayer(geometry: geometry)
@@ -173,8 +172,9 @@ struct ScreenshotEditorView: View {
                     .onChanged { value in
                         guard textInput == nil else { return }
                         if viewModel.currentTool == nil {
-                            // 无工具：按下点命中标注 → 拖动该标注；否则移动编辑器窗口
-                            if annotationDragID == nil && windowDragStart == nil {
+                            // 无工具：按下点命中标注 → 拖动该标注
+                            // （未命中时 mouseDown 已被 hosting 接管走原生拖窗，到不了这里）
+                            if annotationDragID == nil {
                                 let start = normalize(value.startLocation, in: geometry.size)
                                 if viewModel.select(at: start) {
                                     annotationDragID = viewModel.selectedID
@@ -190,8 +190,6 @@ struct ScreenshotEditorView: View {
                                     ))
                                 }
                                 annotationDragPoint = current
-                            } else {
-                                moveWindow(by: value.translation)
                             }
                         } else {
                             let start = normalize(value.startLocation, in: geometry.size)
@@ -203,7 +201,6 @@ struct ScreenshotEditorView: View {
                         }
                     }
                     .onEnded { _ in
-                        windowDragStart = nil
                         annotationDragID = nil
                         annotationDragPoint = nil
                         guard viewModel.currentTool != nil else { return }
@@ -247,19 +244,21 @@ struct ScreenshotEditorView: View {
         viewModel.addText(text, at: position, canvasSize: canvasSize)
     }
 
-    /// 无工具状态下拖动：整窗平移（SwiftUI translation y 向下，AppKit y 向上）
-    private func moveWindow(by translation: CGSize) {
-        guard let window = NSApp.windows.first(where: { $0.contentView is NSHostingView<ScreenshotEditorView> })
-            ?? NSApp.keyWindow
-        else { return }
-        if windowDragStart == nil {
-            windowDragStart = window.frame.origin
+    /// 无工具且点击处无标注 → 系统原生拖窗（hosting mouseDown 调用，
+    /// point 为窗口内容坐标）。命中工具栏区域（画布下方）不拦截；
+    /// 点画布空白时先取消选中（拖窗路径收不到 SwiftUI 手势）
+    func wantsWindowDrag(at point: CGPoint) -> Bool {
+        guard point.y < canvasSize.height else { return false }
+        guard textInput == nil, viewModel.currentTool == nil else { return false }
+        let normalized = CGPoint(
+            x: point.x / max(canvasSize.width, 1),
+            y: point.y / max(canvasSize.height, 1)
+        )
+        if viewModel.containsAnnotation(at: normalized) { return false }
+        if viewModel.selectedID != nil {
+            viewModel.deselect()
         }
-        guard let start = windowDragStart else { return }
-        window.setFrameOrigin(NSPoint(
-            x: start.x + translation.width,
-            y: start.y - translation.height
-        ))
+        return true
     }
 
     /// 提示条文案：悬停中的按钮优先，否则显示当前工具用法
@@ -316,11 +315,7 @@ struct ScreenshotEditorView: View {
                 switch tool {
                 case .rectangle, .ellipse:
                     groupDivider
-                    styleToggle(
-                        icon: "rectangle.dashed",
-                        isOn: viewModel.effectiveDashed,
-                        help: "虚线/实线"
-                    ) { viewModel.toggleDash() }
+                    lineStyleRow
                     styleToggle(
                         icon: "square.fill",
                         isOn: viewModel.effectiveFilled,
@@ -330,11 +325,7 @@ struct ScreenshotEditorView: View {
 
                 case .arrow, .line, .pen:
                     groupDivider
-                    styleToggle(
-                        icon: "rectangle.dashed",
-                        isOn: viewModel.effectiveDashed,
-                        help: "虚线/实线"
-                    ) { viewModel.toggleDash() }
+                    lineStyleRow
                     lineWidthRow
 
                 case .text:
@@ -401,20 +392,80 @@ struct ScreenshotEditorView: View {
         }
     }
 
+    /// 线条样式三档：实线/虚线/点线（按钮内画样式示意线）
+    private var lineStyleRow: some View {
+        HStack(spacing: DS.Space.s1) {
+            ForEach(LineStyle.allCases, id: \.rawValue) { style in
+                let isSelected = viewModel.effectiveLineStyle == style
+                Button {
+                    viewModel.applyLineStyle(style)
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: DS.Radius.control)
+                            .fill(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(Color.clear))
+                        // 示意线：按样式画 dash（等比缩小）
+                        Canvas { context, size in
+                            let w: CGFloat = style == .solid ? 2.5 : 2
+                            var path = Path()
+                            path.move(to: CGPoint(x: 4, y: size.height / 2))
+                            path.addLine(to: CGPoint(x: size.width - 4, y: size.height / 2))
+                            // 描边底色保证深浅背景下可见
+                            context.stroke(
+                                path,
+                                with: .color(.white.opacity(0.7)),
+                                style: StrokeStyle(lineWidth: w + 1.5, dash: style.dash(for: w))
+                            )
+                            context.stroke(
+                                path,
+                                with: .color(isSelected ? Color.accentColor : .primary),
+                                style: StrokeStyle(lineWidth: w, dash: style.dash(for: w))
+                            )
+                        }
+                    }
+                    .frame(width: 30, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(style.label)
+                .onHover { hovering in
+                    hoverHint = hovering ? styleTargetHint("线条样式 · \(style.label)") : nil
+                }
+            }
+        }
+    }
+
+    /// 粗细档位：4 档，每档画一条对应粗细的线（带描边框，任何背景下可见）
     private var lineWidthRow: some View {
         HStack(spacing: DS.Space.s1) {
-            Image(systemName: "lineweights")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Slider(value: Binding(
-                get: { viewModel.effectiveLineWidth },
-                set: { viewModel.applyLineWidth($0) }
-            ), in: 2...12)
-            .frame(width: 92)
-            Text(String(format: "%.0f", viewModel.effectiveLineWidth))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
+            ForEach([2.0, 4.0, 7.0, 11.0], id: \.self) { weight in
+                let isSelected = abs(viewModel.effectiveLineWidth - weight) < 0.5
+                Button {
+                    viewModel.applyLineWidth(weight)
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: DS.Radius.control)
+                            .fill(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(Color.clear))
+                        // 带边框的粗细示意线
+                        ZStack {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.6))
+                                .frame(height: min(weight, 13))
+                            if weight <= 2.5 {
+                                // 细线太小看不清,加高亮底衬
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.15))
+                                    .frame(height: weight + 3)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                    }
+                    .frame(width: 30, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("粗细 \(Int(weight))")
+                .onHover { hovering in
+                    hoverHint = hovering ? styleTargetHint("粗细 \(Int(weight)) · 文字工具 = 字号") : nil
+                }
+            }
         }
         .help("粗细（文字工具 = 字号）")
     }
@@ -470,8 +521,7 @@ struct ScreenshotEditorView: View {
         )
         let color = Color(nsColor: annotation.color)
         let lineWidth = max(1.5, annotation.lineWidth * (canvasSize.width / shot.image.size.width))
-        // 虚线与线宽成比例（导出端同公式，缩放跨 Retina 一致）
-        let dash: [CGFloat] = annotation.dashed ? [lineWidth * 3, lineWidth * 2] : []
+        let dash = annotation.lineStyle.dash(for: lineWidth)
 
         switch annotation.kind {
         case .rectangle:
@@ -655,13 +705,14 @@ struct ScreenshotEditorView: View {
         }
         .padding(.horizontal, DS.Space.s3)
         .padding(.vertical, DS.Space.s2)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
                 .strokeBorder(DS.hairline, lineWidth: 1)
         }
         .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+        // 浮岛：背景只包住内容本身，外层 HStack 负责靠右（不横跨窗口全宽）
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, DS.Space.s2)
     }
 
@@ -709,6 +760,7 @@ struct ScreenshotEditorView: View {
 
     private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
         let isSelected = viewModel.currentTool == tool
+        let numberColor = Color(nsColor: viewModel.style(for: .number).color)
         return Button {
             // 再次点击已选中工具 → 取消选中（回到无工具的移动模式）
             viewModel.currentTool = isSelected ? nil : tool
@@ -719,8 +771,8 @@ struct ScreenshotEditorView: View {
                     Text("\(viewModel.nextNumber)")
                         .font(.caption.bold())
                         .frame(width: 18, height: 18)
-                        .background(Circle().fill(isSelected ? Color.white : Color(nsColor: viewModel.color)))
-                        .foregroundStyle(isSelected ? Color(nsColor: viewModel.color) : .white)
+                        .background(Circle().fill(isSelected ? Color.white : numberColor))
+                        .foregroundStyle(isSelected ? numberColor : .white)
                 case .text:
                     // 标注工具惯例的 T 字图标
                     Text("T")

@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ScreenCaptureKit
 import SwiftUI
 
 extension CGRect {
@@ -51,6 +52,7 @@ final class SelectionController {
     /// 开始选区；结果回调主线程
     func begin(completion: @escaping (Result<CapturedShot, SelectionError>) -> Void) {
         cancel()
+        warmUpScreenCaptureKit()
         gatherWindowHits()
 
         let selectionState = SelectionState()
@@ -94,52 +96,119 @@ final class SelectionController {
         overlayWindows.removeAll()
     }
 
-    /// 确认选区 → 抓取
+    /// 确认选区 → 抓取。
+    /// 主路径 ScreenCaptureKit（进程零启动、零磁盘 IO，~100ms），
+    /// 失败兜底 screencapture CLI（~1s）。
     func capture(rect: CGRect) async -> Result<CapturedShot, SelectionError> {
         guard PermissionManager.checkScreenRecording() else {
             return .failure(.noPermission)
         }
 
+        // 覆盖了某屏 ≥90% 面积视为整屏（输出以屏 frame 为坐标基准）
+        var effectiveRect = rect
+        if let (_, screen) = Self.dominantScreen(for: rect) {
+            effectiveRect = screen.frame
+        }
+
+        var cgImage: CGImage?
+        if let (filter, config) = Self.streamSetup(for: effectiveRect) {
+            cgImage = try? await SCScreenshotManager.captureImage(
+                contentFilter: filter,
+                configuration: config
+            )
+        }
+        if cgImage == nil {
+            cgImage = Self.captureFallback(rect: effectiveRect)
+        }
+        guard var image = cgImage else { return .failure(.captureFailed) }
+
+        // 统一刘海后处理：只要覆盖了主屏刘海区域就用菜单栏邻近像素填平
+        // （系统整屏输出在刘海处是黑块）
+        if let mainScreen = NSScreen.screens.first,
+           let filled = Self.fillNotchIfNeeded(image, captureRect: effectiveRect, mainScreen: mainScreen) {
+            image = filled
+        }
+        let nsImage = NSImage(cgImage: image, size: NSSize(width: effectiveRect.width, height: effectiveRect.height))
+        return .success(CapturedShot(image: nsImage, rect: effectiveRect))
+    }
+
+    /// ScreenCaptureKit 抓帧配置（filter + 输出配置）
+    private static func streamSetup(
+        for rect: CGRect
+    ) -> (SCContentFilter, SCStreamConfiguration)? {
+        // 预热的 shareable content 里找覆盖选区的 display
+        guard let display = Self.sharedDisplays.first(where: { $0.frame.intersects(rect) }) else {
+            return nil
+        }
+        let filter = SCContentFilter(
+            display: display,
+            excludingApplications: [],
+            exceptingWindows: []
+        )
+        // AppKit rect（左下原点）→ CG 全局 rect（左上原点）
+        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? rect.maxY
+        let cgRect = CGRect(
+            x: rect.minX,
+            y: mainMaxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+        let scale = CGFloat(display.width) / display.frame.width
+        let config = SCStreamConfiguration()
+        config.width = Int(rect.width * scale)
+        config.height = Int(rect.height * scale)
+        config.sourceRect = CGRect(
+            x: cgRect.minX - display.frame.minX,
+            y: cgRect.minY - display.frame.minY,
+            width: rect.width,
+            height: rect.height
+        )
+        config.showsCursor = false
+        config.captureResolution = .best
+        return (filter, config)
+    }
+
+    /// 预热的可录制 display（SCK 枚举有异步开销，选区开始时预热）
+    private static var sharedDisplays: [SCDisplay] = []
+
+    /// 预热 SCK 内容枚举（避免首次截图多等一轮异步枚举）
+    func warmUpScreenCaptureKit() {
+        guard Self.sharedDisplays.isEmpty else { return }
+        Task {
+            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+                Self.sharedDisplays = content.displays
+            }
+        }
+    }
+
+    /// screencapture CLI 兜底（SCK 失败时）
+    private static func captureFallback(rect: CGRect) -> CGImage? {
         let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("imac-shot-\(UUID().uuidString).png")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
 
-        // 覆盖了某屏 ≥90% 面积视为整屏，走按显示器模式（-D），
-        // 手动拖满全屏（与屏幕 frame 差几像素）也能命中。
-        // -D 输出即整个屏，后续一律以屏 frame 为坐标基准
-        var effectiveRect = rect
         var arguments: [String]
-        if let (_, screen) = Self.dominantScreen(for: rect) {
-            effectiveRect = screen.frame
+        if let (_, screen) = dominantScreen(for: rect) {
             let displayIndex = (NSScreen.screens ?? []).firstIndex(of: screen).map { $0 + 1 } ?? 1
             arguments = ["-x", "-D\(displayIndex)", "-t", "png", tmpURL.path]
         } else {
-            // AppKit 坐标 → screencapture -R 的主屏左上原点坐标
-            guard let mainFrame = NSScreen.screens.first?.frame else { return .failure(.captureFailed) }
+            guard let mainFrame = NSScreen.screens.first?.frame else { return nil }
             let topY = mainFrame.maxY - (rect.origin.y + rect.height)
-            let rectText = "\(Int(rect.minX)),\(Int(topY)),\(Int(rect.width)),\(Int(rect.height))"
-            arguments = ["-x", "-R\(rectText)", "-t", "png", tmpURL.path]
+            arguments = ["-x", "-R\(Int(rect.minX)),\(Int(topY)),\(Int(rect.width)),\(Int(rect.height))", "-t", "png", tmpURL.path]
         }
-
         process.arguments = arguments
         do {
             try process.run()
             process.waitUntilExit()
         } catch {
-            return .failure(.captureFailed)
+            return nil
         }
-        guard process.terminationStatus == 0 else { return .failure(.captureFailed) }
-        guard var image = NSImage(contentsOf: tmpURL) else { return .failure(.captureFailed) }
-
-        // 统一刘海后处理：整屏（-D）与区域（-R）截图，只要覆盖了主屏刘海
-        // 区域就把它用菜单栏邻近像素填平（系统输出在刘海处是黑块）
-        if let mainScreen = NSScreen.screens.first,
-           let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-           let filled = Self.fillNotchIfNeeded(cgImage, captureRect: effectiveRect, mainScreen: mainScreen) {
-            image = NSImage(cgImage: filled, size: NSSize(width: filled.width, height: filled.height))
-        }
-        return .success(CapturedShot(image: image, rect: effectiveRect))
+        guard process.terminationStatus == 0,
+              let image = NSImage(contentsOf: tmpURL)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        try? FileManager.default.removeItem(at: tmpURL)
+        return image
     }
 
     /// 选区覆盖 ≥90% 面积的屏（用于整屏按显示器截取）

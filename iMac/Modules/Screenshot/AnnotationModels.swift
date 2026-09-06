@@ -19,6 +19,30 @@ enum AnnotationKind: Equatable {
     }
 }
 
+/// 线条样式
+enum LineStyle: Int, CaseIterable {
+    case solid = 0   // 实线
+    case dashed = 1  // 虚线
+    case dotted = 2  // 点线
+
+    var label: String {
+        switch self {
+        case .solid: return "实线"
+        case .dashed: return "虚线"
+        case .dotted: return "点线"
+        }
+    }
+
+    /// dash 参数（与线宽成比例，预览/导出同公式）
+    func dash(for lineWidth: CGFloat) -> [CGFloat] {
+        switch self {
+        case .solid: return []
+        case .dashed: return [lineWidth * 3, lineWidth * 2]
+        case .dotted: return [lineWidth * 0.5, lineWidth * 1.6]
+        }
+    }
+}
+
 /// 单个标注（归一化到 0–1 图片坐标系，导出时按图片像素还原）
 struct Annotation: Identifiable, Equatable {
     let id = UUID()
@@ -29,9 +53,8 @@ struct Annotation: Identifiable, Equatable {
     var rect: CGRect
     /// 矩形/椭圆是否带半透明填充（创建时的开关状态随之固化）
     var filled: Bool = false
-    /// 线条是否虚线（矩形/椭圆/箭头/直线/画笔；dash 长度与线宽成比例，
-    /// 预览与导出自动保持一致）
-    var dashed: Bool = false
+    /// 线条样式（矩形/椭圆/箭头/直线/画笔）
+    var lineStyle: LineStyle = .solid
     /// 文字是否描边（仅文字标注）
     var stroked: Bool = false
 
@@ -88,21 +111,35 @@ final class AnnotationViewModel: ObservableObject {
         .systemGreen, .systemBlue, .systemPurple,
     ]
 
+    /// 各工具的样式快照（按工具隔离：改矩形的颜色不影响文字）
+    struct ToolStyle {
+        var color: NSColor = .systemRed
+        var lineWidth: CGFloat = 4
+        var filled = false
+        var lineStyle: LineStyle = .solid
+        var stroked = false
+    }
+
+    @Published var toolStyles: [Tool: ToolStyle] = [:]
+
+    /// 读某工具的样式（无记录时给默认）
+    func style(for tool: Tool) -> ToolStyle {
+        toolStyles[tool] ?? ToolStyle()
+    }
+
+    private func mutateStyle(for tool: Tool, _ body: (inout ToolStyle) -> Void) {
+        var style = style(for: tool)
+        body(&style)
+        toolStyles[tool] = style
+    }
+
     @Published var annotations: [Annotation] = []
     @Published var redoStack: [Annotation] = []
     /// 当前工具；nil = 无工具（默认），画布拖动用于移动编辑器窗口，
     /// 不会误画标注。再次点击已选中的工具也会回到 nil。
     @Published var currentTool: Tool?
-    @Published var color: NSColor = .systemRed
-    @Published var lineWidth: CGFloat = 4
-    /// 矩形/椭圆填充开关（Snipaste 式：默认纯边框，需要时开半透明填充）
-    @Published var fillShapes = false
-    /// 虚线开关（矩形/椭圆/箭头/直线/画笔生效）
-    @Published var dashedLines = false
-    /// 文字描边开关（仅文字标注）
-    @Published var textStroke = false
     /// 选中的标注（nil = 未选中）。选中后颜色/线型/粗细/填充的修改
-    /// 直接作用于该标注，否则作用于新建默认值
+    /// 直接作用于该标注，否则作用于当前工具的样式（按工具隔离）
     @Published var selectedID: UUID?
 
     var selectedIndex: Int? { annotations.firstIndex(where: { $0.id == selectedID }) }
@@ -123,31 +160,78 @@ final class AnnotationViewModel: ObservableObject {
 
     func deselect() { selectedID = nil }
 
-    // 属性显示/应用：选中标注优先，无选中时读写全局默认
-    var effectiveColor: NSColor { selectedAnnotation?.color ?? color }
-    var effectiveLineWidth: CGFloat { selectedAnnotation?.lineWidth ?? lineWidth }
-    var effectiveFilled: Bool { selectedAnnotation?.filled ?? fillShapes }
-    var effectiveDashed: Bool { selectedAnnotation?.dashed ?? dashedLines }
-    var effectiveTextStroke: Bool { selectedAnnotation?.stroked ?? textStroke }
+    /// 无副作用命中检测（供 NSView 层决定 mouseDown 走拖窗还是传给 SwiftUI）
+    func containsAnnotation(at point: CGPoint) -> Bool {
+        annotations.contains { $0.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) }
+    }
+
+    // 属性显示/应用：选中标注优先；无选中时读写当前工具的独立样式
+    private var contextTool: Tool? {
+        if let selected = selectedAnnotation {
+            switch selected.kind {
+            case .rectangle: return .rectangle
+            case .ellipse: return .ellipse
+            case .arrow: return .arrow
+            case .line: return .line
+            case .pen: return .pen
+            case .text: return .text
+            case .mosaic: return .mosaic
+            case .blur: return .blur
+            case .number: return .number
+            }
+        }
+        return currentTool
+    }
+
+    private var contextStyle: ToolStyle {
+        guard let tool = contextTool else { return ToolStyle() }
+        return style(for: tool)
+    }
+
+    var effectiveColor: NSColor { selectedAnnotation?.color ?? contextStyle.color }
+    var effectiveLineWidth: CGFloat { selectedAnnotation?.lineWidth ?? contextStyle.lineWidth }
+    var effectiveFilled: Bool { selectedAnnotation?.filled ?? contextStyle.filled }
+    var effectiveLineStyle: LineStyle { selectedAnnotation?.lineStyle ?? contextStyle.lineStyle }
+    var effectiveTextStroke: Bool { selectedAnnotation?.stroked ?? contextStyle.stroked }
 
     func applyColor(_ newColor: NSColor) {
-        if let index = selectedIndex { annotations[index].color = newColor } else { color = newColor }
+        if let index = selectedIndex {
+            annotations[index].color = newColor
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.color = newColor }
+        }
     }
 
     func applyLineWidth(_ value: CGFloat) {
-        if let index = selectedIndex { annotations[index].lineWidth = value } else { lineWidth = value }
+        if let index = selectedIndex {
+            annotations[index].lineWidth = value
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.lineWidth = value }
+        }
+    }
+
+    func applyLineStyle(_ newStyle: LineStyle) {
+        if let index = selectedIndex {
+            annotations[index].lineStyle = newStyle
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.lineStyle = newStyle }
+        }
     }
 
     func toggleFill() {
-        if let index = selectedIndex { annotations[index].filled.toggle() } else { fillShapes.toggle() }
-    }
-
-    func toggleDash() {
-        if let index = selectedIndex { annotations[index].dashed.toggle() } else { dashedLines.toggle() }
+        if let index = selectedIndex {
+            annotations[index].filled.toggle()
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.filled.toggle() }
+        }
     }
 
     func toggleTextStroke() {
-        if let index = selectedIndex { annotations[index].stroked.toggle() } else { textStroke.toggle() }
+        if let index = selectedIndex {
+            annotations[index].stroked.toggle()
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.stroked.toggle() }
+        }
     }
 
     func deleteSelected() {
@@ -198,10 +282,12 @@ final class AnnotationViewModel: ObservableObject {
         annotations.append(next)
     }
 
-    /// 开始拖拽（归一化点）；无工具时不产生标注
+    /// 开始拖拽（归一化点）；无工具时不产生标注。
+    /// 样式取当前工具的独立快照（按工具隔离）
     func beginDraft(at point: CGPoint) {
         guard let tool = currentTool else { return }
         draftStart = point
+        let style = style(for: tool)
         let kind: AnnotationKind
         switch tool {
         case .pen: kind = .pen([point])
@@ -211,11 +297,12 @@ final class AnnotationViewModel: ObservableObject {
         }
         draftAnnotation = Annotation(
             kind: kind,
-            color: color,
-            lineWidth: lineWidth,
+            color: style.color,
+            lineWidth: style.lineWidth,
             rect: CGRect(origin: point, size: .zero),
-            filled: fillShapes && (tool == .rectangle || tool == .ellipse),
-            dashed: dashedLines
+            filled: style.filled && (tool == .rectangle || tool == .ellipse),
+            lineStyle: style.lineStyle,
+            stroked: style.stroked
         )
     }
 
@@ -285,24 +372,25 @@ final class AnnotationViewModel: ObservableObject {
     /// rect 携带色块/文本尺寸，预览/导出按同公式还原，保证一致。
     func addText(_ text: String, at point: CGPoint, canvasSize: CGSize) {
         guard !text.isEmpty, canvasSize.width > 0, canvasSize.height > 0 else { return }
-        let fontSize = max(13, lineWidth * 5)
+        let style = style(for: .text)
+        let fontSize = max(13, style.lineWidth * 5)
         let font = NSFont.boldSystemFont(ofSize: fontSize)
         let textSize = NSAttributedString(string: text, attributes: [.font: font]).size()
         let pad: CGFloat = 7
         commit(
             Annotation(
                 kind: .text(text),
-                color: color,
-                lineWidth: lineWidth,
+                color: style.color,
+                lineWidth: style.lineWidth,
                 rect: CGRect(
                     x: point.x,
                     y: point.y,
                     width: (textSize.width + pad * 2) / canvasSize.width,
                     height: (textSize.height + pad * 2) / canvasSize.height
                 ),
-                filled: fillShapes,
-                dashed: false,
-                stroked: textStroke
+                filled: style.filled,
+                lineStyle: .solid,
+                stroked: style.stroked
             )
         )
     }

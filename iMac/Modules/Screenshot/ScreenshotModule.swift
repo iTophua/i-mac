@@ -8,12 +8,24 @@ final class EditorWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 }
 
-/// 编辑器宿主视图：接管滚轮/触控板捏合（画布缩放）。
-/// 不能用 background NSView 收 scrollWheel——它被内容层挡住，
-/// hit-test 永远到不了；contentView 是 responder chain 顶端，事件必然冒泡到这里。
+/// 编辑器宿主视图：接管滚轮/触控板捏合（画布缩放）+ 原生窗口拖动。
+/// 滚轮事件：contentView 是 responder chain 顶端，必然冒泡到这里。
+/// 拖动：SwiftUI 逐帧 setFrameOrigin 移窗会闪动（每帧重布局/材质重采样），
+/// 无工具且未命中标注的 mouseDown 直接交系统 performDrag（阻塞式原生循环，零闪动）。
 final class EditorHostingView<Content: View>: NSHostingView<Content> {
+    /// 是否走原生拖窗（module 提供：无工具 + 文字输入关闭 + 点击处无标注）
+    var wantsNativeWindowDrag: ((NSPoint) -> Bool)?
     var onScrollDelta: ((CGFloat) -> Void)?
     var onMagnify: ((CGFloat) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        // locationInWindow 即内容坐标（borderless 无标题栏）
+        if let wantsNativeWindowDrag, wantsNativeWindowDrag(event.locationInWindow) {
+            window?.performDrag(with: event)
+            return
+        }
+        super.mouseDown(with: event)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         onScrollDelta?(event.scrollingDeltaY)
@@ -287,7 +299,11 @@ final class ScreenshotModule: AppModule {
             }
         )
         let hosting = EditorHostingView(rootView: contentView)
-        // 滚轮/触控板捏合 → 画布缩放（工具栏 ScrollView 自己消费其区域内的滚轮）。
+        // 无工具且点击处无标注 → 系统原生拖窗（不闪动）；否则事件给 SwiftUI
+        hosting.wantsNativeWindowDrag = { [weak hosting] point in
+            hosting?.rootView.wantsWindowDrag(at: point) ?? false
+        }
+        // 滚轮/触控板捏合 → 画布缩放（工具栏区域滚轮仍归工具栏滚动）。
         // 步进放缓（1.05），避免一格滚轮跳太多
         hosting.onScrollDelta = { [weak scaleModel] delta in
             let factor: CGFloat = delta > 0 ? 1.05 : 0.952
