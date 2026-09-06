@@ -34,7 +34,7 @@ struct SelectionOverlayView: View {
     /// 按鼠标位置切换微调光标（边缘热区与手势层 adjustKind 判定一致 8pt；
     /// 悬停窗口框同样支持）
     private func updateAdjustCursor(at p: NSPoint) {
-        guard let rect = state.selectionRect ?? state.hoveredWindowFrame, state.fullScreenFrame == nil else {
+        guard let rect = state.selectionRect ?? state.hoveredWindowFrame else {
             NSCursor.arrow.set()
             return
         }
@@ -117,7 +117,6 @@ struct SelectionOverlayView: View {
                 .onChanged { value in
                     guard !state.locked else { return }
                     isDragging = true
-                    state.fullScreenFrame = nil
                     let start = toGlobal(value.startLocation)
                     let current = toGlobal(value.location)
 
@@ -203,7 +202,7 @@ struct SelectionOverlayView: View {
                     adjustOrigin = .zero
                     // 松手即确认：选区/微调完成直接进编辑器（Snipaste 式，
                     // 无需再点确认）。Esc 从编辑器返回后可继续微调重截
-                    if let rect = state.effectiveRect, state.fullScreenFrame == nil {
+                    if let rect = state.effectiveRect {
                         Task { await complete(rect: rect) }
                     }
                 }
@@ -237,15 +236,11 @@ struct SelectionOverlayView: View {
         }
         .onTapGesture {
             guard !state.locked else { return }
-            // 已有拖拽选区：单击 = 确认该选区（此前误走"截悬停窗口"，
-            // 悬停桌面时直接输出整屏）
-            if let rect = state.effectiveRect, state.fullScreenFrame == nil {
-                Task { await complete(rect: rect) }
-                return
-            }
             // 无选区：单击 = 截取悬停窗口；整屏伪窗口除外
-            // （单击桌面误触整屏；整屏走双击/空格专属入口）
-            if let frame = state.hoveredWindowFrame,
+            // （单击桌面误触整屏；整屏走双击/空格专属入口）。
+            // "有选区时单击确认"已随"松手即编辑"移除（防确认竞态）
+            if state.selectionRect == nil,
+               let frame = state.hoveredWindowFrame,
                frame.width < screen.frame.width * 0.98
                 || frame.height < screen.frame.height * 0.98 {
                 Task { await complete(rect: frame) }
@@ -262,18 +257,9 @@ struct SelectionOverlayView: View {
             captureFullScreen()
             return .handled
         }
-        .onKeyPress(.return) {
-            guard !state.locked else { return .ignored }
-            if let rect = state.effectiveRect {
-                Task { await complete(rect: rect) }
-            }
-            return .handled
-        }
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
             // 方向键像素级微调选区（Snipaste：1px，⇧ 加速 10px）
-            guard !state.locked,
-                  var rect = state.selectionRect,
-                  state.fullScreenFrame == nil
+            guard !state.locked, var rect = state.selectionRect
             else { return .ignored }
             let step: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
             switch press.key {
@@ -438,7 +424,7 @@ struct SelectionOverlayView: View {
 
     private func updateHover() {
         // 拖拽中/编辑锁定时不更新悬停
-        guard !isDragging, !state.locked, state.fullScreenFrame == nil else { return }
+        guard !isDragging, !state.locked else { return }
         let mouse = NSEvent.mouseLocation
         let local = CGPoint(x: mouse.x - screen.frame.minX, y: mouse.y - screen.frame.minY)
         guard local.x >= 0, local.y >= 0,
@@ -448,6 +434,10 @@ struct SelectionOverlayView: View {
     }
 
     private func complete(rect: CGRect) async {
+        // 防重入：松手自动确认后、capture 完成前的窗口期，单击/回车
+        // 可能再次触发确认（重复截图/双编辑器）；锁定后同样忽略
+        guard !state.completing, !state.locked else { return }
+        state.completing = true
         let result = await controller.capture(rect: rect)
         completion(result)
     }

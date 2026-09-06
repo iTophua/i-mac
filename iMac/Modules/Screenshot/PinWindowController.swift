@@ -194,7 +194,7 @@ final class PinWindowManager: ObservableObject {
     }
 
     /// 悬停命中的贴图（鼠标位置在某张贴图 frame 内）
-    private func hoveredPin() -> PinWindowController? {
+    func hoveredPin() -> PinWindowController? {
         let mouse = NSEvent.mouseLocation
         return pins.first { $0.panel.frame.contains(mouse) }
     }

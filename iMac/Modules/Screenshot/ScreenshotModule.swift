@@ -214,6 +214,9 @@ final class ScreenshotModule: AppModule {
             NSSound.beep()
             return
         }
+        // 编辑器还开着：先收掉（防止新旧编辑器+遮罩叠加）
+        editorWindow?.orderOut(nil)
+        editorWindow = nil
         // 历史窗口若开着：记录层级，activate 顶起后压回原位
         // （保持可见可截，不影响目标窗口）
         ShotHistoryPanelController.shared.stashZOrder()
@@ -379,6 +382,10 @@ final class ScreenshotModule: AppModule {
         }
         selectionController.begin { [weak self] result in
             guard case .success(let shot) = result else { return }
+            // 滚动拼接/录制期间遮罩必须退出（否则拼接内容带上遮罩暗度、
+            // 且遮罩锁交互挡住滚动操作）——success 的"编辑期保持"仅适用
+            // 于进标注器的路径
+            self?.selectionController.finishSession()
             ScrollCaptureController.shared.start(rect: shot.rect) { finalImage in
                 self?.openEditor(
                     shot: SelectionController.CapturedShot(image: finalImage, rect: shot.rect)
@@ -398,8 +405,10 @@ final class ScreenshotModule: AppModule {
             NSSound.beep()
             return
         }
-        selectionController.begin { result in
-            guard case .success(let shot) = result else { return }
+        selectionController.begin { [weak self] result in
+            guard case .success(let shot) = result, let self else { return }
+            // 录制前遮罩退出（同滚动截屏：录制内容不能带遮罩）
+            self.selectionController.finishSession()
             RecordingController.shared.start(rect: shot.rect)
         }
     }

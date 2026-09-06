@@ -123,11 +123,6 @@ final class SelectionController {
         selectionState?.locked = true
     }
 
-    /// 编辑器"退出/放弃标注"：恢复遮罩选区态（选区保留可微调重截）
-    func resumeInteraction() {
-        selectionState?.locked = false
-    }
-
     /// 编辑器关闭后收尾遮罩（编辑期遮罩保持，见 begin 的 success 分支）
     func finishSession() {
         selectionState?.locked = false
@@ -451,15 +446,14 @@ final class SelectionState: ObservableObject {
     /// 悬停命中的窗口
     @Published var hoveredWindow: WindowHit?
     /// 空格切换的全屏模式（当前鼠标所在屏）
-    @Published var fullScreenFrame: CGRect?
+    /// 空格全屏模式已移除（空格/双击直接截全屏进编辑），此状态废弃
     /// 各屏冻结帧（开始截图时抓取；遮罩下显示定格画面）
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
     /// 编辑阶段锁定（遮罩保持显示但手势/悬停/光标全部停用）
     @Published var locked = false
-    /// 选区操作条的快捷动作（复制/保存/贴图：确认后不进编辑器直接输出）
-    var quickAction: QuickAction?
-
-    enum QuickAction { case copy, save, pin }
+    /// 确认防重入（松手自动确认后、capture 完成前的窗口期，
+    /// 单击/回车可能再次触发确认 → 重复截图/双编辑器）
+    var completing = false
 
 
     func frozenImage(for screen: NSScreen) -> NSImage? {
@@ -472,7 +466,6 @@ final class SelectionState: ObservableObject {
     var hoveredWindowFrame: CGRect? { hoveredWindow?.frame }
 
     var effectiveRect: CGRect? {
-        if let fullScreenFrame { return fullScreenFrame }
         if let selectionRect, selectionRect.width > 8, selectionRect.height > 8 { return selectionRect }
         return nil
     }

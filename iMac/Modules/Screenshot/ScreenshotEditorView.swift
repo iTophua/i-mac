@@ -84,6 +84,9 @@ struct ScreenshotEditorView: View {
                     return nil
                 }
                 guard event.keyCode == 53 else { return event } // VK.escape
+                // 鼠标悬停贴图时 Esc 只关贴图（global monitor 处理），
+                // 编辑器不放行退出
+                guard PinWindowManager.shared.hoveredPin() == nil else { return event }
                 handleEscape()
                 return nil
             }
