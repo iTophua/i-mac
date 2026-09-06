@@ -34,7 +34,7 @@ struct ScreenshotEditorView: View {
     @State private var settingsDismissTask: Task<Void, Never>?
     /// 各工具三角在编辑器坐标系的位置（面板水平对齐到触发三角正上方）
     @State private var chevronFrames: [AnnotationViewModel.Tool: CGRect] = [:]
-    private static let settingsPanelWidth: CGFloat = 274
+    private static let settingsPanelWidth: CGFloat = 320
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
 
@@ -105,16 +105,11 @@ struct ScreenshotEditorView: View {
 
     private func handleEscape() {
         if textInput != nil {
+            // 输入中 Esc 仅取消本次输入
             textInput = nil
             textInputPosition = nil
-        } else if settingsTool != nil {
-            settingsTool = nil
-        } else if viewModel.selectedID != nil {
-            // 先取消选中（属性条随选中态消失），再按一次才退出（避免误关）
-            viewModel.deselect()
-        } else if viewModel.currentTool != nil {
-            viewModel.currentTool = nil
         } else {
+            // Esc 直接退出截图（不逐级回退）
             onDismiss()
         }
     }
@@ -383,9 +378,11 @@ struct ScreenshotEditorView: View {
         VStack(alignment: .leading, spacing: 9) {
             // 颜色（所有工具）
             panelRow("颜色") {
-                ForEach(Self.colorOptions, id: \.name) { option in
-                    panelSwatch(option.color, name: option.name, selected: isColorSelected(option.color)) {
-                        viewModel.applyColor(option.color)
+                HStack(spacing: 3) {
+                    ForEach(Self.colorOptions, id: \.name) { option in
+                        panelSwatch(option.color, name: option.name, selected: isColorSelected(option.color)) {
+                            viewModel.applyColor(option.color)
+                        }
                     }
                 }
             }
@@ -393,9 +390,11 @@ struct ScreenshotEditorView: View {
             // 线型（形状类，真实绘制的示例线）
             if [.rectangle, .ellipse, .arrow, .line, .pen].contains(tool) {
                 panelRow("线型") {
-                    ForEach(LineStyle.allCases, id: \.rawValue) { style in
-                        lineStyleSample(style, selected: viewModel.effectiveLineStyle == style) {
-                            viewModel.applyLineStyle(style)
+                    HStack(spacing: 3) {
+                        ForEach(LineStyle.allCases, id: \.rawValue) { style in
+                            lineStyleSample(style, selected: viewModel.effectiveLineStyle == style) {
+                                viewModel.applyLineStyle(style)
+                            }
                         }
                     }
                 }
@@ -430,37 +429,40 @@ struct ScreenshotEditorView: View {
             // 填充（矩形/椭圆）或 色块底+描边（文字）
             if tool == .rectangle || tool == .ellipse {
                 panelRow("填充") {
-                    noFillSample(selected: viewModel.effectiveFillColor == nil) {
-                        viewModel.applyFillColor(nil)
-                    }
-                    ForEach(Self.colorOptions, id: \.name) { option in
-                        panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
-                            viewModel.applyFillColor(option.color)
+                    HStack(spacing: 3) {
+                        noFillSample(selected: viewModel.effectiveFillColor == nil) {
+                            viewModel.applyFillColor(nil)
+                        }
+                        ForEach(Self.colorOptions, id: \.name) { option in
+                            panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
+                                viewModel.applyFillColor(option.color)
+                            }
                         }
                     }
                 }
             } else if tool == .text {
                 panelRow("色块底") {
-                    noFillSample(selected: viewModel.effectiveFillColor == nil) {
-                        viewModel.applyFillColor(nil)
-                    }
-                    ForEach(Self.colorOptions, id: \.name) { option in
-                        panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
-                            viewModel.applyFillColor(option.color)
+                    HStack(spacing: 3) {
+                        noFillSample(selected: viewModel.effectiveFillColor == nil) {
+                            viewModel.applyFillColor(nil)
+                        }
+                        ForEach(Self.colorOptions, id: \.name) { option in
+                            panelSwatch(option.color, name: option.name, selected: viewModel.effectiveFillColor == option.color) {
+                                viewModel.applyFillColor(option.color)
+                            }
                         }
                     }
-                    Image(systemName: "circle.dashed")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
                     Button {
                         viewModel.toggleTextStroke()
                     } label: {
                         Image(systemName: viewModel.effectiveTextStroke ? "checkmark.square.fill" : "square")
                             .font(.system(size: 13))
                             .foregroundStyle(viewModel.effectiveTextStroke ? Color.accentColor : Color.secondary)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("文字描边")
+                    .help("文字描边开关")
                 }
             }
         }
@@ -492,12 +494,12 @@ struct ScreenshotEditorView: View {
         }
     }
 
-    /// 颜色色块（选中带外圈高亮）
+    /// 颜色色块（选中带外圈高亮；外扩 4pt 热区整块可点）
     private func panelSwatch(_ color: NSColor, name: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             RoundedRectangle(cornerRadius: 4)
                 .fill(Color(nsColor: color))
-                .frame(width: 18, height: 18)
+                .frame(width: 16, height: 16)
                 .overlay {
                     if selected {
                         RoundedRectangle(cornerRadius: 4)
@@ -508,12 +510,14 @@ struct ScreenshotEditorView: View {
                             .strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.5)
                     }
                 }
+                .padding(3)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(name)
     }
 
-    /// 线型示例（Canvas 真实绘制点/划线）
+    /// 线型示例（Canvas 真实绘制点/划线；外扩热区整块可点）
     private func lineStyleSample(_ style: LineStyle, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Canvas { context, size in
@@ -528,8 +532,8 @@ struct ScreenshotEditorView: View {
                 )
             }
             .frame(width: 40, height: 16)
-            .padding(.horizontal, 3)
-            .padding(.vertical, 2)
+            .padding(EdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2))
+            .contentShape(Rectangle())
             .background {
                 if selected { Capsule().fill(Color.accentColor.opacity(0.16)) }
             }
@@ -541,10 +545,11 @@ struct ScreenshotEditorView: View {
         .help(style.label)
     }
 
-    /// 粗细示例条（高度随档位变化，下方标注数值）
+    /// 粗细示例条（高度随档位变化，下方标注数值；整块热区可点，
+    /// 不必精确点到示例条或数字）
     private func weightSample(_ weight: CGFloat, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 2) {
+            VStack(spacing: 3) {
                 RoundedRectangle(cornerRadius: min(weight, 13) / 2)
                     .fill(Color.primary.opacity(0.8))
                     .frame(width: 22, height: min(weight, 13))
@@ -552,7 +557,8 @@ struct ScreenshotEditorView: View {
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
-            .frame(width: 30, height: 26)
+            .frame(width: 34, height: 32)
+            .contentShape(Rectangle())
             .background {
                 if selected { Capsule().fill(Color.accentColor.opacity(0.16)) }
             }
@@ -564,13 +570,15 @@ struct ScreenshotEditorView: View {
         .help("粗细 \(Int(weight))")
     }
 
-    /// 无填充按钮
+    /// 无填充按钮（外扩热区）
     private func noFillSample(selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "slash.circle")
-                .font(.system(size: 13))
+                .font(.system(size: 12))
                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                .frame(width: 18, height: 18)
+                .frame(width: 16, height: 16)
+                .padding(3)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("无填充")
