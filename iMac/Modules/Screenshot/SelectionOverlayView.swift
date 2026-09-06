@@ -264,6 +264,23 @@ struct SelectionOverlayView: View {
             }
             return .handled
         }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+            // 方向键像素级微调选区（Snipaste：1px，⇧ 加速 10px）
+            guard !state.locked,
+                  var rect = state.selectionRect,
+                  state.fullScreenFrame == nil
+            else { return .ignored }
+            let step: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
+            switch press.key {
+            case .leftArrow: rect.origin.x -= step
+            case .rightArrow: rect.origin.x += step
+            case .upArrow: rect.origin.y += step // AppKit y 向上
+            case .downArrow: rect.origin.y -= step
+            default: return .ignored
+            }
+            state.selectionRect = rect
+            return .handled
+        }
     }
 
     // MARK: - 遮罩
