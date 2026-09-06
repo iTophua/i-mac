@@ -149,9 +149,41 @@ final class AnnotationViewModel: ObservableObject {
 
     /// 命中检测（后绘制的优先）；返回是否命中并更新选中态
     @discardableResult
+    /// 点是否命中标注：线类（箭头/直线/画笔）按"点到线段距离"判定
+    /// （包围盒对水平/垂直线一边≈0，盒判定几乎点不中）；其余用包围盒
+    private func hitTest(_ annotation: Annotation, at point: CGPoint) -> Bool {
+        func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            let abx = b.x - a.x, aby = b.y - a.y
+            let apx = p.x - a.x, apy = p.y - a.y
+            let ab2 = abx * abx + aby * aby
+            guard ab2 > 0 else { return sqrt(apx * apx + apy * apy) }
+            let t = max(0, min(1, (apx * abx + apy * aby) / ab2))
+            let cx = a.x + t * abx - p.x
+            let cy = a.y + t * aby - p.y
+            return sqrt(cx * cx + cy * cy)
+        }
+        switch annotation.kind {
+        case .arrow, .line:
+            // 端点：start=(minX,maxY) head=(maxX,minY)（归一化左上语义）
+            let a = CGPoint(x: annotation.rect.minX, y: annotation.rect.maxY)
+            let b = CGPoint(x: annotation.rect.maxX, y: annotation.rect.minY)
+            return distanceToSegment(point, a, b) < 0.012
+        case .pen(let points):
+            guard points.count > 1 else {
+                return annotation.rect.insetBy(dx: -0.01, dy: -0.01).contains(point)
+            }
+            for i in 0..<(points.count - 1) where distanceToSegment(point, points[i], points[i + 1]) < 0.01 {
+                return true
+            }
+            return false
+        default:
+            return annotation.rect.insetBy(dx: -0.006, dy: -0.006).contains(point)
+        }
+    }
+
     func select(at point: CGPoint) -> Bool {
         for annotation in annotations.reversed() {
-            if annotation.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) {
+            if hitTest(annotation, at: point) {
                 selectedID = annotation.id
                 return true
             }
@@ -164,12 +196,12 @@ final class AnnotationViewModel: ObservableObject {
 
     /// 无副作用命中检测（供 NSView 层决定 mouseDown 走拖窗还是传给 SwiftUI）
     func containsAnnotation(at point: CGPoint) -> Bool {
-        annotations.contains { $0.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) }
+        annotations.contains { hitTest($0, at: point) }
     }
 
     /// hover 命中测试（仅返回 id，不改选中状态；无工具态高亮提示用）
     func hoverTest(at point: CGPoint) -> UUID? {
-        annotations.last { $0.rect.insetBy(dx: -0.006, dy: -0.006).contains(point) }?.id
+        annotations.last { hitTest($0, at: point) }?.id
     }
 
     /// 清空全部标注（工具栏"清除"按钮）

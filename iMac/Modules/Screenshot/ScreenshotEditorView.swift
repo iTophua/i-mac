@@ -979,9 +979,11 @@ struct ScreenshotEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: DS.Space.s2) {
-                // 标注工具组（无默认选中；再次点击已选中工具取消；
-                // 选中工具/对应类型标注时，按钮右侧出现 ▸ 级联设置入口）
+                // 标注工具组（首位"选择模式"= 无工具态：点选/拖动/删除标注；
+                // 再次点击已选中工具取消；选中工具/对应类型标注时，
+                // 按钮右侧出现 ▸ 级联设置入口）
                 toolGroup {
+                    selectModeButton
                     ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
                         HStack(spacing: 0) {
                             toolButton(tool)
@@ -1077,6 +1079,29 @@ struct ScreenshotEditorView: View {
         .onHover { hovering in
             hoverHint = hovering ? help : nil
         }
+    }
+
+    /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除
+    private var selectModeButton: some View {
+        let isSelected = viewModel.currentTool == nil
+        return Button {
+            viewModel.currentTool = nil
+        } label: {
+            Image(systemName: "arrowpointer")
+                .font(.system(size: 13))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(width: 28, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.control)
+                        .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                )
+        }
+        .buttonStyle(.plain)
+        .help("选择模式 · 点选标注编辑（拖动/调大小/删除），拖动空白移动截图")
+        .onHover { hovering in
+            hoverHint = hovering ? "选择模式 · 点选标注编辑 · 拖动空白移动截图" : nil
+        }
+        .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 
     private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
