@@ -169,8 +169,8 @@ struct ScreenshotEditorView: View {
             .clipped()
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
-                // 双击画布直接复制截图（文字工具除外，避免与点击输入冲突）
-                if viewModel.currentTool != .text {
+                // 双击画布直接复制截图（文字/序号工具除外，避免与点击放置冲突）
+                if viewModel.currentTool != .text, viewModel.currentTool != .number {
                     copyAction()
                 }
             }
@@ -228,6 +228,9 @@ struct ScreenshotEditorView: View {
                     // 文字工具：点击别处 = 确认当前文字并在新位置开输入框
                     commitTextInput()
                     openTextInput(at: normalized)
+                } else if viewModel.currentTool == .number {
+                    // 序号工具：点一下放置一个自动递增数字
+                    viewModel.addNumber(at: normalized, canvasSize: geometry.size)
                 } else if viewModel.currentTool == nil {
                     // 无工具：点选标注（空白处取消选中）
                     viewModel.select(at: normalized)
@@ -710,8 +713,9 @@ struct ScreenshotEditorView: View {
             }
 
         case .number(let number):
-            let diameter = max(18, lineWidth * 7)
-            let center = CGPoint(x: rect.minX, y: rect.minY)
+            let diameter = max(22, lineWidth * 7)
+            // 锚点 = rect 中心（addNumber 放的框以点击点为中心）
+            let center = CGPoint(x: rect.midX, y: rect.midY)
             let circle = CGRect(
                 x: center.x - diameter / 2,
                 y: center.y - diameter / 2,

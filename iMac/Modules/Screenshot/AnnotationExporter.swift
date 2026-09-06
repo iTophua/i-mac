@@ -135,8 +135,8 @@ enum AnnotationExporter {
 
         case .number(let number):
             let diameter = max(22, lineWidth * 7)
-            // 点按锚点 = 归一化 rect 左上角
-            let anchor = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
+            // 锚点 = rect 中心（与预览端一致；pixelRect 已翻转 AppKit 坐标）
+            let anchor = CGPoint(x: pixelRect.midX, y: pixelRect.midY)
             let circle = CGRect(
                 x: anchor.x - diameter / 2,
                 y: anchor.y - diameter / 2,

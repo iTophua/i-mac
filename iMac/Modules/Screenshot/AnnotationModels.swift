@@ -353,8 +353,12 @@ final class AnnotationViewModel: ObservableObject {
             return false // 文本由视图的输入框流程处理
         }
 
-        // 过滤误触的小框
+        // 过滤误触的小框（pen/number 点击型不过滤）
         if case .pen = draft.kind {
+            commit(draft)
+            return true
+        }
+        if case .number = draft.kind {
             commit(draft)
             return true
         }
@@ -369,6 +373,35 @@ final class AnnotationViewModel: ObservableObject {
         }
         annotations.append(annotation)
         redoStack.removeAll()
+    }
+
+    /// 点击放置序号（number 工具主路径：点一下放一个自动递增数字）。
+    /// rect 为以点击点为中心、直径归一化的正方形——渲染端用 rect 中心
+    /// 作圆心（预览/导出一致），命中判定直接复用 rect 框
+    func addNumber(at point: CGPoint, canvasSize: CGSize) {
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return }
+        let style = style(for: .number)
+        let diameter = max(22, style.lineWidth * 7)
+        let size = CGSize(
+            width: diameter / canvasSize.width,
+            height: diameter / canvasSize.height
+        )
+        commit(
+            Annotation(
+                kind: .number(nextNumber),
+                color: style.color,
+                lineWidth: style.lineWidth,
+                rect: CGRect(
+                    x: point.x - size.width / 2,
+                    y: point.y - size.height / 2,
+                    width: size.width,
+                    height: size.height
+                ),
+                fillColor: nil,
+                lineStyle: .solid,
+                stroked: false
+            )
+        )
     }
 
     /// 添加文本标注（多行）。字号 = lineWidth × 5（画布坐标），
