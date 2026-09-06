@@ -411,6 +411,16 @@ struct ScreenshotEditorView: View {
 
             // 自定义滑杆（拖动实时生效；值不落在档位上时各档不选中）
             panelRow("自定义") {
+                // 实时示例线：颜色随当前颜色、高度随当前粗细
+                ZStack {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.1))
+                        .frame(width: 44, height: 22)
+                    Capsule()
+                        .fill(Color(nsColor: viewModel.effectiveColor))
+                        .frame(width: 44, height: min(viewModel.effectiveLineWidth, 20))
+                }
+                .frame(width: 44, height: 22)
                 Slider(
                     value: Binding(
                         get: { viewModel.effectiveLineWidth },
@@ -419,7 +429,7 @@ struct ScreenshotEditorView: View {
                     in: 2...24,
                     step: 1
                 )
-                .frame(width: 148)
+                .frame(width: 130)
                 Text("\(Int(viewModel.effectiveLineWidth))")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
