@@ -61,7 +61,9 @@ struct SelectionOverlayView: View {
         }
     }
 
-    /// 自制方向光标（NSCursor 无对角/移动系统属性；SF Symbol 渲染，缓存）
+    /// 自制方向光标（NSCursor 无对角/移动系统属性；SF Symbol 渲染，缓存）。
+    /// 注意：symbol 直接 draw 到位图上下文会渲染成全透明（实测像素和=0，
+    /// 光标"消失"）——必须先设填充色 + isTemplate=false 才有像素
     private static let diagCursorCache = NSCache<NSString, NSCursor>()
     private static func diagCursor(_ symbolName: String) -> NSCursor {
         if let cached = diagCursorCache.object(forKey: symbolName as NSString) {
@@ -70,8 +72,11 @@ struct SelectionOverlayView: View {
         let size = NSSize(width: 24, height: 24)
         let image = NSImage(size: size)
         image.lockFocus()
-        NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .draw(in: NSRect(origin: .zero, size: size))
+        NSColor.black.set()
+        let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 20, weight: .bold))
+        symbol?.isTemplate = false
+        symbol?.draw(in: NSRect(origin: .zero, size: size))
         image.unlockFocus()
         let cursor = NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
         diagCursorCache.setObject(cursor, forKey: symbolName as NSString)

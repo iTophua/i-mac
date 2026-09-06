@@ -9,8 +9,6 @@ struct ScreenshotEditorView: View {
     /// 显示缩放变化时同步编辑器窗口尺寸（保持窗口中心）
     var onScaleChange: ((CGFloat) -> Void)?
     let onDismiss: () -> Void
-    /// 放弃标注回到遮罩（Esc/退出按钮）：选区保留可微调重截
-    var onCancel: (() -> Void)?
     let onPin: (NSImage) -> Void
 
     @ObservedObject private var viewModel = AnnotationViewModel()
@@ -129,12 +127,8 @@ struct ScreenshotEditorView: View {
             textInput = nil
             textInputPosition = nil
         } else {
-            // Esc 放弃标注 → 回遮罩重调选区（无宿主则彻底退出）
-            if let onCancel {
-                onCancel()
-            } else {
-                onDismiss()
-            }
+            // Esc 直接退出截图（不逐级回退）
+            onDismiss()
         }
     }
 
@@ -201,10 +195,12 @@ struct ScreenshotEditorView: View {
             }
             .clipped()
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                // 双击画布直接复制截图（文字/序号工具除外，避免与点击放置冲突）
-                if viewModel.currentTool != .text, viewModel.currentTool != .number {
-                    copyAction()
+            .onTapGesture(count: 2) { location in
+                // 双击（文字工具且有输入中文字）：确认当前文字并在双击处
+                // 继续输入（Snipaste 式；双击复制已去除避免冲突）
+                if viewModel.currentTool == .text, textInput != nil {
+                    commitTextInput()
+                    openTextInput(at: normalize(location, in: geometry.size))
                 }
             }
             .onChange(of: scaleModel.scale) { _, newScale in
@@ -262,9 +258,13 @@ struct ScreenshotEditorView: View {
             .onTapGesture { location in
                 let normalized = normalize(location, in: geometry.size)
                 if viewModel.currentTool == .text {
-                    // 文字工具：点击别处 = 确认当前文字并在新位置开输入框
-                    commitTextInput()
-                    openTextInput(at: normalized)
+                    if textInput != nil {
+                        // 单击（有输入中文字）= 仅确认（双击才"确认并下一个"）
+                        commitTextInput()
+                    } else {
+                        // 首次放置文字 = 单击开输入框
+                        openTextInput(at: normalized)
+                    }
                 } else if viewModel.currentTool == .number {
                     // 序号工具：点一下放置一个自动递增数字
                     viewModel.addNumber(at: normalized, canvasSize: geometry.size)
@@ -1035,7 +1035,7 @@ struct ScreenshotEditorView: View {
 
             // 动作组（图标 + 文字，直读不猜）
             toolGroup {
-                toolbarLabeledIcon("doc.on.doc", "复制", help: "复制到剪贴板 (⌘↩) · 双击画布同样复制", tint: .accentColor) {
+                toolbarLabeledIcon("doc.on.doc", "复制", help: "复制到剪贴板 (⌘↩)", tint: .accentColor) {
                     copyAction()
                 }
                 toolbarLabeledIcon("square.and.arrow.down", "保存", help: "保存为 PNG (⌘S)") {
@@ -1047,13 +1047,7 @@ struct ScreenshotEditorView: View {
                 toolbarLabeledIcon("text.viewfinder", "识别", help: "识别截图中的文字", disabled: ocrRunning) {
                     ocrAction()
                 }
-                toolbarLabeledIcon("xmark", "退出", help: "放弃标注，回遮罩重调选区 (Esc)", tint: .red) {
-                    if let onCancel {
-                        onCancel()
-                    } else {
-                        onDismiss()
-                    }
-                }
+                toolbarLabeledIcon("xmark", "退出", help: "退出截图 (Esc)", tint: .red) { onDismiss() }
             }
         }
         .padding(.horizontal, DS.Space.s2)

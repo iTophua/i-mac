@@ -321,12 +321,6 @@ final class ScreenshotModule: AppModule {
                 // 编辑完成：收尾保持中的选区遮罩
                 self.selectionController.finishSession()
             },
-            onCancel: { [weak window] in
-                window?.orderOut(nil)
-                self.editorWindow = nil
-                // 放弃标注：遮罩恢复选区态（选区保留可微调重截）
-                self.selectionController.resumeInteraction()
-            },
             onPin: { image in
                 // 1:1 原始选区尺寸贴图
                 PinWindowManager.shared.pin(
