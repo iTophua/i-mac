@@ -9,7 +9,17 @@ struct ScreenshotEditorView: View {
     /// 显示缩放变化时同步编辑器窗口尺寸（保持窗口中心）
     var onScaleChange: ((CGFloat) -> Void)?
     let onDismiss: () -> Void
+    /// 画布边缘手柄调整截图区域：module 从冻结帧重裁剪并同步窗口，
+    /// 返回新 shot（失败 nil）。rect 为 SwiftUI 全局坐标（左上原点）
+    var onRegionChange: ((CGRect) async -> SelectionController.CapturedShot?)?
     let onPin: (NSImage) -> Void
+
+    /// 重裁剪后的 shot（截图区域调整；nil = 未调整过）
+    @State private var regionShot: SelectionController.CapturedShot?
+    /// 当前生效 shot（区域调整后以重裁剪结果为准）
+    private var activeShot: SelectionController.CapturedShot {
+        regionShot ?? shot
+    }
 
     @ObservedObject private var viewModel = AnnotationViewModel()
     @State private var textInput: String?
@@ -39,6 +49,14 @@ struct ScreenshotEditorView: View {
     @State private var hoverAnnotationID: UUID?
     /// resize 拖动中：开始时的 rect 快照（锚定对边/对角用）
     @State private var resizeOriginal: CGRect?
+    /// 画布在屏幕的全局 frame（SwiftUI 左上原点；截图区域手柄换算用）
+    @State private var canvasWindowFrame: CGRect = .zero
+    /// 截图区域手柄拖动：轴 + 原全局 rect + 预览框（画布局部）+ 新全局 rect
+    @State private var regionH: AnnotationViewModel.ResizeAxisH?
+    @State private var regionV: AnnotationViewModel.ResizeAxisV?
+    @State private var regionDragOrigin: CGRect = .zero
+    @State private var regionPreview: CGRect?
+    @State private var regionNewRect: CGRect?
     /// 工具栏实际高度（hosting 的 AppKit 坐标（左下原点）判定画布区域用）
     @State private var toolbarHeight: CGFloat = 46
     /// 导出圆角设置（编辑器显示与导出一致）
@@ -49,8 +67,14 @@ struct ScreenshotEditorView: View {
     var body: some View {
         // 紧贴：截图与工具栏间距收紧到 2pt
         VStack(spacing: 2) {
-            // 截图内容直出（无外层包裹），工具栏浮岛直接贴在下面
+            // 截图内容直出（无外层包裹），工具栏浮岛直接贴在下面；
+            // 记录画布在窗口内的 frame（区域手柄全局换算用）
             editorCanvas
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    canvasWindowFrame = frame
+                }
 
             toolbar
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -140,15 +164,15 @@ struct ScreenshotEditorView: View {
     /// 画布尺寸 = 原选区尺寸 × 显示缩放（滚轮/捏合可调；大图初始自动缩小 fit）
     private var canvasSize: CGSize {
         CGSize(
-            width: shot.rect.size.width * scaleModel.scale,
-            height: shot.rect.size.height * scaleModel.scale
+            width: activeShot.rect.size.width * scaleModel.scale,
+            height: activeShot.rect.size.height * scaleModel.scale
         )
     }
 
     private var editorCanvas: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
-                Image(nsImage: shot.image)
+                Image(nsImage: activeShot.image)
                     .resizable()
                     .interpolation(.medium) // 显示用中质插值,降低大图缩放开销
                     .frame(width: geometry.size.width, height: geometry.size.height)
@@ -162,6 +186,29 @@ struct ScreenshotEditorView: View {
                     if viewModel.isResizable(selected) {
                         resizeHandles(for: selected.rect, geometrySize: geometry.size)
                     }
+                }
+
+                // 截图区域调整手柄（永久存在，与标注编辑互不干扰；
+                // 拖动=从冻结帧重裁剪；文字输入中隐藏）
+                if textInput == nil {
+                    canvasRegionHandles(geometrySize: geometry.size)
+                }
+
+                // 区域调整预览虚线框（拖动中，画布局部坐标，可越出画布）
+                if let preview = regionPreview {
+                    Rectangle()
+                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                        .frame(width: max(preview.width, 1), height: max(preview.height, 1))
+                        .position(x: preview.midX, y: preview.midY)
+                        .allowsHitTesting(false)
+                    Text("\(Int(preview.width / max(scaleModel.scale, 0.01))) × \(Int(preview.height / max(scaleModel.scale, 0.01)))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(.black.opacity(0.6)))
+                        .position(x: preview.midX, y: preview.minY - 14)
+                        .allowsHitTesting(false)
                 }
 
                 if let textInput, let position = textInputPosition {
@@ -317,6 +364,95 @@ struct ScreenshotEditorView: View {
             y: min(max(rect.minY * geometrySize.height - 12, 12), geometrySize.height - 4)
         )
         .zIndex(6)
+    }
+
+    // MARK: - 截图区域调整（画布边缘手柄，永久存在）
+
+    /// 截图区域手柄：画布四角 + 四边中点（蓝实心圆点，区别于标注手柄）
+    private func canvasRegionHandles(geometrySize: CGSize) -> some View {
+        let w = geometrySize.width, h = geometrySize.height
+        let points: [(x: CGFloat, y: CGFloat, h: AnnotationViewModel.ResizeAxisH?, v: AnnotationViewModel.ResizeAxisV?)] = [
+            (0, 0, .leading, .top), (w / 2, 0, nil, .top), (w, 0, .trailing, .top),
+            (0, h / 2, .leading, nil), (w, h / 2, .trailing, nil),
+            (0, h, .leading, .bottom), (w / 2, h, nil, .bottom), (w, h, .trailing, .bottom),
+        ]
+        return ZStack {
+            ForEach(0..<8, id: \.self) { i in
+                let p = points[i]
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 10, height: 10)
+                    .overlay {
+                        Circle().strokeBorder(.white, lineWidth: 1.5)
+                    }
+                    .padding(5)
+                    .contentShape(Circle())
+                    .position(x: p.x, y: p.y)
+                    .gesture(regionDragGesture(h: p.h, v: p.v))
+            }
+        }
+        .zIndex(8)
+    }
+
+    /// 拖动区域手柄：预览新边界，松手从冻结帧重裁剪并迁移标注。
+    /// 全程 SwiftUI 全局坐标（屏幕左上原点，y 向下）
+    private func regionDragGesture(
+        h: AnnotationViewModel.ResizeAxisH?,
+        v: AnnotationViewModel.ResizeAxisV?
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                if regionH == nil && regionV == nil {
+                    regionH = h
+                    regionV = v
+                    regionDragOrigin = canvasWindowFrame
+                }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                var rect = regionDragOrigin
+                let minSide: CGFloat = 16
+                if h == .leading {
+                    let nx = min(regionDragOrigin.minX + dx, regionDragOrigin.maxX - minSide)
+                    rect.origin.x = nx
+                    rect.size.width = regionDragOrigin.maxX - nx
+                }
+                if h == .trailing {
+                    rect.size.width = max(minSide, regionDragOrigin.maxX + dx - regionDragOrigin.minX)
+                }
+                if v == .top {
+                    let ny = min(regionDragOrigin.minY + dy, regionDragOrigin.maxY - minSide)
+                    rect.origin.y = ny
+                    rect.size.height = regionDragOrigin.maxY - ny
+                }
+                if v == .bottom {
+                    rect.size.height = max(minSide, regionDragOrigin.maxY + dy - regionDragOrigin.minY)
+                }
+                regionNewRect = rect
+                regionPreview = CGRect(
+                    x: rect.minX - canvasWindowFrame.minX,
+                    y: rect.minY - canvasWindowFrame.minY,
+                    width: rect.width,
+                    height: rect.height
+                )
+            }
+            .onEnded { _ in
+                let newRect = regionNewRect
+                let oldRect = activeShot.rect
+                regionH = nil
+                regionV = nil
+                regionPreview = nil
+                regionNewRect = nil
+                guard let newRect, newRect.width > 8, newRect.height > 8,
+                      abs(newRect.width - oldRect.width) > 1 || abs(newRect.height - oldRect.height) > 1
+                else { return }
+                Task { @MainActor in
+                    if let newShot = await onRegionChange?(newRect) {
+                        viewModel.migrateAnnotations(from: oldRect, to: newShot.rect)
+                        regionShot = newShot
+                        effectCache.removeAll()
+                    }
+                }
+            }
     }
 
     /// 选中标注的尺寸手柄：4 角 + 4 边中点（⇧ 拖角等比）
@@ -858,7 +994,7 @@ struct ScreenshotEditorView: View {
         )
         let color = Color(nsColor: annotation.color)
         let fillColor = annotation.fillColor.map { Color(nsColor: $0) }
-        let lineWidth = max(1.5, annotation.lineWidth * (canvasSize.width / shot.image.size.width))
+        let lineWidth = max(1.5, annotation.lineWidth * (canvasSize.width / activeShot.image.size.width))
         let dash = annotation.lineStyle.dash(for: lineWidth)
 
         switch annotation.kind {
@@ -902,7 +1038,7 @@ struct ScreenshotEditorView: View {
         case .text(let text):
             // 字号 = lineWidth×5（导出同公式）；fillColor = 色块+白字，否则纯色字；
             // stroked = 8 向偏移描边（近似 NSAttributedString 外描边）
-            let fontSize = max(11, annotation.lineWidth * 5 * (canvasSize.width / shot.image.size.width))
+            let fontSize = max(11, annotation.lineWidth * 5 * (canvasSize.width / activeShot.image.size.width))
             let pad: CGFloat = 7
             if let fillColor {
                 let box = Path(roundedRect: rect, cornerRadius: 5)
@@ -984,7 +1120,7 @@ struct ScreenshotEditorView: View {
         if let cached = effectCache.image(key: key) {
             return cached
         }
-        guard let cgImage = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let cgImage = activeShot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let pixelWidth = CGFloat(cgImage.width)
         let pixelHeight = CGFloat(cgImage.height)
         let cropRect = CGRect(
@@ -1279,7 +1415,7 @@ struct ScreenshotEditorView: View {
 
     private var finalImage: NSImage {
         AnnotationExporter.render(
-            base: shot.image,
+            base: activeShot.image,
             annotations: viewModel.annotations,
             cornerRadius: exportCornerRadius
         )
@@ -1387,6 +1523,11 @@ final class EffectTileCache {
             storage.removeAll()
         }
         storage[key] = image
+    }
+
+    /// 截图区域重裁剪后底图变化：全部瓦片失效
+    func removeAll() {
+        storage.removeAll()
     }
 }
 // MARK: - 工具三角位置上报

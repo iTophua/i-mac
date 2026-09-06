@@ -237,6 +237,9 @@ final class ScreenshotModule: AppModule {
         }
     }
 
+    /// 当前编辑器会话的选区（重裁剪后更新；窗口尺寸/贴图尺寸跟随）
+    private var currentEditorRect: CGRect = .zero
+
     /// 贴图「重新编辑」入口：在贴图原位重开标注编辑器
     func reopenEditor(image: NSImage, at rect: CGRect) {
         openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
@@ -293,14 +296,15 @@ final class ScreenshotModule: AppModule {
         // 无工具状态下拖动画布移动窗口（ScreenshotEditorView.moveWindow）
 
         let scaleModel = EditorScaleModel(initialScale)
+        currentEditorRect = shot.rect
         let contentView = ScreenshotEditorView(
             shot: shot,
             scaleModel: scaleModel,
-            onScaleChange: { [weak window] scale in
-                guard let window else { return }
+            onScaleChange: { [weak self, weak window] scale in
+                guard let window, let self else { return }
                 let newSize = CGSize(
-                    width: max(shot.rect.width * scale, minToolbarWidth),
-                    height: shot.rect.height * scale + Self.editorToolbarExtra
+                    width: max(self.currentEditorRect.width * scale, minToolbarWidth),
+                    height: self.currentEditorRect.height * scale + Self.editorToolbarExtra
                 )
                 // 缩放保持画布左上角不动（窗口顶 = 画布顶）
                 var newOrigin = window.frame.origin
@@ -324,12 +328,51 @@ final class ScreenshotModule: AppModule {
                 // 编辑完成：收尾保持中的选区遮罩
                 self.selectionController.finishSession()
             },
-            onPin: { image in
-                // 1:1 原始选区尺寸贴图
+            onRegionChange: { [weak self, weak window] swiftRect in
+                // 画布边缘手柄调整截图区域：冻结帧重裁剪 + 窗口同步。
+                // 编辑器传 SwiftUI 全局（左上原点）→ AppKit（左下）
+                guard let self, let window else { return nil }
+                let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+                let newRect = CGRect(
+                    x: swiftRect.minX,
+                    y: mainMaxY - swiftRect.maxY,
+                    width: swiftRect.width,
+                    height: swiftRect.height
+                )
+                guard case .success(let newShot) = await self.selectionController.capture(rect: newRect)
+                else { return nil }
+                // 遮罩挖洞跟随新区域
+                self.selectionController.selectionState?.selectionRect = newShot.rect
+                self.currentEditorRect = newShot.rect
+                let scale = scaleModel.scale
+                let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame
+                    ?? NSScreen.main?.frame
+                    ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+                let newSize = CGSize(
+                    width: max(newShot.rect.width * scale, minToolbarWidth),
+                    height: newShot.rect.height * scale + Self.editorToolbarExtra
+                )
+                // 与 openEditor 同款布局：窗口底 = 选区底，水平居中于选区
+                var origin = CGPoint(
+                    x: newShot.rect.midX - newSize.width / 2,
+                    y: newShot.rect.minY
+                )
+                origin.x = min(max(origin.x, visible.minX), visible.maxX - newSize.width)
+                origin.y = min(max(origin.y, visible.minY), visible.maxY - newSize.height)
+                window.setFrame(
+                    NSRect(origin: origin, size: newSize),
+                    display: true,
+                    animate: false
+                )
+                return newShot
+            },
+            onPin: { [weak self] image in
+                // 1:1 当前区域尺寸贴图（重裁剪后跟随）
+                let rect = self?.currentEditorRect ?? shot.rect
                 PinWindowManager.shared.pin(
                     image: image,
-                    preferredSize: shot.rect.size,
-                    at: shot.rect.shotCenter
+                    preferredSize: rect.size,
+                    at: rect.shotCenter
                 )
             }
         )

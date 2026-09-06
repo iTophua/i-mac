@@ -204,6 +204,31 @@ final class AnnotationViewModel: ObservableObject {
         annotations.last { hitTest($0, at: point) }?.id
     }
 
+    /// 截图区域调整后的标注迁移：归一化坐标从旧选区换算到新选区
+    /// （标注在屏幕上的绝对位置不变，画布变了重新归一化）
+    func migrateAnnotations(from oldRect: CGRect, to newRect: CGRect) {
+        let oldW = max(oldRect.width, 1), oldH = max(oldRect.height, 1)
+        let newW = max(newRect.width, 1), newH = max(newRect.height, 1)
+        for i in annotations.indices {
+            var a = annotations[i]
+            a.rect = CGRect(
+                x: (oldRect.minX + a.rect.minX * oldW - newRect.minX) / newW,
+                y: (oldRect.minY + a.rect.minY * oldH - newRect.minY) / newH,
+                width: a.rect.width * oldW / newW,
+                height: a.rect.height * oldH / newH
+            )
+            if case .pen(let points) = a.kind {
+                a.kind = .pen(points.map {
+                    CGPoint(
+                        x: (oldRect.minX + $0.x * oldW - newRect.minX) / newW,
+                        y: (oldRect.minY + $0.y * oldH - newRect.minY) / newH
+                    )
+                })
+            }
+            annotations[i] = a
+        }
+    }
+
     /// 清空全部标注（工具栏"清除"按钮）
     func clearAnnotations() {
         guard !annotations.isEmpty else { return }
