@@ -300,9 +300,25 @@ final class ScreenshotModule: AppModule {
 
         let scaleModel = EditorScaleModel(initialScale)
         currentEditorRect = shot.rect
+        // 遮罩式编辑（Snipaste 模型）：底层=全屏冻结帧，选区=遮罩挖洞；
+        // 屏幕内容固定、选区框移动/调整时框内实时显示对应位置内容
+        let frozenScreen = (NSScreen.screens ?? []).first { $0.frame.contains(shot.rect) } ?? screen
+        let frozenImage = selectionController.selectionState?.frozenImage(for: frozenScreen)
+        let frozenFrame: CGRect = frozenImage != nil
+            ? CGRect(
+                origin: CGPoint(
+                    x: frozenScreen.frame.minX,
+                    y: (NSScreen.screens.first?.frame.maxY ?? 0) - frozenScreen.frame.maxY
+                ),
+                size: frozenScreen.frame.size
+            )
+            : initialCanvas // 冻结帧不可用：退化为仅选区尺寸的画面
+        // 编辑器自带遮罩视觉，旧选区遮罩收掉（避免双重暗度）
+        selectionController.finishSession()
         let contentView = ScreenshotEditorView(
             shot: shot,
-            scaleModel: scaleModel,
+            frozenImage: frozenImage ?? shot.image,
+            frozenFrame: frozenFrame,
             initialCanvas: initialCanvas,
             windowSwiftOrigin: windowSwiftOrigin,
             windowSwiftSize: screen.frame.size,
@@ -313,24 +329,15 @@ final class ScreenshotModule: AppModule {
                 // 编辑完成：收尾保持中的选区遮罩
                 self.selectionController.finishSession()
             },
-            onRegionChange: { [weak self] swiftRect in
-                // 区域手柄调整/拖画布移动：冻结帧重裁剪（窗口不动，
-                // 编辑器自由布局内更新画布位置）。
-                // SwiftUI 全局（左上原点）→ AppKit（左下）
-                guard let self else { return nil }
+            onRegionDidChange: { [weak self] swiftRect in
+                // 选区变化：更新贴图尺寸基准（SwiftUI 左上 → AppKit 左下）
                 let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
-                let newRect = CGRect(
+                self?.currentEditorRect = CGRect(
                     x: swiftRect.minX,
                     y: mainMaxY - swiftRect.maxY,
                     width: swiftRect.width,
                     height: swiftRect.height
                 )
-                guard case .success(let newShot) = await self.selectionController.capture(rect: newRect)
-                else { return nil }
-                // 遮罩挖洞跟随新区域
-                self.selectionController.selectionState?.selectionRect = newShot.rect
-                self.currentEditorRect = newShot.rect
-                return newShot
             },
             onPin: { [weak self] image in
                 // 1:1 当前区域尺寸贴图（重裁剪后跟随）
@@ -343,19 +350,6 @@ final class ScreenshotModule: AppModule {
             }
         )
         let hosting = EditorHostingView(rootView: contentView)
-        // 缩放仅画布区域生效（工具栏区域滚轮/捏合还给系统）
-        hosting.zoomHitTest = { [weak hosting] point in
-            hosting?.rootView.isZoomPoint(point) ?? false
-        }
-        // 滚轮/触控板捏合 → 画布缩放（工具栏区域滚轮仍归工具栏滚动）。
-        // 步进放缓（1.05），避免一格滚轮跳太多
-        hosting.onScrollDelta = { [weak scaleModel] delta in
-            let factor: CGFloat = delta > 0 ? 1.05 : 0.952
-            scaleModel?.apply(factor: factor)
-        }
-        hosting.onMagnify = { [weak scaleModel] magnification in
-            scaleModel?.apply(factor: 1 + magnification * 0.6)
-        }
         window.contentView = hosting
         // 必须激活 app：nonactivating 面板不激活时键盘事件（Esc 退出、文字输入）
         // 仍路由给前一个前台应用
