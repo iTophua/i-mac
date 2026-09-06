@@ -1099,8 +1099,28 @@ final class ToolChevronButton: NSView {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isHovering, !self.menuIsUp else { return }
             self.menuIsUp = true
-            // 弹出位置：三角左上角，菜单向下展开（工具栏下方的屏幕空间）
-            self.menuProvider().popUp(positioning: nil, at: NSPoint(x: 0, y: self.bounds.height), in: self)
+            // 实测：hover 启动的 popUp(positioning:) 会话子菜单不展开
+            // （一级高亮跟随正常，submenu 悬停展开失效）；
+            // 改走系统右键菜单路径 popUpContextMenu，子级展开由系统保证，
+            // 菜单出现在光标（三角）下方
+            let menu = self.menuProvider()
+            let location = NSEvent.mouseLocation
+            let event = NSEvent.mouseEvent(
+                with: .rightMouseDown,
+                location: location,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: self.window?.windowNumber ?? 0,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 0
+            )
+            if let event {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+            } else {
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: self.bounds.height), in: self)
+            }
             self.menuIsUp = false
         }
     }
