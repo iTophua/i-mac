@@ -116,7 +116,7 @@ final class AnnotationViewModel: ObservableObject {
     /// 各工具的样式快照（按工具隔离：改矩形的颜色不影响文字）
     struct ToolStyle {
         var color: NSColor = .systemRed
-        var lineWidth: CGFloat = 4
+        var lineWidth: CGFloat = 2
         var fillColor: NSColor? = nil
         var lineStyle: LineStyle = .solid
         var stroked = false
@@ -417,6 +417,13 @@ final class AnnotationViewModel: ObservableObject {
             nextNumber = max(1, n + 1)
         }
         annotations.append(next)
+    }
+
+    /// 切换工具（选中标注取消——设置三角/样式作用域跟随当前工具；
+    /// 画完即选中的标注在切走工具时不再占用面板）
+    func selectTool(_ tool: Tool?) {
+        currentTool = tool
+        if tool != nil { selectedID = nil }
     }
 
     /// 开始拖拽（归一化点）；无工具时不产生标注。

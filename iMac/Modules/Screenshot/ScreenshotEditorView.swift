@@ -117,17 +117,12 @@ struct ScreenshotEditorView: View {
     }
 
     private func handleEscape() {
-        // 逐级回退：文字输入 → 设置面板 → 选中标注 → 当前工具 → 退出
         if textInput != nil {
+            // 输入中 Esc 仅取消本次输入
             textInput = nil
             textInputPosition = nil
-        } else if settingsTool != nil {
-            settingsTool = nil
-        } else if viewModel.selectedID != nil {
-            viewModel.deselect()
-        } else if viewModel.currentTool != nil {
-            viewModel.currentTool = nil
         } else {
+            // Esc 直接退出截图
             onDismiss()
         }
     }
@@ -1104,7 +1099,7 @@ struct ScreenshotEditorView: View {
     private var selectModeButton: some View {
         let isSelected = viewModel.currentTool == nil
         return Button {
-            viewModel.currentTool = nil
+            viewModel.selectTool(nil)
         } label: {
             Image(systemName: "cursorarrow.click")
                 .font(.system(size: 13))
@@ -1127,8 +1122,8 @@ struct ScreenshotEditorView: View {
         let isSelected = viewModel.currentTool == tool
         let numberColor = Color(nsColor: viewModel.style(for: .number).color)
         return Button {
-            // 再次点击已选中工具 → 取消选中（回到无工具的移动模式）
-            viewModel.currentTool = isSelected ? nil : tool
+            // 再次点击已选中工具 → 取消选中（回到无工具的选择模式）
+            viewModel.selectTool(isSelected ? nil : tool)
         } label: {
             Group {
                 switch tool {
