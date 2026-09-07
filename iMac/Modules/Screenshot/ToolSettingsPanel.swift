@@ -69,6 +69,75 @@ extension ScreenshotEditorView {
         .environment(\.colorScheme, .light)
     }
 
+    // MARK: D1 美化导出设置面板
+
+    /// 渐变背景/边距/圆角/阴影（预览环实时反映；作用于复制·保存·贴图）
+    var beautifySettingsPanel: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            panelRow("背景") {
+                HStack(spacing: 3) {
+                    ForEach(Array(Self.beautifyGradientsInfo.enumerated()), id: \.offset) { index, name in
+                        Button {
+                            beautifyGradient = index
+                        } label: {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(
+                                    LinearGradient(
+                                        colors: ScreenshotEditorView.beautifyGradients[index].colors,
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 30, height: 22)
+                                .overlay {
+                                    if beautifyGradient == index {
+                                        RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: 2)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .help(name)
+                    }
+                }
+            }
+            panelRow("边距") {
+                Slider(value: $beautifyPadding, in: 0...64, step: 2)
+                    .frame(width: 150)
+                Text("\(Int(beautifyPadding))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, alignment: .trailing)
+            }
+            panelRow("圆角") {
+                Slider(value: $beautifyRadius, in: 0...36, step: 2)
+                    .frame(width: 150)
+                Text("\(Int(beautifyRadius))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, alignment: .trailing)
+            }
+            panelRow("阴影") {
+                Toggle("", isOn: $beautifyShadow)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .frame(width: 180, alignment: .leading)
+            }
+        }
+        .frame(width: Self.settingsPanelWidth, alignment: .leading)
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+        .background(Color.white.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.08))
+        }
+        .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
+        .environment(\.colorScheme, .light)
+    }
+
+    /// 渐变预设名（面板 help 用，与 ScreenshotEditorView.beautifyGradients 同序）
+    static let beautifyGradientsInfo: [String] = [
+        "纯白", "浅灰", "天蓝", "紫罗兰", "樱粉", "落日", "青草", "暗夜",
+    ]
+
     /// 颜色行（马赛克/模糊无颜色属性，只有强度）
     @ViewBuilder
     private func settingsColorRow(for tool: AnnotationViewModel.Tool) -> some View {

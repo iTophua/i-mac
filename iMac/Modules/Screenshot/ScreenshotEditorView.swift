@@ -43,6 +43,12 @@ struct ScreenshotEditorView: View {
     @State var resizeOriginal: CGRect?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
     @State var hoverHint: String?
+    /// D1 美化导出：开关 + 渐变预设/边距/圆角/阴影（设置持久化）
+    @AppStorage("screenshot.beautify.on") var beautifyOn = false
+    @AppStorage("screenshot.beautify.gradient") var beautifyGradient = 0
+    @AppStorage("screenshot.beautify.padding") var beautifyPadding = 24.0
+    @AppStorage("screenshot.beautify.radius") var beautifyRadius = 16.0
+    @AppStorage("screenshot.beautify.shadow") var beautifyShadow = true
     /// 工具设置内联面板（hover 三角即弹）
     @State var settingsTool: AnnotationViewModel.Tool?
     @State var settingsChevronHover = false
@@ -139,6 +145,14 @@ struct ScreenshotEditorView: View {
         return min(max(y, half + 6), windowSwiftSize.height - half - 6)
     }
 
+    /// 美化面板中心 y（固定高度估 132，同样式面板叠法）
+    private var beautifyPanelCenterY: CGFloat {
+        let half: CGFloat = 66
+        let toolbarTop = toolbarCenterInWindow.y - toolbarSize.height / 2
+        let y = toolbarTop - 10 - half
+        return min(max(y, half + 6), windowSwiftSize.height - half - 6)
+    }
+
     var canvasSize: CGSize {
         regionRect.size
     }
@@ -170,6 +184,31 @@ struct ScreenshotEditorView: View {
                     x: regionRect.midX - windowSwiftOrigin.x,
                     y: regionRect.midY - windowSwiftOrigin.y
                 )
+
+            // D1 美化预览环：选区外圈按当前设置绘制渐变边距（圆角同步），
+            // 洞外所见即导出边圈；阴影用同参阴影示意
+            if beautifyOn {
+                let pad = beautifyPadding + (beautifyShadow ? 6 : 0)
+                let preset = Self.beautifyGradients[min(max(beautifyGradient, 0), Self.beautifyGradients.count - 1)]
+                RoundedRectangle(cornerRadius: beautifyRadius + beautifyPadding, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: preset.colors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(
+                        width: regionRect.width + pad * 2,
+                        height: regionRect.height + pad * 2
+                    )
+                    .shadow(color: .black.opacity(beautifyShadow ? 0.35 : 0), radius: 12, y: 3)
+                    .position(
+                        x: regionRect.midX - windowSwiftOrigin.x,
+                        y: regionRect.midY - windowSwiftOrigin.y
+                    )
+                    .allowsHitTesting(false)
+            }
 
             // 选区编辑区（手势+标注，位置=选区 rect，裁剪在洞内）
             editorCanvas
@@ -210,6 +249,13 @@ struct ScreenshotEditorView: View {
                         } action: { size in
                             settingsPanelSize = size
                         }
+                        .transition(.opacity)
+                        .zIndex(9)
+                }
+                // D1 美化设置面板（开关打开时常驻工具栏上方居中）
+                if beautifyOn {
+                    beautifySettingsPanel
+                        .position(x: toolbarCenterInWindow.x, y: beautifyPanelCenterY)
                         .transition(.opacity)
                         .zIndex(9)
                 }
@@ -325,6 +371,25 @@ struct ScreenshotEditorView: View {
         default: return nil
         }
     }
+
+    /// D1 美化导出的渐变背景预设（8 组；导出 NSGradient 同色）
+    struct BeautifyPreset {
+        let name: String
+        let hexes: (String, String)
+        var colors: [Color] { [Color(hex: hexes.0)!, Color(hex: hexes.1)!] }
+        var nsColors: [NSColor] { [NSColor(hex: hexes.0), NSColor(hex: hexes.1)] }
+    }
+
+    static let beautifyGradients: [BeautifyPreset] = [
+        BeautifyPreset(name: "纯白", hexes: ("FFFFFF", "E9EDF2")),
+        BeautifyPreset(name: "浅灰", hexes: ("F1F3F6", "C7D0DC")),
+        BeautifyPreset(name: "天蓝", hexes: ("8FC6F5", "3D6FB4")),
+        BeautifyPreset(name: "紫罗兰", hexes: ("CBA9F7", "7B5BF6")),
+        BeautifyPreset(name: "樱粉", hexes: ("FAC9DA", "E56C9F")),
+        BeautifyPreset(name: "落日", hexes: ("FCD9A6", "EB8A4B")),
+        BeautifyPreset(name: "青草", hexes: ("BCE7CC", "4CAF7D")),
+        BeautifyPreset(name: "暗夜", hexes: ("3C4454", "20242F")),
+    ]
 
     /// Esc：输入中仅取消本次输入；否则退出截图（步骤5）
     private func handleEscape() {

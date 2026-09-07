@@ -16,8 +16,23 @@ extension ScreenshotEditorView {
         return 16
     }
 
-    /// 成图：冻结帧按当前选区裁剪 → 标注渲染
+    /// 成图：冻结帧按当前选区裁剪 → 标注渲染 →（可选）Retina 1x 降采样
     var finalImage: NSImage {
+        var image = renderAnnotated()
+        // D3 Retina 1x 降采样（设置页开关）：按选区所在屏缩放因子把
+        // @2x 成图缩到 1x（分享场景文件更小）
+        if UserDefaults.standard.bool(forKey: "screenshot.exportDownscale1x") {
+            let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(regionRect) }
+            let scale = max(1, screen?.backingScaleFactor ?? 1)
+            if scale > 1 {
+                image = Self.downscaled(image, by: scale) ?? image
+            }
+        }
+        return image
+    }
+
+    /// 标注渲染（不含美化/降采样——OCR 用这份纯净图）
+    private func renderAnnotated() -> NSImage {
         guard let cg = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return AnnotationExporter.render(
                 base: frozenImage,
@@ -49,9 +64,75 @@ extension ScreenshotEditorView {
         )
     }
 
-    /// 复制到剪贴板并退出
-    func copyAction() {
+    /// 导出用成图：美化开 → 渐变背景 + 边距 + 圆角 + 阴影合成（D1）。
+    /// OCR 不走这里（识别用 renderAnnotated 纯净图）
+    var exportImage: NSImage {
         let image = finalImage
+        guard beautifyOn else { return image }
+        return Self.beautified(
+            image,
+            preset: Self.beautifyGradients[min(max(beautifyGradient, 0), Self.beautifyGradients.count - 1)].nsColors,
+            padding: beautifyPadding,
+            cornerRadius: beautifyRadius,
+            shadow: beautifyShadow
+        ) ?? image
+    }
+
+    /// 美化合成：渐变底 + 圆角裁剪绘图 + NSShadow（阴影在边距内呈现）
+    static func beautified(
+        _ base: NSImage,
+        preset: [NSColor],
+        padding: CGFloat,
+        cornerRadius: CGFloat,
+        shadow: Bool
+    ) -> NSImage? {
+        guard let gradient = NSGradient(colors: preset) else { return nil }
+        let shadowMargin: CGFloat = shadow ? 20 : 0
+        let total = NSSize(
+            width: base.size.width + padding * 2 + shadowMargin * 2,
+            height: base.size.height + padding * 2 + shadowMargin * 2
+        )
+        let canvas = NSImage(size: total)
+        canvas.lockFocus()
+        defer { canvas.unlockFocus() }
+
+        gradient.draw(in: NSRect(origin: .zero, size: total), angle: 90)
+
+        let imageRect = NSRect(
+            x: shadowMargin + padding,
+            y: shadowMargin + padding,
+            width: base.size.width,
+            height: base.size.height
+        )
+        if shadow {
+            let nsShadow = NSShadow()
+            nsShadow.shadowBlurRadius = 16
+            nsShadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+            nsShadow.shadowOffset = NSSize(width: 0, height: -3)
+            nsShadow.set()
+        }
+        NSGraphicsContext.current?.saveGraphicsState()
+        NSBezierPath(roundedRect: imageRect, xRadius: cornerRadius, yRadius: cornerRadius).addClip()
+        base.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        NSGraphicsContext.current?.restoreGraphicsState()
+        NSShadow().set() // 清除阴影状态
+        return canvas
+    }
+
+    /// D3 高质量降采样（NSImage 重绘 @1x；high 插值）
+    static func downscaled(_ image: NSImage, by scale: CGFloat) -> NSImage? {
+        let size = NSSize(width: image.size.width / scale, height: image.size.height / scale)
+        let out = NSImage(size: size)
+        out.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1.0)
+        out.unlockFocus()
+        return out
+    }
+
+    /// 复制到剪贴板并退出（美化开时为美化成图）
+    func copyAction() {
+        let image = exportImage
         ShotHistoryStore.shared.record(image)
         // 写剪贴板（旁路，避免马上被记为"复制"来源混淆）→ 显式入库标记为截图来源
         ClipboardMonitor.shared.performProgrammaticWrite {
@@ -75,28 +156,46 @@ extension ScreenshotEditorView {
         onDismiss()
     }
 
-    /// 另存为 PNG 并退出
+    /// 另存为并退出（D2：PNG / JPEG，JPEG 质量 0.92；美化开时为美化成图）
     func saveAction() {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
+        panel.allowedContentTypes = [.png, .jpeg]
         panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
         panel.directoryURL = FileManager.default.urls(
             for: .picturesDirectory, in: .userDomainMask
         ).first
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let image = finalImage
+        let image = exportImage
         ShotHistoryStore.shared.record(image)
-        if let tiff = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: url)
-        }
+        writeImage(image, to: url)
         onDismiss()
+    }
+
+    /// 按扩展名编码写盘（png 无损 / jpeg 质量 0.92 / 其他按 png）
+    private func writeImage(_ image: NSImage, to url: URL) {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else {
+            NSSound.beep()
+            return
+        }
+        let fileType: NSBitmapImageRep.FileType = url.pathExtension.lowercased() == "jpg"
+            || url.pathExtension.lowercased() == "jpeg" ? .jpeg : .png
+        let properties: [NSBitmapImageRep.PropertyKey: Any] =
+            fileType == .jpeg ? [.compressionFactor: 0.92] : [:]
+        guard let data = rep.representation(using: fileType, properties: properties) else {
+            NSSound.beep()
+            return
+        }
+        do {
+            try data.write(to: url)
+        } catch {
+            NSSound.beep()
+        }
     }
 
     /// 贴图（钉在屏幕置顶）并退出
     func pinAction() {
-        let image = finalImage
+        let image = exportImage
         ShotHistoryStore.shared.record(image)
         onPin(image)
         onDismiss()
@@ -165,5 +264,19 @@ extension ScreenshotEditorView {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         return formatter.string(from: Date())
+    }
+}
+
+extension NSColor {
+    /// "#RRGGBB"（无 #）解析；非法输入回退黑色（美化预设色恒合法）
+    convenience init(hex: String) {
+        var value: UInt64 = 0
+        Scanner(string: hex).scanHexInt64(&value)
+        self.init(
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255,
+            alpha: 1
+        )
     }
 }

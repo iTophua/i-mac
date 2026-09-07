@@ -561,6 +561,11 @@ private struct ScreenshotSettingsView: View {
                     get: { cornerRadius > 0 },
                     set: { on in cornerRadius = on ? 16.0 : 0.0 }
                 ))
+                // D3 Retina 1x 降采样：分享场景文件更小
+                Toggle("导出降为 1x（Retina 屏成图缩小一半）", isOn: Binding(
+                    get: { UserDefaults.standard.bool(forKey: "screenshot.exportDownscale1x") },
+                    set: { UserDefaults.standard.set($0, forKey: "screenshot.exportDownscale1x") }
+                ))
                 if cornerRadius > 0 {
                     LabeledContent("圆角半径") {
                         Slider(value: $cornerRadius, in: 10...36, step: 2)

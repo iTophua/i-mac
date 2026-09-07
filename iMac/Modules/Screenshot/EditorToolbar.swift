@@ -49,6 +49,14 @@ extension ScreenshotEditorView {
                 toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
                     pinAction()
                 }
+                // D1 美化导出开关（面板随开关出现在工具栏上方）
+                toolbarIcon(
+                    "wand.and.stars",
+                    help: "美化导出 · 渐变背景/边距/圆角/阴影（作用于复制·保存·贴图）",
+                    tint: beautifyOn ? Color.accentColor : .primary
+                ) {
+                    withAnimation(.easeInOut(duration: 0.12)) { beautifyOn.toggle() }
+                }
                 toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
                     ocrAction()
                 }
