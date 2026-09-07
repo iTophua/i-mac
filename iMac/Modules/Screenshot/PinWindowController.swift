@@ -339,6 +339,11 @@ final class PinView: NSView {
     override func mouseEntered(with event: NSEvent) {
         isHovering = true
         [closeButton, editButton, zoomLabel].forEach { $0?.isHidden = false }
+        // 手势事件（捏合）由 AppKit 路由给本 app 的 key 窗口（滚轮走命中
+        // 视图所以一直正常）；贴图面板从不激活 app 也不自动成 key，捏合
+        // 到达后被丢弃。悬停即 makeKey：nonactivating 面板成为 key 不激活
+        // 本 app、也不影响前台 app 的焦点——只为接住手势事件
+        window?.makeKey()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -384,6 +389,7 @@ final class PinView: NSView {
 
     /// 点击百分比标签 = 重置缩放；双击 = 复制；其余走默认（拖动移动窗口）
     override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
         let loc = convert(event.locationInWindow, from: nil)
         if let label = zoomLabel, !label.isHidden, label.frame.contains(loc) {
             onResetZoom?()
