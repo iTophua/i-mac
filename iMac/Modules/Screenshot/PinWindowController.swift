@@ -96,10 +96,13 @@ final class PinWindowController {
 
         // 回调接线放在存储属性全部初始化之后（闭包捕获 self）
         view.onClose = { [weak self] in self?.close() }
-        view.onZoom = { [weak self] factor, viewPoint in
-            self?.zoom(by: factor, around: viewPoint)
-        }
+        view.onEdit = { [weak self] in self?.reopenInEditor() }
+        view.onCopy = { [weak self] in self?.copyImage() }
+        view.onSaveAs = { [weak self] in self?.saveImageAs() }
+        view.onZoomStep = { [weak self] factor in self?.zoom(factor) }
+        view.onSetOpacity = { [weak self] value in self?.setOpacity(value) }
         view.onResetZoom = { [weak self] in self?.resetZoom() }
+        view.currentOpacity = { [weak self] in self?.panel.alphaValue ?? 1 }
 
         panel.contentView = view
         panel.orderFrontRegardless()
@@ -180,19 +183,53 @@ final class PinWindowController {
             pasteboard.writeObjects([image])
         }
     }
+
+    /// 另存为 PNG（保存面板浮层置顶可点；入历史与保存一致）
+    func saveImageAs() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        panel.nameFieldStringValue = "贴图 \(formatter.string(from: Date())).png"
+        panel.directoryURL = ShotHistoryStore.directory
+        // 贴图面板在 floating 层，保存面板必须同层否则被压在下面点不到
+        panel.level = .floating
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            do {
+                try png.write(to: url)
+                ShotHistoryStore.shared.record(image)
+            } catch {
+                NSSound.beep()
+            }
+        }
+    }
 }
 
 // MARK: - 内容视图（纯 AppKit 自绘）
 
-/// 贴图内容：自绘图片（圆角 + 细边）+ 滚轮/捏合缩放 + 百分比标签（点击重置）。
+/// 贴图内容：自绘图片（圆角 + 细边）+ 悬停浮现控件（✕ 关闭 / ✏️ 编辑 /
+/// 百分比标签点击重置）+ 滚轮/捏合缩放 + 双击复制 + 右键菜单全项。
 /// 不用 SwiftUI 宿主——旧实现的缩放回调挂在 EditorHostingView.zoomHitTest 上
 /// 且从未接线，滚轮/捏合全部失效（重写根因之一）；AppKit 直收事件最可靠
 final class PinView: NSView {
     var onClose: (() -> Void)?
+    var onEdit: (() -> Void)?
+    var onCopy: (() -> Void)?
+    var onSaveAs: (() -> Void)?
     var onZoom: ((CGFloat, NSPoint) -> Void)?
+    /// 预设步进缩放（右键菜单 放大/缩小）
+    var onZoomStep: ((CGFloat) -> Void)?
+    var onSetOpacity: ((CGFloat) -> Void)?
     var onResetZoom: (() -> Void)?
+    /// 当前透明度（右键菜单勾选态）
+    var currentOpacity: () -> CGFloat = { 1 }
 
     private let image: NSImage
+    private var closeButton: NSButton?
+    private var editButton: NSButton?
     private var zoomLabel: NSTextField?
     private var trackingArea: NSTrackingArea?
     private var isHovering = false
@@ -208,14 +245,40 @@ final class PinView: NSView {
     init(image: NSImage) {
         self.image = image
         super.init(frame: .zero)
-        setupZoomLabel()
+        setupOverlayControls()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 缩放百分比标签：等宽数字、深色胶囊底、垂直居中、点击重置
-    private func setupZoomLabel() {
+    // MARK: 悬停浮现控件
+
+    /// 24pt 圆形深底悬浮按钮（SF Symbol 白色图标）
+    private func makeOverlayButton(symbol: String, action: Selector) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.bezelStyle = .circular
+        button.isBordered = false
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 12
+        button.layer?.backgroundColor = NSColor(white: 0, alpha: 0.6).cgColor
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.contentTintColor = .white
+        button.target = self
+        button.action = action
+        button.isHidden = true
+        return button
+    }
+
+    private func setupOverlayControls() {
+        let close = makeOverlayButton(symbol: "xmark", action: #selector(closeClicked))
+        addSubview(close)
+        closeButton = close
+
+        let edit = makeOverlayButton(symbol: "pencil", action: #selector(editClicked))
+        addSubview(edit)
+        editButton = edit
+
+        // 缩放百分比标签：等宽数字、深色胶囊底、垂直居中、点击重置
         let label = VerticallyCenteredTextField(labelWithString: "100%")
         label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         label.textColor = .white
@@ -226,9 +289,13 @@ final class PinView: NSView {
         label.wantsLayer = true
         label.layer?.cornerRadius = 11
         label.layer?.masksToBounds = true
+        label.isHidden = true
         addSubview(label)
         zoomLabel = label
     }
+
+    @objc private func closeClicked() { onClose?() }
+    @objc private func editClicked() { onEdit?() }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -245,16 +312,30 @@ final class PinView: NSView {
         trackingArea = area
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+        [closeButton, editButton, zoomLabel].forEach { $0?.isHidden = false }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+        [closeButton, editButton, zoomLabel].forEach { $0?.isHidden = true }
+    }
+
     override func layout() {
         super.layout()
-        // 百分比标签贴右上角（阶段 2 会在其左侧加 ✏️/✕ 按钮，同排布局）
+        // 顶行右对齐：✕（最右）· ✏️（其左）· 百分比（再左）——macshot 布局
+        let btnSize: CGFloat = 24
+        let y = bounds.maxY - 30
+        closeButton?.frame = NSRect(x: bounds.maxX - 30, y: y, width: btnSize, height: btnSize)
+        editButton?.frame = NSRect(x: bounds.maxX - 58, y: y, width: btnSize, height: btnSize)
         if let label = zoomLabel {
             let width = max(label.intrinsicContentSize.width + 14, 42)
             label.frame = NSRect(
-                x: bounds.maxX - width - 6,
-                y: bounds.maxY - 30,
+                x: bounds.maxX - 58 - width - 6,
+                y: y,
                 width: width,
-                height: 24
+                height: btnSize
             )
         }
     }
@@ -277,14 +358,67 @@ final class PinView: NSView {
 
     // MARK: 交互
 
-    /// 点击百分比标签 = 重置缩放；其余走默认（拖动移动窗口）
+    /// 点击百分比标签 = 重置缩放；双击 = 复制；其余走默认（拖动移动窗口）
     override func mouseDown(with event: NSEvent) {
         let loc = convert(event.locationInWindow, from: nil)
         if let label = zoomLabel, !label.isHidden, label.frame.contains(loc) {
             onResetZoom?()
             return
         }
+        if event.clickCount == 2 {
+            onCopy?()
+            return
+        }
         super.mouseDown(with: event)
+    }
+
+    /// 右键菜单：复制 / 另存为… / 透明度（预设档）/ 放大 / 缩小 /
+    /// 重新编辑… / 关闭
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+
+        menu.addItem(withTitle: "复制", action: #selector(copyClicked), keyEquivalent: "c")
+        menu.addItem(withTitle: "另存为…", action: #selector(saveAsClicked), keyEquivalent: "s")
+
+        let opacityMenu = NSMenuItem(title: "透明度", action: nil, keyEquivalent: "")
+        let opacitySub = NSMenu()
+        let presets: [String: CGFloat] = [
+            "20%": 0.2, "35%": 0.35, "50%": 0.5, "70%": 0.7, "85%": 0.85, "100%": 1.0,
+        ]
+        let current = currentOpacity()
+        for (title, value) in presets.sorted(by: { $0.value < $1.value }) {
+            let item = NSMenuItem(
+                title: title,
+                action: #selector(opacitySelected(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = NSNumber(value: Float(value))
+            item.state = abs(value - current) < 0.06 ? .on : .off
+            opacitySub.addItem(item)
+        }
+        opacityMenu.submenu = opacitySub
+        menu.addItem(opacityMenu)
+
+        menu.addItem(withTitle: "放大", action: #selector(zoomInClicked), keyEquivalent: "")
+        menu.addItem(withTitle: "缩小", action: #selector(zoomOutClicked), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "重新编辑…", action: #selector(editClicked), keyEquivalent: "")
+        menu.addItem(withTitle: "关闭", action: #selector(closeClicked), keyEquivalent: "")
+        for item in menu.items where item.hasSubmenu == false {
+            item.target = self
+        }
+        return menu
+    }
+
+    @objc private func copyClicked() { onCopy?() }
+    @objc private func saveAsClicked() { onSaveAs?() }
+    @objc private func zoomInClicked() { onZoomStep?(1.25) }
+    @objc private func zoomOutClicked() { onZoomStep?(0.8) }
+    @objc private func opacitySelected(_ sender: NSMenuItem) {
+        if let number = sender.representedObject as? NSNumber {
+            onSetOpacity?(CGFloat(number.floatValue))
+        }
     }
 
     /// 滚轮缩放：触控板精确增量（细粒度敏感度）与离散鼠标滚轮（大步进）分档
@@ -302,6 +436,18 @@ final class PinView: NSView {
         let factor = 1.0 + event.magnification
         let loc = convert(event.locationInWindow, from: nil)
         onZoom?(factor, loc)
+    }
+
+    // MARK: 键盘（面板持键时 Esc 关闭；悬停 Esc 由 Manager 全局监控兜底）
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { // VK.escape
+            onClose?()
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 
