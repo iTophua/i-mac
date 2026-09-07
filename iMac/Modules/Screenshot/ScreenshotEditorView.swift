@@ -239,12 +239,28 @@ struct ScreenshotEditorView: View {
                     shotLog("editor esc：收到（hoveredPin=\(PinWindowManager.shared.hoveredPin() != nil)）")
                 }
                 let cmd = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+                let noMod = event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
+                // B4 工具字母快捷键（无修饰、非文字输入；macshot 惯例键位）：
+                // R矩形 O椭圆 A箭头 L直线 P画笔 T文字 N序号 M马赛克 B模糊 S选择
+                if noMod, textInput == nil {
+                    if event.keyCode == 1 { // S = 选择模式（再次按回无工具）
+                        viewModel.selectTool(nil)
+                        return nil
+                    }
+                    if let tool = Self.tool(forLetterKey: event.keyCode) {
+                        viewModel.selectTool(viewModel.currentTool == tool ? nil : tool)
+                        return nil
+                    }
+                }
                 switch event.keyCode {
                 case 43 where cmd: // ⌘, 直达截图设置
                     ModuleSettingsShortcut.open(moduleID: "screenshot")
                     return nil
                 case 1 where cmd: // ⌘S 保存
                     saveAction()
+                    return nil
+                case 8 where cmd: // ⌘C 复制（B5，与 ⌘↩ 等价）
+                    copyAction()
                     return nil
                 case 35 where cmd: // ⌘P 贴图
                     pinAction()
@@ -255,6 +271,9 @@ struct ScreenshotEditorView: View {
                     } else {
                         copyAction()
                     }
+                    return nil
+                case 36 where noMod && textInput == nil: // 裸 Enter = 复制退出（B5）
+                    copyAction()
                     return nil
                 case 51 where textInput == nil: // ⌫ 删除选中标注
                     viewModel.deleteSelected()
@@ -288,6 +307,22 @@ struct ScreenshotEditorView: View {
                 NSEvent.removeMonitor(mouseUpMonitor)
             }
             mouseUpMonitor = nil
+        }
+    }
+
+    /// 字母键 → 标注工具（B4 快捷键表；nil = 非工具键。S=选择模式在调用处特判）
+    private static func tool(forLetterKey keyCode: UInt16) -> AnnotationViewModel.Tool? {
+        switch keyCode {
+        case 15: return .rectangle  // R
+        case 31: return .ellipse    // O
+        case 0: return .arrow       // A
+        case 37: return .line       // L
+        case 35: return .pen        // P
+        case 17: return .text       // T
+        case 45: return .number     // N
+        case 46: return .mosaic     // M
+        case 11: return .blur       // B
+        default: return nil
         }
     }
 

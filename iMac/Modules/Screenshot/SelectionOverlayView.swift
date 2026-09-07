@@ -20,6 +20,8 @@ struct SelectionOverlayView: View {
     let controller: SelectionController
     /// 确认选区（控制器统一走 confirmSelection：防重入 + 抓取 + 交付收场）
     let confirm: (CGRect) -> Void
+    /// 画选区的拖动锚点（本视图局部坐标；空格平移时随指针更新）
+    @State private var dragAnchor: CGPoint?
 
     /// 本屏是否为鼠标当前所在屏（只有它渲染遮罩/UI）
     private var isActive: Bool {
@@ -113,7 +115,7 @@ struct SelectionOverlayView: View {
                 // 底部提示
                 VStack {
                     Spacer()
-                    Text("拖动=画选区 · 单击检测框=截取 · 双击/空格=整屏 · Esc 取消")
+                    Text("拖动=画选区（⇧ 正方形 · 按住空格平移） · 单击检测框=截取 · 双击/空格=整屏 · Esc 取消")
                         .font(.caption)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -121,6 +123,12 @@ struct SelectionOverlayView: View {
                         .padding(.bottom, 48)
                 }
                 .allowsHitTesting(false)
+
+                // 选区放大镜取色（B1）：未开始画时跟随鼠标——像素级取景 6×，
+                // 中心十字 + 坐标/颜色信息条；开始画/已画出后隐藏
+                if state.selectionRect == nil {
+                    selectionLoupe
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,18 +149,49 @@ struct SelectionOverlayView: View {
                             .map(CGDirectDisplayID.init) else { return }
                         state.activeDisplayID = id
                     }
-                    let start = toGlobal(value.startLocation)
+                    // 拖动锚点（本视图局部坐标）：起手 = 按下点；空格平移时随指针更新
+                    if dragAnchor == nil { dragAnchor = value.startLocation }
+                    let start = toGlobal(dragAnchor ?? value.startLocation)
                     let current = toGlobal(value.location)
+
+                    // B3 空格平移：拖动中按住空格 = 平移已画矩形（不重定大小，
+                    // 设计工具惯例）。锚点随指针移动 → 松开空格继续画时从新
+                    // 锚点起算，尺寸衔接无缝不跳变
+                    if state.spaceHeld {
+                        let base = state.selectionRect
+                            ?? CGRect(
+                                x: min(start.x, current.x),
+                                y: min(start.y, current.y),
+                                width: abs(current.x - start.x),
+                                height: abs(current.y - start.y)
+                            )
+                        state.selectionRect = base.offsetBy(
+                            dx: current.x - start.x,
+                            dy: current.y - start.y
+                        )
+                        dragAnchor = value.location
+                        return
+                    }
+
+                    // B2 ⇧ 正方形：宽高取大者，以按下点为锚向当前方向等比扩展
+                    var end = current
+                    if NSEvent.modifierFlags.contains(.shift) {
+                        let side = max(abs(current.x - start.x), abs(current.y - start.y))
+                        let sx: CGFloat = current.x >= start.x ? 1 : -1
+                        let sy: CGFloat = current.y >= start.y ? 1 : -1
+                        end = CGPoint(x: start.x + sx * side, y: start.y + sy * side)
+                    }
                     var rect = CGRect(
-                        x: min(start.x, current.x),
-                        y: min(start.y, current.y),
-                        width: abs(current.x - start.x),
-                        height: abs(current.y - start.y)
+                        x: min(start.x, end.x),
+                        y: min(start.y, end.y),
+                        width: abs(end.x - start.x),
+                        height: abs(end.y - start.y)
                     )
                     rect = magnetizing(rect)
                     state.selectionRect = rect
                 }
                 .onEnded { _ in
+                    dragAnchor = nil
                     guard isActive else { return }
                     // 步骤2：手画区域画完（松手）直接确定，进编辑器
                     if let rect = state.effectiveRect {
@@ -190,6 +229,113 @@ struct SelectionOverlayView: View {
     }
 
     // MARK: - 遮罩
+
+    // MARK: 选区放大镜取色（B1）
+
+    /// 跟随鼠标的取景放大镜：冻结帧 21×21pt 采样窗 6× 像素级放大 +
+    /// 中心十字 + 坐标/颜色信息条；贴鼠标右下，出屏自动翻到左上
+    @ViewBuilder
+    private var selectionLoupe: some View {
+        if let mouse = state.mousePoint,
+           let frozen = state.frozenImage(for: screen),
+           let cg = frozen.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            // 鼠标全局（AppKit）→ 本屏局部（SwiftUI 左上原点）
+            let local = CGPoint(
+                x: mouse.x - screen.frame.minX,
+                y: screen.frame.maxY - mouse.y
+            )
+            // 采样窗：21pt（像素 = ×backingScale）；越图像边缘时裁剪交集
+            let scale = CGFloat(cg.width) / max(screen.frame.width, 1)
+            let sampleSide: CGFloat = 21
+            let crop = CGRect(
+                x: (local.x - sampleSide / 2) * scale,
+                y: (local.y - sampleSide / 2) * scale,
+                width: sampleSide * scale,
+                height: sampleSide * scale
+            ).integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            if !crop.isNull, crop.width > 2, crop.height > 2,
+               let sample = cg.cropping(to: crop) {
+                let zoom: CGFloat = 6
+                let size = sampleSide * zoom // 126pt
+                let info = loupeInfo(cropped: sample)
+                // 定位：右下偏移 18pt；越屏翻左上（三元式，ViewBuilder 兼容）
+                let offset: CGFloat = 18
+                let lx = local.x + offset + size <= screen.frame.width
+                    ? local.x + offset + size / 2
+                    : local.x - offset - size / 2
+                let ly = local.y + offset + size <= screen.frame.height
+                    ? local.y + offset + size / 2
+                    : local.y - offset - size / 2
+
+                VStack(spacing: 4) {
+                    ZStack {
+                        Image(nsImage: NSImage(
+                            cgImage: sample,
+                            size: NSSize(width: sampleSide, height: sampleSide)
+                        ))
+                        .resizable()
+                        .interpolation(.none)
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        // 中心十字（黑晕白芯双线）
+                        CrosshairLines()
+                            .stroke(Color.black.opacity(0.55), lineWidth: 2)
+                        CrosshairLines()
+                            .stroke(Color.white, lineWidth: 1)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 4)
+                            .strokeBorder(.white.opacity(0.5), lineWidth: 1)
+                    }
+                    Text(info)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(.black.opacity(0.65)))
+                }
+                .position(x: lx, y: ly)
+                .allowsHitTesting(false)
+                .zIndex(20)
+            }
+        }
+    }
+
+    /// 信息条：局部坐标 + 中心像素 RGB hex
+    private func loupeInfo(cropped: CGImage) -> String {
+        let color: String
+        if let cfData = cropped.dataProvider?.data {
+            let data = cfData as Data
+            let bpr = cropped.bytesPerRow, bpp = cropped.bitsPerPixel / 8
+            let cx = min(cropped.width / 2, cropped.width - 1)
+            let cy = min(cropped.height / 2, cropped.height - 1)
+            let i = cy * bpr + cx * bpp
+            if i + 2 < data.count {
+                let r = data[i], g = data[i + 1], b = data[i + 2]
+                color = String(format: "#%02X%02X%02X", r, g, b)
+            } else {
+                color = "#——"
+            }
+        } else {
+            color = "#——"
+        }
+        guard let mouse = state.mousePoint else { return color }
+        let x = Int(mouse.x - screen.frame.minX)
+        let y = Int(screen.frame.maxY - mouse.y)
+        return "(\(x), \(y)) · \(color)"
+    }
+
+    /// 放大镜中心十字线形状（横竖两条贯穿线）
+    private struct CrosshairLines: Shape {
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            return path
+        }
+    }
 
     /// 当前选区（本屏局部坐标，SwiftUI 左上原点）
     private var highlightedRect: CGRect? {
@@ -425,6 +571,8 @@ private final class HoverTracker: NSView {
             x: screen.frame.minX + event.locationInWindow.x,
             y: screen.frame.minY + event.locationInWindow.y
         )
+        // 放大镜取景：全局鼠标位置（AppKit 坐标）
+        state.mousePoint = global
         state.hoveredWindow = controller.windowHit(at: global)
     }
 

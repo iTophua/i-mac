@@ -85,6 +85,7 @@ enum ModuleHotkeys {
         case "screenshot":
             return [
                 .init(key: "screenshot.start", title: "开始截图", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])),
+                .init(key: "screenshot.quickSave", title: "快速截图保存", defaultCombo: KeyCombo(keyCode: VK.s, modifiers: [.command, .shift])),
                 .init(key: "screenshot.history", title: "呼出截图历史", defaultCombo: KeyCombo(keyCode: VK.l, modifiers: [.command, .shift])),
             ]
         case "translate":

@@ -81,6 +81,7 @@ final class ScreenshotModule: AppModule {
 
     private var hotkeyID: UInt32?
     private var historyHotkeyID: UInt32?
+    private var quickSaveHotkeyID: UInt32?
     private let selectionController = SelectionController()
     private var editorWindow: NSWindow?
 
@@ -98,6 +99,13 @@ final class ScreenshotModule: AppModule {
         ) { [weak self] in
             shotLog("热键触发：startCapture")
             self?.startCapture()
+        }
+        // B7 快速保存：选区后不进编辑器，直接落盘 + 入库 + 复制
+        quickSaveHotkeyID = HotkeyCenter.shared.register(
+            HotkeyCenter.resolveCombo(key: "screenshot.quickSave", default: KeyCombo(keyCode: VK.s, modifiers: [.command, .shift]))
+        ) { [weak self] in
+            shotLog("热键触发：startQuickSave")
+            self?.startQuickSave()
         }
         historyHotkeyID = HotkeyCenter.shared.register(
             HotkeyCenter.resolveCombo(key: "screenshot.history", default: KeyCombo(keyCode: VK.l, modifiers: [.command, .shift]))
@@ -170,6 +178,10 @@ final class ScreenshotModule: AppModule {
             HotkeyCenter.shared.unregister(historyHotkeyID)
         }
         historyHotkeyID = nil
+        if let quickSaveHotkeyID {
+            HotkeyCenter.shared.unregister(quickSaveHotkeyID)
+        }
+        quickSaveHotkeyID = nil
         selectionController.cancel()
         editorWindow?.close()
         CommandRegistry.shared.unregister(id: "screenshot.start")
@@ -405,6 +417,57 @@ final class ScreenshotModule: AppModule {
 
     @objc private func startCaptureFromMenu() {
         startCapture()
+    }
+
+    // MARK: - B7 快速保存：选区后直接落盘+入库+复制，不进编辑器
+
+    func startQuickSave() {
+        guard PermissionManager.shared.ensure([.screenRecording]) else {
+            NSSound.beep()
+            return
+        }
+        guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
+        editorWindow?.orderOut(nil)
+        editorWindow = nil
+        ShotHistoryPanelController.shared.stashZOrder()
+        selectionController.begin { [weak self] result in
+            guard let self, case .success(let shot) = result else {
+                if case .failure(let error) = result, case .cancelled = error { return }
+                return
+            }
+            self.quickSave(image: shot.image)
+        }
+        DispatchQueue.main.async {
+            ShotHistoryPanelController.shared.reassertZOrder()
+        }
+    }
+
+    /// 快速保存落盘：~/Pictures/iMac/截图 yyyyMMdd_HHmmss.png + 入历史 + 复制
+    private func quickSave(image: NSImage) {
+        ShotHistoryStore.shared.record(image)
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            NSSound.beep()
+            return
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let directory = ShotHistoryStore.directory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("截图 \(formatter.string(from: Date())).png")
+        do {
+            try png.write(to: url)
+            ClipboardMonitor.shared.performProgrammaticWrite {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.writeObjects([image])
+            }
+            NSSound.beep() // 完成 Feedback（macshot 快速模式同款轻提示）
+            shotLog("quickSave 完成：\(url.lastPathComponent)")
+        } catch {
+            NSSound.beep()
+        }
     }
 
     // MARK: - 步骤6：截图历史
