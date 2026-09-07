@@ -18,33 +18,11 @@ import SwiftUI
 
 // MARK: - 面板
 
-/// 贴图面板：nonactivating（接收手势事件而不激活 app，不抢任何焦点）
+/// 贴图面板：nonactivating（接收事件而不激活 app，不抢任何焦点）。
+/// 与 macshot 逐字一致：不重写 sendEvent、不注入 makeKey——捏合依赖
+/// 点按贴图时激活本 app（见 PinView.mouseDown）走系统原生手势投递
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-
-    /// 捏合事件走 firstResponder 链——nonactivating 面板从不成为 key，
-    /// firstResponder 是窗口自身而非内容视图，magnify 到不了 PinView
-    /// （滚轮走命中视图所以正常）。在 sendEvent 层直接路由，投递确定。
-    /// 系统可能以 .gesture 包裹捏合（magnification 属性同样可读），
-    /// 两种类型都路由
-    override func sendEvent(_ event: NSEvent) {
-        // 捏合事件链：系统投递 .gesture（magnification 恒 0）→ AppKit 在
-        // super.sendEvent 内合成为带数值的 .magnify → 再进 sendEvent。
-        // 只路由合成出的 .magnify；.gesture 必须交还 super，截走会掐断
-        // 合成链（曾致缩放因子恒 1+0，捏合无效果）
-        // 精确复刻诊断版事件形态（该形态实测 touches 有数据）：
-        // .magnify/.gesture → view.magnify（gesture 的 mag=0 为 no-op），
-        // 随后所有事件一律交 super（触摸投递依赖 super 的完整处理）
-        switch event.type {
-        case .magnify, .gesture:
-            (contentView as? PinView)?.magnify(with: event)
-        case .rotate, .smartMagnify:
-            return
-        default:
-            break
-        }
-        super.sendEvent(event)
-    }
 
     /// ⌘Q 不透传给 app —— 只关闭本贴图（macshot 同款语义）
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -137,10 +115,7 @@ final class PinWindowController {
         view.currentOpacity = { [weak self] in self?.panel.alphaValue ?? 1 }
 
         panel.contentView = view
-        // 出生即 key：手势（捏合）会话在首个事件时绑定目标窗口，若贴图
-        // 尚未成 key（悬停 makeKey 有时序窗口）会话即作废——实测表现为
-        // 同一构建时灵时不灵。非激活面板创建即 key 不影响前台 app 焦点
-        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     // MARK: 缩放（macshot 数学：光标屏幕点锚定）
@@ -281,69 +256,6 @@ final class PinView: NSView {
         self.image = image
         super.init(frame: .zero)
         setupOverlayControls()
-        // 双指捏合的实测通道：系统投递的 .gesture 事件 magnification 恒为 0
-        //（只是起止标记，AppKit 也不会为 nonactivating 面板合成 .magnify），
-        // 而 touches 通道带真实触点数据——用双指间距比值驱动缩放
-        acceptsTouchEvents = true
-    }
-
-    /// 上一帧双指间距（归一化坐标）；nil = 未在捏合
-    private var pinchLastDistance: CGFloat?
-
-    override func touchesBegan(with event: NSEvent) {
-        super.touchesBegan(with: event)
-        let touches = event.touches(matching: .any, in: self)
-        if touches.count >= 2 {
-            pinchLastDistance = Self.touchDistance(touches)
-        }
-    }
-
-    override func touchesMoved(with event: NSEvent) {
-        super.touchesMoved(with: event)
-        let touches = event.touches(matching: .any, in: self)
-        guard touches.count >= 2 else { pinchLastDistance = nil; return }
-        let distance = Self.touchDistance(touches)
-        guard let last = pinchLastDistance, last > 0.5, distance > 0.5 else {
-            pinchLastDistance = distance
-            return
-        }
-        // 锚点 = 双指质心（视图坐标）
-        let anchor = Self.touchCentroid(touches, in: self)
-        onZoom?(distance / last, anchor)
-        pinchLastDistance = distance
-    }
-
-    override func touchesEnded(with event: NSEvent) {
-        super.touchesEnded(with: event)
-        if event.touches(matching: .any, in: self).count < 2 {
-            pinchLastDistance = nil
-        }
-    }
-
-    override func touchesCancelled(with event: NSEvent) {
-        super.touchesCancelled(with: event)
-        pinchLastDistance = nil
-    }
-
-    private static func touchDistance(_ touches: Set<NSTouch>) -> CGFloat {
-        // 用视图坐标（location(in:)）：与质心同源必有实值；归一化坐标
-        // 在部分会话里返回 0（距离恒 0 → 缩放永不触发的实测根因之一）
-        let points = touches.map { $0.location(in: nil) }
-        guard let first = points.first else { return 0 }
-        var maxD: CGFloat = 0
-        for a in points {
-            for b in points where a != b {
-                maxD = max(maxD, hypot(a.x - b.x, a.y - b.y))
-            }
-        }
-        return maxD == 0 ? abs(first.x) + abs(first.y) : maxD
-    }
-
-    private static func touchCentroid(_ touches: Set<NSTouch>, in view: NSView) -> NSPoint {
-        let locations = touches.map { $0.location(in: view) }
-        guard !locations.isEmpty else { return CGPoint(x: view.bounds.midX, y: view.bounds.midY) }
-        let sum = locations.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
-        return CGPoint(x: sum.x / CGFloat(locations.count), y: sum.y / CGFloat(locations.count))
     }
 
     @available(*, unavailable)
@@ -413,11 +325,6 @@ final class PinView: NSView {
     override func mouseEntered(with event: NSEvent) {
         isHovering = true
         [closeButton, editButton, zoomLabel].forEach { $0?.isHidden = false }
-        // 手势事件（捏合）由 AppKit 路由给本 app 的 key 窗口（滚轮走命中
-        // 视图所以一直正常）；贴图面板从不激活 app 也不自动成 key，捏合
-        // 到达后被丢弃。悬停即 makeKey：nonactivating 面板成为 key 不激活
-        // 本 app、也不影响前台 app 的焦点——只为接住手势事件
-        window?.makeKey()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -463,6 +370,10 @@ final class PinView: NSView {
 
     /// 点击百分比标签 = 重置缩放；双击 = 复制；其余走默认（拖动移动窗口）
     override func mouseDown(with event: NSEvent) {
+        // 点按贴图 = 激活本 app：非激活 app 的非激活面板收不到系统手势
+        //（macshot 实测同样不行，macOS 对此类窗口不投递捏合）。激活后
+        // 捏合走原生投递；点其它应用自动切回，贴图不隐藏
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKey()
         let loc = convert(event.locationInWindow, from: nil)
         if let label = zoomLabel, !label.isHidden, label.frame.contains(loc) {
@@ -525,10 +436,8 @@ final class PinView: NSView {
         }
     }
 
-    /// 滚轮缩放：触控板精确增量（细粒度敏感度）与离散鼠标滚轮（大步进）分档。
-    /// 双指捏合期间屏蔽（开合手势伴生的滚动增量会造成双重缩放）
+    /// 滚轮缩放：触控板精确增量（细粒度敏感度）与离散鼠标滚轮（大步进）分档
     override func scrollWheel(with event: NSEvent) {
-        guard pinchLastDistance == nil else { return }
         let delta = event.scrollingDeltaY
         guard abs(delta) > 0.01 else { return }
         let sensitivity: CGFloat = event.hasPreciseScrollingDeltas ? 0.005 : 0.03
