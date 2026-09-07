@@ -154,8 +154,8 @@ final class SelectionController {
             case 49: // VK.space：
                 // 拖动选区中按住 = 平移选区（不重定大小，设计工具惯例）；
                 // 未在画选区 = 整屏截取（鼠标所在屏，含菜单栏兜底）
-                if selectionState?.selectionRect != nil {
-                    selectionState?.spaceHeld = true
+                if selectionState.selectionRect != nil {
+                    selectionState.spaceHeld = true
                     return nil
                 }
                 shotLog("sel space：整屏确认")
@@ -178,7 +178,7 @@ final class SelectionController {
         // keyUp 只跟踪空格释放（平移结束）；其余放行
         keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { event in
             if event.keyCode == 49 {
-                selectionState?.spaceHeld = false
+                selectionState.spaceHeld = false
             }
             return event
         }

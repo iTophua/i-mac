@@ -1,77 +1,171 @@
 import AppKit
 import SwiftUI
 
-/// 贴图浮窗：置顶、拖动、滚轮/捏合缩放、双击复制、角标点击关闭、
-/// 鼠标悬停时按 Esc 关闭、右键菜单（透明度/重新编辑/关闭）。
-/// 多张共存，由 PinWindowManager 统一管理。
+// 贴图（Pin）重写 · 阶段 1/3 —— 对照 macshot（GPLv3）纯 AppKit 实现
+//
+// 阶段 1（本文件当前）：PinPanel + PinView 自绘核心
+// - 窗口：nonactivating 面板（不激活 app 即可收滚轮/捏合）、任意处拖动、
+//   阴影、等比纵横、⌘Q 只关本贴图
+// - 视图：圆角 6pt 裁剪自绘 + 0.5pt 白细边；悬停跟踪
+// - 缩放：滚轮（触控板精确增量 0.005 / 离散滚轮 0.03）与捏合，
+//   光标屏幕点锚定（缩放前后光标下的图像点不动），比例钳制 0.1–5.0×
+// - 百分比标签：等宽数字、深色胶囊底、垂直居中（VerticallyCenteredTextField）；
+//   点击标签 = 重置 100%（窗口中心不动）
+// - 多屏：按放置点所在屏适配初始尺寸（上限该屏可视区 80%）
+//
+// 阶段 2：悬停浮现 ✕/✏️ 按钮、右键菜单全项、双击复制、悬停 Esc、透明度
+// 阶段 3：PinWindowManager 重写接入与集成验证
 
-/// 贴图面板：borderless NSPanel 默认不能成为 key window，覆写以支持单击聚焦
+// MARK: - 面板
+
+/// 贴图面板：nonactivating（接收手势事件而不激活 app，不抢任何焦点）
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    /// ⌘Q 不透传给 app —— 只关闭本贴图（macshot 同款语义）
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 12, // VK_ANSI_Q
+           event.modifierFlags.contains(.command) {
+            (contentView as? PinView)?.onClose?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 }
+
+// MARK: - 控制器
 
 @MainActor
 final class PinWindowController {
     let panel: PinPanel
+    private let pinView: PinView
+    private let image: NSImage
+    /// 初始窗口尺寸（比例钳制与重置的基准）
+    private let initialSize: NSSize
+    private static let minScale: CGFloat = 0.1
+    private static let maxScale: CGFloat = 5.0
 
     /// - Parameters:
-    ///   - preferredSize: 期望显示尺寸（编辑器贴图传选区 point 尺寸，1:1 原大；
-    ///     nil 时用图片自身尺寸）。超出可视区 90% 时等比收缩。
+    ///   - preferredSize: 期望显示尺寸（编辑器 ⌘P 传选区 point 尺寸 1:1；
+    ///     nil 用图片自身尺寸）。按放置点所在屏可视区上限 80% 等比收缩。
+    ///   - screenPoint: 放置中心点（AppKit 全局坐标）
     init(image: NSImage, preferredSize: CGSize? = nil, screenPoint: NSPoint) {
+        self.image = image
+
+        // 多屏正确：在放置点所在屏适配（旧实现按 NSScreen.main，
+        // 副屏贴图会被错误收缩/放大、窗口跳屏）
+        let screen = (NSScreen.screens ?? []).first { $0.frame.contains(screenPoint) }
+            ?? (NSScreen.screens ?? []).first { $0.frame.contains(NSEvent.mouseLocation) }
+            ?? NSScreen.main
         var size = preferredSize ?? image.size
-        if let visible = NSScreen.main?.visibleFrame {
-            let fit = min(
-                1,
-                (visible.width * 0.9) / size.width,
-                (visible.height * 0.9) / size.height
-            )
+        if let visible = screen?.visibleFrame {
+            let fit = min(1, (visible.width * 0.8) / size.width, (visible.height * 0.8) / size.height)
             size = CGSize(width: size.width * fit, height: size.height * fit)
         }
+        size = NSSize(width: max(60, size.width), height: max(60, size.height))
+        initialSize = size
 
-        panel = PinPanel(
+        let panel = PinPanel(
             contentRect: NSRect(
-                origin: CGPoint(
-                    x: screenPoint.x - size.width / 2,
-                    y: screenPoint.y - size.height / 2
-                ),
+                origin: NSPoint(x: screenPoint.x - size.width / 2, y: screenPoint.y - size.height / 2),
                 size: size
             ),
-            styleMask: [.borderless, .resizable, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // 保持窗口等比（缩放只按初始基准的统一比例）
+        panel.contentAspectRatio = image.size
+        // 滚轮/捏合无需先点选成 key
+        panel.becomesKeyOnlyIfNeeded = true
 
-        let view = PinContentView(image: image, controller: self)
-        // 滚轮/捏合缩放：contentView 层接管（background NSView 收不到 scrollWheel）
-        let hosting = EditorHostingView(rootView: view)
-        hosting.onScrollDelta = { [weak self] delta in
-            self?.zoom(delta > 0 ? 1.1 : 0.9)
+        let view = PinView(image: image)
+        view.frame = NSRect(origin: .zero, size: size)
+        view.autoresizingMask = [.width, .height]
+
+        self.panel = panel
+        self.pinView = view
+
+        // 回调接线放在存储属性全部初始化之后（闭包捕获 self）
+        view.onClose = { [weak self] in self?.close() }
+        view.onZoom = { [weak self] factor, viewPoint in
+            self?.zoom(by: factor, around: viewPoint)
         }
-        hosting.onMagnify = { [weak self] magnification in
-            self?.zoom(1 + magnification)
-        }
-        panel.contentView = hosting
+        view.onResetZoom = { [weak self] in self?.resetZoom() }
+
+        panel.contentView = view
         panel.orderFrontRegardless()
     }
+
+    // MARK: 缩放（macshot 数学：光标屏幕点锚定）
+
+    /// 缩放：光标下的屏幕点在缩放前后保持不动；比例钳制 0.1–5.0×
+    /// （相对 initialSize，而非窗口像素宽——旧实现的钳制语义）
+    func zoom(by factor: CGFloat, around viewPoint: NSPoint) {
+        let oldFrame = panel.frame
+        let oldSize = oldFrame.size
+
+        let currentScale = oldSize.width / initialSize.width
+        let newScale = min(Self.maxScale, max(Self.minScale, currentScale * factor))
+        guard abs(newScale - currentScale) > 0.001 else { return }
+
+        let newSize = NSSize(
+            width: (initialSize.width * newScale).rounded(),
+            height: (initialSize.height * newScale).rounded()
+        )
+
+        // 锚定：viewPoint（视图坐标，y 向上）映射到屏幕坐标，缩放前后
+        // 该屏幕点保持在图像的同一相对位置（分数锚定）
+        let cursorScreen = NSPoint(
+            x: oldFrame.origin.x + viewPoint.x,
+            y: oldFrame.origin.y + viewPoint.y
+        )
+        let fractionX = viewPoint.x / max(oldSize.width, 1)
+        let fractionY = viewPoint.y / max(oldSize.height, 1)
+        let newOrigin = NSPoint(
+            x: cursorScreen.x - fractionX * newSize.width,
+            y: cursorScreen.y - fractionY * newSize.height
+        )
+        panel.setFrame(NSRect(origin: newOrigin, size: newSize), display: true)
+        pinView.zoomPercent = Int((newScale * 100).rounded())
+    }
+
+    /// 重置缩放：恢复初始尺寸，窗口中心不动
+    func resetZoom() {
+        let frame = panel.frame
+        let origin = NSPoint(
+            x: frame.midX - initialSize.width / 2,
+            y: frame.midY - initialSize.height / 2
+        )
+        panel.setFrame(NSRect(origin: origin, size: initialSize), display: true)
+        pinView.zoomPercent = 100
+    }
+
+    /// 预设缩放（右键菜单「放大/缩小」用）
+    func zoom(_ factor: CGFloat) {
+        zoom(by: factor, around: NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2))
+    }
+
+    // MARK: 生命周期
 
     func close() {
         panel.orderOut(nil)
         PinWindowManager.shared.remove(self)
     }
 
-    /// 重新编辑：关掉贴图，在贴图当前位置打开标注编辑器
+    /// 重新编辑：关掉贴图，在贴图当前位置原位重开标注编辑器
     func reopenInEditor() {
-        let image = (panel.contentView as? EditorHostingView<PinContentView>)?.rootView.image
+        let image = self.image
         let rect = panel.frame
         close()
-        guard let image else { return }
         ScreenshotModule.shared.reopenEditor(image: image, at: rect)
     }
 
@@ -79,21 +173,7 @@ final class PinWindowController {
         panel.alphaValue = value
     }
 
-    /// 缩放（围绕中心）
-    func zoom(_ factor: CGFloat) {
-        let frame = panel.frame
-        let newWidth = min(2000, max(100, frame.width * factor))
-        let newHeight = newWidth * frame.height / frame.width
-        let newFrame = CGRect(
-            x: frame.midX - newWidth / 2,
-            y: frame.midY - newHeight / 2,
-            width: newWidth,
-            height: newHeight
-        )
-        panel.setFrame(newFrame, display: true, animate: false)
-    }
-
-    func copyImage(_ image: NSImage) {
+    func copyImage() {
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
@@ -102,62 +182,147 @@ final class PinWindowController {
     }
 }
 
-/// 贴图内容视图（拖动窗口 + 双击复制 + 角标关闭 + 右键菜单）
-private struct PinContentView: View {
-    let image: NSImage
-    let controller: PinWindowController
-    @State private var opacity: Double = 1.0
+// MARK: - 内容视图（纯 AppKit 自绘）
 
-    var body: some View {
-        Image(nsImage: image)
-            .resizable()
-            .scaledToFit()
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(.primary.opacity(0.15))
-            }
-            .overlay(alignment: .topLeading) {
-                // 贴图角标：点击关闭这张贴图（Esc 悬停也可关闭）
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.7), radius: 1.5)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-                    .help("点击关闭贴图（或鼠标移到贴图上按 Esc）")
-                    .onTapGesture {
-                        controller.close()
-                    }
-            }
-            .contextMenu {
-                Slider(value: $opacity, in: 0.2...1) { editing in
-                    if !editing {
-                        controller.setOpacity(opacity)
-                    }
-                }
-                .frame(width: 140)
-                .accessibilityLabel("透明度")
-                Divider()
-                Button("复制原图") {
-                    controller.copyImage(image)
-                }
-                Button("放大") { controller.zoom(1.25) }
-                Button("缩小") { controller.zoom(0.8) }
-                Divider()
-                Button("重新编辑…") {
-                    controller.reopenInEditor()
-                }
-                Button("关闭贴图（点角标 / Esc）", role: .destructive) {
-                    controller.close()
-                }
-            }
-            .onTapGesture(count: 2) {
-                // 双击复制（不关闭贴图）；关闭走角标/Esc
-                controller.copyImage(image)
-            }
+/// 贴图内容：自绘图片（圆角 + 细边）+ 滚轮/捏合缩放 + 百分比标签（点击重置）。
+/// 不用 SwiftUI 宿主——旧实现的缩放回调挂在 EditorHostingView.zoomHitTest 上
+/// 且从未接线，滚轮/捏合全部失效（重写根因之一）；AppKit 直收事件最可靠
+final class PinView: NSView {
+    var onClose: (() -> Void)?
+    var onZoom: ((CGFloat, NSPoint) -> Void)?
+    var onResetZoom: (() -> Void)?
+
+    private let image: NSImage
+    private var zoomLabel: NSTextField?
+    private var trackingArea: NSTrackingArea?
+    private var isHovering = false
+
+    var zoomPercent: Int = 100 {
+        didSet {
+            zoomLabel?.stringValue = "\(zoomPercent)%"
+            zoomLabel?.sizeToFit()
+            needsLayout = true
+        }
+    }
+
+    init(image: NSImage) {
+        self.image = image
+        super.init(frame: .zero)
+        setupZoomLabel()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 缩放百分比标签：等宽数字、深色胶囊底、垂直居中、点击重置
+    private func setupZoomLabel() {
+        let label = VerticallyCenteredTextField(labelWithString: "100%")
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        label.textColor = .white
+        label.isBezeled = false
+        label.drawsBackground = true
+        label.backgroundColor = NSColor(white: 0, alpha: 0.6)
+        label.alignment = .center
+        label.wantsLayer = true
+        label.layer?.cornerRadius = 11
+        label.layer?.masksToBounds = true
+        addSubview(label)
+        zoomLabel = label
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func layout() {
+        super.layout()
+        // 百分比标签贴右上角（阶段 2 会在其左侧加 ✏️/✕ 按钮，同排布局）
+        if let label = zoomLabel {
+            let width = max(label.intrinsicContentSize.width + 14, 42)
+            label.frame = NSRect(
+                x: bounds.maxX - width - 6,
+                y: bounds.maxY - 30,
+                width: width,
+                height: 24
+            )
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // 圆角裁剪绘制 + 0.5pt 白色 30% 细边（macshot 同款观感）
+        let radius: CGFloat = 6
+        let clip = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        clip.addClip()
+        image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1.0)
+        NSColor.white.withAlphaComponent(0.3).setStroke()
+        let border = NSBezierPath(
+            roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+            xRadius: radius,
+            yRadius: radius
+        )
+        border.lineWidth = 1
+        border.stroke()
+    }
+
+    // MARK: 交互
+
+    /// 点击百分比标签 = 重置缩放；其余走默认（拖动移动窗口）
+    override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        if let label = zoomLabel, !label.isHidden, label.frame.contains(loc) {
+            onResetZoom?()
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    /// 滚轮缩放：触控板精确增量（细粒度敏感度）与离散鼠标滚轮（大步进）分档
+    override func scrollWheel(with event: NSEvent) {
+        let delta = event.scrollingDeltaY
+        guard abs(delta) > 0.01 else { return }
+        let sensitivity: CGFloat = event.hasPreciseScrollingDeltas ? 0.005 : 0.03
+        let factor = 1.0 + delta * sensitivity
+        let loc = convert(event.locationInWindow, from: nil)
+        onZoom?(factor, loc)
+    }
+
+    /// 捏合缩放
+    override func magnify(with event: NSEvent) {
+        let factor = 1.0 + event.magnification
+        let loc = convert(event.locationInWindow, from: nil)
+        onZoom?(factor, loc)
     }
 }
+
+// MARK: - 垂直居中的 NSTextField（macshot 同款）
+
+private class VerticallyCenteredCell: NSTextFieldCell {
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        let textSize = cellSize(forBounds: rect)
+        let y = max(0, (rect.height - textSize.height) / 2)
+        return NSRect(x: rect.origin.x, y: rect.origin.y + y, width: rect.width, height: textSize.height)
+    }
+}
+
+private class VerticallyCenteredTextField: NSTextField {
+    override class var cellClass: AnyClass? {
+        get { VerticallyCenteredCell.self }
+        set {}
+    }
+}
+
+// MARK: - 贴图管理器（阶段 3 重写接入；当前保持既有对外行为）
 
 /// 贴图窗口管理器：多张共存 + 鼠标悬停贴图时按 Esc 关闭
 @MainActor
