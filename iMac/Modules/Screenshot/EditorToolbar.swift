@@ -26,23 +26,25 @@ extension ScreenshotEditorView {
 
                 groupDivider
 
-                // 撤销重做 + 清空标注组
+                // 撤销重做组；清除全部=橡皮图标，仅在已有标注时出现
+                //（空画布常驻一个"清除"只占位无意义）
                 toolGroup {
-                    toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
+                    toolbarIcon("arrow.uturn.backward", help: "撤销 (⌘Z)") { viewModel.undo() }
                         .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
-                    toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
+                    toolbarIcon("arrow.uturn.forward", help: "重做 (⇧⌘Z)") { viewModel.redo() }
                         .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
-                    toolbarIcon("trash", help: "清除全部标注") { viewModel.clearAnnotations() }
-                        .foregroundStyle(viewModel.annotations.isEmpty ? Color.primary.opacity(0.25) : Color.red.opacity(0.8))
+                    if !viewModel.annotations.isEmpty {
+                        toolbarIcon("eraser", help: "清除全部标注") {
+                            viewModel.clearAnnotations()
+                        }
+                        .foregroundStyle(Color.red.opacity(0.8))
+                    }
                 }
 
             groupDivider
 
-            // 动作组（纯图标，hover 即时提示——工具栏右下角常驻）
+            // 动作组（纯图标，hover 即时提示；复制在最末=最高频动作）
             toolGroup {
-                toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩)", tint: .accentColor) {
-                    copyAction()
-                }
                 toolbarIcon("square.and.arrow.down", help: "保存为 PNG (⌘S)") {
                     saveAction()
                 }
@@ -60,7 +62,10 @@ extension ScreenshotEditorView {
                 toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
                     ocrAction()
                 }
-                toolbarIcon("xmark", help: "退出截图 (Esc)", tint: .red) { onDismiss() }
+                toolbarIcon("xmark", help: "退出截图 (Esc / 右键)") { onDismiss() }
+                toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩ / Enter)", tint: .accentColor) {
+                    copyAction()
+                }
             }
         }
         .padding(.horizontal, DS.Space.s2)

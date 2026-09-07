@@ -94,6 +94,9 @@ struct ScreenshotEditorView: View {
     @State private var escMonitor: Any?
     /// 鼠标抬起兜底监听（区域拖动状态自愈，见 onAppear 注释）
     @State private var mouseUpMonitor: Any?
+    /// 右键退出监听（编辑器画布右键无既有功能，右键=退出截图；
+    /// 工具栏/设置面板区域右键不当退出）
+    @State private var rightClickMonitor: Any?
     /// 键盘监控就绪回调：模块用它撤掉"编辑器出现前"的临时 Esc 监控
     /// （覆盖选区确认→onAppear 之间的空窗，期间 Esc 也能退出）
     var onKeyboardReady: (() -> Void)? = nil
@@ -342,6 +345,22 @@ struct ScreenshotEditorView: View {
                 endAnyRegionDragOnMouseUp()
                 return event
             }
+            // 右键退出截图（画布右键此前无任何功能）：与 Esc 同语义——
+            // 文字输入中=取消本次输入，否则退出整个截图。工具栏与
+            // 设置/美化面板区域内的右键放行（保留给未来的控件菜单）
+            rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { event in
+                guard let window = event.window,
+                      window.contentView is NSHostingView<ScreenshotEditorView>
+                else { return event }
+                // NSEvent locationInWindow（左下原点）→ SwiftUI 左上原点
+                let loc = event.locationInWindow
+                let p = CGPoint(x: loc.x, y: windowSwiftSize.height - loc.y)
+                if toolbarExclusionRect.contains(p) || panelExclusionRects.contains(where: { $0.contains(p) }) {
+                    return event
+                }
+                handleEscape()
+                return nil
+            }
             onKeyboardReady?()
         }
         .onDisappear {
@@ -353,7 +372,43 @@ struct ScreenshotEditorView: View {
                 NSEvent.removeMonitor(mouseUpMonitor)
             }
             mouseUpMonitor = nil
+            if let rightClickMonitor {
+                NSEvent.removeMonitor(rightClickMonitor)
+            }
+            rightClickMonitor = nil
         }
+    }
+
+    /// 右键退出的排除区：工具栏（含少量余量）
+    private var toolbarExclusionRect: CGRect {
+        CGRect(
+            x: toolbarCenterInWindow.x - toolbarSize.width / 2 - 8,
+            y: toolbarCenterInWindow.y - toolbarSize.height / 2 - 8,
+            width: toolbarSize.width + 16,
+            height: toolbarSize.height + 16
+        )
+    }
+
+    /// 右键退出的排除区：可见的设置/美化面板（估算矩形）
+    private var panelExclusionRects: [CGRect] {
+        var rects: [CGRect] = []
+        if settingsTool != nil {
+            rects.append(CGRect(
+                x: settingsPanelCenterX - ScreenshotEditorView.settingsPanelWidth / 2 - 6,
+                y: settingsPanelCenterY - settingsPanelSize.height / 2 - 6,
+                width: ScreenshotEditorView.settingsPanelWidth + 12,
+                height: settingsPanelSize.height + 12
+            ))
+        }
+        if beautifyOn {
+            rects.append(CGRect(
+                x: toolbarCenterInWindow.x - ScreenshotEditorView.settingsPanelWidth / 2 - 6,
+                y: beautifyPanelCenterY - 72,
+                width: ScreenshotEditorView.settingsPanelWidth + 12,
+                height: 144
+            ))
+        }
+        return rects
     }
 
     /// 字母键 → 标注工具（B4 快捷键表；nil = 非工具键。S=选择模式在调用处特判）
