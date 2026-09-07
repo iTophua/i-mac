@@ -23,14 +23,19 @@ final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     /// 捏合事件走 firstResponder 链——nonactivating 面板从不成为 key，
-    /// firstResponder 是窗口自身而非内容视图，magnify 事件到不了 PinView
-    /// （滚轮走命中视图所以正常）。在 sendEvent 层直接路由，投递确定
+    /// firstResponder 是窗口自身而非内容视图，magnify 到不了 PinView
+    /// （滚轮走命中视图所以正常）。在 sendEvent 层直接路由，投递确定。
+    /// 系统可能以 .gesture 包裹捏合（magnification 属性同样可读），
+    /// 两种类型都路由
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .magnify {
+        switch event.type {
+        case .magnify, .gesture:
             (contentView as? PinView)?.magnify(with: event)
+        case .rotate, .smartMagnify:
             return
+        default:
+            super.sendEvent(event)
         }
-        super.sendEvent(event)
     }
 
     /// ⌘Q 不透传给 app —— 只关闭本贴图（macshot 同款语义）
@@ -108,7 +113,12 @@ final class PinWindowController {
         self.panel = panel
         self.pinView = view
 
-        // 回调接线放在存储属性全部初始化之后（闭包捕获 self）
+        // 回调接线放在存储属性全部初始化之后（闭包捕获 self）。
+        // 注意 onZoom 必须在列——阶段2 重排列清单时曾把它弄丢，
+        // 滚轮/捏合事件正常到达却无人响应（"pin 缩放无效"的真根因）
+        view.onZoom = { [weak self] factor, viewPoint in
+            self?.zoom(by: factor, around: viewPoint)
+        }
         view.onClose = { [weak self] in self?.close() }
         view.onEdit = { [weak self] in self?.reopenInEditor() }
         view.onCopy = { [weak self] in self?.copyImage() }
