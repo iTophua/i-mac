@@ -120,6 +120,8 @@ final class TranslateModule: AppModule {
             NSSound.beep()
             return
         }
+        // 授权在运行中完成的：实测未生效则引导重启
+        guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         // 选区 + 抓取
         let shot: SelectionController.CapturedShot?
         shot = await withCheckedContinuation { continuation in

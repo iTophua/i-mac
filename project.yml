@@ -14,7 +14,13 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
-    CODE_SIGN_STYLE: Automatic
+    # 签名身份必须全局唯一且固定：TCC（屏幕录制/辅助功能授权）按"指定要求"
+    # （certificate root 哈希）识别 app。此前 Xcode/裸 xcodebuild 走 Automatic
+    # 无 team → ad-hoc 签名（cdhash 每次构建都变），而 build.sh 又回退到本地
+    # 证书——两种身份交替导致每次构建都要重新授权。统一钉死为 .certs/ 里的
+    # 本地自签证书后，任何构建路径签名一致，授权一次永久有效。
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "iMac Local Signing"
     ENABLE_USER_SCRIPT_SANDBOXING: false
     OTHER_LDFLAGS: "-lsqlite3"
     SWIFT_OBJC_BRIDGING_HEADER: vendor/AtollCore/DynamicIsland/audio/AudioBridge.h

@@ -1,36 +1,42 @@
 import AppKit
 import SwiftUI
 
-/// 编辑器窗口：borderless NSWindow 默认 canBecomeKey == false，
-/// makeKeyAndOrderFront 不会真正持有键盘（Esc/文字输入全部失效），
-/// 必须覆写。这是编辑器键盘问题的确切根因。
-final class EditorWindow: NSWindow {
+/// 编辑器窗口（macshot 架构）：NSPanel + .nonactivatingPanel——窗口
+/// 成为 key 接收键盘（Esc/快捷键/文字输入经响应链进 app），但 **app
+/// 从不激活**，不存在与前一个前台 app 的焦点战（此前 NSWindow +
+/// NSApp.activate：收遮罩的 orderOut 会把激活权抖回旧 app，编辑器
+/// 键盘全哑）。编辑器通常**不新建**，而是接管选区所在屏的遮罩窗口
+/// （openEditor → takeOverlayWindow）
+final class EditorWindow: NSPanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        backgroundColor = .clear
+        isOpaque = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        hasShadow = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+    }
+
     override var canBecomeKey: Bool { true }
 }
 
-/// 编辑器宿主视图：接管滚轮/触控板捏合（画布缩放）+ 原生窗口拖动。
+/// 编辑器/贴图宿主视图：接管滚轮/触控板捏合（贴图缩放）。
 /// 滚轮事件：contentView 是 responder chain 顶端，必然冒泡到这里。
-/// 拖动：SwiftUI 逐帧 setFrameOrigin 移窗会闪动（每帧重布局/材质重采样），
-/// 无工具且未命中标注的 mouseDown 直接交系统 performDrag（阻塞式原生循环，零闪动）。
 final class EditorHostingView<Content: View>: NSHostingView<Content> {
-    /// 是否走原生拖窗（module 提供：无工具 + 文字输入关闭 + 点击处无标注）
-    var wantsNativeWindowDrag: ((NSPoint) -> Bool)?
-    /// 滚轮/捏合是否作用于画布缩放（false 时事件还给 SwiftUI，如工具栏区域）
+    /// 滚轮/捏合是否作用于缩放（false 时事件还给 SwiftUI）
     var zoomHitTest: ((NSPoint) -> Bool)?
     var onScrollDelta: ((CGFloat) -> Void)?
     var onMagnify: ((CGFloat) -> Void)?
 
-    override func mouseDown(with event: NSEvent) {
-        // locationInWindow 即内容坐标（borderless 无标题栏）
-        if let wantsNativeWindowDrag, wantsNativeWindowDrag(event.locationInWindow) {
-            window?.performDrag(with: event)
-            return
-        }
-        super.mouseDown(with: event)
-    }
-
     override func scrollWheel(with event: NSEvent) {
-        // ⌘+滚轮 = 缩放（仅画布区域；纯滚轮不拦截，避免误触缩放）
+        // ⌘+滚轮 = 缩放（仅命中区域；纯滚轮不拦截，避免误触缩放）
         if event.modifierFlags.contains(.command),
            let zoomHitTest, zoomHitTest(event.locationInWindow) {
             onScrollDelta?(event.scrollingDeltaY)
@@ -48,23 +54,22 @@ final class EditorHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-/// 编辑器显示缩放状态（module 持有，hosting 事件驱动，视图观察）
-@MainActor
-final class EditorScaleModel: ObservableObject {
-    @Published var scale: CGFloat
-
-    init(_ initial: CGFloat) {
-        scale = initial
-    }
-
-    static let range: ClosedRange<CGFloat> = 0.15...3
-
-    func apply(factor: CGFloat) {
-        scale = min(Self.range.upperBound, max(Self.range.lowerBound, scale * factor))
-    }
-}
-
 /// 截图模块：⌘⇧A 选区截图 → 编辑器（标注工具条）→ 复制/保存/贴图/OCR。
+///
+/// # 主流程（六步）
+/// 1. **区域选择**：`startCapture` → `SelectionController.begin`——冻结屏幕
+///    （CaptureEngine 冻结帧垫在遮罩下）、十字光标；可手画区域，也可自动
+///    检测窗口（悬停高亮）。区域内原样还原画面，区域外暗遮罩。
+/// 2. **区域确定**：手画区域松手直接确定；自动检测的窗口单击一下确认；
+///    双击/空格 = 全屏。统一走 `confirmSelection`（防重入 + 抓取 + 收场）。
+/// 3. **编辑工具栏**：区域确定后自动进入编辑器（`openEditor`），工具栏出现
+///    在选区下方；此时区域仍可移动（拖画布）、调整（边缘手柄）——遮罩式，
+///    洞动帧不动，框内实时还原对应位置原画面。
+/// 4. **编辑工具**：矩形/椭圆/箭头/直线/画笔/文字/序号/马赛克/模糊 +
+///    撤销重做（EditorToolbar / ToolSettingsPanel / AnnotationCanvas）。
+/// 5. **完成截图**：Esc 退出；复制 (⌘↩) / 保存 (⌘S) / 贴图 (⌘P) / OCR
+///    按钮完成并退出（EditorCompletion）。
+/// 6. **截图历史**：所有出口自动入库（ShotHistoryStore / ShotHistoryPanel）。
 @MainActor
 final class ScreenshotModule: AppModule {
     static let shared = ScreenshotModule()
@@ -82,9 +87,16 @@ final class ScreenshotModule: AppModule {
     private init() {}
 
     func activate() {
+        shotLog("screenshot 模块 activate()：开始注册热键")
+        // 屏幕录制实效性探测：授权翻转后实测抓一帧，能截就免重启生效
+        // （CoreKit 不直接依赖 SCK，探测实现在 CaptureEngine，此处注入）
+        PermissionManager.shared.screenCaptureEffectivenessProbe = {
+            await CaptureEngine.probeScreenCaptureEffective()
+        }
         hotkeyID = HotkeyCenter.shared.register(
             HotkeyCenter.resolveCombo(key: "screenshot.start", default: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift]))
         ) { [weak self] in
+            shotLog("热键触发：startCapture")
             self?.startCapture()
         }
         historyHotkeyID = HotkeyCenter.shared.register(
@@ -118,7 +130,7 @@ final class ScreenshotModule: AppModule {
             CommandRegistry.Command(
                 id: "screenshot.start",
                 title: "截图",
-                subtitle: "截图模块 · ⌘⇧A",
+                subtitle: "截图模块 · \(HotkeyCenter.resolveCombo(key: "screenshot.start", default: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])).displayString)",
                 symbolName: "camera.viewfinder",
                 keywords: ["screenshot", "jt", "截图", "capture", "shot"]
             ) { [weak self] in
@@ -171,7 +183,7 @@ final class ScreenshotModule: AppModule {
 
     func menuItems() -> [NSMenuItem] {
         let captureItem = NSMenuItem(
-            title: "截图  ⌘⇧A",
+            title: "截图  \(captureHotkeyDisplay)",
             action: #selector(startCaptureFromMenu),
             keyEquivalent: ""
         )
@@ -207,19 +219,31 @@ final class ScreenshotModule: AppModule {
         return [captureItem, historyItem, pinItem]
     }
 
-    // MARK: - 截图流程
+    // MARK: - 步骤1+2：区域选择与确定
+
+    /// 当前生效的截图热键（用户可在设置改；菜单/命令面板动态显示，
+    /// 不再硬编码——曾因用户自定义 ⌥1 而菜单仍显示 ⌘⇧A 造成"热键失灵"错觉）
+    private var captureHotkeyDisplay: String {
+        HotkeyCenter.resolveCombo(
+            key: "screenshot.start",
+            default: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])
+        ).displayString
+    }
 
     func startCapture() {
         guard PermissionManager.shared.ensure([.screenRecording]) else {
             NSSound.beep()
             return
         }
+        // 授权在运行中完成的：macOS 要求重启才生效，弹窗一键重启
+        guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         // 编辑器还开着：先收掉（防止新旧编辑器+遮罩叠加）
         editorWindow?.orderOut(nil)
         editorWindow = nil
         // 历史窗口若开着：记录层级，activate 顶起后压回原位
         // （保持可见可截，不影响目标窗口）
         ShotHistoryPanelController.shared.stashZOrder()
+        // 选区遮罩的收场由 SelectionController 在确认/取消时统一完成
         selectionController.begin { [weak self] result in
             switch result {
             case .success(let shot):
@@ -245,89 +269,88 @@ final class ScreenshotModule: AppModule {
         openEditor(shot: SelectionController.CapturedShot(image: image, rect: rect))
     }
 
-    /// 工具栏 + 间距的额外窗口高度（与编辑器紧凑布局约定一致）
-    private static let editorToolbarExtra: CGFloat = 44
-    /// 工具栏最小需求宽度（窄截图时窗口加宽到此值，画布居中）
-    private static let editorMinWidth: CGFloat = 680
+    // MARK: - 步骤3+4+5：编辑器（工具栏自动出现 → 工具标注 → 完成退出）
 
+    /// 编辑器开在选区所在屏；画布 1:1 原样还原（见 fitScale 注释）
     private func openEditor(shot: SelectionController.CapturedShot) {
         editorWindow?.close()
 
-        let toolbarExtraHeight = Self.editorToolbarExtra
-
-        // 全屏透明窗口 + 自由布局：画布/工具栏在窗口内独立定位
-        // （拖画布=只移画布，工具栏原地不动，无裁剪）
-        let screen = (ScreenPicker.preferred() ?? NSScreen.main) ?? NSScreen.screens[0]
-        let visible = screen.visibleFrame
-        let margin: CGFloat = 24
-        let initialScale = min(
+        // 编辑器开在选区所在屏（手画/窗口选择都发生在鼠标所在屏，
+        // 与 ScreenPicker.preferred 一致；贴图重编辑用选区 rect 判定）
+        let screen = ((NSScreen.screens ?? []).first { $0.frame.contains(shot.rect) })
+            ?? ScreenPicker.preferred()
+            ?? NSScreen.screens[0]
+        // 1:1 原样还原：画布（选区洞口）= 选区在原屏的原位置原大小——
+        // 冻结帧垫底与导出裁剪都按这一坐标，保证整屏/最大化窗口截图
+        // 导出为原选区全尺寸（旧版按 visible 预留工具栏边距整体缩小，
+        // 造成大选区"所截非所选"的中心裁剪 + 尺寸偏小）。
+        // 仅当选区放不进所在屏（贴图重开/滚动拼接超屏图）才等比缩小适配，
+        // 洞口内容仍对应该选区原图。
+        let fitScale = min(
             1,
-            (visible.width - margin) / shot.rect.width,
-            (visible.height - toolbarExtraHeight - margin) / shot.rect.height
+            screen.frame.width / max(shot.rect.width, 1),
+            screen.frame.height / max(shot.rect.height, 1)
         )
 
-        let window = EditorWindow(
-            contentRect: screen.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        // 高于选区遮罩（screenSaver 1000）：编辑期遮罩保持显示，
-        // 编辑器浮于其上交互
-        window.level = NSWindow.Level(rawValue: 1001)
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        // 无窗口阴影：选区内完整还原原画面（阴影在画布边缘形成暗带）
-        window.hasShadow = false
-        window.isReleasedWhenClosed = false
+        // 窗口策略（macshot 核心）：**优先原地接管选区所在屏的遮罩窗口**
+        // ——contentView 换成编辑器即完成"遮罩→编辑器"切换。屏幕上始终
+        // 有我们的窗口盖着（无交接空窗）、窗口一直是 key（键盘不断线）、
+        // 全程 app 不激活（无焦点战）。接管不到（贴图重开/滚动拼接等
+        // 无选区会话的路径）才新建 EditorWindow
+        let reused = selectionController.takeOverlayWindow(containing: shot.rect)
+        let window: NSPanel
+        if let reused {
+            window = reused
+            // 编辑器与遮罩同层级即可（都盖在一切之上；不再需要 1001 压 1000
+            // 的双窗口层叠——那就是窗口交接问题的温床）
+            window.level = .screenSaver
+            shotLog("editor 复用选区窗口（同屏同窗，无交接）")
+        } else {
+            let fresh = EditorWindow(contentRect: screen.frame)
+            fresh.level = .screenSaver
+            window = fresh
+            shotLog("editor 新建窗口（无选区会话可接管）")
+        }
 
         // 画布初始显示 rect（SwiftUI 全局左上原点）：原选区位置
         let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
         let initialCanvas = CGRect(
             x: shot.rect.minX,
             y: mainMaxY - shot.rect.maxY,
-            width: shot.rect.width * initialScale,
-            height: shot.rect.height * initialScale
+            width: shot.rect.width * fitScale,
+            height: shot.rect.height * fitScale
         )
         // 窗口在 SwiftUI 全局坐标的原点（窗口=屏 frame，恒定不动）
         let windowSwiftOrigin = CGPoint(
             x: screen.frame.minX,
             y: mainMaxY - screen.frame.maxY
         )
-        // hosting 坐标换算（窗口内容 AppKit 左下原点 → 判定用）
-        let windowAppKitOrigin = screen.frame.origin
 
-        let scaleModel = EditorScaleModel(initialScale)
-        currentEditorRect = shot.rect
-        // 遮罩式编辑（Snipaste 模型）：底层=全屏冻结帧，选区=遮罩挖洞；
-        // 屏幕内容固定、选区框移动/调整时框内实时显示对应位置内容
-        let frozenScreen = (NSScreen.screens ?? []).first { $0.frame.contains(shot.rect) } ?? screen
-        let frozenImage = selectionController.selectionState?.frozenImage(for: frozenScreen)
-        let frozenFrame: CGRect = frozenImage != nil
-            ? CGRect(
-                origin: CGPoint(
-                    x: frozenScreen.frame.minX,
-                    y: (NSScreen.screens.first?.frame.maxY ?? 0) - frozenScreen.frame.maxY
-                ),
-                size: frozenScreen.frame.size
+        // 冻结帧（遮罩式底层）：选区所在屏的定格画面；选区会话已交付
+        // 时必然有值，贴图重编辑/滚动拼接等无冻结上下文时退化为仅选区画面
+        let frozenImage = shot.frozenScreenImage ?? shot.image
+        let frozenFrame: CGRect = shot.frozenScreenFrame.map { frame in
+            CGRect(
+                origin: CGPoint(x: frame.minX, y: mainMaxY - frame.maxY),
+                size: frame.size
             )
-            : initialCanvas // 冻结帧不可用：退化为仅选区尺寸的画面
-        // 编辑器自带遮罩视觉，旧选区遮罩收掉（避免双重暗度）
-        selectionController.finishSession()
+        } ?? initialCanvas
+
+        currentEditorRect = shot.rect
+        // 键盘空窗期兜底：选区的 Esc 监控在 deliver→finishSession 时已移除，
+        // 编辑器自己的监控要等视图 onAppear 才装上——中间几十毫秒按 Esc
+        // 无人响应（"选区确定后 Esc 退不出截图"）。此处先挂一个仅守本窗口
+        // 的临时 Esc 监控，视图键盘就绪后由 onKeyboardReady 撤掉。
+        var gapEscMonitor: Any?
         let contentView = ScreenshotEditorView(
-            shot: shot,
-            frozenImage: frozenImage ?? shot.image,
+            frozenImage: frozenImage,
             frozenFrame: frozenFrame,
             initialCanvas: initialCanvas,
             windowSwiftOrigin: windowSwiftOrigin,
             windowSwiftSize: screen.frame.size,
-            windowAppKitOrigin: windowAppKitOrigin,
             onDismiss: { [weak window] in
                 window?.orderOut(nil)
                 self.editorWindow = nil
-                // 编辑完成：收尾保持中的选区遮罩
-                self.selectionController.finishSession()
             },
             onRegionDidChange: { [weak self] swiftRect in
                 // 选区变化：更新贴图尺寸基准（SwiftUI 左上 → AppKit 左下）
@@ -345,15 +368,37 @@ final class ScreenshotModule: AppModule {
                 PinWindowManager.shared.pin(
                     image: image,
                     preferredSize: rect.size,
-                    at: rect.shotCenter
+                    at: CGPoint(x: rect.midX, y: rect.midY)
                 )
+            },
+            onKeyboardReady: {
+                if let m = gapEscMonitor {
+                    NSEvent.removeMonitor(m)
+                    gapEscMonitor = nil
+                }
             }
         )
         let hosting = EditorHostingView(rootView: contentView)
         window.contentView = hosting
-        // 必须激活 app：nonactivating 面板不激活时键盘事件（Esc 退出、文字输入）
-        // 仍路由给前一个前台应用
-        NSApp.activate(ignoringOtherApps: true)
+        if gapEscMonitor == nil {
+            // 视图 onAppear 尚未跑（contentView 刚挂上）：装临时监控
+            gapEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, let win = event.window, win === window else { return event }
+                shotLog("gap esc：空窗期退出")
+                // 此刻文字输入不可能已开始：直接退出整个截图
+                if let m = gapEscMonitor {
+                    NSEvent.removeMonitor(m)
+                    gapEscMonitor = nil
+                }
+                window.orderOut(nil)
+                self.editorWindow = nil
+                return nil
+            }
+        }
+        shotLog("editor open：screen=\(Int(screen.frame.width))×\(Int(screen.frame.height))")
+        // nonactivating 面板：makeKey 拿键盘但**不激活 app**（macshot 全程
+        // 无 NSApp.activate——曾靠 activate 抢焦点，收遮罩的 orderOut 又把
+        // 激活权抖回旧 app，编辑器键盘全哑，整场焦点战是这一切的根源）
         window.makeKeyAndOrderFront(nil)
         editorWindow = window
     }
@@ -362,7 +407,7 @@ final class ScreenshotModule: AppModule {
         startCapture()
     }
 
-    // MARK: - 截图历史
+    // MARK: - 步骤6：截图历史
 
     func showHistory() {
         ShotHistoryPanelController.shared.show()
@@ -372,19 +417,17 @@ final class ScreenshotModule: AppModule {
         showHistory()
     }
 
-    // MARK: - 滚动长截图
+    // MARK: - 滚动长截图（复用步骤1+2 选区）
 
     func startScrollCapture() {
         guard PermissionManager.shared.ensure([.screenRecording]) else {
             NSSound.beep()
             return
         }
+        guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         selectionController.begin { [weak self] result in
             guard case .success(let shot) = result else { return }
-            // 滚动拼接/录制期间遮罩必须退出（否则拼接内容带上遮罩暗度、
-            // 且遮罩锁交互挡住滚动操作）——success 的"编辑期保持"仅适用
-            // 于进标注器的路径
-            self?.selectionController.finishSession()
+            // 遮罩已由 SelectionController 确认时收场（拼接内容不带遮罩）
             ScrollCaptureController.shared.start(rect: shot.rect) { finalImage in
                 self?.openEditor(
                     shot: SelectionController.CapturedShot(image: finalImage, rect: shot.rect)
@@ -397,17 +440,16 @@ final class ScreenshotModule: AppModule {
         startScrollCapture()
     }
 
-    // MARK: - 录屏（区域选择 → 录制）
+    // MARK: - 录屏（复用步骤1+2 选区 → 录制）
 
     func startRecording() {
         guard PermissionManager.shared.ensure([.screenRecording]) else {
             NSSound.beep()
             return
         }
+        guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         selectionController.begin { [weak self] result in
             guard case .success(let shot) = result, let self else { return }
-            // 录制前遮罩退出（同滚动截屏：录制内容不能带遮罩）
-            self.selectionController.finishSession()
             RecordingController.shared.start(rect: shot.rect)
         }
     }
@@ -418,12 +460,6 @@ final class ScreenshotModule: AppModule {
 
     @objc private func closePins() {
         PinWindowManager.shared.closeAll()
-    }
-}
-
-private extension CGRect {
-    var shotCenter: CGPoint {
-        CGPoint(x: midX, y: midY)
     }
 }
 

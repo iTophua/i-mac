@@ -1,29 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// 选区覆盖视图：全屏变暗、拖拽选区、悬停窗口高亮、尺寸标签、操作提示。
-/// 本屏内的拖拽坐标转换到全局。
+/// 选区覆盖视图（流程步骤1+2）：每屏一个覆盖窗口，但**只有鼠标所在屏
+/// （activeDisplayID）**才显示冻结帧/遮罩/检测 UI——多屏下其余屏幕不蒙黑。
+/// 交互：十字光标、拖拽自由画矩形、悬停窗口检测高亮；Snipaste 语义。
+///
+/// 桌面检测模型（不做整屏黑底；顶部菜单栏是独立检测区）：
+/// - 悬停窗口 → 窗口检测框：窗口内原样还原、窗口外 0.55 遮罩，单击截窗
+///   （含整屏窗口）；
+/// - 光标在**桌面工作区**（无窗口、菜单栏以下）→ **工作区检测框**（整屏
+///   不含顶部菜单栏），顶部菜单栏条单独压暗，单击截工作区；
+/// - 光标在**顶部菜单栏条**上 → **菜单栏检测框**（只框菜单栏一条），其余
+///   全遮，单击即可单独截菜单栏；
+/// - 双击 / 空格 = 含菜单栏的整屏（兜底入口）。
+/// 选区确定后微调（移动/手柄）都在编辑器内完成。
 struct SelectionOverlayView: View {
     let screen: NSScreen
     @ObservedObject var state: SelectionState
     let controller: SelectionController
-    let completion: (Result<SelectionController.CapturedShot, SelectionController.SelectionError>) -> Void
+    /// 确认选区（控制器统一走 confirmSelection：防重入 + 抓取 + 交付收场）
+    let confirm: (CGRect) -> Void
 
-    @State private var isDragging = false
-
-    /// 已有选区的微调模式（首帧判定）：边缘/角调整大小、内部移动、外部重画
-    private enum AdjustKind {
-        case newDraw
-        case move
-        case resize(h: AdjustEdge?, v: AdjustEdge?)
+    /// 本屏是否为鼠标当前所在屏（只有它渲染遮罩/UI）
+    private var isActive: Bool {
+        guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int)
+            .map(CGDirectDisplayID.init) else { return false }
+        return id == state.activeDisplayID
     }
-    private enum AdjustEdge { case leading, trailing, top, bottom }
-    @State private var adjustKind: AdjustKind?
-    @State private var adjustOrigin: CGRect = .zero
+
+    /// 顶部菜单栏高度（该屏 frame 与 visibleFrame 的顶差；副屏无菜单栏=0）
+    private var menuBarHeight: CGFloat {
+        max(0, screen.frame.maxY - screen.visibleFrame.maxY)
+    }
 
     /// 本视图局部坐标（SwiftUI，左上原点）→ 全局 AppKit（左下原点）。
-    /// 两个坐标系 y 轴方向相反，必须翻转；之前直加导致窗口高亮框随窗口
-    /// 屏幕位置上下偏移（越靠上偏得越多）。
     private func toGlobal(_ point: CGPoint) -> NSPoint {
         NSPoint(
             x: screen.frame.minX + point.x,
@@ -31,155 +41,126 @@ struct SelectionOverlayView: View {
         )
     }
 
-    /// 切换微调光标（全系统系光标——自制 NSCursor 曾致光标"消失"，
-    /// 已弃用）：基线=十字准星（Snipaste 同款）；边缘=水平/垂直调整；
-    /// 角=十字；选区/窗口框内部=抓手（可拖动）
-    private func updateAdjustCursor(at p: NSPoint) {
-        guard let rect = state.selectionRect ?? state.hoveredWindowFrame else {
-            NSCursor.crosshair.set()
-            return
+    /// AppKit 全局 rect → 本屏局部（SwiftUI 左上原点）
+    private func toLocal(_ global: CGRect) -> CGRect {
+        CGRect(
+            x: global.minX - screen.frame.minX,
+            y: screen.frame.maxY - global.maxY,
+            width: global.width,
+            height: global.height
+        )
+    }
+
+    // MARK: - 桌面检测目标（无窗口可检测时，按鼠标位置分工作区/菜单栏）
+
+    /// 鼠标是否落在本屏顶部菜单栏条上（仅主屏有菜单栏时生效）
+    private var mouseOnMenuBar: Bool {
+        guard isActive, menuBarHeight > 1 else { return false }
+        let mouse = NSEvent.mouseLocation
+        return screen.frame.contains(mouse) && mouse.y > screen.frame.maxY - menuBarHeight
+    }
+
+    /// 桌面/无窗口时的检测目标 frame（AppKit 全局）：
+    /// 菜单栏条上 = 只框菜单栏；其余 = 工作区（整屏不含顶部菜单栏）
+    private var desktopZoneFrame: CGRect {
+        if mouseOnMenuBar {
+            return CGRect(
+                x: screen.frame.minX,
+                y: screen.frame.maxY - menuBarHeight,
+                width: screen.frame.width,
+                height: menuBarHeight
+            )
         }
-        let tol: CGFloat = 8
-        let nearMinX = abs(p.x - rect.minX) <= tol
-        let nearMaxX = abs(p.x - rect.maxX) <= tol
-        let nearMaxY = abs(p.y - rect.maxY) <= tol // AppKit y 向上：maxY 是视觉上边
-        let nearMinY = abs(p.y - rect.minY) <= tol
-        let h = nearMinX || nearMaxX
-        let v = nearMaxY || nearMinY
-        if h && !v {
-            NSCursor.resizeLeftRight.set()
-        } else if v && !h {
-            NSCursor.resizeUpDown.set()
-        } else if h && v {
-            NSCursor.crosshair.set()
-        } else if rect.insetBy(dx: -tol, dy: -tol).contains(p) {
-            NSCursor.openHand.set()
-        } else {
-            NSCursor.crosshair.set()
-        }
+        return CGRect(
+            x: screen.frame.minX,
+            y: screen.frame.minY,
+            width: screen.frame.width,
+            height: screen.frame.height - menuBarHeight
+        )
+    }
+
+    /// 当前检测洞（本屏局部）：选区 > 悬停窗口 > 桌面目标（工作区/菜单栏）
+    private var detectionHoleLocal: CGRect? {
+        if let rect = highlightedRect { return rect }
+        if let hovered = effectiveHoveredLocal { return hovered }
+        guard isActive else { return nil }
+        return toLocal(desktopZoneFrame)
+    }
+
+    /// 本屏 UI 是否解锁显示：冻结帧就绪，或超时兜底（1.2s）。
+    /// 窗口本身从 begin() 起就在屏上吞事件（透明输入盾）——解锁前只有
+    /// 十字光标，冻结期误操作不会打到真实 app
+    private var uiVisible: Bool {
+        state.frozenImage(for: screen) != nil || state.uiFallback
     }
 
     var body: some View {
         ZStack {
-            // 冻结帧垫底：开始截图瞬间定格画面（抓帧完成前透出实时内容）
-            if let frozen = state.frozenImage(for: screen) {
-                Image(nsImage: frozen)
-                    .resizable()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isActive && uiVisible {
+                // 冻结帧垫底：开始截图瞬间定格画面（抓帧完成前透出实时内容）
+                if let frozen = state.frozenImage(for: screen) {
+                    Image(nsImage: frozen)
+                        .resizable()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                // 变暗遮罩（检测目标外；工作区目标只压暗顶部菜单栏条）
+                dimMask
+
+                // 检测框：选区 / 悬停窗口 / 工作区 / 菜单栏条
+                detectionHighlight
+
+                // 底部提示
+                VStack {
+                    Spacer()
+                    Text("拖动=画选区 · 单击检测框=截取 · 双击/空格=整屏 · Esc 取消")
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(.ultraThinMaterial))
+                        .padding(.bottom, 48)
+                }
+                .allowsHitTesting(false)
             }
-
-            // 变暗遮罩（选区/悬停窗口挖空）
-            dimMask
-
-            // 边框 + 尺寸标签 / 悬停窗口高亮 + 应用名标签
-            windowHighlight
-
-            // 底部提示
-            VStack {
-                Spacer()
-                Text("松手即编辑 · 拖边缘/角微调 · 拖内部移动 · 空格全屏 · Esc 取消")
-                    .font(.caption)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .padding(.bottom, 48)
-            }
-            .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(
+            // 步骤1 自由画：任意位置按下拖动都画新选区（Snipaste 手势——
+            // 画矩形与窗口选中互不冲突：拖动=画，单击=按检测框确认）。
+            // 拖动中磁吸按"选区边缘距窗口边缘 ≤8pt"实时吸附。
             DragGesture(minimumDistance: 2)
                 .onChanged { value in
-                    guard !state.locked else { return }
-                    isDragging = true
+                    // 拖动起手就激活本屏：活动屏按"最近一次 mouseMoved 所在屏"
+                    // 判定，但按住拖动只产生 mouseDragged（HoverTracker 不换屏）
+                    // ——热键触发时鼠标在 A 屏、人到 B 屏开始拖动的话，这里的
+                    // isActive 还是 A 屏，整次拖动会被静默吞掉（跨屏拖动死区）。
+                    // 收到拖动的恰是按下所在屏的覆盖层，就地把活动屏切过来
+                    if !isActive {
+                        guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int)
+                            .map(CGDirectDisplayID.init) else { return }
+                        state.activeDisplayID = id
+                    }
                     let start = toGlobal(value.startLocation)
                     let current = toGlobal(value.location)
-
-                    // 首次回调判定微调模式（对已有选区/悬停窗口框）：
-                    // 边缘(≤8pt)/四角 → 调整大小；内部 → 整体移动；外部 → 重新画。
-                    // 拖动悬停窗口框时先固化为选区（同样可移动/调边）
-                    if adjustKind == nil {
-                        var base = state.selectionRect
-                        if base == nil,
-                           let hovered = state.hoveredWindowFrame,
-                           hovered.insetBy(dx: -8, dy: -8).contains(start) {
-                            base = hovered
-                            state.selectionRect = hovered
-                        }
-                        if let existing = base {
-                            let tol: CGFloat = 8
-                            let nearMinX = abs(start.x - existing.minX) <= tol
-                            let nearMaxX = abs(start.x - existing.maxX) <= tol
-                            // AppKit y 向上：maxY 是视觉上边
-                            let nearMaxY = abs(start.y - existing.maxY) <= tol
-                            let nearMinY = abs(start.y - existing.minY) <= tol
-                            if nearMinX || nearMaxX || nearMaxY || nearMinY {
-                                adjustKind = .resize(
-                                    h: nearMinX ? .leading : nearMaxX ? .trailing : nil,
-                                    v: nearMaxY ? .top : nearMinY ? .bottom : nil
-                                )
-                            } else if existing.contains(start) {
-                                adjustKind = .move
-                            } else {
-                                adjustKind = .newDraw
-                            }
-                            adjustOrigin = existing
-                        } else {
-                            adjustKind = .newDraw
-                        }
-                    }
-
-                    switch adjustKind {
-                    case .move:
-                        state.selectionRect = adjustOrigin.offsetBy(
-                            dx: current.x - start.x,
-                            dy: current.y - start.y
-                        )
-                    case .resize(let h, let v):
-                        var rect = adjustOrigin
-                        let minSide: CGFloat = 8
-                        if h == .leading {
-                            rect.origin.x = min(current.x, adjustOrigin.maxX - minSide)
-                            rect.size.width = adjustOrigin.maxX - rect.minX
-                        } else if h == .trailing {
-                            rect.size.width = max(minSide, current.x - adjustOrigin.minX)
-                        }
-                        if v == .top {
-                            let top = max(current.y, adjustOrigin.minY + minSide)
-                            rect.size.height = top - adjustOrigin.minY
-                        } else if v == .bottom {
-                            rect.origin.y = min(current.y, adjustOrigin.maxY - minSide)
-                            rect.size.height = adjustOrigin.maxY - rect.minY
-                        }
-                        state.selectionRect = rect
-                    case .newDraw, nil, .none:
-                        var rect = CGRect(
-                            x: min(start.x, current.x),
-                            y: min(start.y, current.y),
-                            width: abs(current.x - start.x),
-                            height: abs(current.y - start.y)
-                        )
-                        // 磁吸：选区边接近窗口边（≤8pt）时吸附，参考 Snipaste。
-                        // 整屏伪窗口除外：贴屏幕边拖选区会被逐步吸成整屏，
-                        // 最终命中"≥90% 屏 = 整屏"判定导致区域截图变整屏
-                        if let target = state.hoveredWindowFrame,
-                           target.width < screen.frame.width * 0.98
-                            || target.height < screen.frame.height * 0.98 {
-                            rect = SelectionController.magnetized(rect, to: target)
-                        }
-                        state.selectionRect = rect
-                    }
+                    var rect = CGRect(
+                        x: min(start.x, current.x),
+                        y: min(start.y, current.y),
+                        width: abs(current.x - start.x),
+                        height: abs(current.y - start.y)
+                    )
+                    rect = magnetizing(rect)
+                    state.selectionRect = rect
                 }
                 .onEnded { _ in
-                    isDragging = false
-                    state.dragStart = nil
-                    adjustKind = nil
-                    adjustOrigin = .zero
-                    // 松手即确认：选区/微调完成直接进编辑器（Snipaste 式，
-                    // 无需再点确认）。Esc 从编辑器返回后可继续微调重截
+                    guard isActive else { return }
+                    // 步骤2：手画区域画完（松手）直接确定，进编辑器
                     if let rect = state.effectiveRect {
-                        Task { await complete(rect: rect) }
+                        confirm(rect)
+                    } else {
+                        // 误触的极小框不残留（否则会留一个挖洞残影并
+                        // 挡掉后续"单击检测框确认"）
+                        state.selectionRect = nil
                     }
                 }
         )
@@ -189,41 +170,19 @@ struct SelectionOverlayView: View {
                 return
             }
         }
-        .onContinuousHover { phase in
-            // 选区边缘/角 → 方向调整光标（内部 → 抓掌）；基线十字准星；
-            // 编辑锁定期间恢复箭头
-            switch phase {
-            case .active(let location):
-                guard !state.locked else {
-                    NSCursor.arrow.set()
-                    return
-                }
-                updateAdjustCursor(at: toGlobal(location))
-            case .ended:
-                NSCursor.crosshair.set()
-            @unknown default:
-                break
-            }
-        }
         .onTapGesture(count: 2) {
-            guard !state.locked else { return }
-            // 双击 → 全屏
-            captureFullScreen()
+            // 双击 → 含菜单栏整屏（兜底）
+            guard isActive else { return }
+            confirm(screen.frame)
         }
         .onTapGesture {
-            guard !state.locked else { return }
-            // 无选区：单击 = 截取悬停窗口；整屏伪窗口除外
-            // （单击桌面误触整屏；整屏走双击/空格专属入口）。
-            // "有选区时单击确认"已随"松手即编辑"移除（防确认竞态）
-            if state.selectionRect == nil,
-               let frame = state.hoveredWindowFrame,
-               frame.width < screen.frame.width * 0.98
-                || frame.height < screen.frame.height * 0.98 {
-                Task { await complete(rect: frame) }
+            // 单击确认当前检测框：悬停窗口（指针在其内）> 桌面目标（菜单栏条/工作区）
+            guard isActive, state.selectionRect == nil else { return }
+            if let frame = effectiveHoveredWindowFrame {
+                confirm(frame)
+            } else {
+                confirm(desktopZoneFrame)
             }
-        }
-        .onChange(of: state.selectionRect) { _, _ in
-            updateHover()
         }
         .background {
             HoverTrackerRepresentable(screen: screen, state: state, controller: controller)
@@ -232,41 +191,50 @@ struct SelectionOverlayView: View {
 
     // MARK: - 遮罩
 
-    /// 当前高亮区域（本屏局部坐标，SwiftUI 左上原点）
+    /// 当前选区（本屏局部坐标，SwiftUI 左上原点）
     private var highlightedRect: CGRect? {
         guard let global = state.effectiveRect else { return nil }
-        let local = CGRect(
-            x: global.minX - screen.frame.minX,
-            y: screen.frame.maxY - global.maxY, // AppKit 左下 → SwiftUI 左上
-            width: global.width,
-            height: global.height
-        )
+        let local = toLocal(global)
         guard local.intersects(CGRect(origin: .zero, size: screen.frame.size)) else { return nil }
         return local
     }
 
-    /// 命中窗口的 frame（本屏局部坐标，SwiftUI 左上原点）
-    private var hoveredWindowLocal: CGRect? {
-        guard let global = state.hoveredWindowFrame else { return nil }
-        return CGRect(
-            x: global.minX - screen.frame.minX,
-            y: screen.frame.maxY - global.maxY,
-            width: global.width,
-            height: global.height
-        )
+    /// 悬停窗口 frame（**仅当鼠标当前确实在其范围内**才有效）——
+    /// 防"窗口高亮残留 + 整屏误遮成黑"：悬浮面板自动收起/窗口移动后
+    /// hoveredWindow 未及时清空，直接画高亮/挖洞会把整屏遮成黑的
+    private var effectiveHoveredWindowFrame: CGRect? {
+        guard let frame = state.hoveredWindowFrame else { return nil }
+        let mouse = NSEvent.mouseLocation
+        guard frame.insetBy(dx: -6, dy: -6).contains(mouse) else { return nil }
+        return frame
+    }
+
+    private var effectiveHoveredLocal: CGRect? {
+        effectiveHoveredWindowFrame.map(toLocal)
     }
 
     @ViewBuilder
     private var dimMask: some View {
-        // 变暗遮罩：单个 Canvas + even-odd 填充画出圆角洞
-        // （比 mask 合成高效，又保留圆角观感）
-        let hole = highlightedRect ?? hoveredWindowLocal
-        let holeCoversScreen = hole.map {
-            $0.width * $0.height > screen.frame.width * screen.frame.height * 0.95
-        } ?? false
+        // 变暗遮罩（Canvas 绘制，洞外 0.55 黑）：
+        // - 选区/窗口/菜单栏目标：目标外全遮；
+        // - 工作区目标（≈整屏减去菜单栏）：只单独压暗被排除的菜单栏条；
+        // - 整屏目标（整屏窗口/全屏）不遮任何像素。
+        let hole = detectionHoleLocal
+        let area = screen.frame.width * screen.frame.height
+        let holeCovers = (hole?.width ?? 0) * (hole?.height ?? 0) > area * 0.95
+        // 工作区目标 = 无选区/无窗口悬停（指针须真在窗口内）时的大洞：
+        // 只压暗被排除的菜单栏条（整屏窗口/整屏选区悬停则完全不遮）
+        let isWorkspaceTarget = holeCovers
+            && state.selectionRect == nil
+            && effectiveHoveredWindowFrame == nil
+            && !mouseOnMenuBar
         Canvas { context, size in
             let bounds = CGRect(origin: .zero, size: size)
-            if let hole, !holeCoversScreen {
+            if isWorkspaceTarget {
+                // 工作区检测：仅压暗被排除的顶部菜单栏条
+                let strip = CGRect(x: 0, y: 0, width: size.width, height: menuBarHeight)
+                context.fill(Path(strip), with: .color(.black.opacity(0.45)))
+            } else if let hole, !holeCovers {
                 var path = Path(bounds)
                 path.addRoundedRect(
                     in: hole,
@@ -278,18 +246,90 @@ struct SelectionOverlayView: View {
                     with: .color(.black.opacity(0.55)),
                     style: FillStyle(eoFill: true)
                 )
-            } else {
-                // 无选区 / 悬停整屏：保持基础暗度（避免悬停桌面时遮罩突变）
-                context.fill(Path(bounds), with: .color(.black.opacity(0.3)))
             }
+            // 其余情况不遮任何像素（整屏/整屏窗口目标仅显示检测框）
         }
         .allowsHitTesting(false)
     }
 
-    /// 选区/窗口高亮边框颜色（设置页可调，默认系统蓝）
+    /// 选区边框颜色（设置页可调，默认系统蓝）
     @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = "3478F6"
     private var selectionBorderColor: Color {
         Color(hex: borderColorHex) ?? .blue
+    }
+
+    /// 自由画磁吸：对全部候选窗口（整屏伪窗口除外）试吸，选区某条边
+    /// 距某窗口对应边 ≤8pt 即吸附；多窗口同时临近时取位移最小者。
+    private func magnetizing(_ rect: CGRect) -> CGRect {
+        var best = rect
+        var bestMove = CGFloat.infinity
+        for hit in controller.windowHits
+        where hit.frame.width < screen.frame.width * 0.98
+            || hit.frame.height < screen.frame.height * 0.98 {
+            let snapped = SelectionController.magnetized(rect, to: hit.frame)
+            let move = abs(snapped.minX - rect.minX)
+                + abs(snapped.minY - rect.minY)
+                + abs(snapped.maxX - rect.maxX)
+                + abs(snapped.maxY - rect.maxY)
+            guard move > 0, move < bestMove else { continue }
+            bestMove = move
+            best = snapped
+        }
+        return best
+    }
+
+    /// 检测框通用：边框 + 可选顶部小标签 + 四角/四边圆点
+    /// （圆点 = 可编辑视觉提示：Snipaste 式，框出现即显示拖点；
+    /// 仅视觉，命中等在编辑器内，此处不允许命中避免抢手势）
+    private func detectFrame(
+        _ rect: CGRect,
+        corner: CGFloat,
+        label: String?,
+        width: CGFloat = 2,
+        showDots: Bool = false
+    ) -> some View {
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: corner)
+                .strokeBorder(selectionBorderColor, lineWidth: width)
+            if showDots {
+                editDots(in: rect, corner: corner)
+            }
+            if let label {
+                Text(label)
+                    .font(.caption2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.65)))
+                    .foregroundStyle(.white)
+                    .offset(y: -22)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: rect.width, height: rect.height)
+        .position(x: rect.midX, y: rect.midY)
+        .allowsHitTesting(false)
+    }
+
+    /// 框四角 + 四边中点圆点（白底彩边 + 深色描边阴影，10pt：
+    /// 深浅画面上都完整清晰，与编辑器手柄同款视觉）
+    private func editDots(in rect: CGRect, corner: CGFloat) -> some View {
+        let points: [(CGFloat, CGFloat)] = [
+            (0, 0), (rect.width / 2, 0), (rect.width, 0),
+            (0, rect.height / 2), (rect.width, rect.height / 2),
+            (0, rect.height), (rect.width / 2, rect.height), (rect.width, rect.height),
+        ]
+        return ZStack {
+            ForEach(0..<8, id: \.self) { i in
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 8, height: 8)
+                    .overlay {
+                        Circle().strokeBorder(selectionBorderColor, lineWidth: 1.5)
+                    }
+                    .shadow(color: .black.opacity(0.55), radius: 1, x: 0, y: 0.5)
+                    .position(x: points[i].0, y: points[i].1)
+            }
+        }
     }
 
     private func selectionBorder(_ rect: CGRect) -> some View {
@@ -297,8 +337,8 @@ struct SelectionOverlayView: View {
             RoundedRectangle(cornerRadius: 2)
                 .strokeBorder(selectionBorderColor, lineWidth: 1.5)
 
-            // 8 个拖动手柄（四角 + 四边中点，视觉提示可微调）
-            selectionHandles(in: rect)
+            // 画的过程中圆点即时可见（Snipaste：边画边看到可编辑框）
+            editDots(in: rect, corner: 2)
 
             Text("\(Int(rect.width)) × \(Int(rect.height))")
                 .font(.caption2.monospacedDigit())
@@ -313,108 +353,36 @@ struct SelectionOverlayView: View {
         .allowsHitTesting(false)
     }
 
-    /// 选区手柄（白底蓝边小方块；命中判定由手势层的 8pt 边缘热区负责）。
-    /// position 相对手柄层布局空间（= 选区尺寸），必须用相对坐标
-    private func selectionHandles(in rect: CGRect) -> some View {
-        let points: [(CGFloat, CGFloat)] = [
-            (0, 0), (rect.width / 2, 0), (rect.width, 0),
-            (0, rect.height / 2), (rect.width, rect.height / 2),
-            (0, rect.height), (rect.width / 2, rect.height), (rect.width, rect.height),
-        ]
-        return ZStack {
-            ForEach(0..<8, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.white)
-                    .frame(width: 8, height: 8)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 2)
-                            .strokeBorder(selectionBorderColor, lineWidth: 1.5)
-                    }
-                    .position(x: points[i].0, y: points[i].1)
-            }
-        }
-    }
-
-    /// 悬停窗口高亮框 + 应用·标题标签
+    /// 检测框：手画选区（带尺寸）/ 悬停窗口 / 桌面工作区 / 菜单栏条
     @ViewBuilder
-    private var windowHighlight: some View {
-        if state.locked {
-            // 编辑阶段：遮罩只保留暗背景+挖洞（编辑器已就位），
-            // 边框/标签/手柄/悬停高亮全部隐藏
-        } else if let rect = highlightedRect {
+    private var detectionHighlight: some View {
+        if let rect = highlightedRect {
             selectionBorder(rect)
-        } else if let hovered = hoveredWindowLocal {
-            // 圆角贴合：macOS 标准窗口圆角 10pt；全屏窗口（伪窗口）无圆角
+        } else if let hovered = effectiveHoveredLocal {
+            // 圆角贴合：macOS 标准窗口圆角 10pt；全屏窗口无圆角。
+            // 框直接带四角/四边可拖圆点（视觉提示，点击/拖动手势仍统一）
             let coversScreen = hovered.width >= screen.frame.width * 0.995
                 && hovered.height >= screen.frame.height * 0.995
-            ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: coversScreen ? 0 : 10)
-                    .strokeBorder(selectionBorderColor, lineWidth: 2)
-                if !coversScreen {
-                    // 窗口框同样提供拖动手柄（拖动即固化为选区可微调）
-                    selectionHandles(in: hovered)
-                }
-                if let label = state.hoveredWindow?.label {
-                    Text(label)
-                        .font(.caption2)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(.black.opacity(0.65)))
-                        .foregroundStyle(.white)
-                        .offset(y: -26)
-                        .lineLimit(1)
-                }
+            detectFrame(
+                hovered,
+                corner: coversScreen ? 0 : 10,
+                label: state.hoveredWindow?.label,
+                showDots: true
+            )
+        } else if isActive {
+            let target = toLocal(desktopZoneFrame)
+            if mouseOnMenuBar {
+                // 菜单栏条是独立检测区：只框这一条
+                detectFrame(target, corner: 0, label: "菜单栏 · 单击截取", width: 2)
+            } else {
+                // 工作区（整屏不含顶部菜单栏）：菜单栏条单独压暗
+                detectFrame(target, corner: 0, label: "工作区 · 单击截取", width: 1.5)
             }
-            .frame(width: hovered.width, height: hovered.height)
-            .position(x: hovered.midX, y: hovered.midY)
-            .allowsHitTesting(false)
-        }
-    }
-
-    // MARK: - 动作
-
-    private func captureFullScreen() {
-        // 空格/双击：直接截全屏进编辑器（不再停留遮罩）
-        Task { await complete(rect: screen.frame) }
-    }
-
-    private func updateHover() {
-        // 拖拽中/编辑锁定时不更新悬停
-        guard !isDragging, !state.locked else { return }
-        let mouse = NSEvent.mouseLocation
-        let local = CGPoint(x: mouse.x - screen.frame.minX, y: mouse.y - screen.frame.minY)
-        guard local.x >= 0, local.y >= 0,
-              local.x <= screen.frame.width, local.y <= screen.frame.height
-        else { return }
-        state.hoveredWindow = controller.windowHit(at: mouse)
-    }
-
-    private func complete(rect: CGRect) async {
-        // 防重入：松手自动确认后、capture 完成前的窗口期，单击/回车
-        // 可能再次触发确认（重复截图/双编辑器）；锁定后同样忽略
-        guard !state.completing, !state.locked else { return }
-        state.completing = true
-        let result = await controller.capture(rect: rect)
-        completion(result)
-    }
-}
-
-// MARK: - 反向遮罩（挖洞）
-
-extension View {
-    /// 在视图上挖出 content 形状的透明区
-    func reverseMask<Mask: View>(@ViewBuilder _ content: () -> Mask) -> some View {
-        self.mask {
-            ZStack {
-                Rectangle().fill(.white)
-                content().blendMode(.destinationOut)
-            }
-            .compositingGroup()
         }
     }
 }
 
-// MARK: - 悬停跟踪（NSView 层，SwiftUI onHover 在全屏窗口不可靠）
+// MARK: - 悬停跟踪 + 活动屏切换 + 十字光标（NSView 层，SwiftUI onHover 全屏窗口不可靠）
 
 private final class HoverTracker: NSView {
     let screen: NSScreen
@@ -448,11 +416,22 @@ private final class HoverTracker: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        // 鼠标落点屏 = 活动屏（该屏才有遮罩/UI；跨屏移动即切换）
+        if let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int)
+            .map(CGDirectDisplayID.init) {
+            state.activeDisplayID = id
+        }
         let global = NSPoint(
             x: screen.frame.minX + event.locationInWindow.x,
             y: screen.frame.minY + event.locationInWindow.y
         )
         state.hoveredWindow = controller.windowHit(at: global)
+    }
+
+    /// 步骤1：覆盖层内基线光标 = 大号十字准星（进入截图即生效，无需先动
+    /// 鼠标；Snipaste 选区全程大十字——窗口选中/边缘微调都在编辑器内）
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: CaptureCursor.crosshair)
     }
 }
 

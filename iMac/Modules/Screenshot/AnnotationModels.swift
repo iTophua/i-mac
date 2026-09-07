@@ -136,7 +136,17 @@ final class AnnotationViewModel: ObservableObject {
     }
 
     @Published var annotations: [Annotation] = []
-    @Published var redoStack: [Annotation] = []
+
+    /// 撤销/重做历史：结构化操作记录（新增/删除/清空/复制），每种操作可逆，
+    /// redo 与 undo 严格对称——撤销删除=原位恢复，撤销清空=整体还原
+    /// （旧实现"撤销永远弹最后一个标注"会在 删除/移动 后撤销错对象）。
+    private enum HistoryOp {
+        case add(Annotation)                            // 新增（画完/文字/序号/⌥复制）
+        case remove(Int, Annotation)                    // 删除（记原位）
+        case clear(removed: [Annotation], number: Int)  // 清空
+    }
+    private var undoStack: [HistoryOp] = []
+    private var redoStack: [HistoryOp] = []
     /// 当前工具；nil = 无工具（默认），画布拖动用于移动编辑器窗口，
     /// 不会误画标注。再次点击已选中的工具也会回到 nil。
     @Published var currentTool: Tool?
@@ -229,13 +239,19 @@ final class AnnotationViewModel: ObservableObject {
         }
     }
 
-    /// 清空全部标注（工具栏"清除"按钮）
+    /// 清空全部标注（工具栏"清除"按钮；可撤销——撤销整体还原）
     func clearAnnotations() {
         guard !annotations.isEmpty else { return }
+        push(.clear(removed: annotations, number: nextNumber))
         annotations.removeAll()
-        redoStack.removeAll()
         selectedID = nil
         nextNumber = 1
+    }
+
+    /// 记录一步可撤销操作（任何新操作使重做分支失效）
+    private func push(_ op: HistoryOp) {
+        undoStack.append(op)
+        redoStack.removeAll()
     }
 
     // 属性显示/应用：选中标注优先；无选中时读写当前工具的独立样式
@@ -311,7 +327,7 @@ final class AnnotationViewModel: ObservableObject {
     func deleteSelected() {
         guard let index = selectedIndex else { return }
         let removed = annotations.remove(at: index)
-        redoStack.append(removed)
+        push(.remove(index, removed))
         if case .number(let n) = removed.kind {
             nextNumber = max(1, n)
         }
@@ -397,7 +413,7 @@ final class AnnotationViewModel: ObservableObject {
             stroked: selected.stroked
         )
         annotations.append(copy)
-        redoStack.removeAll()
+        push(.add(copy))
         selectedID = copy.id
     }
 
@@ -425,23 +441,57 @@ final class AnnotationViewModel: ObservableObject {
     @Published var draftAnnotation: Annotation?
     var draftStart: CGPoint?
 
-    var canUndo: Bool { !annotations.isEmpty }
+    var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
     func undo() {
-        guard let last = annotations.popLast() else { return }
-        if case .number(let n) = last.kind {
-            nextNumber = max(1, n)
-        }
-        redoStack.append(last)
+        guard let op = undoStack.popLast() else { return }
+        apply(op, redo: false)
+        redoStack.append(op)
     }
 
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        if case .number(let n) = next.kind {
-            nextNumber = max(1, n + 1)
+        guard let op = redoStack.popLast() else { return }
+        apply(op, redo: true)
+        undoStack.append(op)
+    }
+
+    /// 应用一步操作的撤销/重做效果（互逆，序号计数同步回退/前进）
+    private func apply(_ op: HistoryOp, redo: Bool) {
+        switch op {
+        case .add(let annotation):
+            if redo {
+                annotations.append(annotation)
+                if case .number(let n) = annotation.kind {
+                    nextNumber = max(1, n + 1)
+                }
+            } else {
+                annotations.removeAll { $0.id == annotation.id }
+                if selectedID == annotation.id { selectedID = nil }
+                if case .number(let n) = annotation.kind {
+                    nextNumber = max(1, n)
+                }
+            }
+        case .remove(let index, let annotation):
+            if redo {
+                annotations.removeAll { $0.id == annotation.id }
+                if selectedID == annotation.id { selectedID = nil }
+                if case .number(let n) = annotation.kind {
+                    nextNumber = max(1, n)
+                }
+            } else {
+                annotations.insert(annotation, at: min(index, annotations.count))
+            }
+        case .clear(let removed, let number):
+            if redo {
+                annotations.removeAll()
+                selectedID = nil
+                nextNumber = 1
+            } else {
+                annotations = removed
+                nextNumber = number
+            }
         }
-        annotations.append(next)
     }
 
     /// 切换工具（选中标注取消——设置三角/样式作用域跟随当前工具；
@@ -573,7 +623,7 @@ final class AnnotationViewModel: ObservableObject {
             nextNumber = max(1, n + 1)
         }
         annotations.append(annotation)
-        redoStack.removeAll()
+        push(.add(annotation))
         // 画完即选中（Snipaste 式：立即可拖动/调大小/删除）
         selectedID = annotation.id
     }
@@ -636,6 +686,7 @@ final class AnnotationViewModel: ObservableObject {
 
     func clearAll() {
         annotations.removeAll()
+        undoStack.removeAll()
         redoStack.removeAll()
         nextNumber = 1
     }

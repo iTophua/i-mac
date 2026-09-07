@@ -1,0 +1,283 @@
+import AppKit
+import CoreGraphics
+import ScreenCaptureKit
+
+extension CGRect {
+    var area: CGFloat { width * height }
+}
+
+/// 截图像素管线（流程步骤1"冻结屏幕"与步骤2"按区域取图"的底层）：
+/// - 冻结帧：进入截图瞬间用 ScreenCaptureKit 给每屏抓一帧垫在遮罩下，
+///   选区期间画面定格（视频/监控数值不再变动），确认时直接从冻结帧裁剪；
+/// - 抓取：冻结帧优先（所见即所得、确认零延迟），失败退 SCK 实时抓，
+///   再退 screencapture CLI 兜底；统一做色彩空间匹配与刘海填充。
+enum CaptureEngine {
+    // MARK: - SCK 显示器枚举（预热）
+
+    /// 预热的可录制 display（SCK 枚举有异步开销，选区开始时预热）
+    private static var sharedDisplays: [SCDisplay] = []
+
+    /// 预热 SCK 内容枚举（避免首次截图多等一轮异步枚举）
+    static func warmUp() {
+        guard sharedDisplays.isEmpty else { return }
+        Task {
+            await loadDisplays()
+        }
+    }
+
+    /// 枚举 SCK 显示器（幂等；冻结帧等依赖完整列表的调用方 await 它）
+    static func loadDisplays() async {
+        guard sharedDisplays.isEmpty else { return }
+        if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+            sharedDisplays = content.displays
+        }
+    }
+
+    static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        // NSNumber 只能桥接 Int 等；as? UInt32 恒 nil
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int)
+            .map(CGDirectDisplayID.init)
+    }
+
+    // MARK: - 步骤1 冻结屏幕
+
+    /// 实测本进程能否截屏。授权"已授予"≠"本进程已生效"——macOS 在系统设置
+    /// 里打开开关后，部分版本要求重启才对运行中进程放行，部分版本立即生效。
+    /// 用最小代价抓主屏角落 8×8 实测（无权限/未生效时 SCK 直接抛错），
+    /// 供授权翻转后的免重启判定。只在 preflight 已通过时调用，不会触发弹窗。
+    static func probeScreenCaptureEffective() async -> Bool {
+        await loadDisplays()
+        guard let mainScreen = NSScreen.screens.first ?? NSScreen.screens.first else { return false }
+        guard let (filter, config) = streamSetup(for: CGRect(x: mainScreen.frame.minX, y: mainScreen.frame.minY, width: 8, height: 8)) else {
+            return false
+        }
+        return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)) != nil
+    }
+
+    /// 抓取单屏冻结帧（失败返回 nil——该屏遮罩保持实时透出，不影响其他屏）
+    static func freezeFrame(for screen: NSScreen) async -> NSImage? {
+        guard let (filter, config) = streamSetup(for: screen.frame) else { return nil }
+        do {
+            let raw = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let cg = colorMatched(raw, rect: screen.frame)
+            return NSImage(cgImage: cg, size: screen.frame.size)
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - 步骤2 按区域取图
+
+    /// 抓取选区：冻结帧裁剪 → SCK 实时 → CLI 兜底，含刘海填充。
+    /// frozenFrames 为当前会话的各屏冻结帧（可为空——冻结不可用时走实时抓）。
+    static func captureImage(
+        rect: CGRect,
+        frozenFrames: [CGDirectDisplayID: NSImage]
+    ) async -> CGImage? {
+        var cgImage = frozenCrop(rect: rect, frozenFrames: frozenFrames)
+        if cgImage == nil,
+           let (filter, config) = streamSetup(for: rect),
+           let captured = try? await SCScreenshotManager.captureImage(
+               contentFilter: filter,
+               configuration: config
+           ) {
+            cgImage = colorMatched(captured, rect: rect)
+        }
+        if cgImage == nil {
+            cgImage = captureFallback(rect: rect)
+        }
+        guard var image = cgImage else { return nil }
+
+        // 统一刘海后处理：只要覆盖了主屏刘海区域就用菜单栏邻近像素填平
+        // （系统整屏输出在刘海处是黑块）
+        if let mainScreen = NSScreen.screens.first,
+           let filled = fillNotchIfNeeded(image, captureRect: rect, mainScreen: mainScreen) {
+            image = filled
+        }
+        return image
+    }
+
+    /// 从冻结帧裁剪选区（选区完全在某屏内时可用；否则返回 nil 走实时抓取）
+    private static func frozenCrop(
+        rect: CGRect,
+        frozenFrames: [CGDirectDisplayID: NSImage]
+    ) -> CGImage? {
+        guard !frozenFrames.isEmpty else { return nil }
+        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        for screen in NSScreen.screens ?? [] {
+            guard screen.frame.contains(rect),
+                  let displayID = displayID(for: screen),
+                  let nsImage = frozenFrames[displayID],
+                  let cg = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+            let scaleX = CGFloat(cg.width) / screen.frame.width
+            let scaleY = CGFloat(cg.height) / screen.frame.height
+            // AppKit rect（左下原点）→ 冻结帧图像坐标（CG 左上原点、屏内）
+            let crop = CGRect(
+                x: (rect.minX - screen.frame.minX) * scaleX,
+                y: (mainMaxY - rect.maxY - screen.frame.minY) * scaleY,
+                width: rect.width * scaleX,
+                height: rect.height * scaleY
+            ).integral
+            return cg.cropping(to: crop)
+        }
+        return nil
+    }
+
+    /// SCK 抓帧配置（filter + 输出配置）
+    private static func streamSetup(
+        for rect: CGRect
+    ) -> (SCContentFilter, SCStreamConfiguration)? {
+        // 预热的 shareable content 里找覆盖选区的 display
+        guard let display = sharedDisplays.first(where: { $0.frame.intersects(rect) }) else {
+            return nil
+        }
+        let filter = SCContentFilter(
+            display: display,
+            excludingApplications: [],
+            exceptingWindows: []
+        )
+        // AppKit rect（左下原点）→ CG 全局 rect（左上原点）
+        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? rect.maxY
+        let cgRect = CGRect(
+            x: rect.minX,
+            y: mainMaxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+        // 输出按选区所在屏的真实缩放（Retina=2）取原生像素：冻结帧按
+        // 屏点铺满、导出按像素裁剪都依赖它。曾用 SCDisplay.width/frame.width
+        // 计算——SCDisplay 宽高与 frame 同为逻辑单位（实测 1512/1512），
+        // 在 @2x 屏上得到 1x 帧，整幅画面与全部导出发虚、分辨率减半。
+        let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(rect) }
+            ?? NSScreen.main
+        let scale = max(1, screen?.backingScaleFactor ?? 1)
+        let config = SCStreamConfiguration()
+        config.width = Int((rect.width * scale).rounded())
+        config.height = Int((rect.height * scale).rounded())
+        config.sourceRect = CGRect(
+            x: cgRect.minX - display.frame.minX,
+            y: cgRect.minY - display.frame.minY,
+            width: rect.width,
+            height: rect.height
+        )
+        config.showsCursor = false
+        config.captureResolution = .best
+        return (filter, config)
+    }
+
+    /// 抓帧色彩空间按屏幕标记：SCK 输出的 CGImage 若与屏幕色彩
+    /// 特性不匹配（如 P3 屏按 sRGB 解释），显示/导出都会偏色
+    private static func colorMatched(_ image: CGImage, rect: CGRect) -> CGImage {
+        let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(rect) }
+        guard let cs = screen?.colorSpace?.cgColorSpace else { return image }
+        return image.copy(colorSpace: cs) ?? image
+    }
+
+    /// screencapture CLI 兜底（SCK 失败时）
+    private static func captureFallback(rect: CGRect) -> CGImage? {
+        let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("imac-shot-\(UUID().uuidString).png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+
+        var arguments: [String]
+        if let (_, screen) = dominantScreen(for: rect) {
+            let displayIndex = (NSScreen.screens ?? []).firstIndex(of: screen).map { $0 + 1 } ?? 1
+            arguments = ["-x", "-D\(displayIndex)", "-t", "png", tmpURL.path]
+        } else {
+            guard let mainFrame = NSScreen.screens.first?.frame else { return nil }
+            let topY = mainFrame.maxY - (rect.origin.y + rect.height)
+            arguments = ["-x", "-R\(Int(rect.minX)),\(Int(topY)),\(Int(rect.width)),\(Int(rect.height))", "-t", "png", tmpURL.path]
+        }
+        process.arguments = arguments
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return nil
+        }
+        guard process.terminationStatus == 0,
+              let image = NSImage(contentsOf: tmpURL)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        try? FileManager.default.removeItem(at: tmpURL)
+        return image
+    }
+
+    /// 选区覆盖 ≥90% 面积的屏（用于整屏按显示器截取）
+    private static func dominantScreen(for rect: CGRect) -> (CGFloat, NSScreen)? {
+        var best: (CGFloat, NSScreen)?
+        for screen in NSScreen.screens ?? [] {
+            let intersection = rect.intersection(screen.frame)
+            guard !intersection.isNull else { continue }
+            let coverage = intersection.area / screen.frame.area
+            if coverage > 0.9, coverage > (best?.0 ?? 0) {
+                best = (coverage, screen)
+            }
+        }
+        return best
+    }
+
+    /// 刘海填充：captureRect 覆盖主屏刘海区域时，把对应像素块用
+    /// 左侧菜单栏像素条拉伸填平。非刘海屏 / 无交集返回 nil。
+    private static func fillNotchIfNeeded(
+        _ image: CGImage,
+        captureRect: CGRect,
+        mainScreen: NSScreen
+    ) -> CGImage? {
+        guard let leftArea = mainScreen.auxiliaryTopLeftArea,
+              let rightArea = mainScreen.auxiliaryTopRightArea,
+              rightArea.minX - leftArea.maxX > 1
+        else { return nil }
+
+        // 刘海全局矩形（主屏 AppKit 坐标；主屏 origin 为 (0,0)）
+        let notchGlobal = CGRect(
+            x: leftArea.maxX,
+            y: leftArea.minY,
+            width: rightArea.minX - leftArea.maxX,
+            height: leftArea.height
+        )
+        let intersection = notchGlobal.intersection(captureRect)
+        guard !intersection.isNull, intersection.area > 0 else { return nil }
+
+        // 逻辑坐标 → 截图像素。注意两套原点：cropping(to:) 用图像坐标（左上），
+        // CGContext.draw 的目标 rect 用 context 坐标（左下）——
+        // 刘海在图像顶部，画到 context 必须换算到 y = height - 顶偏移 - 高
+        let scaleX = CGFloat(image.width) / captureRect.width
+        let scaleY = CGFloat(image.height) / captureRect.height
+        let topOffsetPx = (captureRect.maxY - intersection.maxY) * scaleY
+        let fillWidthPx = intersection.width * scaleX
+        let fillHeightPx = intersection.height * scaleY
+        let fillX = (intersection.minX - captureRect.minX) * scaleX
+        let fillRect = CGRect(
+            x: fillX,
+            y: CGFloat(image.height) - topOffsetPx - fillHeightPx,
+            width: fillWidthPx,
+            height: fillHeightPx
+        )
+        // 边界守卫：允许贴边（刘海贴图像顶部，maxY == height 合法），
+        // 只排除真正越界；用 < 会把贴边填充整个拦掉
+        guard fillRect.minX > 4, fillRect.width > 1,
+              image.width > Int(fillRect.maxX), fillRect.maxY <= CGFloat(image.height)
+        else { return nil }
+
+        // 刘海左侧的窄像素条（菜单栏色）水平拉伸填充（图像坐标：左上原点）
+        let stripRect = CGRect(x: fillX - 4, y: topOffsetPx, width: 2, height: fillHeightPx)
+
+        let output = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        guard let output,
+              let strip = image.cropping(to: stripRect.integral)
+        else { return nil }
+        output.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+        output.interpolationQuality = .medium
+        output.draw(strip, in: fillRect)
+        return output.makeImage()
+    }
+}

@@ -1,15 +1,19 @@
 #!/bin/bash
 # iMac 构建 + 稳定签名脚本
-# 为什么需要：Debug 默认临时签名（adhoc），每次构建指纹变化，系统 TCC 会把
-# 新构建当成陌生 app 导致辅助功能/屏幕录制授权失效。用固定证书重签后，
-# 授权一次永久有效。
+# 为什么需要：TCC（屏幕录制/辅助功能授权）按"指定要求"（签名身份的
+# certificate root 哈希）识别 app，身份一变授权即失效。
 #
-# 证书策略（按序尝试，取第一个可用的）：
-#   1. Apple Development 证书（正规身份）
-#   2. iMac Local Signing（本地自签证书，.certs/ 内可重建）
+# 证书策略（唯一，不再按序尝试）：
+#   iMac Local Signing（本地自签证书，.certs/ 内可重建）
 #
-# 本地自签证书说明：Apple 证书钥匙串 ACL 失效时（报 errSecInternalComponent）的
-# 兜底方案，签名身份同样稳定。重建方法：
+# 历史教训：曾按序尝试 Apple Development → 本地证书。Apple 证书在 CLI 下
+# 有钥匙串 ACL 问题（errSecInternalComponent）时好时坏，两种身份交替
+# 出现 → TCC 每次都当陌生 app → 每次构建都要重新授权。
+# 现已在 project.yml 钉死 CODE_SIGN_IDENTITY（Manual + 本地证书），
+# Xcode/裸 xcodebuild/build.sh 三条路径签名一致；本脚本的重签仅兜底校验。
+# 注意：若重建过证书（哈希变了），需重新授权一次，之后继续持久。
+#
+# 本地自签证书重建方法（仅证书丢失时，重建 = 换身份 = 需重新授权一次）：
 #   cd .certs
 #   openssl req -x509 -newkey rsa:2048 -keyout imac_local.key -out imac_local.crt \
 #     -days 3650 -nodes -subj "/CN=iMac Local Signing/O=iMac Personal" \
@@ -23,7 +27,6 @@
 set -e
 cd "$(dirname "$0")"
 
-APPLE_IDENTITY="Apple Development: godlith@126.com (5J25TCL9RY)"
 LOCAL_IDENTITY="iMac Local Signing"
 
 echo "==> 构建…"
@@ -35,14 +38,15 @@ if [ -z "$APP" ]; then
     exit 1
 fi
 
-echo "==> 稳定签名…"
-if codesign --force --sign "$APPLE_IDENTITY" "$APP" 2>/dev/null; then
-    echo "    使用 Apple 开发证书"
-else
-    codesign --force --sign "$LOCAL_IDENTITY" "$APP"
-    echo "    使用本地自签证书（Apple 证书不可用：errSecInternalComponent）"
-fi
+echo "==> 固定身份签名（iMac Local Signing）…"
+codesign --force --sign "$LOCAL_IDENTITY" "$APP"
 codesign --verify "$APP"
+# 注意：Authority 行只在 verbose≥2 时输出（-dv 拿不到，会误报）
+AUTH=$(codesign -dvv "$APP" 2>&1 | grep -m1 "^Authority=" || true)
+if [ "$AUTH" != "Authority=iMac Local Signing" ]; then
+    echo "❌ 签名身份异常，实际为：${AUTH:-<空>}（应固定为 iMac Local Signing）"
+    exit 1
+fi
 
 echo "==> 完成: $APP"
 if pgrep -x iMac >/dev/null; then

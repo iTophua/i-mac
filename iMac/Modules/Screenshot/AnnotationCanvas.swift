@@ -1,0 +1,343 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 步骤4 标注层：渲染 + 选中态交互（画布上的标注绘制/手柄/删除）
+//
+// 主体见 ScreenshotEditorView.swift；标注数据模型见 AnnotationModels.swift。
+
+extension ScreenshotEditorView {
+    /// 冻结帧像素密度（像素/点；预览线宽/字号换算）
+    var previewPixelScale: CGFloat {
+        guard let cg = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              frozenFrame.width > 0 else { return 1 }
+        return CGFloat(cg.width) / frozenFrame.width
+    }
+
+    /// 标注层：全部标注 + 拖拽中的草稿 + 选中/hover 包围框
+    func annotationLayer(geometry: GeometryProxy) -> some View {
+        Canvas { context, size in
+            for annotation in viewModel.annotations + (viewModel.draftAnnotation.map { [$0] } ?? []) {
+                draw(annotation, in: &context, canvasSize: size)
+            }
+            // 选中标注的虚线包围框（提示属性修改/拖动/删除目标）
+            if let selected = viewModel.selectedAnnotation {
+                let rect = CGRect(
+                    x: selected.rect.minX * size.width - 3,
+                    y: selected.rect.minY * size.height - 3,
+                    width: selected.rect.width * size.width + 6,
+                    height: selected.rect.height * size.height + 6
+                )
+                context.stroke(
+                    Path(rect),
+                    with: .color(.accentColor),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
+            }
+            // hover 标注的浅色提示框（无工具态，未选中的）
+            if let hoverID = hoverAnnotationID,
+               hoverID != viewModel.selectedID,
+               let hovered = viewModel.annotations.first(where: { $0.id == hoverID }) {
+                let rect = CGRect(
+                    x: hovered.rect.minX * size.width - 2,
+                    y: hovered.rect.minY * size.height - 2,
+                    width: hovered.rect.width * size.width + 4,
+                    height: hovered.rect.height * size.height + 4
+                )
+                context.stroke(
+                    Path(rect),
+                    with: .color(.white.opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                )
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// 选中标注的浮动删除按钮（选中框右上角，clamp 在画布内）
+    func deleteHandle(for rect: CGRect, geometrySize: CGSize) -> some View {
+        Button {
+            viewModel.deleteSelected()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.red.opacity(0.9)))
+                .overlay {
+                    Circle().strokeBorder(.white.opacity(0.6), lineWidth: 0.5)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("删除此标注（⌫）")
+        .position(
+            x: min(max(rect.maxX * geometrySize.width + 2, 12), geometrySize.width - 4),
+            y: min(max(rect.minY * geometrySize.height - 12, 12), geometrySize.height - 4)
+        )
+        .zIndex(6)
+    }
+
+    /// 选中标注的尺寸手柄：4 角 + 4 边中点（⇧ 拖角等比）
+    func resizeHandles(for rect: CGRect, geometrySize: CGSize) -> some View {
+        ZStack {
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .leading, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .trailing, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .leading, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .trailing, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.midX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .none, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.midX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .none, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.midY * geometrySize.height),
+                horizontal: .leading, vertical: .none, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.midY * geometrySize.height),
+                horizontal: .trailing, vertical: .none, geometrySize: geometrySize
+            )
+        }
+        .zIndex(7)
+    }
+
+    /// 单个尺寸手柄（白底蓝边小方块，热区外扩）
+    private func resizeHandle(
+        at point: CGPoint,
+        horizontal: AnnotationViewModel.ResizeAxisH,
+        vertical: AnnotationViewModel.ResizeAxisV,
+        geometrySize: CGSize
+    ) -> some View {
+        RoundedRectangle(cornerRadius: 2)
+            .fill(Color.white)
+            .frame(width: 9, height: 9)
+            .overlay {
+                RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            }
+            .padding(4) // 热区外扩
+            .contentShape(Rectangle())
+            .position(point)
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        // 首次回调快照原 rect（锚 = original 的对边/对角）
+                        if resizeOriginal == nil, let selected = viewModel.selectedAnnotation {
+                            resizeOriginal = selected.rect
+                        }
+                        guard let original = resizeOriginal else { return }
+                        viewModel.resizeSelected(
+                            to: normalize(value.location, in: geometrySize),
+                            from: original,
+                            horizontal: horizontal,
+                            vertical: vertical
+                        )
+                    }
+                    .onEnded { _ in
+                        resizeOriginal = nil
+                    }
+            )
+    }
+
+    // MARK: - 标注绘制（预览与导出共用同一套几何公式）
+
+    private func draw(_ annotation: Annotation, in context: inout GraphicsContext, canvasSize: CGSize) {
+        let rect = CGRect(
+            x: annotation.rect.origin.x * canvasSize.width,
+            y: annotation.rect.origin.y * canvasSize.height,
+            width: annotation.rect.width * canvasSize.width,
+            height: annotation.rect.height * canvasSize.height
+        )
+        let color = Color(nsColor: annotation.color)
+        let fillColor = annotation.fillColor.map { Color(nsColor: $0) }
+        let lineWidth = max(1.5, annotation.lineWidth / previewPixelScale)
+        let dash = annotation.lineStyle.dash(for: lineWidth)
+
+        switch annotation.kind {
+        case .rectangle:
+            if let fillColor {
+                context.fill(Path(rect), with: .color(fillColor.opacity(0.35)))
+            }
+            let path = Path(rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
+
+        case .ellipse:
+            if let fillColor {
+                context.fill(Path(ellipseIn: rect), with: .color(fillColor.opacity(0.35)))
+            }
+            let path = Path(ellipseIn: rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
+
+        case .arrow:
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
+            drawPreviewArrowHead(&context, head: CGPoint(x: rect.maxX, y: rect.maxY),
+                                 tail: CGPoint(x: rect.minX, y: rect.minY), color: color, width: lineWidth)
+
+        case .line:
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
+
+        case .pen(let points):
+            var path = Path()
+            guard let first = points.first else { break }
+            path.move(to: denormalize(first, canvasSize))
+            for point in points.dropFirst() {
+                path.addLine(to: denormalize(point, canvasSize))
+            }
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: dash))
+
+        case .text(let text):
+            // 字号 = lineWidth×5（导出同公式）；fillColor = 色块+白字，否则纯色字；
+            // stroked = 8 向偏移描边（近似 NSAttributedString 外描边）
+            let fontSize = max(11, annotation.lineWidth * 5 / previewPixelScale)
+            let pad: CGFloat = 7
+            if let fillColor {
+                let box = Path(roundedRect: rect, cornerRadius: 5)
+                context.fill(box, with: .color(fillColor.opacity(0.92)))
+            }
+            let textColor: Color = fillColor != nil ? .white : color
+            let resolved = context.resolve(
+                Text(text)
+                    .font(.system(size: fontSize, weight: .bold))
+                    .foregroundColor(textColor)
+            )
+            // 宽裕 proposal：仅在文字自身含 \n 处换行（多行）
+            let textSize = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
+            let center = CGPoint(x: rect.minX + pad + textSize.width / 2, y: rect.minY + pad + textSize.height / 2)
+            if annotation.stroked {
+                let strokeColor: Color = fillColor != nil ? .black : .white
+                let strokeText = context.resolve(
+                    Text(text)
+                        .font(.system(size: fontSize, weight: .bold))
+                        .foregroundColor(strokeColor)
+                )
+                for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    context.draw(
+                        strokeText,
+                        at: CGPoint(x: center.x + dx * 1.2, y: center.y + dy * 1.2)
+                    )
+                }
+            }
+            context.draw(resolved, at: center)
+
+        case .mosaic, .blur:
+            if let tile = effectTile(for: annotation) {
+                context.draw(Image(nsImage: tile), in: rect)
+            } else {
+                context.fill(Path(rect), with: .color(.gray.opacity(0.5)))
+            }
+
+        case .number(let number):
+            let diameter = max(22, lineWidth * 7)
+            // 锚点 = rect 中心（addNumber 放的框以点击点为中心）
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let circle = CGRect(
+                x: center.x - diameter / 2,
+                y: center.y - diameter / 2,
+                width: diameter,
+                height: diameter
+            )
+            context.fill(Path(ellipseIn: circle), with: .color(color))
+            context.draw(
+                Text("\(number)")
+                    .font(.system(size: diameter * 0.5, weight: .bold))
+                    .foregroundColor(.white),
+                at: CGPoint(x: circle.midX, y: circle.midY)
+            )
+        }
+    }
+
+    private func drawPreviewArrowHead(
+        _ context: inout GraphicsContext,
+        head: CGPoint,
+        tail: CGPoint,
+        color: Color,
+        width: CGFloat
+    ) {
+        let angle = atan2(head.y - tail.y, head.x - tail.x)
+        let length = max(8, width * 3.5)
+        var path = Path()
+        path.move(to: head)
+        path.addLine(to: CGPoint(x: head.x - length * cos(angle - .pi / 6), y: head.y - length * sin(angle - .pi / 6)))
+        path.addLine(to: CGPoint(x: head.x - length * cos(angle + .pi / 6), y: head.y - length * sin(angle + .pi / 6)))
+        path.closeSubpath()
+        context.fill(path, with: .color(color))
+    }
+
+    /// 马赛克/模糊瓦片：裁剪原图区域 → 与导出同一套 ImageEffects，所见即所得
+    /// 强度 = lineWidth（面板可调），缓存键含强度
+    private func effectTile(for annotation: Annotation) -> NSImage? {
+        let key = "\(annotation.id.uuidString)|\(annotation.rect)|\(annotation.lineWidth)|\(regionRect)"
+        if let cached = effectCache.image(key: key) {
+            return cached
+        }
+        guard let cgImage = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        // 标注像素区域 = region 左上偏移 + 标注归一化 × region 尺寸，再按像素比换算
+        // （CG 裁剪坐标原点在图像左上。旧实现把归一化分数直接乘像素比，
+        // 且 y 用 (1-…) 翻转，裁出区域完全错位）
+        let scaleX = CGFloat(cgImage.width) / max(frozenFrame.width, 1)
+        let scaleY = CGFloat(cgImage.height) / max(frozenFrame.height, 1)
+        let cropRect = CGRect(
+            x: ((regionRect.minX - frozenFrame.minX) + annotation.rect.minX * regionRect.width) * scaleX,
+            y: ((regionRect.minY - frozenFrame.minY) + annotation.rect.minY * regionRect.height) * scaleY,
+            width: max(1, annotation.rect.width * regionRect.width * scaleX),
+            height: max(1, annotation.rect.height * regionRect.height * scaleY)
+        ).integral
+        guard let cropped = cgImage.cropping(to: cropRect) else { return nil }
+        let processed = annotation.kind == .mosaic
+            ? ImageEffects.pixelated(cropped, factor: max(3, annotation.lineWidth))
+            : ImageEffects.blurred(cropped, radius: max(3, annotation.lineWidth))
+        guard let processed else { return nil }
+        let tile = NSImage(
+            cgImage: processed,
+            size: CGSize(
+                width: annotation.rect.width * regionRect.width,
+                height: annotation.rect.height * regionRect.height
+            )
+        )
+        effectCache.store(image: tile, key: key)
+        return tile
+    }
+}
+
+/// 效果瓦片缓存盒（引用类型，见 effectCache 注释）
+final class EffectTileCache {
+    private var storage: [String: NSImage] = [:]
+
+    func image(key: String) -> NSImage? {
+        storage[key]
+    }
+
+    func store(image: NSImage, key: String) {
+        // 防御上限：正常编辑会话远达不到
+        if storage.count > 400 {
+            storage.removeAll()
+        }
+        storage[key] = image
+    }
+
+    /// 截图区域重裁剪后底图变化：全部瓦片失效
+    func removeAll() {
+        storage.removeAll()
+    }
+}

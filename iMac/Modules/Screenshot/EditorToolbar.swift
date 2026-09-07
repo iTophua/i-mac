@@ -1,0 +1,246 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 步骤3-4 编辑工具栏：区域确定后自动出现，标注工具 + 撤销/清除 + 完成动作
+//
+// 主体见 ScreenshotEditorView.swift；样式内联面板见 ToolSettingsPanel.swift。
+
+extension ScreenshotEditorView {
+    /// 工具条（右下角固定常驻，纯图标 + hover/help 提示；样式走内联面板）
+    var toolbar: some View {
+        HStack(spacing: DS.Space.s2) {
+                // 标注工具组（首位"选择模式"= 无工具态：点选/拖动/删除标注；
+                // 再次点击已选中工具取消；选中工具/对应类型标注时，
+                // 按钮右侧出现 ▸ 级联设置入口）
+                toolGroup {
+                    selectModeButton
+                    ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
+                        HStack(spacing: 0) {
+                            toolButton(tool)
+                            if propertyContextTool == tool, tool != .mosaic, tool != .blur {
+                                toolStyleChevron(for: tool)
+                            }
+                        }
+                    }
+                }
+
+                groupDivider
+
+                // 撤销重做 + 清空标注组
+                toolGroup {
+                    toolbarIcon("arrow.uturn.backward", help: "撤销") { viewModel.undo() }
+                        .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
+                    toolbarIcon("arrow.uturn.forward", help: "重做") { viewModel.redo() }
+                        .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
+                    toolbarIcon("trash", help: "清除全部标注") { viewModel.clearAnnotations() }
+                        .foregroundStyle(viewModel.annotations.isEmpty ? Color.primary.opacity(0.25) : Color.red.opacity(0.8))
+                }
+
+            groupDivider
+
+            // 动作组（纯图标，hover 即时提示——工具栏右下角常驻）
+            toolGroup {
+                toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩)", tint: .accentColor) {
+                    copyAction()
+                }
+                toolbarIcon("square.and.arrow.down", help: "保存为 PNG (⌘S)") {
+                    saveAction()
+                }
+                toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
+                    pinAction()
+                }
+                toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
+                    ocrAction()
+                }
+                toolbarIcon("xmark", help: "退出截图 (Esc)", tint: .red) { onDismiss() }
+            }
+        }
+        .padding(.horizontal, DS.Space.s2)
+        .padding(.vertical, 4)
+        // 不透明浅底：macOS 的 material（regular/ultraThin）只采样背后像素
+        // 亮度、**无视 .colorScheme(.light)**——工具栏底下常垫 0.55 暗遮罩，
+        // 材质再亮也透出暗色（"工具栏发暗"的根因）。改用接近不透明的白底
+        // + 浅色环境，图标/描边自动转深色，任何背景上都一眼可读
+        .background(Color.white.opacity(0.95), in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+        }
+        .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+        // 浮岛：宽度只包内容，由主体的 .position 以选区下方锚点居中定位
+        // （旧版 maxWidth: .infinity + trailing 在全屏窗口下会把岛推到
+        // 屏幕右缘——工具栏"位置不对"的根因）
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            toolbarSize = size
+        }
+        // 工具栏固定浅色外观：它常悬在 0.55 暗遮罩上，深色材质会把黑底透出
+        // 显得发暗——强制 light 后材质呈亮白、图标自动转深色，对比清晰
+        .environment(\.colorScheme, .light)
+    }
+
+    private var groupDivider: some View {
+        Capsule()
+            .fill(DS.hairline)
+            .frame(width: 1, height: 20)
+    }
+
+    private func toolGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: DS.Space.s1) {
+            content()
+        }
+        .padding(.horizontal, DS.Space.s1)
+        .padding(.vertical, 2)
+        .background(
+            Capsule().fill(Color.primary.opacity(0.07))
+        )
+    }
+
+    private func toolbarIcon(_ icon: String, help: String, disabled: Bool = false, tint: Color = .primary, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+        .onHover { hovering in
+            hoverHint = hovering ? help : nil
+        }
+    }
+
+    /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除
+    private var selectModeButton: some View {
+        let isSelected = viewModel.currentTool == nil
+        return Button {
+            viewModel.selectTool(nil)
+        } label: {
+            Image(systemName: "cursorarrow.click")
+                .font(.system(size: 13))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(width: 28, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.control)
+                        .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                )
+        }
+        .buttonStyle(.plain)
+        .help("选择模式 · 点选标注编辑（拖动/调大小/删除），拖动空白移动截图")
+        .onHover { hovering in
+            hoverHint = hovering ? "选择模式 · 点选标注编辑 · 拖动空白移动截图" : nil
+        }
+        .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
+    }
+
+    private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
+        let isSelected = viewModel.currentTool == tool
+        let numberColor = Color(nsColor: viewModel.style(for: .number).color)
+        return Button {
+            // 再次点击已选中工具 → 取消选中（回到无工具的选择模式）
+            viewModel.selectTool(isSelected ? nil : tool)
+        } label: {
+            Group {
+                switch tool {
+                case .number:
+                    Text("\(viewModel.nextNumber)")
+                        .font(.caption.bold())
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(isSelected ? Color.white : numberColor))
+                        .foregroundStyle(isSelected ? numberColor : .white)
+                case .text:
+                    // 标注工具惯例的 T 字图标
+                    Text("T")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                case .blur:
+                    Image(systemName: "drop.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                default:
+                    Image(systemName: tool.symbolName)
+                        .font(.system(size: 13))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                }
+            }
+            .frame(width: 28, height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: DS.Radius.control)
+                    .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+            )
+        }
+        .buttonStyle(.plain)
+        .help(tool.hint + "（再次点击取消）")
+        .onHover { hovering in
+            hoverHint = hovering ? tool.hint : nil
+        }
+        .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
+    }
+
+    // MARK: - 工具设置入口（内联面板见 ToolSettingsPanel.swift）
+
+    /// 级联菜单的上下文类型：选中标注的类型优先，否则当前工具
+    private var propertyContextTool: AnnotationViewModel.Tool? {
+        if let selected = viewModel.selectedAnnotation {
+            switch selected.kind {
+            case .rectangle: return .rectangle
+            case .ellipse: return .ellipse
+            case .arrow: return .arrow
+            case .line: return .line
+            case .pen: return .pen
+            case .text: return .text
+            case .mosaic: return .mosaic
+            case .blur: return .blur
+            case .number: return .number
+            }
+        }
+        return viewModel.currentTool
+    }
+
+    /// 样式提示前缀：作用于选中标注 / 作用于新标注
+    private func styleTargetHint(_ text: String) -> String {
+        viewModel.selectedAnnotation != nil ? "选中标注 · \(text)" : text
+    }
+
+    /// 挂在工具按钮右侧的设置入口：小圆角箭头，hover 直接弹出内联设置面板；
+    /// 上报自身在编辑器坐标系的位置（面板水平对齐到三角正上方）
+    private func toolStyleChevron(for tool: AnnotationViewModel.Tool) -> some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(settingsTool != nil ? Color.accentColor : Color.primary.opacity(0.45))
+            .frame(width: 14, height: 26)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                settingsChevronHover = hovering
+                if hovering {
+                    settingsTool = tool
+                    settingsDismissTask?.cancel()
+                    hoverHint = styleTargetHint("工具设置 · 颜色/线型/粗细/填充")
+                } else {
+                    scheduleSettingsDismiss()
+                    hoverHint = nil
+                }
+            }
+            .help("工具设置（颜色 · 线型 · 粗细 · 填充）")
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: ChevronFramePreference.self,
+                        value: [tool: geo.frame(in: .named("editor"))]
+                    )
+                }
+            )
+    }
+}
+
+/// 各工具三角在编辑器坐标系（"editor"）的 frame（面板水平定位用）
+struct ChevronFramePreference: PreferenceKey {
+    static var defaultValue: [AnnotationViewModel.Tool: CGRect] = [:]
+
+    static func reduce(value: inout [AnnotationViewModel.Tool: CGRect], nextValue: () -> [AnnotationViewModel.Tool: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
