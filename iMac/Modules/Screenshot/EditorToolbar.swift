@@ -151,6 +151,10 @@ extension ScreenshotEditorView {
                         .frame(width: 18, height: 18)
                         .background(Circle().fill(isSelected ? Color.white : numberColor))
                         .foregroundStyle(isSelected ? numberColor : .white)
+                case .stamp:
+                    // C5：Emoji 按钮直接显示当前表情
+                    Text(viewModel.style(for: .stamp).stampEmoji)
+                        .font(.system(size: 14))
                 case .text:
                     // 标注工具惯例的 T 字图标
                     Text("T")
@@ -195,6 +199,8 @@ extension ScreenshotEditorView {
             case .mosaic: return .mosaic
             case .blur: return .blur
             case .number: return .number
+            case .spotlight: return .spotlight
+            case .stamp: return .stamp
             }
         }
         return viewModel.currentTool

@@ -39,8 +39,12 @@ extension ScreenshotEditorView {
         VStack(alignment: .leading, spacing: 9) {
             settingsColorRow(for: tool)
             settingsLineStyleRow(for: tool)
+            settingsArrowStyleRow(for: tool)   // C1
             settingsWeightRow(for: tool)
             settingsNextNumberRow(for: tool)
+            settingsNumberStyleRow(for: tool)  // C3
+            settingsTextStyleRow(for: tool)    // C2
+            settingsEmojiRow(for: tool)        // C5
             settingsCustomRow
             settingsFillRow(for: tool)
         }
@@ -138,6 +142,164 @@ extension ScreenshotEditorView {
             }
         }
     }
+
+    // MARK: C1–C5 批次新增行
+
+    /// C1 箭头样式：单线 / 双头 / 粗旗（小图标示意）
+    @ViewBuilder
+    private func settingsArrowStyleRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool == .arrow {
+            panelRow("样式") {
+                HStack(spacing: 3) {
+                    arrowStyleSample(.single, symbol: "arrow.right")
+                    arrowStyleSample(.double, symbol: "arrow.left.arrow.right")
+                    arrowStyleSample(.banner, symbol: "arrow.right.to.line")
+                }
+            }
+        }
+    }
+
+    private func arrowStyleSample(_ style: ArrowStyle, symbol: String) -> some View {
+        Button {
+            viewModel.applyArrowStyle(style)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundStyle(viewModel.effectiveArrowStyle == style ? Color.white : Color.primary)
+                .frame(width: 30, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(viewModel.effectiveArrowStyle == style ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                )
+        }
+        .buttonStyle(.plain)
+        .help(style.label)
+    }
+
+    /// C3 序号格式：1 / I / A / a
+    @ViewBuilder
+    private func settingsNumberStyleRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool == .number {
+            panelRow("格式") {
+                HStack(spacing: 3) {
+                    ForEach(NumberStyle.allCases, id: \.rawValue) { style in
+                        Button {
+                            viewModel.applyNumberStyle(style)
+                        } label: {
+                            Text(style.label)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(viewModel.effectiveNumberStyle == style ? Color.white : Color.primary)
+                                .frame(width: 30, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .fill(viewModel.effectiveNumberStyle == style ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(style == .numeric ? "1, 2, 3…" : style == .romanUpper ? "罗马数字 I, II, III…" : style == .letterUpper ? "A, B, C…" : "a, b, c…")
+                    }
+                }
+            }
+        }
+    }
+
+    /// C2 文字富样式：粗/斜/下划线/删除线 + 左/中/右对齐
+    @ViewBuilder
+    private func settingsTextStyleRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool == .text {
+            panelRow("样式") {
+                HStack(spacing: 3) {
+                    textTraitButton("B", style: .bold, active: viewModel.effectiveTextBold)
+                    textTraitButton("I", style: .italic, active: viewModel.effectiveTextItalic)
+                    textTraitButton("U", style: .underline, active: viewModel.effectiveTextUnderline)
+                    textTraitButton("S", style: .strike, active: viewModel.effectiveTextStrikethrough)
+                }
+            }
+            panelRow("对齐") {
+                HStack(spacing: 3) {
+                    alignSample(.leading, symbol: "text.alignleft")
+                    alignSample(.center, symbol: "text.aligncenter")
+                    alignSample(.trailing, symbol: "text.alignright")
+                }
+            }
+        }
+    }
+
+    /// 文字样式开关按钮（B 粗 / I 斜 / U 下划线 / S 删除线；字形自身示意）
+    private func textTraitButton(_ letter: String, style: AnnotationViewModel.WritingDirection, active: Bool) -> some View {
+        Button {
+            viewModel.toggleTextTrait(style)
+        } label: {
+            Text(letter)
+                .font(.system(size: 13, weight: .semibold))
+                .italic(style == .italic)
+                .underline(style == .underline)
+                .strikethrough(style == .strike)
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .frame(width: 30, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(active ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                )
+        }
+        .buttonStyle(.plain)
+        .help(style == .bold ? "粗体" : style == .italic ? "斜体" : style == .underline ? "下划线" : "删除线")
+    }
+
+    private func alignSample(_ align: TextAlign, symbol: String) -> some View {
+        Button {
+            viewModel.applyTextAlign(align)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundStyle(viewModel.effectiveTextAlign == align ? Color.white : Color.primary)
+                .frame(width: 30, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(viewModel.effectiveTextAlign == align ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
+                )
+        }
+        .buttonStyle(.plain)
+        .help(align.label + "对齐")
+    }
+
+    /// C5 Emoji 选择：常用 28 个网格（当前选中高亮）
+    @ViewBuilder
+    private func settingsEmojiRow(for tool: AnnotationViewModel.Tool) -> some View {
+        if tool == .stamp {
+            panelRow("表情") {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 2), count: 7), spacing: 2) {
+                    ForEach(Self.stampOptions, id: \.self) { emoji in
+                        Button {
+                            viewModel.applyStampEmoji(emoji)
+                        } label: {
+                            Text(emoji)
+                                .font(.system(size: 15))
+                                .frame(width: 30, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .fill(viewModel.effectiveStampEmoji == emoji ? AnyShapeStyle(Color.accentColor.opacity(0.25)) : AnyShapeStyle(Color.clear))
+                                )
+                                .overlay {
+                                    if viewModel.effectiveStampEmoji == emoji {
+                                        RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 常用 Emoji（戳）：覆盖标注场景（重点/表情/手势/符号）
+    private static let stampOptions: [String] = [
+        "⭐️", "❗️", "❓", "✅", "❌", "⚠️", "🔥",
+        "😀", "😂", "😍", "🤔", "😮", "😢", "🥳",
+        "👍", "👎", "👌", "✌️", "👉", "👏", "🙏",
+        "❤️", "💔", "💯", "🚀", "💡", "📌", "🎯",
+    ]
 
     /// 自定义滑杆行（拖动实时生效；示例线颜色/粗细实时跟随）
     private var settingsCustomRow: some View {

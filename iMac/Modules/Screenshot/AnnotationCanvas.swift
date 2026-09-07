@@ -184,12 +184,35 @@ extension ScreenshotEditorView {
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
 
         case .arrow:
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
-            drawPreviewArrowHead(&context, head: CGPoint(x: rect.maxX, y: rect.maxY),
-                                 tail: CGPoint(x: rect.minX, y: rect.minY), color: color, width: lineWidth)
+            // C1 三种箭头样式：单线 / 双头 / 粗旗（banner：尾部加粗渐缩实心体）
+            let head = CGPoint(x: rect.maxX, y: rect.maxY)
+            let tail = CGPoint(x: rect.minX, y: rect.minY)
+            switch annotation.arrowStyle {
+            case .single:
+                var path = Path()
+                path.move(to: tail)
+                path.addLine(to: head)
+                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
+                drawPreviewArrowHead(&context, head: head, tail: tail, color: color, width: lineWidth)
+            case .double:
+                var path = Path()
+                path.move(to: tail)
+                path.addLine(to: head)
+                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
+                drawPreviewArrowHead(&context, head: head, tail: tail, color: color, width: lineWidth)
+                drawPreviewArrowHead(&context, head: tail, tail: head, color: color, width: lineWidth)
+            case .banner:
+                // 实心旗形：尾端宽 lineWidth×2.8，向头部渐缩至尖
+                let angle = atan2(head.y - tail.y, head.x - tail.x)
+                let tailWidth = max(lineWidth * 2.8, 6)
+                let perp = angle + .pi / 2
+                var path = Path()
+                path.move(to: CGPoint(x: tail.x + tailWidth / 2 * cos(perp), y: tail.y + tailWidth / 2 * sin(perp)))
+                path.addLine(to: head)
+                path.addLine(to: CGPoint(x: tail.x - tailWidth / 2 * cos(perp), y: tail.y - tailWidth / 2 * sin(perp)))
+                path.closeSubpath()
+                context.fill(path, with: .color(color))
+            }
 
         case .line:
             var path = Path()
@@ -208,7 +231,8 @@ extension ScreenshotEditorView {
 
         case .text(let text):
             // 字号 = lineWidth×5（导出同公式）；fillColor = 色块+白字，否则纯色字；
-            // stroked = 8 向偏移描边（近似 NSAttributedString 外描边）
+            // stroked = 8 向偏移描边；C2 富样式（粗/斜/下划线/删除线）。
+            // 多行按 \n 逐行绘制以支持左/中/右对齐（与导出 paragraph 对齐一致）
             let fontSize = max(11, annotation.lineWidth * 5 / previewPixelScale)
             let pad: CGFloat = 7
             if let fillColor {
@@ -216,29 +240,35 @@ extension ScreenshotEditorView {
                 context.fill(box, with: .color(fillColor.opacity(0.92)))
             }
             let textColor: Color = fillColor != nil ? .white : color
-            let resolved = context.resolve(
-                Text(text)
-                    .font(.system(size: fontSize, weight: .bold))
-                    .foregroundColor(textColor)
-            )
-            // 宽裕 proposal：仅在文字自身含 \n 处换行（多行）
-            let textSize = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
-            let center = CGPoint(x: rect.minX + pad + textSize.width / 2, y: rect.minY + pad + textSize.height / 2)
-            if annotation.stroked {
-                let strokeColor: Color = fillColor != nil ? .black : .white
-                let strokeText = context.resolve(
-                    Text(text)
-                        .font(.system(size: fontSize, weight: .bold))
-                        .foregroundColor(strokeColor)
-                )
-                for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                    context.draw(
-                        strokeText,
-                        at: CGPoint(x: center.x + dx * 1.2, y: center.y + dy * 1.2)
-                    )
+            let lines = text.components(separatedBy: "\n")
+            let lineSum = lines.reduce(0) { $0 + context.resolve(styledText($1, annotation: annotation, color: textColor, fontSize: fontSize)).measure(in: CGSize(width: 10_000, height: 10_000)).height }
+            let lineHeight = lines.isEmpty ? fontSize : lineSum / CGFloat(lines.count)
+            let totalHeight = lineHeight * CGFloat(lines.count)
+            let available = max(rect.width - pad * 2, 0)
+            var yOffset = rect.minY + pad
+            for line in lines {
+                let resolved = context.resolve(styledText(line, annotation: annotation, color: textColor, fontSize: fontSize))
+                let size = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
+                let x: CGFloat
+                switch annotation.textAlign {
+                case .leading: x = rect.minX + pad + size.width / 2
+                case .center: x = rect.minX + pad + (available - size.width) / 2 + size.width / 2
+                case .trailing: x = rect.minX + pad + available - size.width / 2
                 }
+                if annotation.stroked {
+                    let strokeColor: Color = fillColor != nil ? .black : .white
+                    let strokeText = context.resolve(styledText(line, annotation: annotation, color: strokeColor, fontSize: fontSize))
+                    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                        context.draw(
+                            strokeText,
+                            at: CGPoint(x: x + dx * 1.2, y: yOffset + lineHeight / 2 + dy * 1.2)
+                        )
+                    }
+                }
+                context.draw(resolved, at: CGPoint(x: x, y: yOffset + lineHeight / 2))
+                yOffset += lineHeight
             }
-            context.draw(resolved, at: center)
+
 
         case .mosaic, .blur:
             if let tile = effectTile(for: annotation) {
@@ -259,12 +289,43 @@ extension ScreenshotEditorView {
             )
             context.fill(Path(ellipseIn: circle), with: .color(color))
             context.draw(
-                Text("\(number)")
+                Text(annotation.numberStyle.format(number))
                     .font(.system(size: diameter * 0.5, weight: .bold))
                     .foregroundColor(.white),
                 at: CGPoint(x: circle.midX, y: circle.midY)
             )
+
+        case .spotlight:
+            // C4 聚光灯：标注区域外压暗（evenodd 挖洞），强度 = 粗细映射 0.25–0.7
+            let strength = min(0.7, 0.25 + Double(max(0, annotation.lineWidth - 2)) * 0.045)
+            var path = Path(CGRect(origin: .zero, size: canvasSize))
+            path.addRect(rect)
+            context.fill(
+                path,
+                with: .color(.black.opacity(strength)),
+                style: FillStyle(eoFill: true)
+            )
+
+        case .stamp(let emoji):
+            // C5 Emoji 戳：字号 = lineWidth × 8，锚点 = rect 中心（原色渲染）
+            let fontSize = max(20, annotation.lineWidth * 8)
+            context.draw(
+                Text(emoji).font(.system(size: fontSize)),
+                at: CGPoint(x: rect.midX, y: rect.midY)
+            )
         }
+    }
+
+    /// C2 富样式文字（预览端；Text 链式 trait 修饰。对齐由 draw 循环逐行
+    /// 定位实现——multilineTextAlignment 返回 some View 无法进 Canvas resolve）
+    private func styledText(_ text: String, annotation: Annotation, color: Color, fontSize: CGFloat) -> Text {
+        var t = Text(text)
+            .font(.system(size: fontSize, weight: annotation.textBold ? .bold : .regular))
+            .foregroundColor(color)
+        if annotation.textItalic { t = t.italic() }
+        if annotation.textUnderline { t = t.underline() }
+        if annotation.textStrikethrough { t = t.strikethrough() }
+        return t
     }
 
     private func drawPreviewArrowHead(

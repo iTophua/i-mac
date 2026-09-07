@@ -537,6 +537,10 @@ struct ScreenshotEditorView: View {
                     // 序号工具：点一下放置一个自动递增数字（单次工具，放完回选择）
                     viewModel.addNumber(at: normalized, canvasSize: geometry.size)
                     viewModel.selectTool(nil)
+                } else if viewModel.currentTool == .stamp {
+                    // C5 Emoji 工具：点一下放置当前表情（单次工具，放完回选择）
+                    viewModel.addStamp(at: normalized, canvasSize: geometry.size)
+                    viewModel.selectTool(nil)
                 } else if viewModel.currentTool == nil {
                     // 无工具：点选标注（空白处取消选中）
                     viewModel.select(at: normalized)

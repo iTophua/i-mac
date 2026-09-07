@@ -12,10 +12,91 @@ enum AnnotationKind: Equatable {
     case mosaic
     case blur
     case number(Int)
+    case spotlight        // 聚光灯：区域外压暗（C4）
+    case stamp(String)    // Emoji 戳（C5）
 
     var isText: Bool {
         if case .text = self { return true }
         return false
+    }
+}
+
+/// 箭头样式（C1）：单线（默认）/ 双头（两端箭头）/ 粗旗（尾部加粗渐缩）
+enum ArrowStyle: Int, CaseIterable {
+    case single = 0
+    case double = 1
+    case banner = 2
+
+    var label: String {
+        switch self {
+        case .single: return "单线"
+        case .double: return "双头"
+        case .banner: return "粗旗"
+        }
+    }
+}
+
+/// 文字对齐（C2）
+enum TextAlign: Int, CaseIterable {
+    case leading = 0, center = 1, trailing = 2
+
+    var label: String {
+        switch self {
+        case .leading: return "左"
+        case .center: return "中"
+        case .trailing: return "右"
+        }
+    }
+}
+
+/// 序号格式（C3）：1 / I / A / a 四种递增
+enum NumberStyle: Int, CaseIterable {
+    case numeric = 0
+    case romanUpper = 1
+    case letterUpper = 2
+    case letterLower = 3
+
+    var label: String {
+        switch self {
+        case .numeric: return "1"
+        case .romanUpper: return "I"
+        case .letterUpper: return "A"
+        case .letterLower: return "a"
+        }
+    }
+
+    /// 序数值 → 当前格式显示文本（罗马数字/字母为 26 进制递增）
+    func format(_ n: Int) -> String {
+        switch self {
+        case .numeric:
+            return "\(n)"
+        case .romanUpper:
+            let pairs: [(Int, String)] = [
+                (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+                (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+                (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+            ]
+            var value = max(1, n)
+            var out = ""
+            for (v, s) in pairs where value >= v {
+                repeat {
+                    out += s
+                    value -= v
+                } while value >= v
+            }
+            return out.isEmpty ? "I" : out
+        case .letterUpper, .letterLower:
+            var value = max(1, n)
+            var out = ""
+            while value > 0 {
+                value -= 1
+                if let scalar = UnicodeScalar(65 + value % 26) {
+                    out = String(Character(scalar)) + out
+                }
+                value /= 26
+            }
+            return self == .letterUpper ? out : out.lowercased()
+        }
     }
 }
 
@@ -51,7 +132,8 @@ enum LineStyle: Int, CaseIterable {
 
 /// 单个标注（归一化到 0–1 图片坐标系，导出时按图片像素还原）
 struct Annotation: Identifiable, Equatable {
-    let id = UUID()
+    /// var 以支持"整体拷贝再换 id"式的复制（duplicateSelected）
+    var id = UUID()
     var kind: AnnotationKind
     var color: NSColor
     var lineWidth: CGFloat
@@ -63,6 +145,16 @@ struct Annotation: Identifiable, Equatable {
     var lineStyle: LineStyle = .solid
     /// 文字是否描边（仅文字标注）
     var stroked: Bool = false
+    /// 箭头样式（仅箭头，C1）
+    var arrowStyle: ArrowStyle = .single
+    /// 文字样式（C2）：粗体默认开（与历史版本渲染一致）
+    var textBold: Bool = true
+    var textItalic: Bool = false
+    var textUnderline: Bool = false
+    var textStrikethrough: Bool = false
+    var textAlign: TextAlign = .leading
+    /// 序号格式（C3）
+    var numberStyle: NumberStyle = .numeric
 
     static func == (lhs: Annotation, rhs: Annotation) -> Bool { lhs.id == rhs.id }
 }
@@ -80,6 +172,8 @@ final class AnnotationViewModel: ObservableObject {
         case mosaic = "马赛克"
         case blur = "模糊"
         case number = "序号"
+        case spotlight = "聚光灯"
+        case stamp = "Emoji"
 
         var symbolName: String {
             switch self {
@@ -92,6 +186,8 @@ final class AnnotationViewModel: ObservableObject {
             case .mosaic: return "checkerboard.rectangle"
             case .blur: return "drop.halffull" // fallback 由视图处理
             case .number: return "1.circle"
+            case .spotlight: return "light.beacon.max"
+            case .stamp: return "face.smiling"
             }
         }
 
@@ -100,13 +196,15 @@ final class AnnotationViewModel: ObservableObject {
             switch self {
             case .rectangle: return "矩形 · 拖拽绘制（⇧ 正方形，可填充）"
             case .ellipse: return "椭圆 · 拖拽绘制（⇧ 正圆，可填充）"
-            case .arrow: return "箭头 · 从起点拖向终点（⇧ 锁定角度）"
+            case .arrow: return "箭头 · 从起点拖向终点（⇧ 锁定角度；面板可换单线/双头/粗旗）"
             case .line: return "直线 · 拖拽绘制（⇧ 锁定角度）"
             case .pen: return "画笔 · 按住自由绘制"
             case .text: return "文字 · 点击画面输入；Enter 换行，⌘Enter/点击空白确认，Esc 取消；粗细决定字号"
             case .mosaic: return "马赛克 · 拖选区域；粗细=粒度"
             case .blur: return "模糊 · 拖选区域；粗细=强度"
-            case .number: return "序号 · 点击放置递增数字；面板可改起始值"
+            case .number: return "序号 · 点击放置递增数字；面板可改起始值与格式（1/I/A/a）"
+            case .spotlight: return "聚光灯 · 拖选区域，区域外压暗突出局部；粗细=压暗强度"
+            case .stamp: return "Emoji · 点击放置；面板选表情，粗细=大小"
             }
         }
     }
@@ -120,6 +218,15 @@ final class AnnotationViewModel: ObservableObject {
         var fillColor: NSColor? = nil
         var lineStyle: LineStyle = .solid
         var stroked = false
+        // C1–C5 批次新增样式
+        var arrowStyle: ArrowStyle = .single
+        var textBold = true
+        var textItalic = false
+        var textUnderline = false
+        var textStrikethrough = false
+        var textAlign: TextAlign = .leading
+        var numberStyle: NumberStyle = .numeric
+        var stampEmoji = "⭐️"
     }
 
     @Published var toolStyles: [Tool: ToolStyle] = [:]
@@ -267,6 +374,8 @@ final class AnnotationViewModel: ObservableObject {
             case .mosaic: return .mosaic
             case .blur: return .blur
             case .number: return .number
+            case .spotlight: return .spotlight
+            case .stamp: return .stamp
             }
         }
         return currentTool
@@ -324,6 +433,81 @@ final class AnnotationViewModel: ObservableObject {
         }
     }
 
+    // MARK: C1–C5 批次样式（选中标注优先，否则作用于当前工具样式）
+
+    var effectiveArrowStyle: ArrowStyle { selectedAnnotation?.arrowStyle ?? contextStyle.arrowStyle }
+
+    func applyArrowStyle(_ value: ArrowStyle) {
+        if let index = selectedIndex {
+            annotations[index].arrowStyle = value
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.arrowStyle = value }
+        }
+    }
+
+    var effectiveTextBold: Bool { selectedAnnotation?.textBold ?? contextStyle.textBold }
+    var effectiveTextItalic: Bool { selectedAnnotation?.textItalic ?? contextStyle.textItalic }
+    var effectiveTextUnderline: Bool { selectedAnnotation?.textUnderline ?? contextStyle.textUnderline }
+    var effectiveTextStrikethrough: Bool { selectedAnnotation?.textStrikethrough ?? contextStyle.textStrikethrough }
+    var effectiveTextAlign: TextAlign { selectedAnnotation?.textAlign ?? contextStyle.textAlign }
+
+    func toggleTextTrait(_ trait: WritingDirection) {
+        // trait 用枚举区分四个开关，避免四个几乎相同的函数
+        if let index = selectedIndex {
+            switch trait {
+            case .bold: annotations[index].textBold.toggle()
+            case .italic: annotations[index].textItalic.toggle()
+            case .underline: annotations[index].textUnderline.toggle()
+            case .strike: annotations[index].textStrikethrough.toggle()
+            }
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) {
+                switch trait {
+                case .bold: $0.textBold.toggle()
+                case .italic: $0.textItalic.toggle()
+                case .underline: $0.textUnderline.toggle()
+                case .strike: $0.textStrikethrough.toggle()
+                }
+            }
+        }
+    }
+
+    /// 文字样式开关标识（toggleTextTrait 参数）
+    enum WritingDirection { case bold, italic, underline, strike }
+
+    func applyTextAlign(_ value: TextAlign) {
+        if let index = selectedIndex {
+            annotations[index].textAlign = value
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.textAlign = value }
+        }
+    }
+
+    var effectiveNumberStyle: NumberStyle { selectedAnnotation?.numberStyle ?? contextStyle.numberStyle }
+
+    func applyNumberStyle(_ value: NumberStyle) {
+        if let index = selectedIndex {
+            annotations[index].numberStyle = value
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.numberStyle = value }
+        }
+    }
+
+    var effectiveStampEmoji: String {
+        if let selected = selectedAnnotation, case .stamp(let emoji) = selected.kind {
+            return emoji
+        }
+        return contextStyle.stampEmoji
+    }
+
+    func applyStampEmoji(_ emoji: String) {
+        if let index = selectedIndex, case .stamp = annotations[index].kind {
+            annotations[index].kind = .stamp(emoji)
+        } else if let tool = contextTool {
+            mutateStyle(for: tool) { $0.stampEmoji = emoji }
+        }
+    }
+
     func deleteSelected() {
         guard let index = selectedIndex else { return }
         let removed = annotations.remove(at: index)
@@ -337,7 +521,7 @@ final class AnnotationViewModel: ObservableObject {
     /// 可调尺寸的标注（文字/序号尺寸由字号决定，走面板调节）
     func isResizable(_ annotation: Annotation) -> Bool {
         switch annotation.kind {
-        case .rectangle, .ellipse, .arrow, .line, .mosaic, .blur, .pen:
+        case .rectangle, .ellipse, .arrow, .line, .mosaic, .blur, .pen, .spotlight:
             return true
         default:
             return false
@@ -403,15 +587,11 @@ final class AnnotationViewModel: ObservableObject {
     /// 复制选中标注（⌥ 拖动 = 拖出副本）并选中新副本
     func duplicateSelected() {
         guard let selected = selectedAnnotation else { return }
-        let copy = Annotation(
-            kind: selected.kind,
-            color: selected.color,
-            lineWidth: selected.lineWidth,
-            rect: selected.rect.offsetBy(dx: 0.01, dy: 0.01),
-            fillColor: selected.fillColor,
-            lineStyle: selected.lineStyle,
-            stroked: selected.stroked
-        )
+        // 整体拷贝再挪位：显式逐字段构造会在新增样式字段时漏拷（副本样式
+        // 被重置为默认）——曾因 C1–C5 新字段漏掉 arrowStyle 等丢样式
+        var copy = selected
+        copy.id = UUID()
+        copy.rect = copy.rect.offsetBy(dx: 0.01, dy: 0.01)
         annotations.append(copy)
         push(.add(copy))
         selectedID = copy.id
@@ -522,7 +702,14 @@ final class AnnotationViewModel: ObservableObject {
             rect: CGRect(origin: point, size: .zero),
             fillColor: style.fillColor,
             lineStyle: style.lineStyle,
-            stroked: style.stroked
+            stroked: style.stroked,
+            arrowStyle: style.arrowStyle,
+            textBold: style.textBold,
+            textItalic: style.textItalic,
+            textUnderline: style.textUnderline,
+            textStrikethrough: style.textStrikethrough,
+            textAlign: style.textAlign,
+            numberStyle: style.numberStyle
         )
     }
 
@@ -534,6 +721,7 @@ final class AnnotationViewModel: ObservableObject {
         case .line: return .line
         case .mosaic: return .mosaic
         case .blur: return .blur
+        case .spotlight: return .spotlight
         default: return .rectangle
         }
     }
@@ -642,6 +830,39 @@ final class AnnotationViewModel: ObservableObject {
         commit(
             Annotation(
                 kind: .number(nextNumber),
+                color: style.color,
+                lineWidth: style.lineWidth,
+                rect: CGRect(
+                    x: point.x - size.width / 2,
+                    y: point.y - size.height / 2,
+                    width: size.width,
+                    height: size.height
+                ),
+                fillColor: nil,
+                lineStyle: .solid,
+                stroked: false,
+                numberStyle: style.numberStyle
+            )
+        )
+    }
+
+    /// 点击放置 Emoji 戳（C5：stamp 工具主路径）。字号 = lineWidth × 8，
+    /// rect 以点击点为中心（渲染用 rect 中心，与序号一致）
+    func addStamp(at point: CGPoint, canvasSize: CGSize) {
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return }
+        let style = style(for: .stamp)
+        let fontSize = max(20, style.lineWidth * 8)
+        let textSize = NSAttributedString(
+            string: style.stampEmoji,
+            attributes: [.font: NSFont.systemFont(ofSize: fontSize)]
+        ).size()
+        let size = CGSize(
+            width: textSize.width / canvasSize.width,
+            height: textSize.height / canvasSize.height
+        )
+        commit(
+            Annotation(
+                kind: .stamp(style.stampEmoji),
                 color: style.color,
                 lineWidth: style.lineWidth,
                 rect: CGRect(

@@ -85,15 +85,41 @@ enum AnnotationExporter {
             // 换到 AppKit 坐标后对应 (minX, maxY) → (maxX, minY)
             let start = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
             let head = CGPoint(x: pixelRect.maxX, y: pixelRect.minY)
-            context.setStrokeColor(color.cgColor)
-            context.setLineWidth(lineWidth)
-            context.setLineCap(.round)
-            context.setLineDash(phase: 0, lengths: dashLengths)
-            context.move(to: start)
-            context.addLine(to: head)
-            context.strokePath()
-            context.setLineDash(phase: 0, lengths: [])
-            drawArrowHead(context, from: start, to: head, color: color, width: lineWidth)
+            // C1 三种箭头样式：单线 / 双头 / 粗旗
+            switch annotation.arrowStyle {
+            case .single:
+                context.setStrokeColor(color.cgColor)
+                context.setLineWidth(lineWidth)
+                context.setLineCap(.round)
+                context.setLineDash(phase: 0, lengths: dashLengths)
+                context.move(to: start)
+                context.addLine(to: head)
+                context.strokePath()
+                context.setLineDash(phase: 0, lengths: [])
+                drawArrowHead(context, from: start, to: head, color: color, width: lineWidth)
+            case .double:
+                context.setStrokeColor(color.cgColor)
+                context.setLineWidth(lineWidth)
+                context.setLineCap(.round)
+                context.setLineDash(phase: 0, lengths: dashLengths)
+                context.move(to: start)
+                context.addLine(to: head)
+                context.strokePath()
+                context.setLineDash(phase: 0, lengths: [])
+                drawArrowHead(context, from: start, to: head, color: color, width: lineWidth)
+                drawArrowHead(context, from: head, to: start, color: color, width: lineWidth)
+            case .banner:
+                // 实心旗形：尾端宽 lineWidth×2.8 向头部渐缩（预览端同几何）
+                let angle = atan2(head.y - start.y, head.x - start.x)
+                let tailWidth = max(lineWidth * 2.8, 6)
+                let perp = angle + .pi / 2
+                context.setFillColor(color.cgColor)
+                context.move(to: CGPoint(x: start.x + tailWidth / 2 * cos(perp), y: start.y + tailWidth / 2 * sin(perp)))
+                context.addLine(to: head)
+                context.addLine(to: CGPoint(x: start.x - tailWidth / 2 * cos(perp), y: start.y - tailWidth / 2 * sin(perp)))
+                context.closePath()
+                context.fillPath()
+            }
 
         case .line:
             let start = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
@@ -150,7 +176,8 @@ enum AnnotationExporter {
                 .font: NSFont.boldSystemFont(ofSize: diameter * 0.55),
                 .foregroundColor: NSColor.white,
             ]
-            let text = NSAttributedString(string: "\(number)", attributes: attributes)
+            // C3 序号格式：1 / I / A / a（预览端同公式 format）
+            let text = NSAttributedString(string: annotation.numberStyle.format(number), attributes: attributes)
             let textSize = text.size()
             text.draw(
                 at: CGPoint(
@@ -158,11 +185,39 @@ enum AnnotationExporter {
                     y: circle.midY - textSize.height / 2
                 )
             )
+
+        case .spotlight:
+            // C4 聚光灯：区域外压暗（evenodd：全图 - 洞），强度与预览同映射
+            let strength = min(0.7, 0.25 + Double(max(0, annotation.lineWidth - 2)) * 0.045)
+            context.saveGState()
+            context.setFillColor(NSColor.black.withAlphaComponent(strength).cgColor)
+            context.beginPath()
+            context.addRect(CGRect(origin: .zero, size: imageSize))
+            context.addRect(pixelRect)
+            context.drawPath(using: .eoFill)
+            context.restoreGState()
+
+        case .stamp(let emoji):
+            // C5 Emoji 戳：字号 = lineWidth × 8（与预览/放置尺寸同公式）
+            let fontSize = max(20, annotation.lineWidth * 8)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: fontSize),
+            ]
+            let text = NSAttributedString(string: emoji, attributes: attributes)
+            let textSize = text.size()
+            text.draw(
+                at: CGPoint(
+                    x: pixelRect.midX - textSize.width / 2,
+                    y: pixelRect.midY - textSize.height / 2
+                )
+            )
         }
     }
 
     /// 文字标注：支持多行；fillColor = 色块底+白字，否则纯色字；
-    /// stroked = 文字外描边（对比色）。字号 = lineWidth × 5（与预览一致）
+    /// stroked = 文字外描边（对比色）。字号 = lineWidth × 5（与预览一致）。
+    /// C2 富样式：粗/斜/下划线/删除线 + 三档对齐（NSAttributedString 语义
+    /// 与预览端 SwiftUI Text 一致）
     private static func drawText(
         _ text: String,
         annotation: Annotation,
@@ -171,9 +226,34 @@ enum AnnotationExporter {
     ) {
         let pad: CGFloat = 7
         let fontSize = max(13, annotation.lineWidth * 5)
+        let font: NSFont = {
+            var f = NSFontManager.shared.convert(
+                NSFont.systemFont(ofSize: fontSize),
+                toHaveTrait: annotation.textBold ? .boldFontMask : []
+            )
+            if annotation.textItalic {
+                f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask)
+            }
+            return f
+        }()
+        // 对齐：leading/center/trailing → AppKit natural/center/right
+        // （RTL 布局 .natural 即跟随内容方向，与预览 leading 语义一致）
+        let paragraph = NSMutableParagraphStyle()
+        switch annotation.textAlign {
+        case .leading: paragraph.alignment = .natural
+        case .center: paragraph.alignment = .center
+        case .trailing: paragraph.alignment = .right
+        }
         var attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.boldSystemFont(ofSize: fontSize),
+            .font: font,
+            .paragraphStyle: paragraph,
         ]
+        if annotation.textUnderline {
+            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        }
+        if annotation.textStrikethrough {
+            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
         if annotation.fillColor != nil {
             attributes[.foregroundColor] = NSColor.white
             if annotation.stroked {
