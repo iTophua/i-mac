@@ -244,9 +244,10 @@ struct SelectionOverlayView: View {
                 x: mouse.x - screen.frame.minX,
                 y: screen.frame.maxY - mouse.y
             )
-            // 采样窗：21pt（像素 = ×backingScale）；越图像边缘时裁剪交集
+            // 采样窗：15pt（像素 = ×backingScale）；越图像边缘时裁剪交集。
+            // 显示 = 15pt × 6 倍 = 90pt 见方（Snipaste 量级；曾 21pt/126pt 过大）
             let scale = CGFloat(cg.width) / max(screen.frame.width, 1)
-            let sampleSide: CGFloat = 21
+            let sampleSide: CGFloat = 15
             let crop = CGRect(
                 x: (local.x - sampleSide / 2) * scale,
                 y: (local.y - sampleSide / 2) * scale,
@@ -256,7 +257,7 @@ struct SelectionOverlayView: View {
             if !crop.isNull, crop.width > 2, crop.height > 2,
                let sample = cg.cropping(to: crop) {
                 let zoom: CGFloat = 6
-                let size = sampleSide * zoom // 126pt
+                let size = sampleSide * zoom
                 let info = loupeInfo(cropped: sample)
                 // 定位：右下偏移 18pt；越屏翻左上（三元式，ViewBuilder 兼容）
                 let offset: CGFloat = 18
@@ -275,14 +276,18 @@ struct SelectionOverlayView: View {
                         ))
                         .resizable()
                         .interpolation(.none)
-                        .frame(width: size, height: size)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        // 中心十字（黑晕白芯双线）
-                        CrosshairLines()
+                        // 中心标记：短十字（±6pt），不与光标十字混淆
+                        LoupeCenterMark()
                             .stroke(Color.black.opacity(0.55), lineWidth: 2)
-                        CrosshairLines()
+                        LoupeCenterMark()
                             .stroke(Color.white, lineWidth: 1)
                     }
+                    // 尺寸钉死在 ZStack：Image 虽固定 90pt，但 Shape 是弹性
+                    // 尺寸——.position 父级传来的全屏提案会被 Shape 接住把
+                    // ZStack 撑成全屏（白色边框 overlay 跟着变全屏大、随
+                    // 鼠标平移——"屏幕大的灰白边框跟着鼠标"的根因）
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
                     .overlay {
                         RoundedRectangle(cornerRadius: 4)
                             .strokeBorder(.white.opacity(0.5), lineWidth: 1)
@@ -325,14 +330,15 @@ struct SelectionOverlayView: View {
         return "(\(x), \(y)) · \(color)"
     }
 
-    /// 放大镜中心十字线形状（横竖两条贯穿线）
-    private struct CrosshairLines: Shape {
+    /// 放大镜中心准星：±6pt 短十字（标识取色像素，不与光标十字混淆）
+    private struct LoupeCenterMark: Shape {
         func path(in rect: CGRect) -> Path {
+            let r: CGFloat = 6
             var path = Path()
-            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.move(to: CGPoint(x: rect.midX - r, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.midX + r, y: rect.midY))
+            path.move(to: CGPoint(x: rect.midX, y: rect.midY - r))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.midY + r))
             return path
         }
     }
