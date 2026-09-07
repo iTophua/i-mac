@@ -95,6 +95,9 @@ final class SelectionController {
     private var overlayWindows: [NSWindow] = []
     private var keyMonitor: Any?
     private var keyUpMonitor: Any?
+    /// 选区阶段右键退出监控（编辑器阶段有自己的右键监控，职责不重叠：
+    /// 成功交付后 finishSession 会先撤掉这个）
+    private var rightMonitor: Any?
     /// 会话代次：确认抓取是异步的，期间 Esc 取消后旧抓取结果必须作废
     /// （否则"取消"后仍会弹出编辑器）
     private var generation = 0
@@ -182,7 +185,16 @@ final class SelectionController {
             }
             return event
         }
-        shotLog("begin：gen=\(sessionGeneration) 键盘监控已装")
+        // 右键 = 退出截图（与 Esc 同语义）：选区阶段（未确定区域/拖动中）
+        // 右键此前无任何功能，用户只能按 Esc——补齐与编辑器一致的退出方式
+        rightMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            guard let self else { return event }
+            shotLog("sel 右键：取消会话 gen=\(sessionGeneration)")
+            self.cancel()
+            completion(.failure(.cancelled))
+            return nil
+        }
+        shotLog("begin：gen=\(sessionGeneration) 键盘/右键监控已装")
 
         // 步骤1 遮罩窗口**立即**出场当"透明输入盾"：冻结抓帧期间屏幕上
         // 必须有东西吞掉鼠标事件——旧序"先冻结、后出遮罩"的 0~1.2s 里
@@ -309,6 +321,10 @@ final class SelectionController {
             NSEvent.removeMonitor(keyUpMonitor)
         }
         keyUpMonitor = nil
+        if let rightMonitor {
+            NSEvent.removeMonitor(rightMonitor)
+        }
+        rightMonitor = nil
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
         selectionState = nil
@@ -325,6 +341,10 @@ final class SelectionController {
             NSEvent.removeMonitor(keyUpMonitor)
         }
         keyUpMonitor = nil
+        if let rightMonitor {
+            NSEvent.removeMonitor(rightMonitor)
+        }
+        rightMonitor = nil
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
         selectionState = nil

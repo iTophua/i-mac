@@ -9,7 +9,9 @@ extension ScreenshotEditorView {
     /// 工具条（右下角固定常驻，纯图标 + hover/help 提示；样式走内联面板）
     var toolbar: some View {
         HStack(spacing: DS.Space.s2) {
-                // 标注工具组（首位"选择模式"= 无工具态：点选/拖动/删除标注；
+                // 标注工具组（首位"选择模式"= 无工具态：不落笔，只点选/
+                // 拖动/删除标注、拖空白移动区域。选择能力已融合进各工具
+                //（工具态点/拖标注=选中编辑，空白落笔），此按钮用于纯改图；
                 // 再次点击已选中工具取消；选中工具/对应类型标注时，
                 // 按钮右侧出现 ▸ 级联设置入口）
                 toolGroup {
@@ -145,9 +147,9 @@ extension ScreenshotEditorView {
                 )
         }
         .buttonStyle(.plain)
-        .help("选择模式 · 点选标注编辑（拖动/调大小/删除），拖动空白移动截图")
+        .help("选择模式 · 不落笔：点选/拖动标注、拖空白移动截图（工具态也可点选标注）")
         .onHover { hovering in
-            hoverHint = hovering ? "选择模式 · 点选标注编辑 · 拖动空白移动截图" : nil
+            hoverHint = hovering ? "选择模式 · 不落笔 · 点选标注 · 拖空白移动截图" : nil
         }
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }

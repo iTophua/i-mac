@@ -81,7 +81,9 @@ struct ScreenshotEditorView: View {
     /// 工具栏实测尺寸（右下角跟随选区锚点、样式面板叠放用）
     @State var toolbarSize: CGSize = CGSize(width: 480, height: 46)
     /// 样式面板实测尺寸（叠在工具栏上方，垂直居中计算用）
-    @State private var settingsPanelSize: CGSize = CGSize(width: 320, height: 240)
+    @State private var settingsPanelSize: CGSize = CGSize(width: 320, height: 200)
+    /// 美化面板实测尺寸（同上）
+    @State private var beautifyPanelSize: CGSize = CGSize(width: 320, height: 132)
     /// 无工具拖动选中标注时的目标与上次位置（归一化）
     @State private var annotationDragID: UUID?
     @State private var annotationDragPoint: CGPoint?
@@ -140,20 +142,29 @@ struct ScreenshotEditorView: View {
         return min(max(frame.midX, half + 6), windowSwiftSize.width - half - 6)
     }
 
-    /// 样式面板中心 y：叠在工具栏上方 10pt，clamp 窗口内
+    /// 样式面板中心 y：紧贴工具栏上方 6pt；上方放不下时翻到工具栏下方
+    /// （面板永远紧挨工具栏，不再悬空）
     private var settingsPanelCenterY: CGFloat {
         let half = settingsPanelSize.height / 2
         let toolbarTop = toolbarCenterInWindow.y - toolbarSize.height / 2
-        let y = toolbarTop - 10 - half
-        return min(max(y, half + 6), windowSwiftSize.height - half - 6)
+        let y = toolbarTop - 6 - half
+        if y >= half + 6 {
+            return min(y, windowSwiftSize.height - half - 6)
+        }
+        let below = toolbarTop + toolbarSize.height + 6 + half
+        return min(max(below, half + 6), windowSwiftSize.height - half - 6)
     }
 
-    /// 美化面板中心 y（固定高度估 132，同样式面板叠法）
+    /// 美化面板中心 y（实测尺寸，同样紧贴工具栏上方、放不下翻下方）
     private var beautifyPanelCenterY: CGFloat {
-        let half: CGFloat = 66
+        let half = beautifyPanelSize.height / 2
         let toolbarTop = toolbarCenterInWindow.y - toolbarSize.height / 2
-        let y = toolbarTop - 10 - half
-        return min(max(y, half + 6), windowSwiftSize.height - half - 6)
+        let y = toolbarTop - 6 - half
+        if y >= half + 6 {
+            return min(y, windowSwiftSize.height - half - 6)
+        }
+        let below = toolbarTop + toolbarSize.height + 6 + half
+        return min(max(below, half + 6), windowSwiftSize.height - half - 6)
     }
 
     var canvasSize: CGSize {
@@ -246,18 +257,27 @@ struct ScreenshotEditorView: View {
                     .zIndex(8)
                 if let tool = settingsTool {
                     toolSettingsPanel(for: tool)
-                        .position(x: settingsPanelCenterX, y: settingsPanelCenterY)
+                        // 尺寸必须量在 .position 之前：position 会把组合视图
+                        // 撑满整个提案空间，挂在之后量到的是整窗大小——
+                        // half≈半屏 → clamp 把面板中心钉在屏幕正中、
+                        // 离工具栏老远（实测根因）
                         .onGeometryChange(for: CGSize.self) { proxy in
                             proxy.size
                         } action: { size in
                             settingsPanelSize = size
                         }
+                        .position(x: settingsPanelCenterX, y: settingsPanelCenterY)
                         .transition(.opacity)
                         .zIndex(9)
                 }
-                // D1 美化设置面板（开关打开时常驻工具栏上方居中）
+                // D1 美化设置面板（开关打开时常驻工具栏上方居中；尺寸实测）
                 if beautifyOn {
                     beautifySettingsPanel
+                        .onGeometryChange(for: CGSize.self) { proxy in
+                            proxy.size
+                        } action: { size in
+                            beautifyPanelSize = size
+                        }
                         .position(x: toolbarCenterInWindow.x, y: beautifyPanelCenterY)
                         .transition(.opacity)
                         .zIndex(9)
@@ -553,7 +573,7 @@ struct ScreenshotEditorView: View {
                                 if let axes = regionResizeAxes(
                                     at: value.startLocation,
                                     size: geometry.size
-                                    ) {
+                                ) {
                                     regionH = axes.h
                                     regionV = axes.v
                                     regionDragOrigin = regionRect
@@ -567,27 +587,39 @@ struct ScreenshotEditorView: View {
                                     }
                                 }
                             }
-                            if annotationDragID != nil, viewModel.selectedID == annotationDragID {
-                                let current = normalize(value.location, in: geometry.size)
-                                if let last = annotationDragPoint {
-                                    viewModel.moveSelected(by: CGPoint(
-                                        x: current.x - last.x,
-                                        y: current.y - last.y
-                                    ))
-                                }
-                                annotationDragPoint = current
-                            }
                             // 区域边/角拉伸：实时落盘（每步随鼠标生效）
                             if regionH != nil || regionV != nil {
                                 applyRegionResize(with: mouseDragDelta())
                             }
-                        } else {
+                        } else if annotationDragID == nil {
+                            // 工具态（选择模式已融合进来）：起手在已有标注上 =
+                            // 选中并拖动它（⌥ 拖副本）；空白才落笔画新标注
+                            // ——画与改不换模式，省去来回切换（Snipaste 同款）
                             let start = normalize(value.startLocation, in: geometry.size)
-                            let current = normalize(value.location, in: geometry.size)
-                            if viewModel.draftStart == nil {
-                                viewModel.beginDraft(at: start)
+                            if viewModel.draftStart == nil, viewModel.select(at: start) {
+                                if NSEvent.modifierFlags.contains(.option) {
+                                    viewModel.duplicateSelected()
+                                }
+                                annotationDragID = viewModel.selectedID
+                                annotationDragPoint = start
+                            } else {
+                                let current = normalize(value.location, in: geometry.size)
+                                if viewModel.draftStart == nil {
+                                    viewModel.beginDraft(at: start)
+                                }
+                                viewModel.updateDraft(to: current)
                             }
-                            viewModel.updateDraft(to: current)
+                        }
+                        // 拖动标注（选择/工具态共用）：按指针位移平移选中标注
+                        if annotationDragID != nil, viewModel.selectedID == annotationDragID {
+                            let current = normalize(value.location, in: geometry.size)
+                            if let last = annotationDragPoint {
+                                viewModel.moveSelected(by: CGPoint(
+                                    x: current.x - last.x,
+                                    y: current.y - last.y
+                                ))
+                            }
+                            annotationDragPoint = current
                         }
                         // 拖画布：整体移动区域框（大小不变，换截取内容）；
                         // clamp 在屏幕内（拖出屏会导致重取区域越界）。
@@ -616,10 +648,13 @@ struct ScreenshotEditorView: View {
                         }
                     }
                     .onEnded { _ in
+                        // 工具态拖的是标注（非落笔）→ 收尾即止，不触发
+                        // 文字落点/草稿提交
+                        let draggedAnnotation = annotationDragID != nil
                         annotationDragID = nil
                         annotationDragPoint = nil
                         dragMouseAnchor = nil
-                        shotLog("drag onEnded：pan=\(canvasPanStart != nil) h=\(String(describing: regionH)) v=\(String(describing: regionV))")
+                        shotLog("drag onEnded：pan=\(canvasPanStart != nil) h=\(String(describing: regionH)) v=\(String(describing: regionV)) annot=\(draggedAnnotation)")
                         // 松手：整体移动区域框结束 → 通知模块基准跟随
                         //（标注已在拖动中实时迁移，无需再迁移）
                         if let panStart = canvasPanStart {
@@ -631,15 +666,14 @@ struct ScreenshotEditorView: View {
                         }
                         // 松手：区域边/角拉伸结束（实时已落盘，此处只通知模块）
                         if endRegionResizeAndNotify() { return }
-                        guard viewModel.currentTool != nil else { return }
+                        guard viewModel.currentTool != nil, !draggedAnnotation else { return }
                         if viewModel.currentTool == .text {
                             openTextInput(at: viewModel.draftStart)
                         } else {
-                            // 画完即回到选择模式（单次工具，macOS 标注惯例）：
-                            // 选区区域拖动/抓手光标恢复常态，不再被工具占住
-                            if viewModel.endDraft() {
-                                viewModel.selectTool(nil)
-                            }
+                            // 工具常驻（Snipaste 式）：画完不回选择模式——连续
+                            // 画同款标注不必重选工具；要改标注直接点它
+                            //（工具态也能选中/拖动，见 onChanged 融合分支）
+                            _ = viewModel.endDraft()
                         }
                     }
             )
@@ -649,34 +683,40 @@ struct ScreenshotEditorView: View {
                     if textInput != nil {
                         // 单击（有输入中文字）= 仅确认（双击才"确认并下一个"）
                         commitTextInput()
-                    } else {
-                        // 首次放置文字 = 单击开输入框
+                    } else if !viewModel.select(at: normalized) {
+                        // 首次放置文字 = 单击空白开输入框（点在标注上=选中它）
                         openTextInput(at: normalized)
                     }
                 } else if viewModel.currentTool == .number {
-                    // 序号工具：点一下放置一个自动递增数字（单次工具，放完回选择）
-                    viewModel.addNumber(at: normalized, canvasSize: geometry.size)
-                    viewModel.selectTool(nil)
+                    // 序号工具：点空白放置自动递增数字（工具常驻可连放）；
+                    // 点在标注上 = 选中它编辑
+                    if !viewModel.select(at: normalized) {
+                        viewModel.addNumber(at: normalized, canvasSize: geometry.size)
+                    }
                 } else if viewModel.currentTool == .stamp {
-                    // C5 Emoji 工具：点一下放置当前表情（单次工具，放完回选择）
-                    viewModel.addStamp(at: normalized, canvasSize: geometry.size)
-                    viewModel.selectTool(nil)
+                    // C5 Emoji 工具：点空白放置当前表情（常驻可连放）；
+                    // 点在标注上 = 选中它编辑
+                    if !viewModel.select(at: normalized) {
+                        viewModel.addStamp(at: normalized, canvasSize: geometry.size)
+                    }
                 } else if viewModel.currentTool == nil {
                     // 无工具：点选标注（空白处取消选中）
+                    viewModel.select(at: normalized)
+                } else {
+                    // 形状类工具：单击不落笔；点在标注上 = 选中它编辑
                     viewModel.select(at: normalized)
                 }
             }
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
+                    // hover 高亮（选择/工具态都开——工具态也能点选标注）；
+                    // 文字输入中不开（不干扰打字区视觉）
+                    hoverAnnotationID = textInput == nil
+                        ? viewModel.hoverTest(at: normalize(location, in: geometry.size))
+                        : nil
                     // 区域边/角拉伸光标、工具十字、空白抓手（见 updateCanvasCursor）
                     updateCanvasCursor(at: location, in: geometry.size)
-                    // 无工具态：hover 标注高亮提示可点选（其余状态清除）
-                    guard viewModel.currentTool == nil, textInput == nil else {
-                        if hoverAnnotationID != nil { hoverAnnotationID = nil }
-                        return
-                    }
-                    hoverAnnotationID = viewModel.hoverTest(at: normalize(location, in: geometry.size))
                 case .ended:
                     hoverAnnotationID = nil
                     if textInput == nil { NSCursor.arrow.set() }
@@ -711,10 +751,12 @@ struct ScreenshotEditorView: View {
             return "Enter 换行 · ⌘Enter 或点击空白确认 · Esc 取消"
         }
         if viewModel.selectedAnnotation != nil {
-            return "已选中 · 拖动移动（⇧锁轴/⌥复制）· 手柄调大小（⇧等比）· ⌫ 删除 · 点空白取消"
+            return viewModel.currentTool == nil
+                ? "已选中 · 拖动移动（⇧锁轴/⌥复制）· 手柄调大小（⇧等比）· ⌫ 删除 · 点空白取消"
+                : "已选中 · 拖动移动 · ⌫ 删除 · 空白继续画 \(viewModel.currentTool?.hint ?? "")"
         }
         if let tool = viewModel.currentTool {
-            return "\(tool.hint) · 再次点击工具取消"
+            return "\(tool.hint) · 点标注可选中编辑 · 空白落笔 · 再次点击取消"
         }
         return "拖动空白移动 · 点选标注可编辑 · ⌘↩ 复制 · ⌘S 保存 · Esc 退出"
     }
@@ -944,7 +986,12 @@ struct ScreenshotEditorView: View {
                 NSCursor.resizeUpDown.set()
             }
         } else if viewModel.currentTool != nil {
-            NSCursor.crosshair.set()
+            // 工具态：悬停在标注上 = 可点选/拖动（箭头），空白 = 落笔十字
+            if hoverAnnotationID != nil {
+                NSCursor.arrow.set()
+            } else {
+                NSCursor.crosshair.set()
+            }
         } else {
             // 区域内（无工具）：任何位置都可拖动——四向移动光标
             DiagonalCursor.fourWayMove.set()
@@ -969,8 +1016,7 @@ struct ScreenshotEditorView: View {
         }
         guard let text = textInput, !text.isEmpty, let position = textInputPosition else { return }
         viewModel.addText(text, at: position, canvasSize: canvasSize)
-        // 单次工具：文字确认后回选择模式（区域拖动/抓手恢复常态）
-        viewModel.selectTool(nil)
+        // 工具常驻：文字确认后保持文字工具（连续放多处文字不重选工具）
     }
 
     private func textEntryField(text: String, position: CGPoint, geometrySize: CGSize) -> some View {
