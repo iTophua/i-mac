@@ -361,6 +361,7 @@ final class ScreenshotModule: AppModule {
             windowSwiftOrigin: windowSwiftOrigin,
             windowSwiftSize: screen.frame.size,
             onDismiss: { [weak window] in
+                shotLog("onDismiss：退出编辑器（按钮/Esc/右键触发）")
                 window?.orderOut(nil)
                 self.editorWindow = nil
             },

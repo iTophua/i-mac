@@ -22,6 +22,17 @@ import SwiftUI
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
+    /// 捏合事件走 firstResponder 链——nonactivating 面板从不成为 key，
+    /// firstResponder 是窗口自身而非内容视图，magnify 事件到不了 PinView
+    /// （滚轮走命中视图所以正常）。在 sendEvent 层直接路由，投递确定
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .magnify {
+            (contentView as? PinView)?.magnify(with: event)
+            return
+        }
+        super.sendEvent(event)
+    }
+
     /// ⌘Q 不透传给 app —— 只关闭本贴图（macshot 同款语义）
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.keyCode == 12, // VK_ANSI_Q
@@ -53,13 +64,16 @@ final class PinWindowController {
         self.image = image
 
         // 多屏正确：在放置点所在屏适配（旧实现按 NSScreen.main，
-        // 副屏贴图会被错误收缩/放大、窗口跳屏）
+        // 副屏贴图会被错误收缩/放大、窗口跳屏）。
+        // 上限=该屏可视区（不再打 8 折——最大化窗口约 96% 屏高，
+        // 被 80% 上限硬缩后"100% 却比原窗口小"；窗口本就完整可见，
+        // 完整适配即天然 1:1）
         let screen = (NSScreen.screens ?? []).first { $0.frame.contains(screenPoint) }
             ?? (NSScreen.screens ?? []).first { $0.frame.contains(NSEvent.mouseLocation) }
             ?? NSScreen.main
         var size = preferredSize ?? image.size
         if let visible = screen?.visibleFrame {
-            let fit = min(1, (visible.width * 0.8) / size.width, (visible.height * 0.8) / size.height)
+            let fit = min(1, visible.width / size.width, visible.height / size.height)
             size = CGSize(width: size.width * fit, height: size.height * fit)
         }
         size = NSSize(width: max(60, size.width), height: max(60, size.height))

@@ -62,7 +62,10 @@ extension ScreenshotEditorView {
                 toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
                     ocrAction()
                 }
-                toolbarIcon("xmark", help: "退出截图 (Esc / 右键)") { onDismiss() }
+                toolbarIcon("xmark", help: "退出截图 (Esc / 右键)", tint: .red) {
+                    shotLog("✕ 按钮点击：onDismiss 即将调用")
+                    onDismiss()
+                }
                 toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩ / Enter)", tint: .accentColor) {
                     copyAction()
                 }
