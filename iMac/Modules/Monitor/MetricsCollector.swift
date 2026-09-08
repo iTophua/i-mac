@@ -442,12 +442,22 @@ final class MetricsCollector: ObservableObject {
             .takeRetainedValue() as? Int {
             snapshot.batteryCycleCount = cycles
         }
-        if let maxCap = IORegistryEntryCreateCFProperty(service, "MaxCapacity" as CFString, kCFAllocatorDefault, 0)?
+        // 容量键的口径陷阱：Apple Silicon 服务层 MaxCapacity/CurrentCapacity
+        // 是百分数（0–100），真实 mAh 在 AppleRaw* 键；Intel 无 AppleRaw*
+        // 且旧键就是 mAh（恒 >100）。曾直接拿百分数 MaxCapacity 除以
+        // mAh 的 DesignCapacity → 健康度 1%、误报"建议更换"
+        if let rawMax = IORegistryEntryCreateCFProperty(service, "AppleRawMaxCapacity" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? Int {
+            snapshot.batteryMaxCapacity = rawMax
+        } else if let maxCap = IORegistryEntryCreateCFProperty(service, "MaxCapacity" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Int, maxCap > 100 {
             snapshot.batteryMaxCapacity = maxCap
         }
-        if let curCap = IORegistryEntryCreateCFProperty(service, "CurrentCapacity" as CFString, kCFAllocatorDefault, 0)?
+        if let rawCur = IORegistryEntryCreateCFProperty(service, "AppleRawCurrentCapacity" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? Int {
+            snapshot.batteryCurrentCapacity = rawCur
+        } else if let curCap = IORegistryEntryCreateCFProperty(service, "CurrentCapacity" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Int, curCap > 100 {
             snapshot.batteryCurrentCapacity = curCap
         }
         if let designCap = IORegistryEntryCreateCFProperty(service, "DesignCapacity" as CFString, kCFAllocatorDefault, 0)?
@@ -459,9 +469,13 @@ final class MetricsCollector: ObservableObject {
             snapshot.batteryTemperature = Double(temp) / 100
         }
         // 功率 = 电压(mV) × 电流(mA) / 1e6 → W；Amperage 负值=充电（Apple 约定放电为正）
+        // 电流：InstantAmperage 是实时值（AS 上 Amperage 可能恒 0），
+        // 放电为正、充电为负（Apple 约定）
+        let amperage = (IORegistryEntryCreateCFProperty(service, "InstantAmperage" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Int)
+            ?? (IORegistryEntryCreateCFProperty(service, "Amperage" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? Int ?? 0)
         if let voltage = IORegistryEntryCreateCFProperty(service, "Voltage" as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? Int,
-           let amperage = IORegistryEntryCreateCFProperty(service, "Amperage" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? Int {
             snapshot.batteryWatts = Double(voltage) * Double(amperage) / 1_000_000
             snapshot.batteryAmperage = amperage
