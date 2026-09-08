@@ -125,7 +125,8 @@ extension ScreenshotEditorView {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .help(help)
+        // 不用 .help（系统 tooltip 延迟长、跟着鼠标漂）——说明统一走
+        // 工具栏下方的即时提示条（hoverHint）
         .onHover { hovering in
             hoverHint = hovering ? help : nil
         }
@@ -147,7 +148,6 @@ extension ScreenshotEditorView {
                 )
         }
         .buttonStyle(.plain)
-        .help("选择模式 · 不落笔：点选/拖动标注、拖空白移动截图（工具态也可点选标注）")
         .onHover { hovering in
             hoverHint = hovering ? "选择模式 · 不落笔 · 点选标注 · 拖空白移动截图" : nil
         }
@@ -195,9 +195,8 @@ extension ScreenshotEditorView {
             )
         }
         .buttonStyle(.plain)
-        .help(tool.hint + "（再次点击取消）")
         .onHover { hovering in
-            hoverHint = hovering ? tool.hint : nil
+            hoverHint = hovering ? tool.hint + " · 再次点击取消" : nil
         }
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
@@ -248,7 +247,6 @@ extension ScreenshotEditorView {
                     hoverHint = nil
                 }
             }
-            .help("工具设置（颜色 · 线型 · 粗细 · 填充）")
             .background(
                 GeometryReader { geo in
                     Color.clear.preference(

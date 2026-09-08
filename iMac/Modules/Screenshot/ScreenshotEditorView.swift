@@ -43,6 +43,9 @@ struct ScreenshotEditorView: View {
     @State var hoverHandle: HandleHover?
     /// 标注 resize 拖动中：开始时的 rect 快照（锚定对边/对角用）
     @State var resizeOriginal: CGRect?
+    /// 选中标注边框整边拉伸中：拖的轴（手柄点拖走 AnnotationCanvas 自己的
+    /// 手柄手势；这是边框环带起手的整边拉伸，与选区边框同语义）
+    @State var annotationResizeAxes: (h: AnnotationViewModel.ResizeAxisH, v: AnnotationViewModel.ResizeAxisV)?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
     @State var hoverHint: String?
     /// D1 美化导出：开关 + 渐变预设/边距/圆角/阴影（设置持久化）
@@ -170,6 +173,18 @@ struct ScreenshotEditorView: View {
         return min(max(below, half + 6), windowSwiftSize.height - half - 6)
     }
 
+    /// 即时提示条中心 y：紧贴工具栏下方 8pt（跟随工具栏翻转位置）；
+    /// 工具栏贴屏底放不下时翻到工具栏上方
+    private var hintBarCenterY: CGFloat {
+        let toolbarTop = toolbarCenterInWindow.y - toolbarSize.height / 2
+        let toolbarBottom = toolbarTop + toolbarSize.height
+        let half: CGFloat = 10 // caption2 + 上下 padding 的半高估值
+        if toolbarBottom + 8 + half * 2 <= windowSwiftSize.height - 6 {
+            return toolbarBottom + 8 + half
+        }
+        return toolbarTop - 8 - half
+    }
+
     var canvasSize: CGSize {
         regionRect.size
     }
@@ -284,6 +299,23 @@ struct ScreenshotEditorView: View {
                         .position(x: toolbarCenterInWindow.x, y: beautifyPanelCenterY)
                         .transition(.opacity)
                         .zIndex(9)
+                }
+                // 即时提示条：紧贴工具栏**下方**居中（跟随工具栏）——悬停
+                // 按钮的说明 / 当前工具用法都在这；工具贴屏底放不下翻上方。
+                // 设置面板开着时隐藏（注意力在面板上，且面板也在工具栏上方
+                // 会与翻上去的提示条叠字）。系统式 .help tooltip 延迟长且
+                // 位置跟着鼠标漂，工具栏已弃用
+                if settingsTool == nil {
+                    Text(statusHint)
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(.black.opacity(0.6)))
+                        .position(x: toolbarCenterInWindow.x, y: hintBarCenterY)
+                        .allowsHitTesting(false)
+                        .animation(.easeInOut(duration: 0.12), value: statusHint)
+                        .zIndex(10)
                 }
             }
         }
@@ -526,16 +558,7 @@ struct ScreenshotEditorView: View {
                     ocrOverlay
                 }
 
-                // 即时提示条：悬停按钮的说明 / 当前工具用法（不依赖系统 tooltip 的长延迟）
-                Text(statusHint)
-                    .font(.caption2)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(.black.opacity(0.55)))
-                    .padding(.bottom, 6)
-                    .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.12), value: statusHint)
+                // （即时提示条已移到工具栏正下方——见 overlay 里的 hintBar）
 
             }
             .clipped()
@@ -554,39 +577,50 @@ struct ScreenshotEditorView: View {
                     .onChanged { value in
                         guard textInput == nil else { return }
                         if viewModel.currentTool == nil {
-                            // 无工具：命中标注 → 拖动标注；未命中 → 区域边/角
-                            // 拉伸（8pt 热区，Snipaste 语义）或空白整体移动
+                            // 无工具：选中标注的边框环带 → 整边拉伸；命中标注
+                            // 本体 → 拖动标注；未命中 → 区域边/角拉伸（8pt
+                            // 热区，Snipaste 语义）或空白整体移动
                             if annotationDragID == nil, canvasPanStart == nil,
-                               regionH == nil, regionV == nil {
-                                let start = normalize(value.startLocation, in: geometry.size)
-                                if viewModel.select(at: start) {
-                                    if NSEvent.modifierFlags.contains(.option) {
-                                        // ⌥ 拖动 = 拖出副本（原件留在原地）
-                                        viewModel.duplicateSelected()
-                                    }
-                                    annotationDragID = viewModel.selectedID
-                                    annotationDragPoint = start
-                                } else {
-                                    // 空白：取消选中后按起点位置决定 移动/拉伸
-                                    //（旧逻辑此处只取消选中，导致第一次拖动
-                                    // 永远不生效——"区域拖不动"的根因之一）
-                                    if viewModel.selectedID != nil {
-                                        viewModel.deselect()
-                                    }
-                                if let axes = regionResizeAxes(
+                               regionH == nil, regionV == nil, resizeOriginal == nil {
+                                if let borderAxes = selectedAnnotationBorderAxes(
                                     at: value.startLocation,
                                     size: geometry.size
                                 ) {
-                                    regionH = axes.h
-                                    regionV = axes.v
-                                    regionDragOrigin = regionRect
-                                    dragMouseAnchor = NSEvent.mouseLocation
-                                    shotLog("drag 起手：拉伸 h=\(String(describing: axes.h)) v=\(String(describing: axes.v)) @(\(Int(value.startLocation.x)),\(Int(value.startLocation.y)))")
+                                    // 与选区边框同语义：整条边可拖，不止 8 个手柄点
+                                    resizeOriginal = viewModel.selectedAnnotation?.rect
+                                    annotationResizeAxes = borderAxes
+                                    shotLog("drag 起手：标注整边拉伸 h=\(borderAxes.h) v=\(borderAxes.v)")
+                                } else {
+                                    let start = normalize(value.startLocation, in: geometry.size)
+                                    if viewModel.select(at: start) {
+                                        if NSEvent.modifierFlags.contains(.option) {
+                                            // ⌥ 拖动 = 拖出副本（原件留在原地）
+                                            viewModel.duplicateSelected()
+                                        }
+                                        annotationDragID = viewModel.selectedID
+                                        annotationDragPoint = start
                                     } else {
-                                        canvasPanStart = regionRect
-                                        dragMouseAnchor = NSEvent.mouseLocation
-                                        NSCursor.closedHand.set()
-                                        shotLog("drag 起手：整体移动 @(\(Int(value.startLocation.x)),\(Int(value.startLocation.y)))")
+                                        // 空白：取消选中后按起点位置决定 移动/拉伸
+                                        //（旧逻辑此处只取消选中，导致第一次拖动
+                                        // 永远不生效——"区域拖不动"的根因之一）
+                                        if viewModel.selectedID != nil {
+                                            viewModel.deselect()
+                                        }
+                                        if let axes = regionResizeAxes(
+                                            at: value.startLocation,
+                                            size: geometry.size
+                                        ) {
+                                            regionH = axes.h
+                                            regionV = axes.v
+                                            regionDragOrigin = regionRect
+                                            dragMouseAnchor = NSEvent.mouseLocation
+                                            shotLog("drag 起手：拉伸 h=\(String(describing: axes.h)) v=\(String(describing: axes.v)) @(\(Int(value.startLocation.x)),\(Int(value.startLocation.y)))")
+                                        } else {
+                                            canvasPanStart = regionRect
+                                            dragMouseAnchor = NSEvent.mouseLocation
+                                            NSCursor.closedHand.set()
+                                            shotLog("drag 起手：整体移动 @(\(Int(value.startLocation.x)),\(Int(value.startLocation.y)))")
+                                        }
                                     }
                                 }
                             }
@@ -624,6 +658,15 @@ struct ScreenshotEditorView: View {
                             }
                             annotationDragPoint = current
                         }
+                        // 选中标注整边拉伸（边框环带起手）：与手柄共用 resizeSelected
+                        if let axes = annotationResizeAxes, let original = resizeOriginal {
+                            viewModel.resizeSelected(
+                                to: normalize(value.location, in: geometry.size),
+                                from: original,
+                                horizontal: axes.h,
+                                vertical: axes.v
+                            )
+                        }
                         // 拖画布：整体移动区域框（大小不变，换截取内容）；
                         // clamp 在屏幕内（拖出屏会导致重取区域越界）。
                         // 标注按"内容锚定"每步实时迁移——拖动全程标注钉在
@@ -656,6 +699,10 @@ struct ScreenshotEditorView: View {
                         let draggedAnnotation = annotationDragID != nil
                         annotationDragID = nil
                         annotationDragPoint = nil
+                        if annotationResizeAxes != nil {
+                            annotationResizeAxes = nil
+                            resizeOriginal = nil
+                        }
                         dragMouseAnchor = nil
                         shotLog("drag onEnded：pan=\(canvasPanStart != nil) h=\(String(describing: regionH)) v=\(String(describing: regionV)) annot=\(draggedAnnotation)")
                         // 松手：整体移动区域框结束 → 通知模块基准跟随
@@ -816,6 +863,36 @@ struct ScreenshotEditorView: View {
         )
     }
 
+    /// 选中标注的边框环带（边线 ±6pt）：落在环带上返回要拉伸的轴，
+    /// nil = 不在边上（内部 = 移动标注，外部 = 其它交互）。
+    /// 与选区边框热区同语义——整条边可拖可提示，不止 8 个手柄点
+    private func selectedAnnotationBorderAxes(
+        at point: CGPoint,
+        size: CGSize
+    ) -> (h: AnnotationViewModel.ResizeAxisH, v: AnnotationViewModel.ResizeAxisV)? {
+        guard size.width > 0, size.height > 0,
+              let selected = viewModel.selectedAnnotation,
+              viewModel.isResizable(selected) else { return nil }
+        let rect = CGRect(
+            x: selected.rect.minX * size.width,
+            y: selected.rect.minY * size.height,
+            width: selected.rect.width * size.width,
+            height: selected.rect.height * size.height
+        )
+        let band: CGFloat = 6
+        // 只认环带：外扩矩形内 且 内缩矩形外（内缩为空 = 标注太小，整块算环带）
+        guard rect.insetBy(dx: -band, dy: -band).contains(point),
+              !rect.insetBy(dx: band, dy: band).contains(point) else { return nil }
+        var h = AnnotationViewModel.ResizeAxisH.none
+        var v = AnnotationViewModel.ResizeAxisV.none
+        if abs(point.x - rect.minX) <= band { h = .leading }
+        else if abs(point.x - rect.maxX) <= band { h = .trailing }
+        if abs(point.y - rect.minY) <= band { v = .top }
+        else if abs(point.y - rect.maxY) <= band { v = .bottom }
+        guard h != .none || v != .none else { return nil }
+        return (h, v)
+    }
+
     /// 区域边/角拉伸（拖动中实时生效）：以起点快照 + 平移量算新框 →
     /// clamp 屏内 → 标注按内容锚定增量迁移 → regionRect 直接落盘。
     /// 区域框/圆点/遮罩洞/工具栏每步即时跟随（Snipaste 手感，
@@ -878,8 +955,9 @@ struct ScreenshotEditorView: View {
     /// 表现为"拖一次后拖不动/区域乱跳"）。onEnded 随后再执行同一逻辑时
     /// 各分支均为 no-op，不会重复通知模块。
     private func endAnyRegionDragOnMouseUp() {
-        guard canvasPanStart != nil || regionH != nil || regionV != nil else { return }
-        shotLog("mouseup 自愈：pan=\(canvasPanStart != nil) h=\(String(describing: regionH)) v=\(String(describing: regionV))")
+        guard canvasPanStart != nil || regionH != nil || regionV != nil
+            || annotationResizeAxes != nil || resizeOriginal != nil else { return }
+        shotLog("mouseup 自愈：pan=\(canvasPanStart != nil) h=\(String(describing: regionH)) v=\(String(describing: regionV)) annotResize=\(annotationResizeAxes != nil)")
         if let panStart = canvasPanStart {
             canvasPanStart = nil
             if abs(regionRect.minX - panStart.minX) + abs(regionRect.minY - panStart.minY) > 1 {
@@ -889,6 +967,8 @@ struct ScreenshotEditorView: View {
         endRegionResizeAndNotify()
         annotationDragID = nil
         annotationDragPoint = nil
+        annotationResizeAxes = nil
+        resizeOriginal = nil
         dragMouseAnchor = nil
     }
 
@@ -905,7 +985,8 @@ struct ScreenshotEditorView: View {
                     guard textInput == nil else { return }
                     let canvasPoint = CGPoint(x: location.x - 8, y: location.y - 8)
                     if let axes = regionResizeAxes(at: canvasPoint, size: canvasSize) {
-                        Self.handleCursor(h: axes.h, v: axes.v).set()
+                        // 外层 nil = 该轴不参与 → 映射为枚举 .none
+                        Self.handleCursor(h: axes.h ?? .none, v: axes.v ?? .none).set()
                     }
                 case .ended:
                     if textInput == nil { NSCursor.arrow.set() }
@@ -969,6 +1050,13 @@ struct ScreenshotEditorView: View {
         // 标注尺寸手柄上：与手柄方向一致的拉伸光标（角=斜向、边=↔/↕）
         if let handle = hoverHandle {
             Self.handleCursor(h: handle.h, v: handle.v).set()
+            return
+        }
+        // 选中标注的边框环带（无工具态）：整边拉伸光标——与选区边框同款，
+        // 角=斜向、边中段=↔/↕，整条边都有提示（不止 8 个手柄点）
+        if viewModel.currentTool == nil,
+           let axes = selectedAnnotationBorderAxes(at: location, size: size) {
+            Self.handleCursor(h: axes.h, v: axes.v).set()
             return
         }
         let overAnnotation = hoverAnnotationID != nil
@@ -1078,24 +1166,28 @@ private func ?? <T>(lhs: Binding<T?>, rhs: T) -> Binding<T> {
     )
 }
 
-/// 标注尺寸手柄 hover 状态（编辑器光标计算用）：手柄所在的两轴
+/// 标注尺寸手柄 hover 状态（编辑器光标计算用）：手柄所在的两轴。
+/// 注意 ResizeAxisH/V 自带 `.none` case（该轴不参与）——字段必须用
+/// 非可选类型；曾包成 Optional 把 `.none` case 变 `.some(.none)`，
+/// `if let` 恒绑定 → 八个手柄全显示斜向箭头
 struct HandleHover: Equatable {
-    let h: AnnotationViewModel.ResizeAxisH?
-    let v: AnnotationViewModel.ResizeAxisV?
+    let h: AnnotationViewModel.ResizeAxisH
+    let v: AnnotationViewModel.ResizeAxisV
 }
 
 extension ScreenshotEditorView {
-    /// 手柄/区域边缘的拉伸光标：角 = 斜向双头箭头（轴向对角），边中点 = ↔/↕
+    /// 手柄/区域边缘的拉伸光标：角 = 斜向双头箭头（轴向对角），
+    /// 边中点 = ↔/↕（`.none` = 该轴不参与）
     static func handleCursor(
-        h: AnnotationViewModel.ResizeAxisH?,
-        v: AnnotationViewModel.ResizeAxisV?
+        h: AnnotationViewModel.ResizeAxisH,
+        v: AnnotationViewModel.ResizeAxisV
     ) -> NSCursor {
-        if let h, let v {
+        if h != .none, v != .none {
             return (h == .leading) == (v == .top)
                 ? DiagonalCursor.nwse
                 : DiagonalCursor.nesw
         }
-        if h != nil { return .resizeLeftRight }
+        if h != .none { return .resizeLeftRight }
         return .resizeUpDown
     }
 }
