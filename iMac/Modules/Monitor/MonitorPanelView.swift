@@ -716,6 +716,8 @@ private struct MemoryDetail: View {
 
 private struct BatteryDetail: View {
     @ObservedObject var collector: MetricsCollector
+    /// 按进程网络流量（能耗估算的网络折算用；面板可见期间 10s 采样）
+    @StateObject private var traffic = ProcessTrafficStore()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -730,10 +732,7 @@ private struct BatteryDetail: View {
                         TickGauge(percent: collector.latest.batteryPercent)
                             .frame(width: 140, height: 140)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(collector.latest.batteryCharging ? "充电中" : "放电中").font(.system(size: 15, weight: .semibold))
-                            if let t = CMMonitorBattery.timeRemainingText {
-                                Text("还可以使用大约 \(t)").font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                            }
+                            Text(powerStateText).font(.system(size: 15, weight: .semibold))
                             Text("\(collector.latest.batteryCycleCount) / 1000").font(.system(size: 20, weight: .bold))
                             Text("循环次数").font(.system(size: 12)).foregroundStyle(CMM.textSub)
                         }
@@ -743,29 +742,78 @@ private struct BatteryDetail: View {
             }
 
             HStack(spacing: 12) {
-                infoCard("heart.fill", "运行状况", healthText, "您的电池状态良好。")
+                infoCard("stethoscope", "状态", conditionText, conditionDesc)
                 infoCard("thermometer.medium", "温度", tempText, "当前温度在理想工作温度范围内。")
             }
 
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    // 能耗排行：按累计 CPU 时间排（开机以来谁吃的算力多，
-                    // 谁耗电多）——与 CPU 页的"瞬时占用"是不同维度；
-                    // 无 root 拿不到 powermetrics 的 Energy Impact，这是
-                    // 行业通用的代理口径
-                    Text("耗电排行（累计 CPU 时间）").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    ForEach(Array(collector.topProcesses.sorted { $0.cpuSeconds > $1.cpuSeconds }.prefix(12))) { p in
-                        processRow(p, value: formatDuration(p.cpuSeconds))
+                    // 瞬时耗电排行（CleanMyMac"高耗电应用"/活动监视器
+                    // Energy Impact 同思路）：当前 CPU 占用 + 网络活动
+                    // 折算——下载挂后台的网盘 CPU 低但耗电高，靠网络项
+                    // 浮出来。权重为估算口径（精确值需 root powermetrics）
+                    Text("高耗电应用（当前估算）").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
+                    ForEach(Array(collector.topProcesses.sorted { energyScore($0) > energyScore($1) }.prefix(12))) { p in
+                        processRow(p, value: String(format: "≈%.1f", energyScore(p)))
                     }
+                    Text("按当前 CPU 占用与网络活动估算 · 与系统\"显著耗电应用\"同口径")
+                        .font(.system(size: 10)).foregroundStyle(CMM.textDim)
                 }
             }
         }
+        .onAppear { traffic.startSampling() }
+        .onDisappear { traffic.stopSampling() }
     }
 
-    private var healthText: String {
+    /// 供电状态行：充电中带充满估算；放电中带系统剩余时间估算
+    private var powerStateText: String {
+        let s = collector.latest
+        if s.batteryCharging {
+            if let t = CMMonitorBattery.chargeTimeText(
+                current: s.batteryCurrentCapacity,
+                max: s.batteryMaxCapacity,
+                amperage: s.batteryAmperage
+            ) {
+                return "充电中 · 约 \(t) 充满"
+            }
+            return "充电中"
+        }
+        if let t = CMMonitorBattery.timeRemainingText {
+            return "放电中 · 预计还能使用 \(t)"
+        }
+        return "放电中 · 剩余时间计算中"
+    }
+
+    /// 电池状态（行业口径：最大容量 ≥80% 为正常，否则建议更换）
+    private var conditionText: String {
         let s = collector.latest
         guard s.batteryDesignCapacity > 0, s.batteryMaxCapacity > 0 else { return "—" }
-        return "\(Int(Double(s.batteryMaxCapacity) / Double(s.batteryDesignCapacity) * 100))%"
+        return Double(s.batteryMaxCapacity) / Double(s.batteryDesignCapacity) >= 0.8 ? "正常" : "建议更换"
+    }
+
+    private var conditionDesc: String {
+        let s = collector.latest
+        guard s.batteryDesignCapacity > 0, s.batteryMaxCapacity > 0 else { return "读取不到电池容量信息。" }
+        let pct = Int(Double(s.batteryMaxCapacity) / Double(s.batteryDesignCapacity) * 100)
+        return "最大容量 \(pct)%（80% 以上为正常）。"
+    }
+
+    /// 瞬时能耗估算 = 当前 CPU 占用（机器口径%）+ 网络活动折算
+    private func energyScore(_ p: ProcessEntry) -> Double {
+        let netBytesPerSec = traffic.entries
+            .filter { Self.trafficNameMatches($0.name, app: p.name) }
+            .reduce(0.0) { $0 + $1.downBytesPerSec + $1.upBytesPerSec }
+        // 无线电功耗折算：1MB/s ≈ +5，封顶 +40（估算权重）
+        let netAdd = min(40, netBytesPerSec / 1_048_576 * 5)
+        return p.cpuPercent + netAdd
+    }
+
+    /// nettop 进程名（pid/Helper 后缀已剥离）与品牌归并后的组名宽松匹配
+    private static func trafficNameMatches(_ trafficName: String, app: String) -> Bool {
+        let t = trafficName.lowercased()
+        let a = app.lowercased()
+        if t == a { return true }
+        return t.hasPrefix(a + " ") || a.hasPrefix(t + " ")
     }
 
     private var tempText: String {
@@ -1629,18 +1677,6 @@ private func formatBytes(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
-/// 累计 CPU 时长（秒 → "2天3小时" / "5小时12分" / "3分12秒"）
-private func formatDuration(_ seconds: Double) -> String {
-    let s = max(0, Int(seconds))
-    if s >= 86400 {
-        return "\(s / 86400)天\((s % 86400) / 3600)小时"
-    }
-    if s >= 3600 {
-        return "\(s / 3600)小时\((s % 3600) / 60)分"
-    }
-    return "\(s / 60)分\(s % 60)秒"
-}
-
 private func formatRate(_ bytesPerSec: Double) -> String {
     if bytesPerSec > 1_000_000 { return String(format: "%.1fMB/秒", bytesPerSec / 1_000_000) }
     if bytesPerSec > 1000 { return String(format: "%.0fKB/秒", bytesPerSec / 1000) }
@@ -1649,18 +1685,25 @@ private func formatRate(_ bytesPerSec: Double) -> String {
 
 @MainActor
 enum CMMonitorBattery {
-    /// 系统 IOKit 的剩余时间文案（未知/桌面机返回 nil）
+    /// 系统剩余时间估算（IOPSGetTimeRemainingEstimate：系统按近期负载
+    /// 动态计算；nil = 计算中或接电源不限时——旧实现读描述字典的
+    /// "Time Remaining" 键并不可靠）
     static var timeRemainingText: String? {
-        guard let psInfo = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let list = IOPSCopyPowerSourcesList(psInfo)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
-        for source in list {
-            guard let desc = IOPSGetPowerSourceDescription(psInfo, source)?.takeUnretainedValue() as? [String: Any],
-                  let minutes = desc["Time Remaining"] as? Int, minutes >= 0 else { continue }
-            let hours = minutes / 60
-            if hours > 0 { return "\(hours) 小时 \(minutes % 60) 分钟" }
-            return "\(minutes) 分钟"
-        }
-        return nil
+        let minutes = IOPSGetTimeRemainingEstimate()
+        guard minutes >= 0 else { return nil }
+        let m = Int(minutes)
+        let h = m / 60
+        return h > 0 ? "\(h) 小时 \(m % 60) 分钟" : "\(m) 分钟"
+    }
+
+    /// 充满剩余时间（瞬时充电电流估算：Δ容量/电流；nil = 数据不可用
+    /// 或即将充满电流趋零导致估算发散）
+    static func chargeTimeText(current: Int, max: Int, amperage: Int) -> String? {
+        guard max > 0, current > 0, current < max, amperage < -50 else { return nil }
+        let minutes = Int(Double(max - current) / Double(-amperage) * 60)
+        guard minutes > 0, minutes < 24 * 60 else { return nil }
+        let h = minutes / 60
+        return h > 0 ? "\(h) 小时 \(minutes % 60) 分钟" : "\(minutes) 分钟"
     }
 }
 

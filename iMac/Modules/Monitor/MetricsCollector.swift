@@ -33,6 +33,10 @@ struct MetricsSnapshot: Codable, Equatable {
     var batteryCycleCount: Int = 0
     var batteryMaxCapacity: Int = 0     // 满充容量 mAh
     var batteryDesignCapacity: Int = 0
+    /// 当前容量 mAh（充满剩余时间估算用）
+    var batteryCurrentCapacity: Int = 0
+    /// 瞬时电流 mA（Apple 约定放电为正、充电为负）
+    var batteryAmperage: Int = 0
     var batteryTemperature: Double = -1 // °C
     var batteryWatts: Double = 0        // 正=放电, 负=充电
     // SMC（温度/风扇；0 或空 = 无传感器）
@@ -442,6 +446,10 @@ final class MetricsCollector: ObservableObject {
             .takeRetainedValue() as? Int {
             snapshot.batteryMaxCapacity = maxCap
         }
+        if let curCap = IORegistryEntryCreateCFProperty(service, "CurrentCapacity" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Int {
+            snapshot.batteryCurrentCapacity = curCap
+        }
         if let designCap = IORegistryEntryCreateCFProperty(service, "DesignCapacity" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? Int {
             snapshot.batteryDesignCapacity = designCap
@@ -456,6 +464,7 @@ final class MetricsCollector: ObservableObject {
            let amperage = IORegistryEntryCreateCFProperty(service, "Amperage" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? Int {
             snapshot.batteryWatts = Double(voltage) * Double(amperage) / 1_000_000
+            snapshot.batteryAmperage = amperage
         }
     }
 
