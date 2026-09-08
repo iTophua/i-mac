@@ -108,8 +108,8 @@ final class ClipboardModule: AppModule {
                 })
             )
             hosting.autoresizingMask = [.width, .height]
-            // CopyX 风格垂直列表：面板收窄加高（内容行高 60，约 6 行可见 + 滚动）
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.55, height: 520)
+            // 横排大卡带：面板与内容匹配（卡可视约 3 张半 + 滚动）
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.66, height: 316)
             // ⌘, 直达剪贴板设置
             ModuleSettingsShortcut.install(for: drawer!.panel, moduleID: "clipboard")
         }

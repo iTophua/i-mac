@@ -31,6 +31,14 @@ final class BottomDrawerController: NSObject {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.contentView = content
+        // 窗口级圆角裁剪：透明矩形窗的系统阴影是直角，内容自带 16pt 圆角
+        // 背景时四角会出现「直角阴影 + 圆角内容」的叠加（底部尤其明显）。
+        // 裁出圆角内容后系统阴影自然贴合圆角。
+        if let contentView = panel.contentView {
+            contentView.wantsLayer = true
+            contentView.layer?.cornerRadius = 16
+            contentView.layer?.masksToBounds = true
+        }
         self.panel = panel
         super.init()
     }
