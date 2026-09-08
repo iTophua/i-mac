@@ -120,48 +120,33 @@ struct iMacClipboardPanelView: View {
         return .ignored // 可打印字符进入搜索框
     }
 
-    // MARK: - 顶栏：搜索井 + chips + 工具钮（一行）
+    // MARK: - 顶栏：一体工具条（CopyX 式整条：搜索 + 类型 + 工具）
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            // 搜索井：限宽不拉满；长内容横向滚动光标即可
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                TextField("搜索剪贴板…", text: $viewModel.searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($searchFocused)
-                    .onKeyPress { press in
-                        handleKeyPress(press)
-                    }
-                if !viewModel.searchText.isEmpty {
-                    Button {
-                        viewModel.searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.tertiary)
+            TextField("搜索剪贴板…", text: $viewModel.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($searchFocused)
+                .onKeyPress { press in
+                    handleKeyPress(press)
                 }
+            if !viewModel.searchText.isEmpty {
+                Button {
+                    viewModel.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: 440, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(
-                        searchFocused ? Color.accentColor.opacity(0.8) : Color.primary.opacity(0.1),
-                        lineWidth: 1
-                    )
-            }
-            .animation(.easeInOut(duration: 0.15), value: searchFocused)
 
-            Spacer(minLength: 8)
+            Divider().frame(height: 18)
 
-            // 类型筛选 chips（窄面板时横向滚动，不挤压搜索框）
+            // 类型筛选 chips（窄面板时横向滚动，不挤压搜索）
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     chip(title: "全部", isActive: viewModel.typeFilter == nil && !viewModel.pinnedOnly) {
@@ -180,21 +165,28 @@ struct iMacClipboardPanelView: View {
             }
             .fixedSize()
 
-            // 顶栏工具：暂停记录 / 打开设置（填满行尾，避免右侧大留白）
-            HStack(spacing: 2) {
-                toolbarIcon(
-                    icon: monitor.isPaused ? "record.circle" : "pause.circle",
-                    tip: monitor.isPaused ? "恢复剪贴板记录" : "暂停记录（隐身）"
-                ) {
-                    monitor.setPaused(!monitor.isPaused)
-                }
-                toolbarIcon(icon: "gearshape", tip: "剪贴板设置") {
-                    SettingsWindowController.shared.showWindow()
-                    NotificationCenter.default.post(name: .iMacOpenModuleSettings, object: "clipboard")
-                }
+            Divider().frame(height: 18)
+
+            // 工具：暂停记录 / 设置
+            toolbarIcon(
+                icon: monitor.isPaused ? "record.circle" : "pause.circle",
+                tip: monitor.isPaused ? "恢复剪贴板记录" : "暂停记录（隐身）"
+            ) {
+                monitor.setPaused(!monitor.isPaused)
             }
-            .padding(.leading, 2)
+            toolbarIcon(icon: "gearshape", tip: "剪贴板设置") {
+                SettingsWindowController.shared.showWindow()
+                NotificationCenter.default.post(name: .iMacOpenModuleSettings, object: "clipboard")
+            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(searchFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.08), lineWidth: 1)
+        }
+        .animation(.easeInOut(duration: 0.15), value: searchFocused)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
@@ -442,8 +434,6 @@ struct ClipCardView: View {
         ZStack {
             Color.primary.opacity(0.05) // 加载中的浅底（自适应，非黑色块）
             CardImage(item: item)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
         }
         .background(cardFill)
         .overlay(alignment: .bottom) {
@@ -677,6 +667,9 @@ struct ClipCardView: View {
 }
 
 // MARK: - 卡内图片（cover 铺满 + 内存缓存）
+// 尺寸钉死为卡片常量（276×196），不用 GeometryReader——懒加载网格内
+// 的 GeometryReader 会拿到错误的布局提案，导致图片卡尺寸漂移、
+// 边缘叠到相邻卡片上（截图历史重叠 bug 的根因）。
 
 private struct CardImage: View {
     let item: iMacClipboardItem
@@ -685,21 +678,20 @@ private struct CardImage: View {
     private static let cache = NSCache<NSString, NSImage>()
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: ClipCardView.cardWidth, height: ClipCardView.cardHeight)
+                    .clipped()
+            } else {
+                ProgressView()
+                    .controlSize(.small)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: ClipCardView.cardWidth, height: ClipCardView.cardHeight)
+        .clipped()
         .task(id: item.contentHash) {
             if let cached = Self.cache.object(forKey: item.contentHash as NSString) {
                 image = cached

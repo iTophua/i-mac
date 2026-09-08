@@ -108,8 +108,8 @@ final class ClipboardModule: AppModule {
                 })
             )
             hosting.autoresizingMask = [.width, .height]
-            // 横排大卡带：面板与内容匹配（卡可视约 3 张半 + 滚动）
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.66, height: 316)
+            // 横排大卡带：宽面板（可视约 4 张卡 + 滚动）
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.88, height: 316)
             // ⌘, 直达剪贴板设置
             ModuleSettingsShortcut.install(for: drawer!.panel, moduleID: "clipboard")
         }
