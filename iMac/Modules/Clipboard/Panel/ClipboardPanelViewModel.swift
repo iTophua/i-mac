@@ -101,7 +101,7 @@ final class ClipboardPanelViewModel: ObservableObject {
         selectedIndex = (selectedIndex + delta + items.count) % items.count
     }
 
-    /// ↑↓：单行卡片带下与 ←→ 同义（沿行循环移动）
+    /// ↑↓：逐行移动（列表为垂直单列，等价于左右循环移动 index）
     func moveVertically(_ delta: Int) {
         move(delta)
     }

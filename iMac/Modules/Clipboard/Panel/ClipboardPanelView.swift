@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// 剪贴板面板：Paste 风格两行卡片架。
-/// 顶部搜索 + 类型筛选 chips，中部两行横向滚动卡片带（staggered 浮入动效），
-/// 底部键盘提示条。↑↓ 跨行移动，←→ 沿行移动。
+/// 剪贴板面板：CopyX 风格垂直紧凑列表。
+/// 顶部搜索框 + 独立类型筛选行，中部纵向列表（行 = 左类型缩略图/实色块/
+/// 图片 cover + 中单行内容预览 + 来源与时间次行），底部键盘提示条。
+/// ↑↓ 逐行移动（选中行自动滚动保持可见），⏎ 回贴，Tab 多选。
 struct iMacClipboardPanelView: View {
     @ObservedObject var viewModel: ClipboardPanelViewModel
     @FocusState private var searchFocused: Bool
@@ -23,7 +24,9 @@ struct iMacClipboardPanelView: View {
         VStack(spacing: 0) {
             searchBar
             Divider().opacity(0.5)
-            cardRack
+            filterBar
+            Divider().opacity(0.5)
+            itemList
                 .overlay(alignment: .bottom) {
                     if let toast = viewModel.toastText {
                         Label(toast, systemImage: "text.viewfinder")
@@ -35,7 +38,7 @@ struct iMacClipboardPanelView: View {
                                 Capsule().strokeBorder(DS.hairline, lineWidth: 0.8)
                             }
                             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-                            .padding(.bottom, 6)
+                            .padding(.bottom, 8)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
@@ -65,17 +68,11 @@ struct iMacClipboardPanelView: View {
         let hasCommand = press.modifiers.contains(.command)
 
         switch press.key {
-        case .rightArrow:
+        case .downArrow:
             viewModel.move(1)
             return .handled
-        case .leftArrow:
-            viewModel.move(-1)
-            return .handled
-        case .downArrow:
-            viewModel.moveVertically(1)
-            return .handled
         case .upArrow:
-            viewModel.moveVertically(-1)
+            viewModel.move(-1)
             return .handled
         case .return where hasCommand:
             viewModel.copyOnly()
@@ -110,11 +107,12 @@ struct iMacClipboardPanelView: View {
         return .ignored // 可打印字符进入搜索框
     }
 
-    // MARK: - 顶部：搜索 + 筛选
+    // MARK: - 顶部：搜索
 
     private var searchBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             TextField("搜索剪贴板…（直接输入即搜索）", text: $viewModel.searchText)
                 .textFieldStyle(.plain)
@@ -131,27 +129,31 @@ struct iMacClipboardPanelView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Divider().frame(height: 16)
-            filterChips
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
 
-    private var filterChips: some View {
-        HStack(spacing: 4) {
-            chip(title: "全部", isActive: viewModel.typeFilter == nil && !viewModel.pinnedOnly) {
-                viewModel.typeFilter = nil
-                viewModel.pinnedOnly = false
-            }
-            chip(title: "📌", isActive: viewModel.pinnedOnly) {
-                viewModel.pinnedOnly.toggle()
-            }
-            ForEach([iMacClipboardItemType.text, .url, .image, .files, .color], id: \.self) { type in
-                chip(title: type.displayName, isActive: viewModel.typeFilter == type) {
-                    viewModel.typeFilter = viewModel.typeFilter == type ? nil : type
+    // MARK: - 类型筛选行
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                chip(title: "全部", isActive: viewModel.typeFilter == nil && !viewModel.pinnedOnly) {
+                    viewModel.typeFilter = nil
+                    viewModel.pinnedOnly = false
+                }
+                chip(title: "📌", isActive: viewModel.pinnedOnly) {
+                    viewModel.pinnedOnly.toggle()
+                }
+                ForEach([iMacClipboardItemType.text, .url, .image, .files, .color], id: \.self) { type in
+                    chip(title: type.displayName, isActive: viewModel.typeFilter == type) {
+                        viewModel.typeFilter = viewModel.typeFilter == type ? nil : type
+                    }
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
         }
     }
 
@@ -175,31 +177,27 @@ struct iMacClipboardPanelView: View {
         .animation(.easeInOut(duration: 0.12), value: isActive)
     }
 
-    // MARK: - 中部：单行卡片带（横向长面板，内容一行更清晰）
+    // MARK: - 中部：垂直紧凑列表
 
-    /// 卡片带区域固定高度（176 卡 + 上下 8）：空态/任何筛选下面板结构恒定，
-    /// 不会出现「全部」是卡片带、其他 tab 变成撑满面板的居中空态的布局跳变
-    private var cardRack: some View {
+    private var itemList: some View {
         ZStack {
             if viewModel.items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 28))
+                        .font(.system(size: 30))
                         .foregroundStyle(.tertiary)
                     Text(viewModel.searchText.isEmpty ? "复制点什么吧" : "没有匹配的结果")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        LazyHGrid(
-                            rows: [GridItem(.fixed(176))],
-                            spacing: 8
-                        ) {
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 3) {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
                                 let ocrStatus = viewModel.ocrStatuses[item.id]
-                                iMacClipboardCardView(
+                                ClipboardRowView(
                                     item: item,
                                     isSelected: index == viewModel.selectedIndex,
                                     isMultiSelected: viewModel.multiSelection.contains(item.id),
@@ -209,7 +207,6 @@ struct iMacClipboardPanelView: View {
                                     onDelete: { viewModel.delete(item: $0) },
                                     onOCR: { viewModel.runOCR(for: $0) }
                                 )
-                                .zIndex(index == viewModel.selectedIndex ? 1 : 0)
                                 .id(item.id)
                                 .onTapGesture {
                                     viewModel.selectedIndex = index
@@ -232,217 +229,254 @@ struct iMacClipboardPanelView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 8)
                     }
                     .onChange(of: viewModel.selectedIndex) { _, newIndex in
                         guard viewModel.items.indices.contains(newIndex) else { return }
-                        withAnimation(.easeInOut(duration: 0.15)) {
+                        withAnimation(.easeInOut(duration: 0.18)) {
                             proxy.scrollTo(viewModel.items[newIndex].id, anchor: .center)
                         }
                     }
                 }
             }
         }
-        .frame(height: 192)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - 底部：键盘提示
 
     private var footerBar: some View {
-        HStack {
-            HintRow(pairs: [
-                ("←→↑↓", "选择"), ("⏎", "回贴"), ("⇧⏎", "纯文本"),
-                ("⌘⏎", "复制"), ("Tab", "多选"), ("⌘P", "收藏"),
-            ])
-            Spacer()
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HintRow(pairs: [
+                    ("↑↓", "选择"), ("⏎", "回贴"), ("⇧⏎", "纯文本"),
+                    ("⌘⏎", "复制"), ("Tab", "多选"), ("⌘P", "收藏"),
+                ])
+            }
+            Spacer(minLength: 4)
             Text(viewModel.footerCountText)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(.horizontal, DS.Space.s3)
         .padding(.vertical, DS.Space.s2)
     }
 }
 
-// MARK: - 单张卡片
+// MARK: - 列表行
 
-struct iMacClipboardCardView: View {
+/// CopyX 风格行：类型缩略（图片 cover / 色块 / 渐变磁贴）＋单行内容预览
+/// ＋ 来源与时间次行；悬停浮现操作钮，多选/收藏常驻角标。
+private struct ClipboardRowView: View {
     let item: iMacClipboardItem
     let isSelected: Bool
     let isMultiSelected: Bool
-    /// OCR 状态反馈：识别中转圈 / 完成短暂绿勾
     var ocrRunning = false
     var ocrDone = false
-    /// 悬浮按钮回调——按卡片自身条目操作（无参版会错操作当前选中卡）
     var onPin: ((iMacClipboardItem) -> Void)?
     var onDelete: ((iMacClipboardItem) -> Void)?
-    /// 图片卡：识别文字并复制到剪贴板
     var onOCR: ((iMacClipboardItem) -> Void)?
 
     @State private var hover = false
 
+    private let thumbSize: CGFloat = 42
+    private let rowHeight: CGFloat = 60
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            header
-            preview
-                .frame(maxHeight: .infinity)
-            footer
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 6)
-        .frame(width: 284, height: 176)
-        .cardChrome(selected: isSelected || isMultiSelected)
-        .overlay(alignment: .bottomTrailing) {
-            if hover {
-                HStack(spacing: 4) {
-                    if item.type == .image {
-                        if ocrRunning {
-                            // 识别中：按钮变转圈
-                            ProgressView()
-                                .controlSize(.mini)
-                                .frame(width: 22, height: 22)
-                                .background(Circle().fill(.ultraThinMaterial))
-                                .help("正在识别文字…")
-                        } else {
-                            miniButton(
-                                icon: ocrDone ? "checkmark" : "text.viewfinder",
-                                tip: ocrDone ? "已复制识别文字" : "识别文字并复制",
-                                tint: ocrDone ? .green : .secondary
-                            ) {
-                                onOCR?(item)
-                            }
-                        }
-                    }
-                    miniButton(
-                        icon: item.pinned ? "pin.fill" : "pin",
-                        tip: item.pinned ? "取消收藏" : "收藏（置顶）",
-                        tint: item.pinned ? .orange : .secondary
-                    ) {
-                        onPin?(item)
-                    }
-                    miniButton(icon: "trash", tip: "删除", tint: .secondary) {
-                        onDelete?(item)
-                    }
-                }
-                .padding(4)
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        HStack(spacing: 10) {
+            typeThumbnail
+            VStack(alignment: .leading, spacing: 3) {
+                primaryLine
+                secondaryLine
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 6)
+            trailingBadges
         }
+        .padding(.horizontal, 10)
+        .frame(height: rowHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(
+                    isSelected
+                        ? Color.accentColor.opacity(0.14)
+                        : (hover ? Color.primary.opacity(0.07) : Color.primary.opacity(0.035))
+                )
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Color.accentColor.opacity(0.7) : (hover ? DS.hairline : .clear),
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+        }
+        .animation(.easeInOut(duration: 0.13), value: isSelected)
+        .animation(.easeInOut(duration: 0.1), value: hover)
         .onHover { hover = $0 }
-        .scaleEffect(isSelected ? 1.02 : hover ? 1.01 : 1.0)
-        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isSelected)
-        .animation(.easeInOut(duration: 0.12), value: hover)
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: item.type.symbolName)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if item.pinned {
-                Image(systemName: "pin.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            }
-            if let count = copyCountBadge {
-                Text(count)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            iMacClipboardSourceIcon(bundleID: item.sourceApp)
-                .frame(width: 14, height: 14)
-            Text(Self.relativeTime(item.copiedAt))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private var copyCountBadge: String? {
-        item.copyCount > 1 ? "×\(item.copyCount)" : nil
-    }
+    // MARK: 类型缩略
 
     @ViewBuilder
-    private var preview: some View {
-        switch item.type {
-        case .text:
-            // 零宽空格实现字符级断行：中文/URL/长单词也能贴满行宽，
-            // 行尾不再留出与卡片左边距不一致的大片空白
-            Text(Self.charWrapped(item.text ?? ""))
-                .font(.body)
-                .lineLimit(6)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .help(item.text ?? "")
-        case .url:
-            VStack(alignment: .leading, spacing: 3) {
-                Image(systemName: "link")
-                    .foregroundStyle(.tint)
-                Text(item.text ?? "")
-                    .foregroundStyle(.blue)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
+    private var typeThumbnail: some View {
+        Group {
+            switch item.type {
+            case .image:
+                RowImageThumb(item: item, size: thumbSize)
+            case .color:
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(nsColor: nsColorFromHex(item.text ?? "") ?? .white))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+            case .text:
+                typeTile([.systemIndigo, .systemBlue], symbol: "textformat")
+            case .url:
+                typeTile([.systemCyan, .systemBlue], symbol: "link")
+            case .files:
+                typeTile([.systemOrange, .systemYellow], symbol: "doc.on.doc")
             }
-            .font(.body)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(width: thumbSize, height: thumbSize)
+    }
+
+    private func typeTile(_ colors: [NSColor], symbol: String) -> some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: colors.map(Color.init(nsColor:)),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .overlay {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+            .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+    }
+
+    // MARK: 主预览
+
+    private var primaryLine: some View {
+        Text(primaryText)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(isSelected ? Color.accentColor.opacity(0.95) : .primary)
+            .lineLimit(1)
+            .truncationMode(item.type == .url ? .middle : .tail)
             .help(item.text ?? "")
-        case .image:
-            iMacClipboardImagePreview(item: item)
+    }
+
+    private var primaryText: String {
+        switch item.type {
+        case .text, .url:
+            return item.text ?? ""
         case .files:
             let paths = (item.text ?? "").split(separator: "\n")
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(paths.prefix(4), id: \.self) { path in
-                    Label(String(path), systemImage: "doc")
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                if paths.count > 4 {
-                    Text("…共 \(paths.count) 个文件")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+            if paths.isEmpty { return "文件" }
+            return paths.count == 1 ? String(paths[0]) : "\(paths.count) 个文件 · \(paths[0])"
+        case .image:
+            // 有 OCR 结果优先展示识别出的文字，比「图片」二字有用
+            if let ocr = item.ocrText, !ocr.isEmpty {
+                return "图片 · \(ocr)"
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            return "图片"
         case .color:
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(nsColor: nsColorFromHex(item.text ?? "") ?? .white))
-                    .frame(width: 40, height: 40)
-                Text(item.text ?? "")
-                    .font(.callout.monospaced())
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            return (item.text ?? "").uppercased()
         }
     }
 
-    /// 字符间插入零宽空格：让预览按字符断行（不改变原文本内容）
-    private static func charWrapped(_ source: String) -> String {
-        guard !source.isEmpty else { return source }
-        return source.map(String.init).joined(separator: "\u{200B}")
+    // MARK: 次行：来源 + 时间 + 复制次数
+
+    private var secondaryLine: some View {
+        HStack(spacing: 5) {
+            if item.sourceApp != nil {
+                iMacClipboardSourceIcon(bundleID: item.sourceApp)
+                    .frame(width: 12, height: 12)
+            }
+            Text(Self.relativeTime(item.copiedAt))
+                .foregroundStyle(.secondary)
+            if item.copyCount > 1 {
+                Text("×\(item.copyCount)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            if item.type == .image, let ocr = item.ocrText, !ocr.isEmpty {
+                Text("OCR")
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 0.5)
+                    .background(Capsule().fill(Color.purple.opacity(0.22)))
+                    .foregroundStyle(.purple)
+            }
+        }
+        .font(.system(size: 11))
     }
 
-    private var footer: some View {
-        HStack {
-            if isMultiSelected {
-                Label("已选", systemImage: "checkmark.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(Color.accentColor)
-            }
-            Spacer()
+    // MARK: 行尾：常驻角标 / 悬停操作
+
+    @ViewBuilder
+    private var trailingBadges: some View {
+        if isMultiSelected {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(Color.accentColor)
+        } else if item.pinned && !hover {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.orange)
         }
-        .frame(height: 12)
+
+        if hover {
+            HStack(spacing: 3) {
+                if item.type == .image {
+                    if ocrRunning {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(.ultraThinMaterial))
+                            .help("正在识别文字…")
+                    } else {
+                        miniButton(
+                            icon: ocrDone ? "checkmark" : "text.viewfinder",
+                            tip: ocrDone ? "已复制识别文字" : "识别文字并复制",
+                            tint: ocrDone ? .green : .secondary
+                        ) {
+                            onOCR?(item)
+                        }
+                    }
+                }
+                miniButton(
+                    icon: item.pinned ? "pin.fill" : "pin",
+                    tip: item.pinned ? "取消收藏" : "收藏（置顶）",
+                    tint: item.pinned ? .orange : .secondary
+                ) {
+                    onPin?(item)
+                }
+                miniButton(icon: "trash", tip: "删除", tint: .secondary) {
+                    onDelete?(item)
+                }
+            }
+            .padding(.leading, 6)
+            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+        }
     }
 
     private func miniButton(icon: String, tip: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(tint)
-                .padding(5)
+                .frame(width: 24, height: 24)
                 .background(Circle().fill(.ultraThinMaterial))
+                .overlay {
+                    Circle().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6)
+                }
         }
         .buttonStyle(.plain)
         .help(tip)
@@ -460,26 +494,32 @@ struct iMacClipboardCardView: View {
     }
 }
 
-// MARK: - 图片预览（blob 加载 + 内存缓存）
+// MARK: - 行内图片缩略（cover 裁切 + 内存缓存）
 
-struct iMacClipboardImagePreview: View {
+private struct RowImageThumb: View {
     let item: iMacClipboardItem
+    let size: CGFloat
     @State private var image: NSImage?
 
     private static let cache = NSCache<NSString, NSImage>()
 
     var body: some View {
         ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
             if let image {
                 Image(nsImage: image)
                     .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
                 ProgressView()
+                    .controlSize(.mini)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: size, height: size)
         .task(id: item.contentHash) {
             if let cached = Self.cache.object(forKey: item.contentHash as NSString) {
                 image = cached
