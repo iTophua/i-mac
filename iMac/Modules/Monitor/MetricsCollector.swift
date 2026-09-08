@@ -546,9 +546,12 @@ private extension Process {
         standardOutput = pipe
         standardError = FileHandle.nullDevice
         try run()
+        // 必须先读到 EOF 再 waitUntilExit：完整路径版 ps 输出 ~100KB，
+        // 超过管道缓冲（64KB）时 ps 会阻塞在写上——先等退出再读 =
+        // 双方互等死锁（曾致采样全部卡死、面板零数据、ps 进程堆积）
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         waitUntilExit()
         guard terminationStatus == 0 else { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         return String(data: data, encoding: .utf8) ?? ""
     }
 }
