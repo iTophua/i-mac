@@ -521,11 +521,60 @@ final class MetricsCollector: ObservableObject {
                 memoryBytes: group.memory
             )
         }
+        // 二次归并（品牌级）：同产品族的独立可执行并入主组——如
+        // zcode-cli / zcode-host-* / 裸名 ZCode 全并进 "ZCode"（.app 组）
+        let branded = Self.brandTokenMerge(merged)
         // 数据源截断：CPU 前 80 ∪ 内存前 80（排行都够用，数组有界）
-        let byCPU = merged.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
-        let byMem = merged.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
+        let byCPU = branded.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
+        let byMem = branded.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
         var seen = Set<String>()
         return Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted })
+    }
+
+    /// 品牌级归并：规范化名（小写、非字母数字→"-"）互为**词边界前缀**的
+    /// 组并成一条——zcode ⊂ zcode-cli ⊂ zcode-host-local-1、
+    /// zcode ⊂ zcode-computer-use。无分隔边界不并（googleupdater 不会
+    /// 并进 google-chrome；login ⊄ loginwindow）。.app 组优先提供
+    /// 显示名/图标/主进程；无 .app 时取最短名做品牌名。
+    nonisolated private static func brandTokenMerge(_ entries: [ProcessEntry]) -> [ProcessEntry] {
+        func normalize(_ name: String) -> String {
+            let mapped = name.lowercased().map { ch -> Character in
+                (ch.isLetter || ch.isNumber) ? ch : "-"
+            }
+            return String(mapped).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        }
+
+        // 预计算规范化名（排序/扫描都是 O(n²)，别在比较器里反复分配）；
+        // 规范化为空（纯符号名）回退 appKey，保证不丢数据
+        var normalized: [(norm: String, entry: ProcessEntry)] = entries.map {
+            let norm = normalize($0.name)
+            return (norm.isEmpty ? "key:\($0.appKey)" : norm, $0)
+        }
+        // 短名在前：品牌先落座，长名随后认前缀归入
+        normalized.sort { $0.norm.count < $1.norm.count }
+        var result: [(norm: String, entry: ProcessEntry)] = []
+        for item in normalized {
+            if let idx = result.firstIndex(where: { brand in
+                brand.norm == item.norm || item.norm.hasPrefix(brand.norm + "-")
+            }) {
+                let brand = result[idx]
+                let pids = brand.entry.pids + item.entry.pids
+                // .app 身份优先（真实应用名 + 图标 + 可优雅退出的主进程）
+                let preferApp = item.entry.isApp && !brand.entry.isApp
+                let mainPID = preferApp ? item.entry.mainPID : brand.entry.mainPID
+                result[idx].entry = ProcessEntry(
+                    appKey: preferApp ? item.entry.appKey : brand.entry.appKey,
+                    name: preferApp ? item.entry.name : brand.entry.name,
+                    executablePath: preferApp ? item.entry.executablePath : brand.entry.executablePath,
+                    pids: [mainPID] + pids.filter { $0 != mainPID },
+                    cpuPercent: brand.entry.cpuPercent + item.entry.cpuPercent,
+                    memoryBytes: brand.entry.memoryBytes + item.entry.memoryBytes
+                )
+            } else {
+                result.append(item)
+            }
+        }
+        return result.map(\.entry)
     }
 
     /// 可执行路径若位于 .app bundle 内，返回**最外层** bundle 完整路径。
