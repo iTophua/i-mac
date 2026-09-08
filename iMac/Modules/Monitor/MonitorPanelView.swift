@@ -663,8 +663,8 @@ private struct MemoryDetail: View {
                             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
                             .disabled(isReleasing)
                     }
-                    ForEach(Array(collector.topProcesses.sorted { $0.memoryMB > $1.memoryMB }.prefix(5)), id: \.pid) { p in
-                        processRow(p.name, String(format: "%.0f MB", p.memoryMB), pid: p.pid)
+                    ForEach(Array(collector.topProcesses.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(12))) { p in
+                        processRow(p, value: formatBytes(p.memoryBytes))
                     }
                 }
             }
@@ -750,8 +750,8 @@ private struct BatteryDetail: View {
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    ForEach(Array(collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(6)), id: \.pid) { p in
-                        processRow(p.name, String(format: "%.1f", p.cpuPercent), pid: p.pid)
+                    ForEach(Array(collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(12))) { p in
+                        processRow(p, value: String(format: "%.1f%%", p.cpuPercent))
                     }
                 }
             }
@@ -778,12 +778,24 @@ private struct CPUDetail: View {
         VStack(alignment: .leading, spacing: 12) {
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    ChartView(values: collector.history.suffix(60).map(\.cpuUsage))
-                        .frame(height: 110)
+                    // 双线曲线：用户态 + 系统态（差分真实值；历史旧样本
+                    // 无该字段时系统线缺省为 0，两个采样周期后即正常）
+                    ChartView(
+                        values: collector.history.suffix(60).map(\.cpuUserUsage),
+                        secondaryValues: collector.history.suffix(60).map(\.cpuSystemUsage)
+                    )
+                    .frame(height: 110)
+                    HStack(spacing: 14) {
+                        Circle().fill(CMM.accent).frame(width: 7, height: 7)
+                        Text("用户").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                        Circle().fill(Color.red).frame(width: 7, height: 7)
+                        Text("系统").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                        Spacer()
+                    }
                     HStack(spacing: 16) {
                         bigStat("\(Int((1 - collector.latest.cpuUsage) * 100))%", "可用", CMM.green)
-                        bigStat(String(format: "%.1f%%", collector.latest.cpuUsage * 70), "用户", CMM.accent)
-                        bigStat(String(format: "%.1f%%", collector.latest.cpuUsage * 30), "系统", Color.red)
+                        bigStat(String(format: "%.1f%%", collector.latest.cpuUserUsage * 100), "用户", CMM.accent)
+                        bigStat(String(format: "%.1f%%", collector.latest.cpuSystemUsage * 100), "系统", Color.red)
                     }
                 }
             }
@@ -796,8 +808,8 @@ private struct CPUDetail: View {
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    ForEach(Array(collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(8)), id: \.pid) { p in
-                        processRow(p.name, String(format: "%.1f", p.cpuPercent), pid: p.pid)
+                    ForEach(Array(collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(12))) { p in
+                        processRow(p, value: String(format: "%.1f%%", p.cpuPercent))
                     }
                 }
             }
@@ -1242,37 +1254,47 @@ private func infoCard(_ symbol: String, _ title: String, _ value: String, _ desc
     }
 }
 
-/// 进程图标缓存（NSRunningApplication 优先，系统进程退回通用符号）
+/// 程序图标缓存（按 appKey）：NSRunningApplication 图标优先
+/// （GUI 应用真实图标），回退 NSWorkspace 文件图标（守护进程 =
+/// 可执行文件图标，比通用齿轮更有辨识度）
 @MainActor
 private enum ProcessIconCache {
-    private static var icons: [Int32: NSImage] = [:]
+    private static var icons: [String: NSImage] = [:]
 
-    static func icon(pid: Int32) -> NSImage {
-        if let cached = icons[pid] { return cached }
-        let image = NSRunningApplication(processIdentifier: pid)?.icon
-            ?? NSImage(systemSymbolName: "gearshape.2", accessibilityDescription: nil)
-            ?? NSImage()
-        if icons.count > 96 { icons.removeAll(keepingCapacity: true) }
-        icons[pid] = image
+    static func icon(for entry: ProcessEntry) -> NSImage {
+        if let cached = icons[entry.appKey] { return cached }
+        let image = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
+            ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
+        if icons.count > 128 { icons.removeAll(keepingCapacity: true) }
+        icons[entry.appKey] = image
         return image
     }
 }
 
 @MainActor
-private func processRow(_ name: String, _ value: String, pid: Int32) -> some View {
+private func processRow(_ entry: ProcessEntry, value: String) -> some View {
     HStack(spacing: 8) {
-        Image(nsImage: ProcessIconCache.icon(pid: pid))
+        Image(nsImage: ProcessIconCache.icon(for: entry))
             .resizable()
             .scaledToFit()
             .frame(width: 18, height: 18)
-        Text(name).font(.system(size: 13)).lineLimit(1)
+        Text(entry.name).font(.system(size: 13)).lineLimit(1)
+        if entry.processCount > 1 {
+            // 合并组：×N 提示同程序多进程（CPU/内存是组内求和值）
+            Text("×\(entry.processCount)")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(CMM.textSub.opacity(0.7))
+        }
         Spacer()
         Text(value).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
         Button("关闭") {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/kill")
-            process.arguments = ["-TERM", "\(pid)"]
-            try? process.run()
+            // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
+            for pid in entry.pids {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/bin/kill")
+                process.arguments = ["-TERM", "\(pid)"]
+                try? process.run()
+            }
         }
         .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
     }
@@ -1498,9 +1520,12 @@ private struct PressureAreaChart: View {
     }
 }
 
-/// 折线图（CPU/流量）
-struct ChartView: View {    let values: [Double]
+/// 折线图（CPU/流量）；secondaryValues 有值时叠加第二条线（CPU 用户/系统）
+struct ChartView: View {
+    let values: [Double]
     var lineColor: Color = CMM.accent
+    var secondaryValues: [Double]? = nil
+    var secondaryColor: Color = .red
 
     var body: some View {
         Canvas { context, size in
@@ -1521,6 +1546,20 @@ struct ChartView: View {    let values: [Double]
             context.fill(fill, with: .linearGradient(
                 Gradient(colors: [lineColor.opacity(0.35), lineColor.opacity(0.02)]),
                 startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: size.height)))
+
+            // 次线（系统态）：不带填充，压在主线上层可分辨
+            if let secondary = secondaryValues, secondary.count > 1 {
+                var second = Path()
+                let n = secondary.count
+                for (index, value) in secondary.enumerated() {
+                    let x = size.width * CGFloat(index) / CGFloat(n - 1)
+                    let y = size.height * (1 - CGFloat(max(0, min(1, value))))
+                    if index == 0 { second.move(to: CGPoint(x: x, y: y)) }
+                    else { second.addLine(to: CGPoint(x: x, y: y)) }
+                }
+                context.stroke(second, with: .color(secondaryColor),
+                               style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [4, 2]))
+            }
         }
     }
 }

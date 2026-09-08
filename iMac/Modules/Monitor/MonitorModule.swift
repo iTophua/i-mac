@@ -180,7 +180,7 @@ final class MonitorModule: NSObject, AppModule {
                                   visible.height - 16))
         let finalFrame = NSRect(
             x: visible.maxX - width - 8,
-            y: visible.maxY - height - 8,
+            y: visible.maxY - height - 2,
             width: width,
             height: height
         )
@@ -216,7 +216,7 @@ final class MonitorModule: NSObject, AppModule {
         let height = max(480, min(panelState.contentHeight, visible.height - 16))
         let target = NSRect(
             x: visible.maxX - width - 8,
-            y: visible.maxY - height - 8,
+            y: visible.maxY - height - 2,
             width: width,
             height: height
         )

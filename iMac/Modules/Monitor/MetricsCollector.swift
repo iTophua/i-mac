@@ -8,6 +8,10 @@ import AppKit
 struct MetricsSnapshot: Codable, Equatable {
     // CPU
     var cpuUsage: Double = 0            // 0–1
+    /// 用户态占用（0–1，差分真实值；旧历史条目无此字段默认 0）
+    var cpuUserUsage: Double = 0
+    /// 系统态占用（0–1）
+    var cpuSystemUsage: Double = 0
     var perCoreUsage: [Double] = []     // 0–1
     // 内存
     var memoryTotal: Int64 = 0
@@ -43,13 +47,25 @@ struct MetricsSnapshot: Codable, Equatable {
     var cpuIdleTicks: UInt64 = 0
 }
 
-/// 进程条目（Top 列表）
+/// 应用条目（Top 列表）：同程序多进程已合并——CPU/内存求和，取主进程
+/// pid 供图标与关闭操作。appKey = 分组键（App bundle 路径或可执行路径）
 struct ProcessEntry: Identifiable, Hashable {
-    var id: Int32 { pid }
-    let pid: Int32
+    var id: String { appKey }
+    let appKey: String
+    /// 显示名：App 名（去 .app）或可执行名
     let name: String
+    /// 主进程可执行完整路径（图标回退：NSWorkspace 文件图标）
+    let executablePath: String
+    /// 组内全部 pid（pids[0] = 主进程）
+    let pids: [Int32]
     let cpuPercent: Double
-    let memoryMB: Double
+    /// 组内内存求和（字节；展示端做单位换算）
+    let memoryBytes: Int64
+
+    var mainPID: Int32 { pids.first ?? -1 }
+    var processCount: Int { pids.count }
+    /// 是否为 .app bundle 应用组（区分 GUI 应用与系统守护进程）
+    var isApp: Bool { appKey.hasSuffix(".app/") }
 }
 
 /// 统一指标采集调度器：面板可见 2s / 后台 15s / 停用即停（性能需求 7.6）。
@@ -73,6 +89,8 @@ final class MetricsCollector: ObservableObject {
     // 采样基线（差分计算）
     private var lastTotalTicks: UInt64 = 0
     private var lastIdleTicks: UInt64 = 0
+    private var lastUserTicks: UInt64 = 0
+    private var lastSystemTicks: UInt64 = 0
     private var lastCoreTicks: [UInt64] = []
     private var lastNetBytes: (down: UInt64, up: UInt64) = (0, 0)
     private var lastSampleTime: Date?
@@ -141,6 +159,7 @@ final class MetricsCollector: ObservableObject {
         // 主线程先取走差分基线，再派发后台采样
         let baseline = Baseline(
             total: lastTotalTicks, idle: lastIdleTicks,
+            user: lastUserTicks, system: lastSystemTicks,
             cores: lastCoreTicks, net: lastNetBytes, time: lastSampleTime
         )
         Task.detached(priority: .utility) {
@@ -151,6 +170,8 @@ final class MetricsCollector: ObservableObject {
                 self.latest = result.snapshot
                 self.lastTotalTicks = result.newTotal
                 self.lastIdleTicks = result.newIdle
+                self.lastUserTicks = result.newUser
+                self.lastSystemTicks = result.newSystem
                 self.lastCoreTicks = result.newCores
                 self.lastNetBytes = result.newNet
                 self.lastSampleTime = Date()
@@ -170,6 +191,8 @@ final class MetricsCollector: ObservableObject {
     private struct Baseline {
         var total: UInt64
         var idle: UInt64
+        var user: UInt64
+        var system: UInt64
         var cores: [UInt64]
         var net: (down: UInt64, up: UInt64)
         var time: Date?
@@ -177,7 +200,7 @@ final class MetricsCollector: ObservableObject {
 
     // MARK: - 静态采样实现
 
-    nonisolated private static func takeSnapshot(baseline: Baseline?) -> (snapshot: MetricsSnapshot, newTotal: UInt64, newIdle: UInt64, newCores: [UInt64], newNet: (UInt64, UInt64)) {
+    nonisolated private static func takeSnapshot(baseline: Baseline?) -> (snapshot: MetricsSnapshot, newTotal: UInt64, newIdle: UInt64, newUser: UInt64, newSystem: UInt64, newCores: [UInt64], newNet: (UInt64, UInt64)) {
         var snapshot = MetricsSnapshot()
 
         // ---- CPU 总占用（HOST_CPU_LOAD_INFO 差分）----
@@ -189,6 +212,8 @@ final class MetricsCollector: ObservableObject {
                 host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &size)
             }
         }
+        var user: UInt64 = 0
+        var system: UInt64 = 0
         if result == KERN_SUCCESS {
             let user = UInt64(cpuLoad.cpu_ticks.0)
             let system = UInt64(cpuLoad.cpu_ticks.1)
@@ -200,6 +225,11 @@ final class MetricsCollector: ObservableObject {
                 let deltaIdle = idle - baseline.idle
                 if deltaTotal > 0 {
                     snapshot.cpuUsage = min(1, Double(deltaTotal - deltaIdle) / Double(deltaTotal))
+                    // 用户/系统态差分（曲线双线与统计块用真实值，替代旧 70/30 估比）
+                    let deltaUser = user > baseline.user ? user - baseline.user : 0
+                    let deltaSystem = system > baseline.system ? system - baseline.system : 0
+                    snapshot.cpuUserUsage = min(1, Double(deltaUser) / Double(deltaTotal))
+                    snapshot.cpuSystemUsage = min(1, Double(deltaSystem) / Double(deltaTotal))
                 }
             }
             snapshot.cpuTotalTicks = total
@@ -336,7 +366,7 @@ final class MetricsCollector: ObservableObject {
         snapshot.bluetoothBatteries = batteries
 
         snapshot.timestamp = Date()
-        return (snapshot, snapshot.cpuTotalTicks, snapshot.cpuIdleTicks, newCores, (totalDown, totalUp))
+        return (snapshot, snapshot.cpuTotalTicks, snapshot.cpuIdleTicks, user, system, newCores, (totalDown, totalUp))
     }
 
     // MARK: - 电池
@@ -392,41 +422,119 @@ final class MetricsCollector: ObservableObject {
         }
     }
 
-    // MARK: - Top 进程（ps 采样，简单可靠）
+    // MARK: - Top 进程（ps 采样 + 同程序进程合并）
 
-    nonisolated static func fetchTopProcesses(limit: Int = 8) -> [ProcessEntry] {
+    /// ps 全量采样 → 按"程序"分组（App bundle 路径 / 可执行路径）合并：
+    /// Chrome 的十几个 Helper 合成一条"Google Chrome"，CPU/内存求和。
+    /// 保留 CPU 与内存各自前 80 的并集（排行数据源；不在这里截断条数）
+    nonisolated static func fetchTopProcesses() -> [ProcessEntry] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-arcwwwxo", "pid,pcpu,pmem,comm"]
+        // 不带 -c：comm 给完整可执行路径（bundle 归组与图标回退都要用）
+        process.arguments = ["-arwwwxo", "pid,pcpu,pmem,comm"]
         guard let output = try? process.runAndWait(),
               !output.isEmpty
         else { return [] }
 
-        return output
-            .split(separator: "\n")
-            .dropFirst()
-            .compactMap { line -> ProcessEntry? in
-                let columns = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
-                guard columns.count == 4,
-                      let pid = Int32(columns[0]),
-                      let cpu = Double(columns[1])
-                else { return nil }
-                let memory = Double(columns[2]) ?? 0
-                var name = String(columns[3])
-                // 截断路径只留可执行名
-                if let lastComponent = name.split(separator: "/").last {
-                    name = String(lastComponent)
-                }
-                return ProcessEntry(
-                    pid: pid,
-                    name: name,
-                    cpuPercent: cpu,
-                    memoryMB: memory / 100 * Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576
-                )
+        let physicalMemory = Double(ProcessInfo.processInfo.physicalMemory)
+        struct Row {
+            var pid: Int32
+            var cpu: Double
+            var memoryBytes: Int64
+            var path: String
+            var appKey: String
+            var displayName: String
+            var isAppBundle: Bool
+        }
+        var rows: [Row] = []
+        for line in output.split(separator: "\n").dropFirst() {
+            let columns = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+            guard columns.count == 4,
+                  let pid = Int32(columns[0]),
+                  let cpu = Double(columns[1])
+            else { continue }
+            let memPercent = Double(columns[2]) ?? 0
+            let path = String(columns[3]).trimmingCharacters(in: .whitespaces)
+            guard !path.isEmpty else { continue }
+
+            // 归组键：可执行路径在 .app bundle 内 → bundle 路径；
+            // 否则按可执行路径（同目录同名才同组，系统守护进程互不混）
+            if let bundlePath = Self.appBundlePath(of: path) {
+                let bundleName = bundlePath
+                    .split(separator: "/").last.map { String($0) } ?? bundlePath
+                rows.append(Row(
+                    pid: pid, cpu: cpu,
+                    memoryBytes: Int64(memPercent / 100 * physicalMemory),
+                    path: path, appKey: bundlePath,
+                    displayName: bundleName.hasSuffix(".app")
+                        ? String(bundleName.dropLast(4)) : bundleName,
+                    isAppBundle: true
+                ))
+            } else {
+                let exeName = path.split(separator: "/").last.map { String($0) } ?? path
+                rows.append(Row(
+                    pid: pid, cpu: cpu,
+                    memoryBytes: Int64(memPercent / 100 * physicalMemory),
+                    path: path, appKey: path,
+                    displayName: exeName,
+                    isAppBundle: false
+                ))
             }
-            .sorted { $0.cpuPercent > $1.cpuPercent }
-            .prefix(limit)
-            .map { $0 }
+        }
+
+        // 分组合并：CPU/内存求和；主进程 = bundle 内主可执行（名字与 bundle
+        // 名一致），否则取组内最小 pid（最老进程，多为父进程）
+        struct Group {
+            var cpu: Double = 0
+            var memory: Int64 = 0
+            var pids: [Int32] = []
+            var mainCandidate: (pid: Int32, path: String)?
+            var fallbackPID: Int32 = Int32.max
+            var anyPath: String = ""
+        }
+        var groups: [String: Group] = [:]
+        var names: [String: String] = [:]
+        for row in rows {
+            names[row.appKey] = row.displayName
+            var group = groups[row.appKey] ?? Group()
+            group.cpu += row.cpu
+            group.memory += row.memoryBytes
+            group.pids.append(row.pid)
+            group.fallbackPID = min(group.fallbackPID, row.pid)
+            if group.anyPath.isEmpty { group.anyPath = row.path }
+            let exeBase = row.path.split(separator: "/").last.map { String($0) } ?? ""
+            if row.isAppBundle,
+               exeBase.compare(row.displayName, options: .caseInsensitive) == .orderedSame {
+                group.mainCandidate = (row.pid, row.path)
+            }
+            groups[row.appKey] = group
+        }
+
+        let merged: [ProcessEntry] = groups.map { key, group in
+            let main = group.mainCandidate ?? (group.fallbackPID != Int32.max ? (group.fallbackPID, group.anyPath) : (-1, group.anyPath))
+            return ProcessEntry(
+                appKey: key,
+                name: names[key] ?? key,
+                executablePath: main.path,
+                pids: [main.pid] + group.pids.filter { $0 != main.pid },
+                cpuPercent: group.cpu,
+                memoryBytes: group.memory
+            )
+        }
+        // 数据源截断：CPU 前 80 ∪ 内存前 80（排行都够用，数组有界）
+        let byCPU = merged.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
+        let byMem = merged.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
+        var seen = Set<String>()
+        return Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted })
+    }
+
+    /// 可执行路径若位于 .app bundle 内，返回**最外层** bundle 完整路径。
+    /// 必须取左起第一个 ".app/"：Chrome/Electron 类应用的 Helper 自带
+    /// 嵌套 .app（…/Chrome.app/…/Helper.app/…），反向匹配会把 Helper
+    /// 单独归组，Chrome 主程序与 Helper 就合不到一起了
+    nonisolated private static func appBundlePath(of executablePath: String) -> String? {
+        guard let range = executablePath.range(of: ".app/") else { return nil }
+        return String(executablePath[executablePath.startIndex..<range.upperBound]) // 含 .app/
     }
 }
 

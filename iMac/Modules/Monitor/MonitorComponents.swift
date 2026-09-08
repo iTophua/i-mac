@@ -124,15 +124,17 @@ struct Sparkline: View {
 struct MemoryReleaseSheet: View {
     @ObservedObject var collector: MetricsCollector
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedPIDs: Set<Int32> = []
+    /// 勾选键 = appKey（同程序进程已合并，选的是整个应用）
+    @State private var selectedApps: Set<String> = []
 
-    /// 高内存后台 app（排除当前前台 app）
+    /// 高内存后台 app（排除当前前台 App；系统守护进程不参与优雅退出，
+    /// 只列 .app 应用组）
     private var candidates: [ProcessEntry] {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         return collector.topProcesses
-            .filter { $0.pid != frontPID }
-            .sorted { $0.memoryMB > $1.memoryMB }
-            .prefix(8)
+            .filter { $0.isApp && $0.mainPID != frontPID }
+            .sorted { $0.memoryBytes > $1.memoryBytes }
+            .prefix(10)
             .map { $0 }
     }
 
@@ -149,19 +151,24 @@ struct MemoryReleaseSheet: View {
                 ForEach(candidates) { process in
                     HStack {
                         Toggle("", isOn: Binding(
-                            get: { selectedPIDs.contains(process.pid) },
+                            get: { selectedApps.contains(process.appKey) },
                             set: { isSelected in
                                 if isSelected {
-                                    selectedPIDs.insert(process.pid)
+                                    selectedApps.insert(process.appKey)
                                 } else {
-                                    selectedPIDs.remove(process.pid)
+                                    selectedApps.remove(process.appKey)
                                 }
                             }
                         ))
                         .labelsHidden()
+                        Image(nsImage: NSRunningApplication(processIdentifier: process.mainPID)?.icon
+                              ?? NSWorkspace.shared.icon(forFile: process.executablePath))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 16, height: 16)
                         Text(process.name)
                         Spacer()
-                        Text(String(format: "%.0f MB", process.memoryMB))
+                        Text(ByteCountFormatter.string(fromByteCount: process.memoryBytes, countStyle: .file))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -171,12 +178,12 @@ struct MemoryReleaseSheet: View {
 
             HStack {
                 Button("取消") { dismiss() }
-                Button("退出所选 (\(selectedPIDs.count))") {
+                Button("退出所选 (\(selectedApps.count))") {
                     quitSelected()
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(selectedPIDs.isEmpty)
+                .disabled(selectedApps.isEmpty)
             }
         }
         .padding(16)
@@ -184,15 +191,18 @@ struct MemoryReleaseSheet: View {
     }
 
     private func quitSelected() {
-        for pid in selectedPIDs {
-            if let app = NSRunningApplication(processIdentifier: pid) {
-                app.terminate() // 优雅退出（quit AppleEvent）
+        let chosen = collector.topProcesses.filter { selectedApps.contains($0.appKey) }
+        for app in chosen {
+            if let running = NSRunningApplication(processIdentifier: app.mainPID) {
+                running.terminate() // 优雅退出（quit AppleEvent）
             } else {
-                // 非 app 进程走 kill
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/bin/kill")
-                process.arguments = ["-TERM", "\(pid)"]
-                try? process.run()
+                // 非 app 进程走 kill（组内一并结束）
+                for pid in app.pids {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/bin/kill")
+                    process.arguments = ["-TERM", "\(pid)"]
+                    try? process.run()
+                }
             }
         }
     }
