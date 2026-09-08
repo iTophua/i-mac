@@ -98,6 +98,11 @@ final class MetricsCollector: ObservableObject {
     private var lastCoreTicks: [UInt64] = []
     private var lastNetBytes: (down: UInt64, up: UInt64) = (0, 0)
     private var lastSampleTime: Date?
+    /// 每进程 CPU 累计时间基线（秒；pid → cputime）——排行用两次采样
+    /// 差分算瞬时占用，ps 的 pcpu 是生命周期平均（Chrome 休眠后仍高，
+    /// 与实际瞬时占用差一个量级）
+    private var lastProcCPU: [Int32: Double] = [:]
+    private var lastProcTime: Date?
 
     private init() {}
 
@@ -166,9 +171,14 @@ final class MetricsCollector: ObservableObject {
             user: lastUserTicks, system: lastSystemTicks,
             cores: lastCoreTicks, net: lastNetBytes, time: lastSampleTime
         )
+        let procBaseline = lastProcCPU
+        let procElapsed = lastProcTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
         Task.detached(priority: .utility) {
             let result = Self.takeSnapshot(baseline: baseline)
-            let processes = Self.fetchTopProcesses()
+            let (processes, newProcCPU) = Self.fetchTopProcesses(
+                cpuBaseline: procBaseline,
+                elapsed: procElapsed
+            )
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.latest = result.snapshot
@@ -179,6 +189,8 @@ final class MetricsCollector: ObservableObject {
                 self.lastCoreTicks = result.newCores
                 self.lastNetBytes = result.newNet
                 self.lastSampleTime = Date()
+                self.lastProcCPU = newProcCPU
+                self.lastProcTime = Date()
                 self.topProcesses = processes
                 self.history.append(result.snapshot)
                 self.historyDates.append(Date())
@@ -428,24 +440,30 @@ final class MetricsCollector: ObservableObject {
         }
     }
 
-    // MARK: - Top 进程（ps 采样 + 同程序进程合并）
+    // MARK: - Top 进程（ps 累计 CPU 时间差分 + 同程序进程合并）
 
     /// ps 全量采样 → 按"程序"分组（App bundle 路径 / 可执行路径）合并：
-    /// Chrome 的十几个 Helper 合成一条"Google Chrome"，CPU/内存求和。
-    /// 保留 CPU 与内存各自前 80 的并集（排行数据源；不在这里截断条数）
-    nonisolated static func fetchTopProcesses() -> [ProcessEntry] {
+    /// Chrome 的十几个 Helper 合成一条"Google Chrome"。CPU 占用 = 两次
+    /// 采样间每进程 cputime 增量 / 间隔 / 核数（机器口径瞬时值，与总占用
+    /// 可比）——ps 的 pcpu 是生命周期平均，Chrome 空闲后仍显高。
+    /// 返回 (条目, 新的每 pid CPU 累计基线)
+    nonisolated static func fetchTopProcesses(
+        cpuBaseline: [Int32: Double],
+        elapsed: Double
+    ) -> ([ProcessEntry], [Int32: Double]) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        // 不带 -c：comm 给完整可执行路径（bundle 归组与图标回退都要用）
-        process.arguments = ["-arwwwxo", "pid,pcpu,pmem,comm"]
+        // cputime = 进程累计 CPU 时间（[[dd-]hh:]mm:ss.cc）——差分用
+        process.arguments = ["-axwwwxo", "pid,cputime,pmem,comm"]
         guard let output = try? process.runAndWait(),
               !output.isEmpty
-        else { return [] }
+        else { return ([], cpuBaseline) }
 
         let physicalMemory = Double(ProcessInfo.processInfo.physicalMemory)
+        let coreCount = Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
         struct Row {
             var pid: Int32
-            var cpu: Double
+            var cpuPercent: Double
             var memoryBytes: Int64
             var path: String
             var appKey: String
@@ -453,15 +471,24 @@ final class MetricsCollector: ObservableObject {
             var isAppBundle: Bool
         }
         var rows: [Row] = []
+        var newCPU: [Int32: Double] = [:]
         for line in output.split(separator: "\n").dropFirst() {
             let columns = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
             guard columns.count == 4,
                   let pid = Int32(columns[0]),
-                  let cpu = Double(columns[1])
+                  let cpuSeconds = parseCPUTime(String(columns[1]))
             else { continue }
             let memPercent = Double(columns[2]) ?? 0
             let path = String(columns[3]).trimmingCharacters(in: .whitespaces)
             guard !path.isEmpty else { continue }
+            newCPU[pid] = cpuSeconds
+
+            // 瞬时占用（机器口径 %）：基线增量 / 间隔 / 核数；无基线（新
+            // 进程/首采）计 0，下一周期起有值
+            var cpuPercent = 0.0
+            if elapsed > 0, let last = cpuBaseline[pid] {
+                cpuPercent = max(0, (cpuSeconds - last) / elapsed / coreCount * 100)
+            }
 
             // 归组键：可执行路径在 .app bundle 内 → bundle 路径；
             // 否则按可执行路径（同目录同名才同组，系统守护进程互不混）
@@ -469,7 +496,7 @@ final class MetricsCollector: ObservableObject {
                 let bundleName = bundlePath
                     .split(separator: "/").last.map { String($0) } ?? bundlePath
                 rows.append(Row(
-                    pid: pid, cpu: cpu,
+                    pid: pid, cpuPercent: cpuPercent,
                     memoryBytes: Int64(memPercent / 100 * physicalMemory),
                     path: path, appKey: bundlePath,
                     displayName: bundleName.hasSuffix(".app")
@@ -479,7 +506,7 @@ final class MetricsCollector: ObservableObject {
             } else {
                 let exeName = path.split(separator: "/").last.map { String($0) } ?? path
                 rows.append(Row(
-                    pid: pid, cpu: cpu,
+                    pid: pid, cpuPercent: cpuPercent,
                     memoryBytes: Int64(memPercent / 100 * physicalMemory),
                     path: path, appKey: path,
                     displayName: exeName,
@@ -503,7 +530,7 @@ final class MetricsCollector: ObservableObject {
         for row in rows {
             names[row.appKey] = row.displayName
             var group = groups[row.appKey] ?? Group()
-            group.cpu += row.cpu
+            group.cpu += row.cpuPercent
             group.memory += row.memoryBytes
             group.pids.append(row.pid)
             group.fallbackPID = min(group.fallbackPID, row.pid)
@@ -534,7 +561,26 @@ final class MetricsCollector: ObservableObject {
         let byCPU = branded.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
         let byMem = branded.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
         var seen = Set<String>()
-        return Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted })
+        return (Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted }), newCPU)
+    }
+
+    /// 解析 ps cputime：[[dd-]hh:]mm:ss[.cc] → 累计秒（double）
+    nonisolated private static func parseCPUTime(_ text: String) -> Double? {
+        var str = text
+        var days = 0.0
+        if let dash = str.firstIndex(of: "-") {
+            days = Double(str[..<dash]) ?? 0
+            str = String(str[str.index(after: dash)...])
+        }
+        let parts = str.split(separator: ":", omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return nil }
+        let multipliers: [Double] = [1, 60, 3600] // ss(.cc) / mm / hh
+        var seconds = 0.0
+        for (index, part) in parts.reversed().enumerated() {
+            guard index < multipliers.count, let value = Double(part) else { return nil }
+            seconds += value * multipliers[index]
+        }
+        return days * 86400 + seconds
     }
 
     /// 品牌级归并：规范化名（小写、非字母数字→"-"）互为**词边界前缀**的
