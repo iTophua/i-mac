@@ -116,7 +116,7 @@ extension ScreenshotEditorView {
         .zIndex(7)
     }
 
-    /// 单个尺寸手柄（白底蓝边小方块，热区外扩）
+    /// 单个尺寸手柄（白底蓝边小方块，热区外扩；hover 光标与拖动方向一致）
     private func resizeHandle(
         at point: CGPoint,
         horizontal: AnnotationViewModel.ResizeAxisH,
@@ -133,6 +133,18 @@ extension ScreenshotEditorView {
             .padding(4) // 热区外扩
             .contentShape(Rectangle())
             .position(point)
+            .onHover { hovering in
+                guard textInput == nil else { return }
+                if hovering {
+                    hoverHandle = HandleHover(h: horizontal, v: vertical)
+                    // 直接置一次光标（父画布的 hover 可能晚于本回调）；
+                    // 状态记录让父层后续计算也让位于手柄光标
+                    Self.handleCursor(h: horizontal, v: vertical).set()
+                } else if hoverHandle == HandleHover(h: horizontal, v: vertical) {
+                    hoverHandle = nil
+                    NSCursor.arrow.set()
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in

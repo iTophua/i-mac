@@ -39,6 +39,8 @@ struct ScreenshotEditorView: View {
     @State var effectCache = EffectTileCache()
     /// 无工具态 hover 到的标注（高亮提示可点选/可删除）
     @State var hoverAnnotationID: UUID?
+    /// hover 中的标注尺寸手柄轴（光标适配用；nil = 不在手柄上）
+    @State var hoverHandle: HandleHover?
     /// 标注 resize 拖动中：开始时的 rect 快照（锚定对边/对角用）
     @State var resizeOriginal: CGRect?
     /// 工具栏按钮悬停的即时提示（不等系统 tooltip 的秒级延迟）
@@ -59,7 +61,8 @@ struct ScreenshotEditorView: View {
 
     // MARK: 主体状态（遮罩布局 + 区域调整 + 文字输入）
 
-    @State private var textInput: String?
+    /// 文字输入中的内容（nil = 未输入；AnnotationCanvas 手柄光标也读它）
+    @State var textInput: String?
     @State private var textInputPosition: CGPoint?
     @FocusState private var textFocused: Bool
     /// 选区 rect（SwiftUI 全局左上原点，原大显示）。
@@ -902,17 +905,7 @@ struct ScreenshotEditorView: View {
                     guard textInput == nil else { return }
                     let canvasPoint = CGPoint(x: location.x - 8, y: location.y - 8)
                     if let axes = regionResizeAxes(at: canvasPoint, size: canvasSize) {
-                        if axes.h != nil && axes.v != nil {
-                            if (axes.h == .leading) == (axes.v == .top) {
-                                DiagonalCursor.nwse.set()
-                            } else {
-                                DiagonalCursor.nesw.set()
-                            }
-                        } else if axes.h != nil {
-                            NSCursor.resizeLeftRight.set()
-                        } else if axes.v != nil {
-                            NSCursor.resizeUpDown.set()
-                        }
+                        Self.handleCursor(h: axes.h, v: axes.v).set()
                     }
                 case .ended:
                     if textInput == nil { NSCursor.arrow.set() }
@@ -962,9 +955,32 @@ struct ScreenshotEditorView: View {
     /// - 工具激活 → 十字；文字输入中不动（字段编辑器自管 I-beam）
     private func updateCanvasCursor(at location: CGPoint, in size: CGSize) {
         guard textInput == nil else { return }
+        // 标注手柄拖拽中：指针可能已滑出手柄视图，保持手柄光标不闪变
+        if resizeOriginal != nil { return }
         // 拖动进行中（移动区域框/拖标注）：闭合抓手——"抓住了"的触觉反馈
         if canvasPanStart != nil || annotationDragID != nil {
             NSCursor.closedHand.set()
+            return
+        }
+        // 手柄视图可能在选中态消失时收不到 hover(false)，顺手清残留
+        if hoverHandle != nil, viewModel.selectedAnnotation == nil {
+            hoverHandle = nil
+        }
+        // 标注尺寸手柄上：与手柄方向一致的拉伸光标（角=斜向、边=↔/↕）
+        if let handle = hoverHandle {
+            Self.handleCursor(h: handle.h, v: handle.v).set()
+            return
+        }
+        let overAnnotation = hoverAnnotationID != nil
+        if viewModel.currentTool != nil {
+            // 工具态画布内一律落笔十字——边缘 8pt 在工具态是画布不是
+            // 拉伸热区（拖动=画标注）；区域拉伸走无工具态边缘/外扩带
+            if overAnnotation { NSCursor.openHand.set() } else { NSCursor.crosshair.set() }
+            return
+        }
+        // 标注本体上（无工具）：张开抓手——可点选、按住即拖
+        if overAnnotation {
+            NSCursor.openHand.set()
             return
         }
         let tol: CGFloat = 8
@@ -985,15 +1001,8 @@ struct ScreenshotEditorView: View {
             } else {
                 NSCursor.resizeUpDown.set()
             }
-        } else if viewModel.currentTool != nil {
-            // 工具态：悬停在标注上 = 可点选/拖动（箭头），空白 = 落笔十字
-            if hoverAnnotationID != nil {
-                NSCursor.arrow.set()
-            } else {
-                NSCursor.crosshair.set()
-            }
         } else {
-            // 区域内（无工具）：任何位置都可拖动——四向移动光标
+            // 区域内空白（无工具）：任何位置都可拖动——四向移动光标
             DiagonalCursor.fourWayMove.set()
         }
     }
@@ -1067,6 +1076,28 @@ private func ?? <T>(lhs: Binding<T?>, rhs: T) -> Binding<T> {
         get: { lhs.wrappedValue ?? rhs },
         set: { lhs.wrappedValue = $0 }
     )
+}
+
+/// 标注尺寸手柄 hover 状态（编辑器光标计算用）：手柄所在的两轴
+struct HandleHover: Equatable {
+    let h: AnnotationViewModel.ResizeAxisH?
+    let v: AnnotationViewModel.ResizeAxisV?
+}
+
+extension ScreenshotEditorView {
+    /// 手柄/区域边缘的拉伸光标：角 = 斜向双头箭头（轴向对角），边中点 = ↔/↕
+    static func handleCursor(
+        h: AnnotationViewModel.ResizeAxisH?,
+        v: AnnotationViewModel.ResizeAxisV?
+    ) -> NSCursor {
+        if let h, let v {
+            return (h == .leading) == (v == .top)
+                ? DiagonalCursor.nwse
+                : DiagonalCursor.nesw
+        }
+        if h != nil { return .resizeLeftRight }
+        return .resizeUpDown
+    }
 }
 
 /// 斜向拉伸光标：macOS 只内置水平/垂直 resize（↔/↕），四角需要沿
