@@ -1734,7 +1734,18 @@ final class MenuBarItemManager {
                 let cyclesBefore = completedCacheCycles
                 await cacheItemsRegardless(skipRecentMoveCheck: true, resolveSourcePID: true)
                 let managedCount = itemCache.managedItems.count
-                let unresolved = itemCache.managedItems.count(where: { $0.sourcePID == nil })
+                // iMac 内嵌版：MenuBarItemService XPC 未随包，CC 托管的泛型
+                // 槽位（hasProvisionalIdentity——PID 解析不出、命名空间退化为
+                // CC 宿主）在上游靠 XPC 消化，这里永远保持 nil。把它们计入
+                // unresolved 会让 pidsOK 永远为 false，settling 每次冷启动都
+                // 跑满 60s 兜底——重启后菜单栏长时间反复重排（顺序"乱了"）
+                // 的主因。排除之：它们本就不参与保存布局
+                // （saveSectionOrder 过滤 hasProvisionalIdentity），settling
+                // 等与不等，恢复结果都一样；真实应用的条目仍受
+                // unresolved <= 1 约束。
+                let unresolved = itemCache.managedItems.count(where: {
+                    $0.sourcePID == nil && !$0.hasProvisionalIdentity
+                })
                 let pidsOK = managedCount > 0 && unresolved <= 1
 
                 if useExpectedSet {

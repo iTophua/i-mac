@@ -260,9 +260,46 @@ extension MenuBarItemService {
             private let queue: DispatchQueue
             private let diagLog: DiagLog
 
+            /// iMac 内嵌版熔断：XPC 服务未随 app 打包，mach lookup 永远失败
+            /// （上游发行版服务总在）。不熔断的话每个枚举周期（~0.5s）都做
+            /// 一次注定失败的连接尝试 + 两条错误日志，既刷日志也在启动恢复
+            /// 抢主线程时添乱。连续失败达阈值后停试一段时间，期间调用方
+            /// 直接走进程内回退。
+            private let failureLock = OSAllocatedUnfairLock<(count: Int, retryAfter: ContinuousClock.Instant?)>(initialState: (0, nil))
+            private static let breakerThreshold = 5
+            private static let breakerDuration: Duration = .seconds(600)
+
             init(queue: DispatchQueue, diagLog: DiagLog) {
                 self.queue = queue
                 self.diagLog = diagLog
+            }
+
+            /// 熔断是否生效（生效期静默返回 nil，不打日志——调用方有回退）。
+            func isInBreaker() -> Bool {
+                failureLock.withLock { state in
+                    guard let retryAfter = state.retryAfter else { return false }
+                    if ContinuousClock.now >= retryAfter {
+                        state.retryAfter = nil
+                        return false
+                    }
+                    return true
+                }
+            }
+
+            /// 记录一次连接失败；返回 true 表示本次失败恰好触发熔断。
+            func recordConnectionFailure() -> Bool {
+                failureLock.withLock { state in
+                    state.count += 1
+                    guard state.count >= Self.breakerThreshold, state.retryAfter == nil else {
+                        return false
+                    }
+                    state.retryAfter = ContinuousClock.now.advanced(by: Self.breakerDuration)
+                    return true
+                }
+            }
+
+            func resetFailureBreaker() {
+                failureLock.withLock { $0.count = 0 }
             }
 
             func getSession() throws -> XPCSession {
@@ -362,11 +399,21 @@ extension MenuBarItemService {
         /// it. This lets upstream `Task` cancellation (e.g. from `Task.withTimeout`)
         /// unblock the caller immediately without stranding a thread.
         func sendAsync(request: Request) async -> Response? {
+            // 熔断期静默快速失败：调用方（sourcePIDs 等）已有进程内回退
+            if storage.isInBreaker() {
+                return nil
+            }
             let xpcSession: XPCSession
             do {
                 xpcSession = try storage.getSession()
+                storage.resetFailureBreaker()
             } catch {
                 diagLog.error("Failed to get or create XPC session: \(error)")
+                if storage.recordConnectionFailure() {
+                    diagLog.notice(
+                        "XPC service unavailable after consecutive failures; using in-process fallback for 10 minutes"
+                    )
+                }
                 return nil
             }
 
