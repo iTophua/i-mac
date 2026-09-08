@@ -219,8 +219,10 @@ final class MetricsCollector: ObservableObject {
         var user: UInt64 = 0
         var system: UInt64 = 0
         if result == KERN_SUCCESS {
-            let user = UInt64(cpuLoad.cpu_ticks.0)
-            let system = UInt64(cpuLoad.cpu_ticks.1)
+            // 注意直接赋值给外层变量（差分基线要用）——写成 let 会遮蔽，
+            // 返回值恒 0 → 基线永远 0 → 增量=开机累计值 → 用户/系统恒 100%
+            user = UInt64(cpuLoad.cpu_ticks.0)
+            system = UInt64(cpuLoad.cpu_ticks.1)
             let idle = UInt64(cpuLoad.cpu_ticks.2)
             let nice = UInt64(cpuLoad.cpu_ticks.3)
             let total = user + system + idle + nice
