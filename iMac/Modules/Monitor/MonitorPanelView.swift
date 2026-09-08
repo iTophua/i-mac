@@ -1254,17 +1254,23 @@ private func infoCard(_ symbol: String, _ title: String, _ value: String, _ desc
     }
 }
 
-/// 程序图标缓存（按 appKey）：NSRunningApplication 图标优先
-/// （GUI 应用真实图标），回退 NSWorkspace 文件图标（守护进程 =
-/// 可执行文件图标，比通用齿轮更有辨识度）
+/// 程序图标缓存（按 appKey）：.app 组**直接取 bundle 图标**——主进程
+/// 匹配可能失败（Electron 主进程 comm 是裸名，组里只剩 Helper，
+/// fallback 到 Helper 的图标近空白），bundle 路径取图标是确定性的；
+/// 非 app 组用 NSRunningApplication 图标，回退可执行文件图标
 @MainActor
 private enum ProcessIconCache {
     private static var icons: [String: NSImage] = [:]
 
     static func icon(for entry: ProcessEntry) -> NSImage {
         if let cached = icons[entry.appKey] { return cached }
-        let image = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
-            ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
+        let image: NSImage
+        if let bundlePath = entry.bundlePath {
+            image = NSWorkspace.shared.icon(forFile: bundlePath)
+        } else {
+            image = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
+                ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
+        }
         if icons.count > 128 { icons.removeAll(keepingCapacity: true) }
         icons[entry.appKey] = image
         return image

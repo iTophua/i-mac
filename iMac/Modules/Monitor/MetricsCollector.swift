@@ -66,6 +66,10 @@ struct ProcessEntry: Identifiable, Hashable {
     var processCount: Int { pids.count }
     /// 是否为 .app bundle 应用组（区分 GUI 应用与系统守护进程）
     var isApp: Bool { appKey.hasSuffix(".app/") }
+    /// bundle 目录路径（仅 isApp 有值；appKey 去掉尾斜杠）
+    var bundlePath: String? {
+        isApp ? String(appKey.dropLast()) : nil
+    }
 }
 
 /// 统一指标采集调度器：面板可见 2s / 后台 15s / 停用即停（性能需求 7.6）。

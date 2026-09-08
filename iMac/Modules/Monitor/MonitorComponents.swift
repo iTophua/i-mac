@@ -161,7 +161,8 @@ struct MemoryReleaseSheet: View {
                             }
                         ))
                         .labelsHidden()
-                        Image(nsImage: NSRunningApplication(processIdentifier: process.mainPID)?.icon
+                        Image(nsImage: process.bundlePath.map { NSWorkspace.shared.icon(forFile: $0) }
+                              ?? NSRunningApplication(processIdentifier: process.mainPID)?.icon
                               ?? NSWorkspace.shared.icon(forFile: process.executablePath))
                             .resizable()
                             .scaledToFit()
@@ -193,7 +194,11 @@ struct MemoryReleaseSheet: View {
     private func quitSelected() {
         let chosen = collector.topProcesses.filter { selectedApps.contains($0.appKey) }
         for app in chosen {
-            if let running = NSRunningApplication(processIdentifier: app.mainPID) {
+            // 主进程匹配可能落偏（Electron 主进程 comm 是裸名）：组内逐个
+            // 找第一个可解析的 GUI app 进程优雅退出
+            if let running = app.pids.lazy
+                .compactMap({ NSRunningApplication(processIdentifier: $0) })
+                .first {
                 running.terminate() // 优雅退出（quit AppleEvent）
             } else {
                 // 非 app 进程走 kill（组内一并结束）
