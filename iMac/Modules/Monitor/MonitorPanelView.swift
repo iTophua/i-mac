@@ -460,12 +460,11 @@ private struct MainPanel: View {
         return Double(total - collector.latest.diskFree) / Double(total)
     }
 
+    /// 压力百分比 = 已用物理内存占比（真实计算）。旧实现把内核三级压力
+    /// 枚举硬编码成 6/55/85% ——数字是假的；等级色/文案仍取内核压力等级
     private var pressurePercent: Int {
-        switch collector.latest.memoryPressureLevel {
-        case 4: return 85
-        case 2: return 55
-        default: return 6
-        }
+        let total = max(1, collector.latest.memoryTotal)
+        return min(100, Int(Double(collector.latest.memoryUsed) / Double(total) * 100))
     }
 
     private var batteryPercentText: String {
@@ -704,7 +703,8 @@ private struct MemoryDetail: View {
     }
 
     private var pressurePercent: Int {
-        switch collector.latest.memoryPressureLevel { case 4: return 85; case 2: return 55; default: return 6 }
+        let total = max(1, collector.latest.memoryTotal)
+        return min(100, Int(Double(collector.latest.memoryUsed) / Double(total) * 100))
     }
 
     private var pressureText: String {
@@ -802,7 +802,7 @@ private struct CPUDetail: View {
 
             HStack(spacing: 12) {
                 infoCard("clock", "正常运行时间", uptimeText, "系统已稳定运行。")
-                infoCard("thermometer.medium", "色温", tempText, "您的 Mac 处于理想工作温度范围内。")
+                infoCard("thermometer.medium", "温度", tempText, "CPU 当前温度与散热状态。")
             }
 
             CMCard {
@@ -1293,16 +1293,20 @@ private func processRow(_ entry: ProcessEntry, value: String) -> some View {
         }
         Spacer()
         Text(value).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
-        Button("关闭") {
-            // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
-            for pid in entry.pids {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/bin/kill")
-                process.arguments = ["-TERM", "\(pid)"]
-                try? process.run()
+        // 关闭仅对用户应用提供：系统进程（WindowServer/kernel_task 等）
+        // TERM 会导致注销/系统异常——行业工具同样不允许直接杀系统进程
+        if entry.isApp {
+            Button("关闭") {
+                // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
+                for pid in entry.pids {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/bin/kill")
+                    process.arguments = ["-TERM", "\(pid)"]
+                    try? process.run()
+                }
             }
+            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
         }
-        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
     }
     .padding(.vertical, 2)
 }

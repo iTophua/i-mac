@@ -95,7 +95,10 @@ final class MetricsCollector: ObservableObject {
     private var lastIdleTicks: UInt64 = 0
     private var lastUserTicks: UInt64 = 0
     private var lastSystemTicks: UInt64 = 0
-    private var lastCoreTicks: [UInt64] = []
+    /// 每核基线成对存储：total ticks + idle ticks（每核占用 = 两差分相除，
+    /// 与总量占用同一公式——不再用魔法常数/总量缩放凑）
+    private var lastCoreTotals: [UInt64] = []
+    private var lastCoreIdles: [UInt64] = []
     private var lastNetBytes: (down: UInt64, up: UInt64) = (0, 0)
     private var lastSampleTime: Date?
     /// 每进程 CPU 累计时间基线（秒；pid → cputime）——排行用两次采样
@@ -169,7 +172,8 @@ final class MetricsCollector: ObservableObject {
         let baseline = Baseline(
             total: lastTotalTicks, idle: lastIdleTicks,
             user: lastUserTicks, system: lastSystemTicks,
-            cores: lastCoreTicks, net: lastNetBytes, time: lastSampleTime
+            coreTotals: lastCoreTotals, coreIdles: lastCoreIdles,
+            net: lastNetBytes, time: lastSampleTime
         )
         let procBaseline = lastProcCPU
         let procElapsed = lastProcTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
@@ -186,7 +190,8 @@ final class MetricsCollector: ObservableObject {
                 self.lastIdleTicks = result.newIdle
                 self.lastUserTicks = result.newUser
                 self.lastSystemTicks = result.newSystem
-                self.lastCoreTicks = result.newCores
+                self.lastCoreTotals = result.newCoreTotals
+                self.lastCoreIdles = result.newCoreIdles
                 self.lastNetBytes = result.newNet
                 self.lastSampleTime = Date()
                 self.lastProcCPU = newProcCPU
@@ -209,14 +214,15 @@ final class MetricsCollector: ObservableObject {
         var idle: UInt64
         var user: UInt64
         var system: UInt64
-        var cores: [UInt64]
+        var coreTotals: [UInt64]
+        var coreIdles: [UInt64]
         var net: (down: UInt64, up: UInt64)
         var time: Date?
     }
 
     // MARK: - 静态采样实现
 
-    nonisolated private static func takeSnapshot(baseline: Baseline?) -> (snapshot: MetricsSnapshot, newTotal: UInt64, newIdle: UInt64, newUser: UInt64, newSystem: UInt64, newCores: [UInt64], newNet: (UInt64, UInt64)) {
+    nonisolated private static func takeSnapshot(baseline: Baseline?) -> (snapshot: MetricsSnapshot, newTotal: UInt64, newIdle: UInt64, newUser: UInt64, newSystem: UInt64, newCoreTotals: [UInt64], newCoreIdles: [UInt64], newNet: (UInt64, UInt64)) {
         var snapshot = MetricsSnapshot()
 
         // ---- CPU 总占用（HOST_CPU_LOAD_INFO 差分）----
@@ -261,27 +267,33 @@ final class MetricsCollector: ObservableObject {
         let coreResult = host_processor_info(
             mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &coreCount, &coreInfo, &coreInfoCount
         )
-        var newCores: [UInt64] = []
+        var newCoreTotals: [UInt64] = []
+        var newCoreIdles: [UInt64] = []
         if coreResult == KERN_SUCCESS, let coreInfo {
             let ticksPerCore = Int(coreInfoCount) / Int(max(1, coreCount))
+            let stateCount = min(Int(CPU_STATE_MAX), ticksPerCore)
             for core in 0..<Int(coreCount) {
                 var total: UInt64 = 0
-                for tick in 0..<min(4, ticksPerCore) {
+                for tick in 0..<stateCount {
                     total += UInt64(coreInfo[core * ticksPerCore + tick])
                 }
-                newCores.append(total)
+                newCoreTotals.append(total)
+                // CPU_STATE_IDLE = 2：每核空闲 tick 单独留作差分
+                if ticksPerCore > Int(CPU_STATE_IDLE) {
+                    newCoreIdles.append(UInt64(coreInfo[core * ticksPerCore + Int(CPU_STATE_IDLE)]))
+                } else {
+                    newCoreIdles.append(0)
+                }
             }
-            // 差分
-            if let baselineCores = baseline?.cores, baselineCores.count == newCores.count {
-                snapshot.perCoreUsage = zip(newCores, baselineCores).map { new, old in
-                    let delta = new > old ? new - old : 0
-                    return min(1, Double(delta) / 0.4) // 采样周期内每核 tick≈频率*周期，粗略归一
-                }
-                // 更精确：用总 CPU 占用率缩放每核相对值
-                let sum = snapshot.perCoreUsage.reduce(0, +)
-                if sum > 0 {
-                    snapshot.perCoreUsage = snapshot.perCoreUsage.map { $0 / sum * Double(max(1, snapshot.perCoreUsage.count)) * snapshot.cpuUsage }
-                }
+            // 每核占用 = (Δtotal - Δidle) / Δtotal，与总量占用同一公式
+            if let baseTotals = baseline?.coreTotals, baseTotals.count == newCoreTotals.count,
+               let baseIdles = baseline?.coreIdles, baseIdles.count == newCoreIdles.count {
+                snapshot.perCoreUsage = zip(zip(newCoreTotals, newCoreIdles), zip(baseTotals, baseIdles))
+                    .map { current, base in
+                        let dTotal = current.0 > base.0 ? current.0 - base.0 : 0
+                        let dIdle = current.1 > base.1 ? current.1 - base.1 : 0
+                        return dTotal > 0 ? min(1, Double(dTotal - dIdle) / Double(dTotal)) : 0
+                    }
             }
             // 释放 vm 分配的内存
             let vmSize = vm_size_t(coreInfoCount) * vm_size_t(MemoryLayout<integer_t>.size)
@@ -328,6 +340,9 @@ final class MetricsCollector: ObservableObject {
         _ = swapTotal
 
         // ---- 网络（getifaddrs 差分）----
+        // 实测（对照 netstat）：Darwin getifaddrs 的 ifa_data 按 if_data
+        // 布局读取 in/out 正确（if_data64 布局反而不对，勿改）。计数器
+        // 是 32 位、每 4GB 回绕一次——差分按 2^32 取模容忍单次回绕
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         var totalDown: UInt64 = 0
         var totalUp: UInt64 = 0
@@ -347,8 +362,9 @@ final class MetricsCollector: ObservableObject {
         }
         if let baseline, let lastTime = baseline.time {
             let elapsed = max(0.5, Date().timeIntervalSince(lastTime))
-            let downDelta = totalDown > baseline.net.down ? totalDown - baseline.net.down : 0
-            let upDelta = totalUp > baseline.net.up ? totalUp - baseline.net.up : 0
+            // (new - old) mod 2^32：回绕周期内差值仍正确
+            let downDelta = UInt64(UInt32(truncatingIfNeeded: totalDown &- baseline.net.down))
+            let upDelta = UInt64(UInt32(truncatingIfNeeded: totalUp &- baseline.net.up))
             snapshot.networkDownBytesPerSec = Double(downDelta) / elapsed
             snapshot.networkUpBytesPerSec = Double(upDelta) / elapsed
         }
@@ -384,7 +400,7 @@ final class MetricsCollector: ObservableObject {
         snapshot.bluetoothBatteries = batteries
 
         snapshot.timestamp = Date()
-        return (snapshot, snapshot.cpuTotalTicks, snapshot.cpuIdleTicks, user, system, newCores, (totalDown, totalUp))
+        return (snapshot, snapshot.cpuTotalTicks, snapshot.cpuIdleTicks, user, system, newCoreTotals, newCoreIdles, (totalDown, totalUp))
     }
 
     // MARK: - 电池
@@ -490,6 +506,12 @@ final class MetricsCollector: ObservableObject {
                 cpuPercent = max(0, (cpuSeconds - last) / elapsed / coreCount * 100)
             }
 
+            // 内存：proc_pidinfo 精确常驻字节（Activity Monitor 同源）；
+            // ps pmem 只有 0.1% 粒度（64GB 机 ±32MB/进程，合并组误差累积）
+            // 失败（进程刚退出等）回退 pmem 估算
+            let memoryBytes = Self.residentSize(pid: pid)
+                ?? Int64(memPercent / 100 * physicalMemory)
+
             // 归组键：可执行路径在 .app bundle 内 → bundle 路径；
             // 否则按可执行路径（同目录同名才同组，系统守护进程互不混）
             if let bundlePath = Self.appBundlePath(of: path) {
@@ -497,7 +519,7 @@ final class MetricsCollector: ObservableObject {
                     .split(separator: "/").last.map { String($0) } ?? bundlePath
                 rows.append(Row(
                     pid: pid, cpuPercent: cpuPercent,
-                    memoryBytes: Int64(memPercent / 100 * physicalMemory),
+                    memoryBytes: memoryBytes,
                     path: path, appKey: bundlePath,
                     displayName: bundleName.hasSuffix(".app")
                         ? String(bundleName.dropLast(4)) : bundleName,
@@ -507,7 +529,7 @@ final class MetricsCollector: ObservableObject {
                 let exeName = path.split(separator: "/").last.map { String($0) } ?? path
                 rows.append(Row(
                     pid: pid, cpuPercent: cpuPercent,
-                    memoryBytes: Int64(memPercent / 100 * physicalMemory),
+                    memoryBytes: memoryBytes,
                     path: path, appKey: path,
                     displayName: exeName,
                     isAppBundle: false
@@ -581,6 +603,17 @@ final class MetricsCollector: ObservableObject {
             seconds += value * multipliers[index]
         }
         return days * 86400 + seconds
+    }
+
+    /// 进程精确常驻内存（字节）：PROC_PIDTASKINFO 的 pti_resident_size，
+    /// 与 Activity Monitor 同源；失败（进程退出/权限）返回 nil
+    nonisolated private static func residentSize(pid: Int32) -> Int64? {
+        var info = proc_taskinfo()
+        let size = proc_pidinfo(
+            pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size)
+        )
+        guard size > 0 else { return nil }
+        return Int64(info.pti_resident_size)
     }
 
     /// 品牌级归并：规范化名（小写、非字母数字→"-"）互为**词边界前缀**的
