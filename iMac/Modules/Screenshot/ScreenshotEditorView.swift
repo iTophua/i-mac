@@ -629,22 +629,33 @@ struct ScreenshotEditorView: View {
                                 applyRegionResize(with: mouseDragDelta())
                             }
                         } else if annotationDragID == nil {
-                            // 工具态（选择模式已融合进来）：起手在已有标注上 =
-                            // 选中并拖动它（⌥ 拖副本）；空白才落笔画新标注
-                            // ——画与改不换模式，省去来回切换（Snipaste 同款）
-                            let start = normalize(value.startLocation, in: geometry.size)
-                            if viewModel.draftStart == nil, viewModel.select(at: start) {
-                                if NSEvent.modifierFlags.contains(.option) {
-                                    viewModel.duplicateSelected()
-                                }
-                                annotationDragID = viewModel.selectedID
-                                annotationDragPoint = start
+                            // 工具态（选择模式已融合进来）：选中标注的边框环带 →
+                            // 整边拉伸（画完即调，不必切回选择模式）；起手在
+                            // 已有标注本体上 = 选中并拖动它（⌥ 拖副本）；空白
+                            // 才落笔画新标注——画与改不换模式（Snipaste 同款）
+                            if resizeOriginal == nil,
+                               let borderAxes = selectedAnnotationBorderAxes(
+                                   at: value.startLocation,
+                                   size: geometry.size
+                               ) {
+                                resizeOriginal = viewModel.selectedAnnotation?.rect
+                                annotationResizeAxes = borderAxes
+                                shotLog("drag 起手：标注整边拉伸(工具态) h=\(borderAxes.h) v=\(borderAxes.v)")
                             } else {
-                                let current = normalize(value.location, in: geometry.size)
-                                if viewModel.draftStart == nil {
-                                    viewModel.beginDraft(at: start)
+                                let start = normalize(value.startLocation, in: geometry.size)
+                                if viewModel.draftStart == nil, viewModel.select(at: start) {
+                                    if NSEvent.modifierFlags.contains(.option) {
+                                        viewModel.duplicateSelected()
+                                    }
+                                    annotationDragID = viewModel.selectedID
+                                    annotationDragPoint = start
+                                } else {
+                                    let current = normalize(value.location, in: geometry.size)
+                                    if viewModel.draftStart == nil {
+                                        viewModel.beginDraft(at: start)
+                                    }
+                                    viewModel.updateDraft(to: current)
                                 }
-                                viewModel.updateDraft(to: current)
                             }
                         }
                         // 拖动标注（选择/工具态共用）：按指针位移平移选中标注
@@ -802,8 +813,8 @@ struct ScreenshotEditorView: View {
         }
         if viewModel.selectedAnnotation != nil {
             return viewModel.currentTool == nil
-                ? "已选中 · 拖动移动（⇧锁轴/⌥复制）· 手柄调大小（⇧等比）· ⌫ 删除 · 点空白取消"
-                : "已选中 · 拖动移动 · ⌫ 删除 · 空白继续画 \(viewModel.currentTool?.hint ?? "")"
+                ? "已选中 · 拖动移动（⇧锁轴/⌥复制）· 边框/手柄拉伸（⇧等比）· ⌫ 删除 · 点空白取消"
+                : "已选中 · 拖动移动 · 边框拉伸 · ⌫ 删除 · 空白继续画 \(viewModel.currentTool?.hint ?? "")"
         }
         if let tool = viewModel.currentTool {
             return "\(tool.hint) · 点标注可选中编辑 · 空白落笔 · 再次点击取消"
@@ -1040,6 +1051,7 @@ struct ScreenshotEditorView: View {
         if resizeOriginal != nil { return }
         // 拖动进行中（移动区域框/拖标注）：闭合抓手——"抓住了"的触觉反馈
         if canvasPanStart != nil || annotationDragID != nil {
+            logCursor("closedHand")
             NSCursor.closedHand.set()
             return
         }
@@ -1049,13 +1061,15 @@ struct ScreenshotEditorView: View {
         }
         // 标注尺寸手柄上：与手柄方向一致的拉伸光标（角=斜向、边=↔/↕）
         if let handle = hoverHandle {
+            logCursor("handle h=\(handle.h) v=\(handle.v)")
             Self.handleCursor(h: handle.h, v: handle.v).set()
             return
         }
-        // 选中标注的边框环带（无工具态）：整边拉伸光标——与选区边框同款，
-        // 角=斜向、边中段=↔/↕，整条边都有提示（不止 8 个手柄点）
-        if viewModel.currentTool == nil,
-           let axes = selectedAnnotationBorderAxes(at: location, size: size) {
+        // 选中标注的边框环带（选择/工具态均生效——工具粘滞下画完即想调
+        // 大小是常态，不该先切回选择模式）：整边拉伸光标，角=斜向、
+        // 边中段=↔/↕，整条边都有提示（不止 8 个手柄点）
+        if let axes = selectedAnnotationBorderAxes(at: location, size: size) {
+            logCursor("border h=\(axes.h) v=\(axes.v)")
             Self.handleCursor(h: axes.h, v: axes.v).set()
             return
         }
@@ -1063,11 +1077,13 @@ struct ScreenshotEditorView: View {
         if viewModel.currentTool != nil {
             // 工具态画布内一律落笔十字——边缘 8pt 在工具态是画布不是
             // 拉伸热区（拖动=画标注）；区域拉伸走无工具态边缘/外扩带
+            logCursor(overAnnotation ? "openHand(annot)" : "crosshair(tool)")
             if overAnnotation { NSCursor.openHand.set() } else { NSCursor.crosshair.set() }
             return
         }
         // 标注本体上（无工具）：张开抓手——可点选、按住即拖
         if overAnnotation {
+            logCursor("openHand(body)")
             NSCursor.openHand.set()
             return
         }
@@ -1080,18 +1096,32 @@ struct ScreenshotEditorView: View {
             if (nearMinX || nearMaxX) && (nearMinY || nearMaxY) {
                 // 左上/右下角拉伸沿 ↖↘ 对角线；右上/左下沿 ↗↙
                 if nearMinX == nearMinY {
+                    logCursor("regionCorner nwse")
                     DiagonalCursor.nwse.set()
                 } else {
+                    logCursor("regionCorner nesw")
                     DiagonalCursor.nesw.set()
                 }
             } else if nearMinX || nearMaxX {
+                logCursor("regionEdge lr")
                 NSCursor.resizeLeftRight.set()
             } else {
+                logCursor("regionEdge ud")
                 NSCursor.resizeUpDown.set()
             }
         } else {
             // 区域内空白（无工具）：任何位置都可拖动——四向移动光标
+            logCursor("fourWay")
             DiagonalCursor.fourWayMove.set()
+        }
+    }
+
+    /// 光标决策日志（去重：决策变化才写，诊断用）
+    @State private var lastCursorLog = ""
+    private func logCursor(_ decision: String) {
+        if decision != lastCursorLog {
+            lastCursorLog = decision
+            shotLog("cursor: \(decision)")
         }
     }
 

@@ -77,25 +77,11 @@ extension ScreenshotEditorView {
         .zIndex(6)
     }
 
-    /// 选中标注的尺寸手柄：4 角 + 4 边中点（⇧ 拖角等比）
+    /// 选中标注的尺寸手柄：4 角 + 4 边中点（⇧ 拖角等比）。
+    /// 边中点先加、四角后加——ZStack 后者在上：小标注上中点手柄热区
+    /// 与角重叠时，角优先（角的斜向光标/拉伸语义更具体，不能被遮）
     func resizeHandles(for rect: CGRect, geometrySize: CGSize) -> some View {
         ZStack {
-            resizeHandle(
-                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.minY * geometrySize.height),
-                horizontal: .leading, vertical: .top, geometrySize: geometrySize
-            )
-            resizeHandle(
-                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.minY * geometrySize.height),
-                horizontal: .trailing, vertical: .top, geometrySize: geometrySize
-            )
-            resizeHandle(
-                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.maxY * geometrySize.height),
-                horizontal: .leading, vertical: .bottom, geometrySize: geometrySize
-            )
-            resizeHandle(
-                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.maxY * geometrySize.height),
-                horizontal: .trailing, vertical: .bottom, geometrySize: geometrySize
-            )
             resizeHandle(
                 at: CGPoint(x: rect.midX * geometrySize.width, y: rect.minY * geometrySize.height),
                 horizontal: .none, vertical: .top, geometrySize: geometrySize
@@ -111,6 +97,22 @@ extension ScreenshotEditorView {
             resizeHandle(
                 at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.midY * geometrySize.height),
                 horizontal: .trailing, vertical: .none, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .leading, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.minY * geometrySize.height),
+                horizontal: .trailing, vertical: .top, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.minX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .leading, vertical: .bottom, geometrySize: geometrySize
+            )
+            resizeHandle(
+                at: CGPoint(x: rect.maxX * geometrySize.width, y: rect.maxY * geometrySize.height),
+                horizontal: .trailing, vertical: .bottom, geometrySize: geometrySize
             )
         }
         .zIndex(7)
