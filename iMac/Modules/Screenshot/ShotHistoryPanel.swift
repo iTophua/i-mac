@@ -8,42 +8,26 @@ final class ShotHistoryPanelController {
     static let shared = ShotHistoryPanelController()
 
     private var window: NSWindow?
-    /// 截图激活 app 前记录历史窗口在全局窗口栈的位置（其下方第一个
-    /// 窗口 number；0 = 已在最底），激活后压回原层级——窗口保持可见
-    /// 可截，也不会被 activate 顶到最前挡住目标
-    private var zBelowNumber: Int = -1
+    /// 截图前历史窗口是否可见（可见则截图期间隐藏，会话开始后恢复）
+    private var wasVisibleBeforeCapture = false
 
-    /// activate 前调用：记录当前全局层序
+    /// 截图开始前调用：历史窗口可见则隐藏——避免抓屏把面板截进画面，
+    /// 也省去 z 序插回（CGWindowList 顺序为顶层在前，旧实现记录「下邻」
+    /// 却用 order(.below) 插回，等于每次截图都把窗口往下压一层，
+    /// 最终跑到所有窗口下面）
     func stashZOrder() {
-        guard let window, window.isVisible else {
-            zBelowNumber = -1
-            return
-        }
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        let numbers = list.compactMap { $0[kCGWindowNumber as String] as? Int }
-        if let idx = numbers.firstIndex(of: window.windowNumber), idx + 1 < numbers.count {
-            zBelowNumber = numbers[idx + 1]
-        } else {
-            zBelowNumber = 0 // 已在最底
+        wasVisibleBeforeCapture = window?.isVisible == true
+        if wasVisibleBeforeCapture {
+            window?.orderOut(nil)
         }
     }
 
-    /// activate 后调用（建议 async）：把窗口压回 stash 时的层级
+    /// 截图遮罩就绪后调用：恢复显示（不抢 key；遮罩为 screenSaver 层，
+    /// 此刻恢复仍在其下，用户点其它 app 后自然沉底，无遮挡感）
     func reassertZOrder() {
-        guard let window, window.isVisible, zBelowNumber >= 0 else { return }
-        let target = zBelowNumber
-        zBelowNumber = -1
-        if target == 0 {
-            window.orderBack(nil)
-            return
-        }
-        // 目标窗口若已消失则退化为压底
-        let exists = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], CGWindowID(target)) as? [[String: Any]])?.isEmpty == false
-        if exists {
-            window.order(.below, relativeTo: target)
-        } else {
-            window.orderBack(nil)
-        }
+        guard wasVisibleBeforeCapture else { return }
+        wasVisibleBeforeCapture = false
+        window?.orderFront(nil)
     }
 
     func show() {
@@ -270,6 +254,11 @@ private struct ThumbnailCell: View {
                         Image(nsImage: image)
                             .resizable()
                             .scaledToFill()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 155)
+                            // fill 溢出按比例绘制在 frame 外：不裁会画到
+                            // 相邻卡片上（"截图卡片互相覆盖"的根因）
+                            .clipped()
                     } else {
                         Rectangle()
                             .fill(Color.primary.opacity(0.05))
@@ -326,15 +315,19 @@ private struct ThumbnailCell: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay {
-            RoundedRectangle(cornerRadius: 10).strokeBorder(DS.hairline)
+            // 悬停/选中不用缩放表达（放大渲染会叠到相邻卡），改 accent 描边
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    hovering ? Color.accentColor.opacity(0.55) : DS.hairline,
+                    lineWidth: hovering ? 1.5 : 1
+                )
         }
         .shadow(
-            color: .black.opacity(hovering ? 0.22 : 0.07),
-            radius: hovering ? 8 : 3,
-            y: hovering ? 4 : 1
+            color: .black.opacity(hovering ? 0.18 : 0.07),
+            radius: hovering ? 6 : 3,
+            y: hovering ? 3 : 1
         )
-        .scaleEffect(hovering ? 1.012 : 1)
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(.easeInOut(duration: 0.12), value: hovering)
         .task {
             image = ShotHistoryStore.shared.thumbnail(for: item)
         }
