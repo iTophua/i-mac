@@ -59,6 +59,9 @@ struct ProcessEntry: Identifiable, Hashable {
     /// 组内全部 pid（pids[0] = 主进程）
     let pids: [Int32]
     let cpuPercent: Double
+    /// 组内累计 CPU 时间求和（秒；开机以来）——电池页能耗排行的
+    /// 代理指标（无 root 拿不到 powermetrics 的 Energy Impact）
+    let cpuSeconds: Double
     /// 组内内存求和（字节；展示端做单位换算）
     let memoryBytes: Int64
 
@@ -480,6 +483,7 @@ final class MetricsCollector: ObservableObject {
         struct Row {
             var pid: Int32
             var cpuPercent: Double
+            var cpuSeconds: Double
             var memoryBytes: Int64
             var path: String
             var appKey: String
@@ -518,7 +522,7 @@ final class MetricsCollector: ObservableObject {
                 let bundleName = bundlePath
                     .split(separator: "/").last.map { String($0) } ?? bundlePath
                 rows.append(Row(
-                    pid: pid, cpuPercent: cpuPercent,
+                    pid: pid, cpuPercent: cpuPercent, cpuSeconds: cpuSeconds,
                     memoryBytes: memoryBytes,
                     path: path, appKey: bundlePath,
                     displayName: bundleName.hasSuffix(".app")
@@ -528,7 +532,7 @@ final class MetricsCollector: ObservableObject {
             } else {
                 let exeName = path.split(separator: "/").last.map { String($0) } ?? path
                 rows.append(Row(
-                    pid: pid, cpuPercent: cpuPercent,
+                    pid: pid, cpuPercent: cpuPercent, cpuSeconds: cpuSeconds,
                     memoryBytes: memoryBytes,
                     path: path, appKey: path,
                     displayName: exeName,
@@ -541,6 +545,7 @@ final class MetricsCollector: ObservableObject {
         // 名一致），否则取组内最小 pid（最老进程，多为父进程）
         struct Group {
             var cpu: Double = 0
+            var cpuSeconds: Double = 0
             var memory: Int64 = 0
             var pids: [Int32] = []
             var mainCandidate: (pid: Int32, path: String)?
@@ -553,6 +558,7 @@ final class MetricsCollector: ObservableObject {
             names[row.appKey] = row.displayName
             var group = groups[row.appKey] ?? Group()
             group.cpu += row.cpuPercent
+            group.cpuSeconds += row.cpuSeconds
             group.memory += row.memoryBytes
             group.pids.append(row.pid)
             group.fallbackPID = min(group.fallbackPID, row.pid)
@@ -573,6 +579,7 @@ final class MetricsCollector: ObservableObject {
                 executablePath: main.path,
                 pids: [main.pid] + group.pids.filter { $0 != main.pid },
                 cpuPercent: group.cpu,
+                cpuSeconds: group.cpuSeconds,
                 memoryBytes: group.memory
             )
         }
@@ -653,6 +660,7 @@ final class MetricsCollector: ObservableObject {
                     executablePath: preferApp ? item.entry.executablePath : brand.entry.executablePath,
                     pids: [mainPID] + pids.filter { $0 != mainPID },
                     cpuPercent: brand.entry.cpuPercent + item.entry.cpuPercent,
+                    cpuSeconds: brand.entry.cpuSeconds + item.entry.cpuSeconds,
                     memoryBytes: brand.entry.memoryBytes + item.entry.memoryBytes
                 )
             } else {

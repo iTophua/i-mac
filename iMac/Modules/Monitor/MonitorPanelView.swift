@@ -749,9 +749,13 @@ private struct BatteryDetail: View {
 
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    ForEach(Array(collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(12))) { p in
-                        processRow(p, value: String(format: "%.1f%%", p.cpuPercent))
+                    // 能耗排行：按累计 CPU 时间排（开机以来谁吃的算力多，
+                    // 谁耗电多）——与 CPU 页的"瞬时占用"是不同维度；
+                    // 无 root 拿不到 powermetrics 的 Energy Impact，这是
+                    // 行业通用的代理口径
+                    Text("耗电排行（累计 CPU 时间）").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
+                    ForEach(Array(collector.topProcesses.sorted { $0.cpuSeconds > $1.cpuSeconds }.prefix(12))) { p in
+                        processRow(p, value: formatDuration(p.cpuSeconds))
                     }
                 }
             }
@@ -1623,6 +1627,18 @@ struct DeviceGauge: View {
 
 private func formatBytes(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
+
+/// 累计 CPU 时长（秒 → "2天3小时" / "5小时12分" / "3分12秒"）
+private func formatDuration(_ seconds: Double) -> String {
+    let s = max(0, Int(seconds))
+    if s >= 86400 {
+        return "\(s / 86400)天\((s % 86400) / 3600)小时"
+    }
+    if s >= 3600 {
+        return "\(s / 3600)小时\((s % 3600) / 60)分"
+    }
+    return "\(s / 60)分\(s % 60)秒"
 }
 
 private func formatRate(_ bytesPerSec: Double) -> String {
