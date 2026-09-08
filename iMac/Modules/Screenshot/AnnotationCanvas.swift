@@ -135,18 +135,9 @@ extension ScreenshotEditorView {
             .padding(4) // 热区外扩
             .contentShape(Rectangle())
             .position(point)
-            .onHover { hovering in
-                guard textInput == nil else { return }
-                if hovering {
-                    hoverHandle = HandleHover(h: horizontal, v: vertical)
-                    // 直接置一次光标（父画布的 hover 可能晚于本回调）；
-                    // 状态记录让父层后续计算也让位于手柄光标
-                    Self.handleCursor(h: horizontal, v: vertical).set()
-                } else if hoverHandle == HandleHover(h: horizontal, v: vertical) {
-                    hoverHandle = nil
-                    NSCursor.arrow.set()
-                }
-            }
+            // 光标不在手柄视图上算（相邻手柄 17pt 方形热区在小标注上
+            // 互相重叠、谁在上层谁说了算——角/中点来回打架）：统一由
+            // 编辑器的边框环带按指针几何位置算轴向；手柄只管拖拽
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in

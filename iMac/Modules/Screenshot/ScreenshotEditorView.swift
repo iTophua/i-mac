@@ -39,8 +39,6 @@ struct ScreenshotEditorView: View {
     @State var effectCache = EffectTileCache()
     /// 无工具态 hover 到的标注（高亮提示可点选/可删除）
     @State var hoverAnnotationID: UUID?
-    /// hover 中的标注尺寸手柄轴（光标适配用；nil = 不在手柄上）
-    @State var hoverHandle: HandleHover?
     /// 标注 resize 拖动中：开始时的 rect 快照（锚定对边/对角用）
     @State var resizeOriginal: CGRect?
     /// 选中标注边框整边拉伸中：拖的轴（手柄点拖走 AnnotationCanvas 自己的
@@ -890,8 +888,10 @@ struct ScreenshotEditorView: View {
             width: selected.rect.width * size.width,
             height: selected.rect.height * size.height
         )
-        let band: CGFloat = 6
-        // 只认环带：外扩矩形内 且 内缩矩形外（内缩为空 = 标注太小，整块算环带）
+        let band: CGFloat = 8.5
+        // 只认环带：外扩矩形内 且 内缩矩形外（内缩为空 = 标注太小，整块算环带）。
+        // 带宽与手柄热区（9pt 点 + 4pt padding = ±8.5）对齐——手柄覆盖的
+        // 每个点环带都给得出同款轴向光标
         guard rect.insetBy(dx: -band, dy: -band).contains(point),
               !rect.insetBy(dx: band, dy: band).contains(point) else { return nil }
         var h = AnnotationViewModel.ResizeAxisH.none
@@ -1055,19 +1055,11 @@ struct ScreenshotEditorView: View {
             NSCursor.closedHand.set()
             return
         }
-        // 手柄视图可能在选中态消失时收不到 hover(false)，顺手清残留
-        if hoverHandle != nil, viewModel.selectedAnnotation == nil {
-            hoverHandle = nil
-        }
-        // 标注尺寸手柄上：与手柄方向一致的拉伸光标（角=斜向、边=↔/↕）
-        if let handle = hoverHandle {
-            logCursor("handle h=\(handle.h) v=\(handle.v)")
-            Self.handleCursor(h: handle.h, v: handle.v).set()
-            return
-        }
         // 选中标注的边框环带（选择/工具态均生效——工具粘滞下画完即想调
         // 大小是常态，不该先切回选择模式）：整边拉伸光标，角=斜向、
-        // 边中段=↔/↕，整条边都有提示（不止 8 个手柄点）
+        // 边中段=↔/↕，整条边都有提示（不止 8 个手柄点）。光标一律按
+        // 指针几何位置算——手柄视图的方形热区相邻会重叠，谁在上层谁
+        // 说了算就会"角/中点打架"（角盖中点→边中段变斜向，反之亦然）
         if let axes = selectedAnnotationBorderAxes(at: location, size: size) {
             logCursor("border h=\(axes.h) v=\(axes.v)")
             Self.handleCursor(h: axes.h, v: axes.v).set()
@@ -1194,15 +1186,6 @@ private func ?? <T>(lhs: Binding<T?>, rhs: T) -> Binding<T> {
         get: { lhs.wrappedValue ?? rhs },
         set: { lhs.wrappedValue = $0 }
     )
-}
-
-/// 标注尺寸手柄 hover 状态（编辑器光标计算用）：手柄所在的两轴。
-/// 注意 ResizeAxisH/V 自带 `.none` case（该轴不参与）——字段必须用
-/// 非可选类型；曾包成 Optional 把 `.none` case 变 `.some(.none)`，
-/// `if let` 恒绑定 → 八个手柄全显示斜向箭头
-struct HandleHover: Equatable {
-    let h: AnnotationViewModel.ResizeAxisH
-    let v: AnnotationViewModel.ResizeAxisV
 }
 
 extension ScreenshotEditorView {
