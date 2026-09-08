@@ -550,65 +550,286 @@ private struct DetailPanel: View {
 
 // MARK: - 存储详情
 
+/// 存储分类扫描：每个目录一个后台 du 任务，先完成先上报（渐进填充）。
+/// du 按分配块统计，与 Finder 口径一致；/Applications≈5s、其余通常 <1s
+@MainActor
+private final class StorageScanStore: ObservableObject {
+    enum ScanState: Equatable {
+        case pending
+        case failed
+        case done(Int64)
+    }
+
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    /// 全部扫描目标（绝对路径）
+    static let targets: [String] = [
+        "/Applications",
+        "\(home)/Applications",
+        "\(home)/Documents",
+        "\(home)/Desktop",
+        "\(home)/Downloads",
+        "\(home)/Movies",
+        "\(home)/Pictures",
+        "\(home)/Music",
+        "\(home)/Library/Developer",
+        "\(home)/Library/Caches",
+        "\(home)/.Trash",
+    ]
+
+    @Published private(set) var states: [String: ScanState] = [:]
+    @Published private(set) var scanning = false
+
+    func startIfNeeded() {
+        guard states.isEmpty else { return }
+        scan(Self.targets)
+    }
+
+    /// 重扫指定目录（清空废纸篓后单独刷新该项）
+    func rescan(_ paths: [String]) {
+        for path in paths { states[path] = nil }
+        scan(paths)
+    }
+
+    private func scan(_ paths: [String]) {
+        scanning = true
+        for path in paths where states[path] == nil {
+            states[path] = .pending
+            Task.detached(priority: .utility) { [weak self] in
+                let size = Self.duSize(path)
+                guard let self else { return }
+                await self.finish(path, size)
+            }
+        }
+    }
+
+    private func finish(_ path: String, _ size: Int64?) {
+        states[path] = size.map { ScanState.done($0) } ?? .failed
+        scanning = states.values.contains { $0 == .pending }
+    }
+
+    /// 返回目录分配块大小（字节）；目录不存在算 0，du 无输出（无权限）返回 nil
+    /// 注意：先读管道再 waitUntilExit——du 输出超 64KB 管道缓冲会死锁
+    nonisolated private static func duSize(_ path: String) -> Int64? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return 0 }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/du")
+        p.arguments = ["-xsk", path]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard parts.count == 2, let kb = Int64(parts[0]) else { continue }
+            return kb * 1024
+        }
+        return nil
+    }
+}
+
 private struct StorageDetail: View {
     @ObservedObject var collector: MetricsCollector
-    @State private var trashSize: Int64 = 0
+    @StateObject private var store = StorageScanStore()
+
+    private struct CatDef {
+        let name: String
+        let color: Color
+        let paths: [String]
+    }
+
+    private var home: String { StorageScanStore.home }
+
+    /// 展示分类（扫描目录 → 聚合）；「系统与其他」= 已用 − 各分类和，兜底归类
+    private var cats: [CatDef] { [
+        CatDef(name: "应用程序", color: CMM.accent, paths: ["/Applications", "\(home)/Applications"]),
+        CatDef(name: "文稿", color: .blue, paths: ["\(home)/Documents"]),
+        CatDef(name: "桌面", color: .teal, paths: ["\(home)/Desktop"]),
+        CatDef(name: "下载", color: .orange, paths: ["\(home)/Downloads"]),
+        CatDef(name: "影片", color: .pink, paths: ["\(home)/Movies"]),
+        CatDef(name: "图片", color: .purple, paths: ["\(home)/Pictures"]),
+        CatDef(name: "音乐", color: .indigo, paths: ["\(home)/Music"]),
+        CatDef(name: "开发数据", color: .yellow, paths: ["\(home)/Library/Developer"]),
+        CatDef(name: "系统缓存", color: .mint, paths: ["\(home)/Library/Caches"]),
+        CatDef(name: "废纸篓", color: Color(white: 0.62), paths: ["\(home)/.Trash"]),
+    ] }
+
+    private enum RowValue: Equatable {
+        case bytes(Int64)
+        case pending
+        case failed
+    }
+
+    private struct Row: Identifiable {
+        let name: String
+        let color: Color
+        let value: RowValue
+        var isTrash = false
+        var id: String { name }
+    }
+
+    private var total: Int64 { max(1, collector.latest.diskTotal) }
+    private var used: Int64 { total - collector.latest.diskFree }
+
+    /// 全部扫描落定（无 pending / failed）才计算系统与其他，避免误差张冠李戴
+    private var allResolved: Bool {
+        !store.states.isEmpty
+            && StorageScanStore.targets.allSatisfy { state in
+                guard let s = store.states[state] else { return false }
+                if case .done = s { return true }
+                return false
+            }
+    }
+
+    private var measuredSum: Int64 {
+        cats.reduce(Int64(0)) { sum, cat in
+            if case .bytes(let bytes) = rowValue(for: cat) { return sum + bytes }
+            return sum
+        }
+    }
+
+    private var rows: [Row] {
+        var list = cats.map { cat in
+            Row(name: cat.name, color: cat.color, value: rowValue(for: cat), isTrash: cat.paths.contains { $0.hasSuffix("/.Trash") })
+        }
+        // 已解析为 0 的分类不占行（与系统设置一致：空分类不展示）
+        list = list.filter { row in
+            if case .bytes(let b) = row.value { return b > 0 }
+            return true
+        }
+        list.sort { lhs, rhs in
+            func rank(_ r: Row) -> Double { if case .bytes(let b) = r.value { return Double(b) }; return -1 }
+            return rank(lhs) > rank(rhs)
+        }
+        if allResolved {
+            let system = max(0, used - measuredSum)
+            if system > 0 { list.append(Row(name: "系统与其他", color: Color.white.opacity(0.35), value: .bytes(system))) }
+        } else if !store.states.isEmpty {
+            list.append(Row(name: "系统与其他", color: Color.white.opacity(0.35), value: .pending))
+        }
+        list.append(Row(name: "可用空间", color: CMM.green, value: .bytes(collector.latest.diskFree)))
+        return list
+    }
+
+    private func rowValue(for cat: CatDef) -> RowValue {
+        var sum: Int64 = 0
+        for path in cat.paths {
+            guard let state = store.states[path] else { return .pending }
+            switch state {
+            case .pending: return .pending
+            case .failed: return .failed
+            case .done(let bytes): sum += bytes
+            }
+        }
+        return .bytes(sum)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             CMCard {
-                VStack(spacing: 10) {
-                    DonutChart(
-                        segments: [
-                            (usedRatio, CMM.accent),
-                            (max(0, 1 - usedRatio), CMM.green),
-                        ],
-                        centerTop: formatBytes(collector.latest.diskFree),
-                        centerBottom: "可用空间"
-                    )
-                    .frame(height: 150)
-                    legendRow(CMM.accent, "已使用", formatBytes(collector.latest.diskTotal - collector.latest.diskFree))
-                    legendRow(CMM.green, "可用", formatBytes(collector.latest.diskFree))
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("存储空间").font(.system(size: 13, weight: .semibold))
+                        Text("共 \(formatBytes(total))").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                        Spacer()
+                        if store.scanning {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button {
+                                store.rescan(StorageScanStore.targets)
+                            } label: {
+                                Image(systemName: "arrow.clockwise").font(.system(size: 12))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(CMM.accent)
+                            .help("重新扫描")
+                        }
+                    }
+                    // 左图右文：甜甜圈 + 右侧分类明细（CleanMyMac 存储页版式）
+                    HStack(alignment: .center, spacing: 18) {
+                        DonutChart(
+                            segments: chartSegments,
+                            centerTop: formatBytes(collector.latest.diskFree),
+                            centerBottom: "可用空间",
+                            referenceTotal: Double(total)
+                        )
+                        .frame(width: 148, height: 148)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(rows) { row in
+                                storageRow(row)
+                            }
+                        }
+                        .animation(.easeInOut(duration: 0.25), value: store.states)
+                    }
+                    if hasFailed {
+                        Text("部分目录无法读取——请在系统设置中授予本应用「完全磁盘访问权限」后重新扫描")
+                            .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    }
                 }
             }
 
             HStack(spacing: 12) {
-                infoCard("heart.fill", "运行状况", "100%", "磁盘状态良好。")
+                infoCard("heart.fill", "运行状况", "良好", "磁盘状态正常。")
                 infoCard("thermometer.medium", "温度", tempText, "当前温度在理想工作温度范围内。")
             }
-
-            CMCard {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("组件").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    HStack {
-                        Image(systemName: "trash").foregroundStyle(CMM.textSub)
-                        Text("废纸篓").font(.system(size: 13))
-                        Spacer()
-                        Text(trashSizeText).font(.system(size: 13).monospacedDigit())
-                        Button("释放") {
-                            Task {
-                                _ = await CleanExecutor.emptyTrash()
-                                trashSize = await CleanExecutor.trashSize()
-                            }
-                        }
-                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
-                    }
-                }
-            }
         }
-        .task { trashSize = await CleanExecutor.trashSize() }
+        .task { store.startIfNeeded() }
     }
 
-    private var usedRatio: Double {
-        let total = max(1, collector.latest.diskTotal)
-        return Double(total - collector.latest.diskFree) / Double(total)
+    private var chartSegments: [(value: Double, color: Color)] {
+        rows.compactMap { row in
+            guard case .bytes(let bytes) = row.value, bytes > 0 else { return nil }
+            return (Double(bytes), row.color)
+        }
+    }
+
+    private var hasFailed: Bool {
+        store.states.values.contains { $0 == .failed }
+    }
+
+    private func storageRow(_ row: Row) -> some View {
+        HStack(spacing: 7) {
+            Circle().fill(row.color).frame(width: 7, height: 7)
+            Text(row.name).font(.system(size: 12)).lineLimit(1)
+            Spacer(minLength: 4)
+            if row.isTrash, case .bytes(let bytes) = row.value, bytes > 0 {
+                Button("释放") {
+                    Task {
+                        _ = await CleanExecutor.emptyTrash()
+                        store.rescan(["\(home)/.Trash"])
+                    }
+                }
+                .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(CMM.accent)
+            } else {
+                Text(percentText(row.value)).font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(CMM.textDim)
+                    .frame(width: 42, alignment: .trailing)
+            }
+            Text(sizeText(row.value)).font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(row.value == .failed ? CMM.textSub : .white)
+                .frame(width: 78, alignment: .trailing)
+        }
+        .frame(height: 22)
+    }
+
+    private func percentText(_ value: RowValue) -> String {
+        guard case .bytes(let bytes) = value, bytes > 0 else { return "—" }
+        return String(format: "%.1f%%", Double(bytes) / Double(total) * 100)
+    }
+
+    private func sizeText(_ value: RowValue) -> String {
+        switch value {
+        case .bytes(let bytes): return formatBytes(bytes)
+        case .pending: return "…"
+        case .failed: return "无法访问"
+        }
     }
 
     private var tempText: String {
         collector.latest.cpuTemperature > 0 ? String(format: "%.0f°C", collector.latest.cpuTemperature) : "—"
     }
-
-    private var trashSizeText: String { trashSize > 0 ? formatBytes(trashSize) : "空" }
 }
 
 // MARK: - 内存详情
@@ -1373,15 +1594,6 @@ private func bigStat(_ value: String, _ label: String, _ color: Color) -> some V
     }
 }
 
-private func legendRow(_ color: Color, _ name: String, _ value: String) -> some View {
-    HStack(spacing: 6) {
-        Circle().fill(color).frame(width: 8, height: 8)
-        Text(name).font(.system(size: 13))
-        Spacer()
-        Text(value).font(.system(size: 13).monospacedDigit()).foregroundStyle(CMM.textSub)
-    }
-}
-
 // MARK: - 蓝牙图标（SF Symbols 无蓝牙符号，Canvas 自绘 rune：竖线+右锯齿）
 
 struct BluetoothGlyph: View {
@@ -1486,6 +1698,9 @@ struct DonutChart: View {
     let segments: [(value: Double, color: Color)]
     let centerTop: String
     let centerBottom: String
+    /// 比例分母（默认取分段和）。存储页传磁盘总量：渐进扫描时未完成
+    /// 分段留空而不是按现有分段归一化放大（底轨露出=尚未统计部分）
+    var referenceTotal: Double? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -1495,11 +1710,16 @@ struct DonutChart: View {
                     let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
                     let radius = size / 2 - 12
                     let lineWidth: CGFloat = 14
-                    let total = max(0.0001, segments.reduce(0) { $0 + max(0, $1.value) })
+                    let total = max(0.0001, referenceTotal ?? segments.reduce(0) { $0 + max(0, $1.value) })
+                    var track = Path()
+                    track.addArc(center: center, radius: radius, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
+                    context.stroke(track, with: .color(.white.opacity(0.08)), lineWidth: lineWidth)
                     var start = Angle.degrees(-90)
                     for segment in segments {
                         let value = max(0, segment.value)
-                        let sweep = Angle.degrees(value / total * 360)
+                        // 钳制不超过整圈：du 对 APFS 克隆重复计数时分类和可能超已用
+                        let sweep = min(Angle.degrees(value / total * 360), Angle.degrees(270) - start)
+                        guard sweep > .zero else { break }
                         var path = Path()
                         path.addArc(center: center, radius: radius, startAngle: start, endAngle: start + sweep, clockwise: false)
                         context.stroke(path, with: .color(segment.color), lineWidth: lineWidth)
