@@ -893,9 +893,14 @@ final class MenuBarManager {
         guard let appState else {
             return
         }
-        appState.navigationState.settingsNavigationIdentifier = .menuBarLayout
-        appState.activate(withPolicy: .regular)
-        appState.openWindow(.settings)
+        // iMac 内嵌版：Thaw 独立版的 openWindow(.settings) 依赖其 SwiftUI
+        // WindowGroup 场景，宿主 app 内不存在——EnvironmentValues().openWindow
+        // 是空调用，点击菜单项无任何反应。改走宿主设置中心：预选「菜单栏
+        // 布局」子页（MenuBarModuleSettingsRoot 的 AppStorage 持久键，与
+        // SubPage.layout.rawValue 对应）→ 打开设置窗 → 路由到菜单栏管理模块。
+        UserDefaults.standard.set("layout", forKey: "menubar.settings.subpage")
+        SettingsWindowController.shared.showWindowFromExternalMenu()
+        NotificationCenter.default.post(name: .iMacOpenModuleSettings, object: "menubar")
     }
 
     /// Shows the appearance editor panel.

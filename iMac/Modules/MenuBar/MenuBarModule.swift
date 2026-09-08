@@ -63,7 +63,9 @@ final class MenuBarModule: NSObject, AppModule {
     }
 
     @objc private func openLayoutEditor() {
-        // Thaw LayoutBar 编辑模式经设置页进入
+        // 直达「菜单栏布局」子页（ThawCoreBridge 设置根的二级导航
+        // 持久化在 AppStorage，与 SubPage.layout.rawValue 对应）
+        UserDefaults.standard.set("layout", forKey: "menubar.settings.subpage")
         openSettings()
     }
 }

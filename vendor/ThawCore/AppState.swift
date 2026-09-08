@@ -438,6 +438,23 @@ final class AppState {
         Task { @MainActor [weak self] in
             guard let self else { return }
 
+            // iMac 内嵌版：Thaw 的 SwiftUI WindowGroup 场景（settings/
+            // permissions 窗口）在宿主 app 内不存在，下方
+            // EnvironmentValues().openWindow 是脱离视图层的空调用——
+            // IceBar / 搜索面板 / 通知 / 引导流程的「打开设置」全部
+            // 无响应即源于此。按语义路由到宿主 UI：
+            // - settings → iMac 设置中心（保持当前模块页）
+            // - permissions → 设置中心「权限与授权」页
+            switch id {
+            case .settings:
+                SettingsWindowController.shared.showWindowFromExternalMenu()
+                return
+            case .permissions:
+                SettingsWindowController.shared.showWindowFromExternalMenu()
+                NotificationCenter.default.post(name: .iMacOpenModuleSettings, object: "imac.permissions")
+                return
+            }
+
             if self.openWindows.contains(id) {
                 self.diagLog.debug("Window \(id) already open, activating existing window")
                 self.activate(withPolicy: .regular)
