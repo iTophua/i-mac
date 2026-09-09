@@ -226,14 +226,17 @@ final class SelectionController {
                     if let image {
                         selectionState.frozenFrames[id] = image
                     }
+                    // 该屏帧到手（或失败）立即出该屏遮罩——不等慢屏，
+                    // 鼠标屏（用户视角的主战场）最先定格最先亮
+                    self.presentOverlay(
+                        for: screen,
+                        state: selectionState,
+                        generation: sessionGeneration,
+                        deliver: deliver
+                    )
                     pending -= 1
                     if pending == 0 {
                         shotLog("冻结完成（\(selectionState.frozenFrames.count)/\(screens.count) 屏有帧）")
-                        self.presentOverlays(
-                            state: selectionState,
-                            generation: sessionGeneration,
-                            deliver: deliver
-                        )
                         self.keyOverlays(reason: "冻结就绪")
                     }
                 }
@@ -258,42 +261,55 @@ final class SelectionController {
         }
     }
 
-    /// 出选区遮罩：每屏一个覆盖窗口。**冻结完成后才调用**（冻结完成
-    /// 与超时兜底两路竞争，幂等只出一次）——遮罩窗口出现在菜单层之上
-    /// 会让打开的下拉/菜单开始收起，必须等定格帧到手后再上屏；压暗/
-    /// 检测框/定格画面随窗口一起亮起。窗口只上屏不夺键（makeKey 会
-    /// 让前台 app 焦点抖动），键盘由 keyOverlays 在随后立即接管
+    /// 出选区遮罩（批量版）：给还没有遮罩的屏逐个补窗（超时兜底用）
     private func presentOverlays(
         state: SelectionState,
         generation sessionGeneration: Int,
         deliver: @escaping (Result<CapturedShot, SelectionError>) -> Void
     ) {
-        guard overlayWindows.isEmpty else { return }
         for screen in NSScreen.screens ?? [] {
-            let window = SelectionOverlayWindow(screen: screen)
-            let hosting = NSHostingView(
-                rootView: SelectionOverlayView(
-                    screen: screen,
-                    state: state,
-                    controller: self,
-                    confirm: { [weak self] rect in
-                        guard let self else { return }
-                        Task { await self.confirmSelection(
-                            rect: rect,
-                            state: state,
-                            generation: sessionGeneration,
-                            deliver: deliver
-                        ) }
-                    }
-                )
-            )
-            window.contentView = hosting
-            window.orderFrontRegardless()
-            overlayWindows.append(window)
+            presentOverlay(for: screen, state: state, generation: sessionGeneration, deliver: deliver)
         }
-        shotLog("遮罩已出：\(overlayWindows.count) 屏（定格+压暗+检测框同帧亮起）")
+    }
+
+    /// 出**单屏**选区遮罩：该屏冻结帧到手后立即上屏（主屏 27~31ms、
+    /// 外接屏 ~52ms——不等慢屏，快屏先亮，微信/Snipaste 的体感来源）。
+    /// 幂等：冻结完成、超时兜底、异常路径多次调用只出一次。
+    /// 抓帧必然先于本调用（v3 冻结先行），定格里保得住展开的下拉
+    private func presentOverlay(
+        for screen: NSScreen,
+        state: SelectionState,
+        generation sessionGeneration: Int,
+        deliver: @escaping (Result<CapturedShot, SelectionError>) -> Void
+    ) {
+        guard !hasOverlay(for: screen) else { return }
+        let window = SelectionOverlayWindow(screen: screen)
+        let hosting = NSHostingView(
+            rootView: SelectionOverlayView(
+                screen: screen,
+                state: state,
+                controller: self,
+                confirm: { [weak self] rect in
+                    guard let self else { return }
+                    Task { await self.confirmSelection(
+                        rect: rect,
+                        state: state,
+                        generation: sessionGeneration,
+                        deliver: deliver
+                    ) }
+                }
+            )
+        )
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        overlayWindows.append(window)
+        shotLog("遮罩已出：\(Int(screen.frame.width))×\(Int(screen.frame.height)) 屏")
         // 进入截图立即大十字光标（等首次 mouseMoved 才换会慢半拍）
         DispatchQueue.main.async { CaptureCursor.crosshair.set() }
+    }
+
+    private func hasOverlay(for screen: NSScreen) -> Bool {
+        overlayWindows.contains { ($0 as? SelectionOverlayWindow)?.screen?.frame == screen.frame }
     }
 
     /// 遮罩转 key（键盘就绪：Esc/空格）。冻结帧到手后才夺键——此刻下拉

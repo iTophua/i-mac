@@ -6,6 +6,18 @@ extension CGRect {
     var area: CGFloat { width * height }
 }
 
+/// dlsym 动态取 CGDisplayCreateImage：SDK 自 macOS 15 起标 unavailable
+/// 编译期拒绝，但 CoreGraphics 运行时符号仍在（微信/企微 Mac 截图正是
+/// 这条同步老 API：一次调用直接取 WindowServer 当前合成帧，10~30ms，
+/// 远快于 SCK 异步建流）。符号消失/调用失败返回 nil，调用方回落 SCK
+private let legacyDisplaySnapshot: ((CGDirectDisplayID) -> CGImage?)? = {
+    guard let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
+          let symbol = dlsym(handle, "CGDisplayCreateImage")
+    else { return nil }
+    let function = unsafeBitCast(symbol, to: (@convention(c) (CGDirectDisplayID) -> Unmanaged<CGImage>?).self)
+    return { displayID in function(displayID)?.takeRetainedValue() }
+}()
+
 /// 截图像素管线（流程步骤1"冻结屏幕"与步骤2"按区域取图"的底层）：
 /// - 冻结帧：进入截图瞬间用 ScreenCaptureKit 给每屏抓一帧垫在遮罩下，
 ///   选区期间画面定格（视频/监控数值不再变动），确认时直接从冻结帧裁剪；
@@ -87,11 +99,30 @@ enum CaptureEngine {
         return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)) != nil
     }
 
-    /// 抓取单屏冻结帧（失败返回 nil——该屏遮罩保持实时透出，不影响其他屏）
+    /// 抓取单屏冻结帧（失败返回 nil——该屏遮罩保持实时透出，不影响其他屏）。
+    /// 首选**同步老 CG API**（微信/Snipaste 同路数）：一次调用直接取
+    /// WindowServer 当前已合成的整屏画面，实测 10~30ms——比 SCK 的
+    /// 异步建流等首帧（40~100ms）快数倍，定格更早、下拉收起动画更没
+    /// 机会开始。CG 被系统废弃/拒绝时回落 SCK。
+    /// 同步调用不会"迟到"：v3 冻结先行架构下，返回时遮罩必然还没上屏，
+    /// 不存在把自己的 UI 烧进帧的时序
     static func freezeFrame(for screen: NSScreen) async -> NSImage? {
+        if let capture = legacyDisplaySnapshot,
+           let displayID = displayID(for: screen) {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if let cg = capture(displayID) {
+                let elapsed = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+                shotLog("冻结帧(CG)：\(String(format: "%.0f", elapsed))ms \(cg.width)×\(cg.height)")
+                let matched = colorMatched(cg, rect: screen.frame)
+                return NSImage(cgImage: matched, size: screen.frame.size)
+            }
+            shotLog("冻结帧(CG)：nil（符号失效/无授权？），回落 SCK")
+        }
         guard let (filter, config) = streamSetup(for: screen.frame) else { return nil }
         do {
+            let t0 = CFAbsoluteTimeGetCurrent()
             let raw = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            shotLog("冻结帧(SCK)：\(String(format: "%.0f", (CFAbsoluteTimeGetCurrent() - t0) * 1000))ms \(raw.width)×\(raw.height)")
             let cg = colorMatched(raw, rect: screen.frame)
             return NSImage(cgImage: cg, size: screen.frame.size)
         } catch {
