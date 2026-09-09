@@ -237,13 +237,9 @@ extension ScreenshotEditorView {
                     } label: {
                         Label("复制文字", systemImage: "doc.on.doc")
                     }
-                    // B6 OCR → 翻译：复用翻译模块三引擎弹窗（此处 ocrResult
-                    // 已被外层解包为非可选）
+                    // B6 OCR → 翻译：进输入翻译面板（原文可改可重翻）
                     Button {
-                        TranslatePopupController.shared.show(
-                            at: NSEvent.mouseLocation,
-                            source: ocrResult
-                        )
+                        TranslateInputController.shared.show(withText: ocrResult)
                     } label: {
                         Label("翻译", systemImage: "character.book.closed")
                     }

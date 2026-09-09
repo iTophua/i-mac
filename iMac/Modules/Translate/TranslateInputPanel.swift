@@ -66,9 +66,15 @@ enum TranslateLanguage: String, CaseIterable, Identifiable {
 // MARK: - 面板尺寸常量（控制器测高与视图共用，文件内可见）
 
 private enum PanelMetrics {
-    static let width: CGFloat = 460
-    /// 无结果时的窗口高度（头部 + 输入区 + 提示行 + 边距）
-    static let baseHeight: CGFloat = 198
+    /// 窗口宽（含四周阴影余量）
+    static let width: CGFloat = 484
+    /// 毛玻璃主体宽
+    static let materialWidth: CGFloat = 460
+    /// 阴影余量：无边框窗口会裁掉出界绘制，不留余量投影就被窗口边
+    /// 切成直边（"底部直角+圆角并存"的来源）
+    static let outerMargin: CGFloat = 12
+    /// 无结果时的窗口高度（头部 + 输入区 + 提示行 + 边距 + 阴影余量）
+    static let baseHeight: CGFloat = 222
     /// 结果区除正文外的固定开销（分隔线/标签行/动作行/间距）
     static let resultChrome: CGFloat = 86
     static let resultMin: CGFloat = 44
@@ -315,6 +321,14 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         panel?.isVisible == true ? hide() : show()
     }
 
+    /// 划词/截图 OCR/历史重查共用入口：文本自动进输入框并立即翻译
+    /// （原文随手可改、回车重翻，复制/朗读/换引擎齐全）
+    func show(withText text: String) {
+        viewModel.inputText = text
+        viewModel.submit()
+        show()
+    }
+
     func show() {
         ensurePanel()
         guard let panel else { return }
@@ -473,14 +487,14 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
     /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 13pt），
     /// 夹在 [44, 320]：超出走结果区内部滚动
     private func measureResult() {
-        let width = PanelMetrics.width - 16 * 2 - 20 // 视图边距 + 结果块内边距
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13)]
+        let width = PanelMetrics.materialWidth - 16 * 2 - 20 // 主体边距 + 结果块内边距
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15)]
         let rect = (viewModel.resultText as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: attrs
         )
-        measuredResultHeight = min(max(ceil(rect.height) + 4, PanelMetrics.resultMin), PanelMetrics.resultMax)
+        measuredResultHeight = min(max(ceil(rect.height) + 6, PanelMetrics.resultMin), PanelMetrics.resultMax)
         viewModel.resultHeight = measuredResultHeight
     }
 }
@@ -512,6 +526,7 @@ struct TranslateInputPanelView: View {
         .padding(DS.Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .panelChrome()
+        .padding(PanelMetrics.outerMargin)
         .onAppear { inputFocused = true }
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
     }
@@ -628,7 +643,7 @@ struct TranslateInputPanelView: View {
     private var inputSection: some View {
         ZStack(alignment: .topTrailing) {
             TextEditor(text: $viewModel.inputText)
-                .font(.callout)
+                .font(.system(size: 15))
                 .scrollContentBackground(.hidden)
                 .focused($inputFocused)
                 .frame(height: 92)
@@ -662,7 +677,7 @@ struct TranslateInputPanelView: View {
         .overlay(alignment: .topLeading) {
             if viewModel.inputText.isEmpty {
                 Text("输入要翻译的文本…")
-                    .font(.callout)
+                    .font(.system(size: 15))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
@@ -743,7 +758,8 @@ struct TranslateInputPanelView: View {
                 default:
                     ScrollView(.vertical) {
                         Text(viewModel.resultText)
-                            .font(.callout)
+                            .font(.system(size: 15))
+                            .lineSpacing(4)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(DS.Space.s2)

@@ -110,10 +110,10 @@ final class TranslateModule: AppModule {
             NSSound.beep()
             return
         }
-        TranslatePopupController.shared.show(at: NSEvent.mouseLocation, source: text)
+        TranslateInputController.shared.show(withText: text)
     }
 
-    /// 截图翻译：复用截图选区 + OCR → 弹窗
+    /// 截图翻译：复用截图选区 + OCR → 输入面板（原文可改可重翻）
     func translateScreenshot() async {
         guard PermissionManager.shared.ensure([.screenRecording]) else {
             NSSound.beep()
@@ -139,7 +139,7 @@ final class TranslateModule: AppModule {
             alert.runModal()
             return
         }
-        TranslatePopupController.shared.show(at: shot.rect.origin, source: text)
+        TranslateInputController.shared.show(withText: text)
     }
 
     /// 输入翻译：Bob 式窗口（目标语言可选、结果内嵌展示、可钉住常驻）
@@ -231,7 +231,7 @@ struct TranslateHistoryView: View {
                             }
                         }
                         Button("重新翻译") {
-                            TranslatePopupController.shared.show(at: nil, source: record.sourceText)
+                            TranslateInputController.shared.show(withText: record.sourceText)
                         }
                     }
                 }
