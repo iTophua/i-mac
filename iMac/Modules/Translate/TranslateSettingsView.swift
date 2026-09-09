@@ -10,19 +10,22 @@ struct TranslateSettingsView: View {
     var body: some View {
         Form {
             Section("AI 翻译（主力引擎）") {
-                TextField("API 地址", text: $llm.baseURL)
+                TextField("API 地址（任意 OpenAI 兼容厂商）", text: $llm.baseURL)
                     .font(.system(.caption, design: .monospaced))
                 SecureField("API Key", text: $llm.apiKey)
-                TextField("模型（如 glm-4.6）", text: $llm.model)
+                TextField("模型（glm-4-flash 免费 · glm-4.6 更强）", text: $llm.model)
                 Picker("Prompt 预设", selection: $llmPreset) {
                     ForEach(LLMTranslationService.Preset.allCases, id: \.rawValue) { preset in
                         Text(preset.rawValue).tag(preset.rawValue)
                     }
                 }
                 LabeledContent("状态") {
-                    Text(llm.isConfigured ? "已配置" : "未配置")
+                    Text(llm.isConfigured ? "已配置" : "未配置（填 API Key 启用）")
                         .foregroundStyle(llm.isConfigured ? .green : .secondary)
                 }
+                Text("默认模型 glm-4-flash 免费（智谱不扣费）；地址可改成任何 OpenAI 兼容厂商，只需改地址、Key 和模型名。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("DeepL（第二引擎）") {

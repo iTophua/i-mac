@@ -6,7 +6,8 @@ final class LLMClient {
     struct Config: Codable, Equatable {
         var baseURL: String = "https://open.bigmodel.cn/api/paas/v4"
         var apiKey: String = ""
-        var model: String = "glm-4.6"
+        // 默认免费模型（智谱 glm-4-flash 不计费）；要更强改 glm-4.6
+        var model: String = "glm-4-flash"
     }
 
     struct Message: Codable {
