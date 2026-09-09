@@ -492,8 +492,12 @@ final class ScreenshotModule: AppModule {
             return
         }
         guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
+        ShotHistoryPanelController.shared.stashZOrder()
         selectionController.begin { [weak self] result in
-            guard case .success(let shot) = result else { return }
+            guard case .success(let shot) = result else {
+                ShotHistoryPanelController.shared.reassertZOrder()
+                return
+            }
             // 遮罩已由 SelectionController 确认时收场（拼接内容不带遮罩）
             ScrollCaptureController.shared.start(rect: shot.rect) { finalImage in
                 self?.openEditor(

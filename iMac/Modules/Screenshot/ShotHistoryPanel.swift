@@ -46,27 +46,18 @@ final class ShotHistoryPanelController {
         window.title = "截图历史"
         window.minSize = NSSize(width: 640, height: 440)
         window.isReleasedWhenClosed = false
-        // 玻璃材质主题：fullSizeContentView 让 NSVisualEffectView 铺满
-        // 整窗（含标题栏区域），红绿灯浮于玻璃上，标题栏不再透底分层
-        window.styleMask.insert(.fullSizeContentView)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .visible
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = true
-        // 玻璃材质由 AppKit 层承载（NSVisualEffectView behindWindow）；
-        // SwiftUI Material 在 NSHostingView 清底场景渲染不可靠
+        // 标准 titled 窗（系统底色、不透明标题栏）+ NSHostingView 直接作
+        // contentView。此前用 NSVisualEffectView(behindWindow) 包**零初始
+        // frame** 的 hosting + fullSizeContentView 透明窗的自绘玻璃组合——
+        // 该宿主栈下 SwiftUI 的安全区与裁剪对内容绘制不可靠：滚动时整片
+        // 网格内容飘进标题栏红绿灯区域、图片越界压邻卡，视图级修补
+        // （clip / 换 NSImageView）都拦不住容器级越界绘制。玻璃感改由
+        // SwiftUI Material 承担（见 ShotHistoryView 根部）。
         let hosting = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
             ShotHistoryQuickLook.shared.hide()
             window?.orderOut(nil)
         }))
-        hosting.autoresizingMask = [.width, .height]
-        let effect = NSVisualEffectView()
-        effect.material = .sidebar
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.addSubview(hosting)
-        window.contentView = effect
+        window.contentView = hosting
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -114,6 +105,8 @@ struct ShotHistoryView: View {
         ZStack {
             gridPane
         }
+        // 标准窗口下的玻璃质感（原 NSVisualEffectView 宿主栈已移除）
+        .background(.regularMaterial)
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()
