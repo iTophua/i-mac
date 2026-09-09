@@ -252,12 +252,13 @@ private struct ThumbnailCell: View {
             ZStack {
                 Group {
                     if let image {
-                        // cellThumbnail 已在数据层中心裁剪到 220×155 的
-                        // 纵横比——显示比例 == 内容比例，fill 绘制无溢出
-                        // （宿主环境下视图层 clip 对超尺寸图片不可靠，
-                        // 曾致图片越界压到相邻卡片）
-                        Image(nsImage: image)
-                            .resizable()
+                        // 图片渲染走 AppKit NSImageView：本宿主环境
+                        // （NSVisualEffectView 包 NSHostingView）下 SwiftUI
+                        // 对图片的绘制约束不可靠——滚动时 LazyVGrid 复用
+                        // cell、图片异步到达后曾漂出卡片、画到标题栏红绿灯
+                        // 区域。NSImageView 由 CALayer masksToBounds 兜底
+                        // 裁剪，绘制不可能逸出视图边界
+                        ThumbImageView(image: image)
                             .frame(width: 220, height: 155)
                     } else {
                         Rectangle()
@@ -343,5 +344,27 @@ private struct ThumbnailCell: View {
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+}
+
+/// AppKit 图片视图桥：cellThumbnail 已中心裁剪到 220×155 纵横比，
+/// NSImageView 等比缩放即铺满；CALayer 裁剪保证绘制恒在视图边界内
+private struct ThumbImageView: NSViewRepresentable {
+    let image: NSImage
+
+    func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.imageAlignment = .alignCenter
+        view.wantsLayer = true
+        view.layer?.masksToBounds = true
+        view.layer?.contentsGravity = .resizeAspectFill
+        return view
+    }
+
+    func updateNSView(_ view: NSImageView, context: Context) {
+        if view.image !== image {
+            view.image = image
+        }
     }
 }
