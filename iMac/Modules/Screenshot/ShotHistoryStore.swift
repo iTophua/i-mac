@@ -31,47 +31,71 @@ final class ShotHistoryStore: ObservableObject {
         load()
     }
 
-    func record(_ image: NSImage) {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+    /// 异步入库：PNG 编码（全尺寸原图最重，大屏 Retina 可达几百 ms）
+    /// 与缩略图生成全在后台队列，完成后主线程更新 items/持久化——
+    /// 此前复制/保存/贴图在**主线程**同步编码写盘，点击后 UI 冻结
+    /// 0.5~1s（"复制按钮点击有延时"的根因）。
+    /// completion 在**后台线程**回调（携带原图 PNG 数据），调用方可用
+    /// 它接着入库剪贴板历史，不再重复编码。
+    @discardableResult
+    func recordAsync(_ image: NSImage, completion: ((Data?) -> Void)? = nil) -> UUID? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            completion?(nil)
+            return nil
+        }
         let id = UUID()
+        let directory = Self.directory
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                NSLog("[ShotHistory] 创建目录失败: \(error.localizedDescription)")
+                DispatchQueue.main.async { completion?(nil) }
+                return
+            }
+            // 原图 PNG（后台编码；CGImage 不可变，跨线程安全）
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            guard let png = rep.representation(using: .png, properties: [:]) else {
+                DispatchQueue.main.async { completion?(nil) }
+                return
+            }
+            do {
+                try png.write(to: Self.itemURL(id: id, directory: directory))
+            } catch {
+                NSLog("[ShotHistory] 写入原图失败: \(error.localizedDescription)")
+                DispatchQueue.main.async { completion?(nil) }
+                return
+            }
+            // 缩略图（后台 CGContext，线程安全）
+            Self.writeThumb(cgImage: cgImage, id: id, directory: directory)
 
-        do {
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        } catch {
-            NSLog("[ShotHistory] 创建目录失败: \(error.localizedDescription)")
-            return
+            let item = Item(
+                id: id,
+                date: Date(),
+                pixelWidth: cgImage.width,
+                pixelHeight: cgImage.height
+            )
+            DispatchQueue.main.async {
+                self?.items.insert(item, at: 0)
+                self?.trim()
+                self?.persist()
+                completion?(png)
+            }
         }
+        return id
+    }
 
-        // 原图 PNG
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        guard let png = rep.representation(using: .png, properties: [:]) else { return }
-        do {
-            try png.write(to: itemURL(id: id))
-        } catch {
-            NSLog("[ShotHistory] 写入原图失败: \(error.localizedDescription)")
-            return
-        }
-
-        // 缩略图（最长边 420）
-        writeThumb(cgImage: cgImage, id: id)
-
-        let item = Item(
-            id: id,
-            date: Date(),
-            pixelWidth: cgImage.width,
-            pixelHeight: cgImage.height
-        )
-        items.insert(item, at: 0)
-        trim()
-        persist()
+    private static func itemURL(id: UUID, directory: URL) -> URL {
+        directory.appendingPathComponent("\(id.uuidString).png")
     }
 
     private func itemURL(id: UUID) -> URL {
-        Self.directory.appendingPathComponent("\(id.uuidString).png")
+        Self.itemURL(id: id, directory: Self.directory)
     }
 
-    /// 生成并写入缩略图（等比，长边 420px）
-    private func writeThumb(cgImage: CGImage, id: UUID) {
+    /// 生成并写入缩略图（等比，长边 420px）。static：后台队列直接调用
+    /// （CGContext/CGImage 线程安全），不触碰 @MainActor 实例状态
+    private static func writeThumb(cgImage: CGImage, id: UUID, directory: URL) {
         let maxSide: CGFloat = 420
         let scale = min(1, maxSide / CGFloat(max(cgImage.width, cgImage.height)))
         let thumbSize = CGSize(
@@ -92,7 +116,7 @@ final class ShotHistoryStore: ObservableObject {
         guard let thumb = context.makeImage() else { return }
         let rep = NSBitmapImageRep(cgImage: thumb)
         if let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: thumbURL(id: id))
+            try? png.write(to: directory.appendingPathComponent("thumb-\(id.uuidString).png"))
         }
     }
 

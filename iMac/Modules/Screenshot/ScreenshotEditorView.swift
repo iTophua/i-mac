@@ -66,6 +66,10 @@ struct ScreenshotEditorView: View {
     @State var textInput: String?
     @State private var textInputPosition: CGPoint?
     @FocusState private var textFocused: Bool
+    /// 完成动作防重入：复制/保存/贴图任一开始即置位——双击按钮或
+    /// 按钮+⌘↩ 连发时只执行一次（此前每次点击都全套重活+重复入库，
+    /// 卡顿中连点还会"点了没反应"）
+    @State var isCompleting = false
     /// 选区 rect（SwiftUI 全局左上原点，原大显示）。
     /// 遮罩式：移动/调整只改此 rect——洞动、冻结帧固定、
     /// 框内内容=对应位置的原画面（零重裁剪零重采样）

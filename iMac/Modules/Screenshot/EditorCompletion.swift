@@ -130,34 +130,47 @@ extension ScreenshotEditorView {
         return out
     }
 
-    /// 复制到剪贴板并退出（美化开时为美化成图）
+    /// 复制到剪贴板并退出（美化开时为美化成图）。
+    /// 主线程只做：渲染成图 + 写剪贴板（writeObjects 延迟提供，开销小）
+    /// + 退出；PNG 编码/历史落盘/剪贴板历史全部后台——此前全在主线程
+    /// 同步做（大屏成图一次编码几百 ms），点击后 UI 冻结 = "复制有延时"；
+    /// 卡顿中连点还会重复执行 = "点了没效果"。isCompleting 防重入
     func copyAction() {
+        guard !isCompleting else { return }
+        isCompleting = true
+        shotLog("copyAction 开始")
         let image = exportImage
-        ShotHistoryStore.shared.record(image)
-        // 写剪贴板（旁路，避免马上被记为"复制"来源混淆）→ 显式入库标记为截图来源
+        // 剪贴板优先写（立即可用，粘贴不等待后台）
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
-            pasteboard.writeObjects([image])
+            if !pasteboard.writeObjects([image]) {
+                shotLog("copyAction：剪贴板写入失败")
+                NSSound.beep()
+            }
         }
-        if let tiff = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
+        // 历史 + 剪贴板历史：后台编码入库（recordAsync 完成时回调后台
+        // 线程；ClipboardStore 自带串行队列，线程安全）
+        ShotHistoryStore.shared.recordAsync(image) { pngData in
+            guard let pngData else { return }
             let draft = ClipboardDraft(
                 type: .image,
                 text: "",
-                imageData: png,
+                imageData: pngData,
                 rtfData: nil,
-                contentHash: ContentHasher.hash(png),
-                sizeBytes: Int64(png.count)
+                contentHash: ContentHasher.hash(pngData),
+                sizeBytes: Int64(pngData.count)
             )
             _ = ClipboardStore.shared.insert(draft, sourceApp: "com.itophua.imac.screenshot")
         }
+        shotLog("copyAction 提交完成，退出编辑器")
         onDismiss()
     }
 
-    /// 另存为并退出（D2：PNG / JPEG，JPEG 质量 0.92；美化开时为美化成图）
+    /// 另存为并退出（D2：PNG / JPEG，JPEG 质量 0.92；美化开时为美化成图）。
+    /// 编码与写盘在后台（保存大图也几百 ms，不再阻塞退出）
     func saveAction() {
+        guard !isCompleting else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
@@ -165,17 +178,21 @@ extension ScreenshotEditorView {
             for: .picturesDirectory, in: .userDomainMask
         ).first
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        isCompleting = true
         let image = exportImage
-        ShotHistoryStore.shared.record(image)
-        writeImage(image, to: url)
+        ShotHistoryStore.shared.recordAsync(image)
+        DispatchQueue.global(qos: .userInitiated).async {
+            Self.writeImage(image, to: url)
+        }
         onDismiss()
     }
 
-    /// 按扩展名编码写盘（png 无损 / jpeg 质量 0.92 / 其他按 png）
-    private func writeImage(_ image: NSImage, to url: URL) {
+    /// 按扩展名编码写盘（png 无损 / jpeg 质量 0.92 / 其他按 png）。
+    /// 后台调用：编码 + 文件写都在工作队列，失败记日志不打断退出
+    private static func writeImage(_ image: NSImage, to url: URL) {
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff) else {
-            NSSound.beep()
+            NSLog("[Editor] 保存：图像编码失败")
             return
         }
         let fileType: NSBitmapImageRep.FileType = url.pathExtension.lowercased() == "jpg"
@@ -183,20 +200,22 @@ extension ScreenshotEditorView {
         let properties: [NSBitmapImageRep.PropertyKey: Any] =
             fileType == .jpeg ? [.compressionFactor: 0.92] : [:]
         guard let data = rep.representation(using: fileType, properties: properties) else {
-            NSSound.beep()
+            NSLog("[Editor] 保存：编码失败")
             return
         }
         do {
             try data.write(to: url)
         } catch {
-            NSSound.beep()
+            NSLog("[Editor] 保存失败：\(error.localizedDescription)")
         }
     }
 
     /// 贴图（钉在屏幕置顶）并退出
     func pinAction() {
+        guard !isCompleting else { return }
+        isCompleting = true
         let image = exportImage
-        ShotHistoryStore.shared.record(image)
+        ShotHistoryStore.shared.recordAsync(image)
         onPin(image)
         onDismiss()
     }

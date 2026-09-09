@@ -440,7 +440,7 @@ final class ScreenshotModule: AppModule {
 
     /// 快速保存落盘：~/Pictures/iMac/截图 yyyyMMdd_HHmmss.png + 入历史 + 复制
     private func quickSave(image: NSImage) {
-        ShotHistoryStore.shared.record(image)
+        ShotHistoryStore.shared.recordAsync(image)
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:]) else {

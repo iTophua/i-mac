@@ -210,7 +210,7 @@ final class PinWindowController {
            let png = rep.representation(using: .png, properties: [:]) {
             do {
                 try png.write(to: url)
-                ShotHistoryStore.shared.record(image)
+                ShotHistoryStore.shared.recordAsync(image)
             } catch {
                 NSSound.beep()
             }
