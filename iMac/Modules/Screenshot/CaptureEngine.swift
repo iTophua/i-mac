@@ -29,9 +29,12 @@ enum CaptureEngine {
     }
 
     /// 预热抓帧管线：丢弃式抓主屏角落 8×8——SCK 首次抓帧有冷启动
-    /// 开销，启动时焐热后首次热键的冻结帧与稳态同速
+    /// 开销，启动时焐热后首次热键的冻结帧与稳态同速；同时补齐本进程
+    /// 的 SCRunningApplication（冻结帧自排除用，此时菜单栏项在屏上
+    /// 多半能查到，查不到则首次热键时再补）
     static func primePipeline() async {
         await loadDisplays()
+        await refreshOwnAppIfNeeded()
         guard let mainScreen = NSScreen.screens.first,
               let (filter, config) = streamSetup(
                   for: CGRect(x: mainScreen.frame.minX, y: mainScreen.frame.minY, width: 8, height: 8)

@@ -200,30 +200,13 @@ final class SelectionController {
         }
         shotLog("begin：gen=\(sessionGeneration) 键盘/右键监控已装")
 
-        // 步骤1 遮罩窗口**立即**出场：既当"输入盾"吞掉鼠标事件（冻结
-        // 抓帧期间屏幕是裸的，用户此时的点击/拖动会直达真实 app），也
-        // **立即亮起压暗+检测框**——按下热键 ~20ms 内屏幕给出视觉反馈，
-        // 冻结帧到屏后在压暗下淡入落位（此前 UI 全等冻结完成才亮，
-        // 按键后 0.1~0.2s 屏幕毫无反应 = "截图有延时"的感知来源）。
-        // 注意 DispatchQueue.main.async：出盾必须离开热键回调栈——
-        // 在事件派发栈内做 makeKeyAndOrderFront 会让窗口排序进入过渡态
-        // （点击穿透遮罩直达底下 app），macshot 也是异步呈现
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.selectionState === selectionState,
-                  self.generation == sessionGeneration else { return }
-            self.presentOverlays(
-                state: selectionState,
-                generation: sessionGeneration,
-                deliver: deliver
-            )
-        }
-
-        // 冻结每屏画面（垫在遮罩下；遮罩/检测框已随输入盾即时亮起，
-        // 冻结帧到屏后在压暗下淡入落位）。每屏一个并发 Task——串行时
-        // 多屏的冻结延迟 = 单屏 × 屏数（实测两屏串行 60~100ms）。都在
-        // MainActor 上：await 挂起点释放 actor，captureImage 的 I/O
-        // 真并发，而 freezeFrame 内部的 NSScreen 访问仍全程主线程。
-        // 全部到帧后 keyOverlays 转 key 接收键盘
+        // 步骤1（架构 v3：冻结先行）：**任何窗口操作之前**抓帧——遮罩
+        // 窗口哪怕不夺键，出现在菜单层之上本身就会让系统结束菜单跟踪
+        // （下拉/菜单开始收起动画，定格里就"已经在消失"）；只有抓帧
+        // 发生在遮罩出现前，展开的下拉才保得住（Snipaste 等同为先抓帧
+        // 后出窗）。代价：热键后 ~50-110ms 屏幕暂无遮罩（经典截图工具
+        // 同款空窗，无 UI 可误触）；遮罩+压暗+检测框+定格随冻结完成
+        // 一起亮起，随即转 key（此刻菜单即使收起已无害——定格已保住）
         Task { [weak self] in
             await CaptureEngine.loadDisplays()
             await CaptureEngine.refreshOwnAppIfNeeded()
@@ -246,31 +229,46 @@ final class SelectionController {
                     pending -= 1
                     if pending == 0 {
                         shotLog("冻结完成（\(selectionState.frozenFrames.count)/\(screens.count) 屏有帧）")
-                        keyOverlays(reason: "冻结就绪")
+                        self.presentOverlays(
+                            state: selectionState,
+                            generation: sessionGeneration,
+                            deliver: deliver
+                        )
+                        self.keyOverlays(reason: "冻结就绪")
                     }
                 }
             }
         }
-        // 键盘超时兜底：冻结偶发慢/失败（SCK 抖动）也要转 key——否则
-        // Esc 一直无效。下拉保留的代价仅此窗口期（稳态 40~100ms）
+        // 兜底：冻结迟迟不完（SCK 偶发慢/失败）也要出遮罩+转 key——
+        // 否则 Esc 无效、看得见桌面却点不动（压暗下透出实时画面，
+        // 迟到的定格帧淡入——自排除保证不把遮罩烧进画面）
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard let self, self.selectionState === selectionState,
                   self.generation == sessionGeneration else { return }
+            if self.overlayWindows.isEmpty {
+                shotLog("冻结超时：兜底出遮罩")
+                self.presentOverlays(
+                    state: selectionState,
+                    generation: sessionGeneration,
+                    deliver: deliver
+                )
+            }
             self.keyOverlays(reason: "超时兜底")
         }
     }
 
-    /// 出选区遮罩：每屏一个覆盖窗口。窗口**只上屏不夺键**（orderFront
-    /// 而非 makeKey）：makeKey 会让前台 app 打开的下拉框/菜单收起——
-    /// 若在抓帧前夺键，冻结画面里下拉已经没了（"截图后下拉框收起"的
-    /// 根因）。压暗/检测框随窗口即时亮起（自身已被 SCK 排除、不会烧进
-    /// 冻结帧），冻结帧到手后 keyOverlays 再转 key 接收键盘
+    /// 出选区遮罩：每屏一个覆盖窗口。**冻结完成后才调用**（冻结完成
+    /// 与超时兜底两路竞争，幂等只出一次）——遮罩窗口出现在菜单层之上
+    /// 会让打开的下拉/菜单开始收起，必须等定格帧到手后再上屏；压暗/
+    /// 检测框/定格画面随窗口一起亮起。窗口只上屏不夺键（makeKey 会
+    /// 让前台 app 焦点抖动），键盘由 keyOverlays 在随后立即接管
     private func presentOverlays(
         state: SelectionState,
         generation sessionGeneration: Int,
         deliver: @escaping (Result<CapturedShot, SelectionError>) -> Void
     ) {
+        guard overlayWindows.isEmpty else { return }
         for screen in NSScreen.screens ?? [] {
             let window = SelectionOverlayWindow(screen: screen)
             let hosting = NSHostingView(
@@ -293,7 +291,7 @@ final class SelectionController {
             window.orderFrontRegardless()
             overlayWindows.append(window)
         }
-        shotLog("输入盾已出：\(overlayWindows.count) 屏（非 key：下拉/菜单保持打开）")
+        shotLog("遮罩已出：\(overlayWindows.count) 屏（定格+压暗+检测框同帧亮起）")
         // 进入截图立即大十字光标（等首次 mouseMoved 才换会慢半拍）
         DispatchQueue.main.async { CaptureCursor.crosshair.set() }
     }
