@@ -35,8 +35,8 @@ final class ShotHistoryPanelController {
         // frame** 的 hosting + fullSizeContentView 透明窗的自绘玻璃组合——
         // 该宿主栈下 SwiftUI 的安全区与裁剪对内容绘制不可靠：滚动时整片
         // 网格内容飘进标题栏红绿灯区域、图片越界压邻卡，视图级修补
-        // （clip / 换 NSImageView）都拦不住容器级越界绘制。玻璃感改由
-        // SwiftUI Material 承担（见 ShotHistoryView 根部）。
+        // （clip / 换 NSImageView）都拦不住容器级越界绘制。现用实色底
+        //（windowBackgroundColor），不透明、对比度稳定
         let hosting = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
             ShotHistoryQuickLook.shared.hide()
             window?.orderOut(nil)
@@ -89,8 +89,9 @@ struct ShotHistoryView: View {
         ZStack {
             gridPane
         }
-        // 标准窗口下的玻璃质感（原 NSVisualEffectView 宿主栈已移除）
-        .background(.regularMaterial)
+        // 实色底：标准 titled 窗自带不透明 windowBackgroundColor，
+        // 不再叠 Material——玻璃半透明会让整窗发灰、对比度随壁纸漂移
+        .background(Color(nsColor: .windowBackgroundColor))
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()

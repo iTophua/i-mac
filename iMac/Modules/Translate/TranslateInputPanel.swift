@@ -529,15 +529,16 @@ struct TranslateInputPanelView: View {
         }
         .padding(DS.Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 阴影用 .shadow 自绘（radius 14 + y5，24pt 余量完整容纳）。
-        // 系统窗口阴影必须关（hasShadow=false）：透明窗口上它按不透明
-        // 像素估算阴影，与自绘投影叠双层、边缘抖动成曲折灰线。也不可
-        // 用"垫模糊形状"方案——ultraThinMaterial 半透明，会把垫底的
-        // 黑形状透出来让整面板发灰
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+        // 实色面板（跟随系统深浅色）：白/黑底 + 细描边 + 自绘投影。
+        // 相比毛玻璃：文字对比度稳定（不透出桌面底色）、渲染干净
+        //（无透明窗口的阴影裁切/噪声问题）
+        .background(
+            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                .strokeBorder(DS.hairline, lineWidth: 1)
+                .strokeBorder(Color.black.opacity(0.12), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
         .padding(PanelMetrics.outerMargin)
@@ -656,18 +657,13 @@ struct TranslateInputPanelView: View {
 
     private var inputSection: some View {
         ZStack(alignment: .topTrailing) {
-            // TextField 纵轴版（macOS 13+）：占位符原生渲染，与光标/
-            // 正文同字号同缩进同基线——此前 TextEditor + 手叠 Text 的
-            // 占位符和 TextEditor 内部 inset 永远对不齐（"提示和光标
-            // 不在一条线上"）。回车翻译由 keyMonitor 拦截，不受
-            // 纵轴 Return 换行影响（组词中/⇧⏎ 照旧放行）
-            TextField("输入要翻译的文本…", text: $viewModel.inputText, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .focused($inputFocused)
+            // NSTextView 直包（SwiftUI TextEditor/TextField 都无法同时
+            // 保证"从第一行顶格输入"+"占位符精确对齐"：前者内部 inset
+            // 不可控，后者固定高度下内容垂直居中）。这里 lineFragment
+            // Padding=0 + inset(10,10)，文字起点精确 = (10,10)，与占位
+            // Text 的 padding(10) 逐像素对齐；文字天然顶格排版
+            InputTextView(text: $viewModel.inputText, focused: $inputFocused)
                 .frame(height: 92)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
                         .fill(Color.primary.opacity(0.045))
@@ -678,6 +674,16 @@ struct TranslateInputPanelView: View {
                             inputFocused ? Color.accentColor.opacity(0.55) : DS.hairline,
                             lineWidth: inputFocused ? 1.2 : 1
                         )
+                }
+                .overlay(alignment: .topLeading) {
+                    if viewModel.inputText.isEmpty {
+                        Text("输入要翻译的文本…")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 10)
+                            .allowsHitTesting(false)
+                    }
                 }
 
             if !viewModel.inputText.isEmpty {
@@ -804,6 +810,75 @@ struct TranslateInputPanelView: View {
 
                 Spacer()
             }
+        }
+    }
+}
+
+// MARK: - 输入框（NSTextView 直包）
+
+/// 文字从第一行顶格排版（NSTextView 天然行为），inset(10,10) +
+/// lineFragmentPadding=0 使文字起点精确可算，占位符逐像素对齐。
+/// 回车翻译/esc 隐藏由窗口级 keyMonitor 拦截，不在此处理
+private struct InputTextView: NSViewRepresentable {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+
+        let textView = NSTextView()
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: 14)
+        textView.textColor = .labelColor
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainerInset = NSSize(width: 10, height: 10)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.delegate = context.coordinator
+        textView.string = text
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        if textView.string != text {
+            textView.string = text
+        }
+        // focusToken 驱动：唤起面板时把焦点给输入框
+        if focused.wrappedValue, scrollView.window?.firstResponder !== textView {
+            scrollView.window?.makeFirstResponder(textView)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: InputTextView
+        init(_ parent: InputTextView) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            parent.text = textView.string
+        }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            parent.focused.wrappedValue = true
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            parent.focused.wrappedValue = false
         }
     }
 }

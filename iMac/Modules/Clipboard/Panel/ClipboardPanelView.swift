@@ -577,7 +577,7 @@ struct ClipCardView: View {
                     ProgressView()
                         .controlSize(.mini)
                         .frame(width: 26, height: 26)
-                        .background(Circle().fill(.regularMaterial))
+                        .background(Circle().fill(Color(nsColor: .controlBackgroundColor)))
                         .help("正在识别文字…")
                 } else {
                     miniButton(
@@ -601,7 +601,7 @@ struct ClipCardView: View {
             }
         }
         .padding(4)
-        .background(Capsule().fill(.regularMaterial))
+        .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
         .overlay {
             Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
         }
