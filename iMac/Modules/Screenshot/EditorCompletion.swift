@@ -136,7 +136,10 @@ extension ScreenshotEditorView {
     /// 同步做（大屏成图一次编码几百 ms），点击后 UI 冻结 = "复制有延时"；
     /// 卡顿中连点还会重复执行 = "点了没效果"。isCompleting 防重入
     func copyAction() {
-        guard !isCompleting else { return }
+        guard !isCompleting else {
+            shotLog("copyAction：isCompleting 防重入拦截（重复点击）")
+            return
+        }
         isCompleting = true
         shotLog("copyAction 开始")
         let image = exportImage

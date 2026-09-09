@@ -69,6 +69,7 @@ extension ScreenshotEditorView {
                     onDismiss()
                 }
                 toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩ / Enter)", tint: .accentColor) {
+                    shotLog("toolbar：复制按钮点击")
                     copyAction()
                 }
             }
