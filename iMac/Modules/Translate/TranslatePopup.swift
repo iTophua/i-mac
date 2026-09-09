@@ -19,7 +19,7 @@ final class TranslatePopupController {
             self.viewModel = viewModel
 
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 380, height: 260),
+                contentRect: NSRect(x: 0, y: 0, width: 440, height: 320),
                 styleMask: [.borderless, .nonactivatingPanel, .resizable],
                 backing: .buffered,
                 defer: false
@@ -54,7 +54,7 @@ final class TranslatePopupController {
     private func position(at location: NSPoint) {
         guard let screen = ScreenPicker.preferred() else { return }
         let visible = screen.visibleFrame
-        let size = CGSize(width: 380, height: 260)
+        let size = CGSize(width: 440, height: 320)
         var origin = CGPoint(
             x: location.x + 16,
             y: location.y - size.height
@@ -268,9 +268,9 @@ struct TranslatePopupView: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s2) {
-            // 顶部：引擎 chip + 动作
-            HStack(spacing: DS.Space.s2) {
+        VStack(alignment: .leading, spacing: DS.Space.s3) {
+            // 头部：引擎 chip + 换引擎 + 关闭（只留三件事，不再挤一排小图标）
+            HStack(spacing: DS.Space.s3) {
                 HStack(spacing: 4) {
                     Circle()
                         .fill(engineColor)
@@ -288,94 +288,120 @@ struct TranslatePopupView: View {
                     viewModel.switchEngine()
                 } label: {
                     Image(systemName: "arrow.2.squarepath")
-                        .font(.caption)
+                        .font(.system(size: 11))
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
                 .help("切换引擎重查")
 
                 Spacer()
 
-                Button {
-                    viewModel.speak(kind: .source)
-                } label: {
-                    Image(systemName: "speaker.wave.1")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .help("朗读原文")
-
-                Button {
-                    viewModel.copyResult()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .help("复制译文")
-
-                Button {
-                    viewModel.speak(kind: .result)
-                } label: {
-                    Image(systemName: "speaker.wave.2")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .help("朗读译文")
-
-                Button {
-                    onClose()
-                } label: {
+                Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.caption)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 .help("关闭 (Esc)")
             }
 
-            // 原文（灰块层次）
-            ScrollView(.vertical) {
-                Text(viewModel.sourceText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(DS.Space.s2)
-            }
-            .frame(maxHeight: 84)
-            .scrollIndicators(.never)
-            .background(
-                RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
-
-            // 译文（白底层次）
-            ScrollView(.vertical) {
-                switch viewModel.phase {
-                case .translating:
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("翻译中…")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Button("取消") { viewModel.cancelTranslation() }
-                            .controlSize(.small)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                case .failed(let message):
-                    Label(message, systemImage: "exclamationmark.triangle")
+            // 原文（灰块，标签 + 充足内边距与行距）
+            VStack(alignment: .leading, spacing: DS.Space.s1) {
+                Text("原文")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.tertiary)
+                ScrollView(.vertical) {
+                    Text(viewModel.sourceText)
                         .font(.callout)
-                        .foregroundStyle(.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                default:
-                    Text(viewModel.resultText.isEmpty ? " " : viewModel.resultText)
-                        .font(.callout)
+                        .lineSpacing(3)
+                        .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(DS.Space.s3)
                 }
+                .frame(maxHeight: 120)
+                .scrollIndicators(.never)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+            }
+
+            // 译文（灰块 + 状态）
+            VStack(alignment: .leading, spacing: DS.Space.s1) {
+                Text("译文")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.tertiary)
+                ScrollView(.vertical) {
+                    switch viewModel.phase {
+                    case .translating:
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("翻译中…")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            Button("取消") { viewModel.cancelTranslation() }
+                                .controlSize(.small)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    case .failed(let message):
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    default:
+                        Text(viewModel.resultText.isEmpty ? " " : viewModel.resultText)
+                            .font(.body)
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(DS.Space.s3)
+                    }
+                }
+                .scrollIndicators(.never)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+            }
+
+            // 动作行：带文字的按钮（输入窗口同款），不再是无名小图标
+            HStack(spacing: DS.Space.s3) {
+                Button {
+                    viewModel.copyResult()
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("复制译文")
+
+                Button {
+                    viewModel.speak(kind: .source)
+                } label: {
+                    Label("读原文", systemImage: "speaker.wave.1")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("朗读原文")
+
+                Button {
+                    viewModel.speak(kind: .result)
+                } label: {
+                    Label("读译文", systemImage: "speaker.wave.2")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("朗读译文")
+
+                Spacer()
             }
         }
-        .padding(DS.Space.s3)
-        .frame(minWidth: 360, minHeight: 220, alignment: .topLeading)
+        .padding(DS.Space.s4)
+        .frame(minWidth: 420, minHeight: 260, alignment: .topLeading)
         .panelChrome()
     }
 }
