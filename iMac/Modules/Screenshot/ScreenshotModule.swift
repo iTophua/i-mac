@@ -89,6 +89,12 @@ final class ScreenshotModule: AppModule {
 
     func activate() {
         shotLog("screenshot 模块 activate()：开始注册热键")
+        // 冻结管道预热：启动数秒后后台抓一帧丢弃（SCK 首抓冷启动在
+        // 启动期焐掉，首次热键的冻结帧与稳态同速）；不阻塞启动
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            await CaptureEngine.primePipeline()
+        }
         // 屏幕录制实效性探测：授权翻转后实测抓一帧，能截就免重启生效
         // （CoreKit 不直接依赖 SCK，探测实现在 CaptureEngine，此处注入）
         PermissionManager.shared.screenCaptureEffectivenessProbe = {

@@ -17,12 +17,23 @@ enum CaptureEngine {
     /// 预热的可录制 display（SCK 枚举有异步开销，选区开始时预热）
     private static var sharedDisplays: [SCDisplay] = []
 
-    /// 预热 SCK 内容枚举（避免首次截图多等一轮异步枚举）
+    /// 预热 SCK 显示器枚举（避免首次截图多等一轮异步枚举）
     static func warmUp() {
         guard sharedDisplays.isEmpty else { return }
         Task {
             await loadDisplays()
         }
+    }
+
+    /// 预热抓帧管线：丢弃式抓主屏角落 8×8——SCK 首次抓帧有冷启动
+    /// 开销，启动时焐热后首次热键的冻结帧与稳态同速
+    static func primePipeline() async {
+        await loadDisplays()
+        guard let mainScreen = NSScreen.screens.first,
+              let (filter, config) = streamSetup(
+                  for: CGRect(x: mainScreen.frame.minX, y: mainScreen.frame.minY, width: 8, height: 8)
+              ) else { return }
+        _ = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
     /// 枚举 SCK 显示器（幂等；冻结帧等依赖完整列表的调用方 await 它）

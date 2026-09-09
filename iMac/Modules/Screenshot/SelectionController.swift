@@ -196,11 +196,11 @@ final class SelectionController {
         }
         shotLog("begin：gen=\(sessionGeneration) 键盘/右键监控已装")
 
-        // 步骤1 遮罩窗口**立即**出场当"透明输入盾"：冻结抓帧期间屏幕上
-        // 必须有东西吞掉鼠标事件——旧序"先冻结、后出遮罩"的 0~1.2s 里
-        // 屏幕是裸的，用户此时的点击/拖动直达真实 app（把真实窗口拖小、
-        // 关掉真实弹窗）。窗口先上、视觉 UI（冻结帧+遮罩+检测框）等冻结
-        // 完成再亮：既无裸屏空窗，也不会出现"遮罩盖住活动画面再跳变"。
+        // 步骤1 遮罩窗口**立即**出场：既当"输入盾"吞掉鼠标事件（冻结
+        // 抓帧期间屏幕是裸的，用户此时的点击/拖动会直达真实 app），也
+        // **立即亮起压暗+检测框**——按下热键 ~20ms 内屏幕给出视觉反馈，
+        // 冻结帧到屏后在压暗下淡入落位（此前 UI 全等冻结完成才亮，
+        // 按键后 0.1~0.2s 屏幕毫无反应 = "截图有延时"的感知来源）。
         // 注意 DispatchQueue.main.async：出盾必须离开热键回调栈——
         // 在事件派发栈内做 makeKeyAndOrderFront 会让窗口排序进入过渡态
         // （点击穿透遮罩直达底下 app），macshot 也是异步呈现
@@ -214,26 +214,34 @@ final class SelectionController {
             )
         }
 
-        // 冻结每屏画面（垫在遮罩下；完成后视图层 UI 解锁显示）
+        // 冻结每屏画面（垫在遮罩下；遮罩/检测框已随输入盾即时亮起，
+        // 冻结帧到屏后在压暗下淡入落位）。每屏一个并发 Task——串行时
+        // 多屏的冻结延迟 = 单屏 × 屏数（实测两屏串行 60~100ms）。都在
+        // MainActor 上：await 挂起点释放 actor，captureImage 的 I/O
+        // 真并发，而 freezeFrame 内部的 NSScreen 访问仍全程主线程
         Task { [weak self] in
             await CaptureEngine.loadDisplays()
             guard let self, self.selectionState === selectionState,
                   self.generation == sessionGeneration else { return }
-            for screen in NSScreen.screens ?? [] {
-                guard let image = await CaptureEngine.freezeFrame(for: screen),
-                      let id = CaptureEngine.displayID(for: screen) else { continue }
-                selectionState.frozenFrames[id] = image
-            }
-            shotLog("冻结完成（\(selectionState.frozenFrames.count)/\(NSScreen.screens.count) 屏有帧）")
-        }
-        // 兜底：冻结迟迟不完（SCK 偶发慢/失败）也要亮 UI——否则输入盾
-        // 永远透明，用户看得见桌面却点不动（比短暂实时透出更糟）
-        Task {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard selectionState === selectionState, generation == sessionGeneration else { return }
-            if selectionState.frozenFrames.isEmpty {
-                shotLog("冻结超时：兜底亮 UI")
-                selectionState.uiFallback = true
+            let screens = NSScreen.screens ?? []
+            var pending = screens.count
+            for screen in screens {
+                guard let id = CaptureEngine.displayID(for: screen) else {
+                    pending -= 1
+                    continue
+                }
+                Task { @MainActor in
+                    let image = await CaptureEngine.freezeFrame(for: screen)
+                    guard selectionState === selectionState,
+                          generation == sessionGeneration else { return }
+                    if let image {
+                        selectionState.frozenFrames[id] = image
+                    }
+                    pending -= 1
+                    if pending == 0 {
+                        shotLog("冻结完成（\(selectionState.frozenFrames.count)/\(screens.count) 屏有帧）")
+                    }
+                }
             }
         }
     }
@@ -464,8 +472,6 @@ final class SelectionState: ObservableObject {
     @Published var hoveredWindow: WindowHit?
     /// 各屏冻结帧（开始截图时抓取；遮罩下显示定格画面）
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
-    /// 冻结超时兜底：SCK 迟迟不出帧时也解锁 UI（否则输入盾永远透明）
-    @Published var uiFallback = false
     /// 鼠标当前位置（AppKit 全局；HoverTracker 每 mouseMoved 更新，
     /// 供选区放大镜取景）
     @Published var mousePoint: CGPoint?

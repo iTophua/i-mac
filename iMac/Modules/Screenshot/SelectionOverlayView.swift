@@ -89,21 +89,22 @@ struct SelectionOverlayView: View {
         return toLocal(desktopZoneFrame)
     }
 
-    /// 本屏 UI 是否解锁显示：冻结帧就绪，或超时兜底（1.2s）。
-    /// 窗口本身从 begin() 起就在屏上吞事件（透明输入盾）——解锁前只有
-    /// 十字光标，冻结期误操作不会打到真实 app
-    private var uiVisible: Bool {
-        state.frozenImage(for: screen) != nil || state.uiFallback
+    /// 冻结帧是否已到（本屏）
+    private var hasFrozenFrame: Bool {
+        state.frozenImage(for: screen) != nil
     }
 
     var body: some View {
         ZStack {
-            if isActive && uiVisible {
-                // 冻结帧垫底：开始截图瞬间定格画面（抓帧完成前透出实时内容）
+            if isActive {
+                // 冻结帧垫底：遮罩/检测框已即时亮起，冻结帧到屏后在压暗下
+                // 0.06s 淡入落位（淡入前压暗下透出实时画面——比"整屏无
+                // 反馈地裸奔到冻结"感知好得多，Snipaste 同款时序）
                 if let frozen = state.frozenImage(for: screen) {
                     Image(nsImage: frozen)
                         .resizable()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
                 }
 
                 // 变暗遮罩（检测目标外；工作区目标只压暗顶部菜单栏条）
@@ -131,6 +132,7 @@ struct SelectionOverlayView: View {
                 }
             }
         }
+        .animation(.easeOut(duration: 0.06), value: hasFrozenFrame)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(
