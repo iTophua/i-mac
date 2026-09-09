@@ -110,6 +110,42 @@ final class ShotHistoryStore: ObservableObject {
         NSImage(contentsOf: thumbURL(id: item.id)) ?? image(for: item)
     }
 
+    /// 卡片格缩略图缓存（数据层裁剪结果）
+    private let cellCache = NSCache<NSURL, NSImage>()
+
+    /// 卡片格缩略图：中心裁剪到与卡片图区**完全一致的纵横比**
+    /// （图区 220×155pt → 位图 440×310px @2x）。在数据层裁剪而不是
+    /// 靠视图层 clip：本 app 宿主环境（NSVisualEffectView 包
+    /// NSHostingView）下 SwiftUI 的 frame/clip 对超尺寸图片绘制不可靠
+    /// ——高瘦缩略图按 fill 比例绘制可溢出数百像素压到相邻卡片上。
+    /// 裁剪后内容纵横比 == 显示纵横比，fill 绘制天然无溢出。
+    func cellThumbnail(for item: Item) -> NSImage? {
+        if let cached = cellCache.object(forKey: item.thumbURL as NSURL) { return cached }
+        guard
+            let source = thumbnail(for: item),
+            let cg = source.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        let targetW = 440, targetH = 310
+        let srcAR = CGFloat(cg.width) / CGFloat(cg.height)
+        let dstAR = CGFloat(targetW) / CGFloat(targetH)
+        var cropW = cg.width, cropH = cg.height
+        if srcAR > dstAR {
+            cropW = max(1, Int((CGFloat(cg.height) * dstAR).rounded()))
+        } else {
+            cropH = max(1, Int((CGFloat(cg.width) / dstAR).rounded()))
+        }
+        let cropRect = CGRect(
+            x: (cg.width - cropW) / 2,
+            y: (cg.height - cropH) / 2,
+            width: cropW,
+            height: cropH
+        )
+        guard let cropped = cg.cropping(to: cropRect) else { return nil }
+        let result = NSImage(cgImage: cropped, size: NSSize(width: 220, height: 155))
+        cellCache.setObject(result, forKey: item.thumbURL as NSURL)
+        return result
+    }
+
     func remove(_ item: Item) {
         items.removeAll { $0.id == item.id }
         try? FileManager.default.removeItem(at: itemURL(id: item.id))

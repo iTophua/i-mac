@@ -252,8 +252,8 @@ final class ScreenshotModule: AppModule {
         // 编辑器还开着：先收掉（防止新旧编辑器+遮罩叠加）
         editorWindow?.orderOut(nil)
         editorWindow = nil
-        // 历史窗口若开着：记录层级，activate 顶起后压回原位
-        // （保持可见可截，不影响目标窗口）
+        // 历史窗口若开着：截图期间隐藏（不入镜），会话结束后置顶恢复
+        // （恢复点在选区取消/编辑器关闭/快存完成，见各自出口）
         ShotHistoryPanelController.shared.stashZOrder()
         // 选区遮罩的收场由 SelectionController 在确认/取消时统一完成
         selectionController.begin { [weak self] result in
@@ -261,15 +261,14 @@ final class ScreenshotModule: AppModule {
             case .success(let shot):
                 self?.openEditor(shot: shot)
             case .failure(let error):
+                // 取消/失败 = 会话结束：恢复历史窗口
+                ShotHistoryPanelController.shared.reassertZOrder()
                 if case .cancelled = error { return }
                 let alert = NSAlert()
                 alert.messageText = "截图失败"
                 alert.informativeText = error.localizedDescription
                 alert.runModal()
             }
-        }
-        DispatchQueue.main.async {
-            ShotHistoryPanelController.shared.reassertZOrder()
         }
     }
 
@@ -364,6 +363,8 @@ final class ScreenshotModule: AppModule {
                 shotLog("onDismiss：退出编辑器（按钮/Esc/右键触发）")
                 window?.orderOut(nil)
                 self.editorWindow = nil
+                // 编辑器关闭 = 截图会话结束：历史窗口置顶恢复
+                ShotHistoryPanelController.shared.reassertZOrder()
             },
             onRegionDidChange: { [weak self] swiftRect in
                 // 选区变化：更新贴图尺寸基准（SwiftUI 左上 → AppKit 左下）
@@ -405,6 +406,8 @@ final class ScreenshotModule: AppModule {
                 }
                 window.orderOut(nil)
                 self.editorWindow = nil
+                // 空窗期退出 = 会话结束：历史窗口置顶恢复
+                ShotHistoryPanelController.shared.reassertZOrder()
                 return nil
             }
         }
@@ -433,12 +436,12 @@ final class ScreenshotModule: AppModule {
         ShotHistoryPanelController.shared.stashZOrder()
         selectionController.begin { [weak self] result in
             guard let self, case .success(let shot) = result else {
-                if case .failure(let error) = result, case .cancelled = error { return }
+                // 取消或失败 = 会话结束：恢复历史窗口
+                ShotHistoryPanelController.shared.reassertZOrder()
                 return
             }
             self.quickSave(image: shot.image)
-        }
-        DispatchQueue.main.async {
+            // 快存无编辑器：落盘即会话结束，恢复历史窗口
             ShotHistoryPanelController.shared.reassertZOrder()
         }
     }

@@ -8,13 +8,12 @@ final class ShotHistoryPanelController {
     static let shared = ShotHistoryPanelController()
 
     private var window: NSWindow?
-    /// 截图前历史窗口是否可见（可见则截图期间隐藏，会话开始后恢复）
+    /// 截图前历史窗口是否可见（可见则截图期间隐藏，会话结束后置顶恢复）
     private var wasVisibleBeforeCapture = false
 
-    /// 截图开始前调用：历史窗口可见则隐藏——避免抓屏把面板截进画面，
-    /// 也省去 z 序插回（CGWindowList 顺序为顶层在前，旧实现记录「下邻」
-    /// 却用 order(.below) 插回，等于每次截图都把窗口往下压一层，
-    /// 最终跑到所有窗口下面）
+    /// 截图开始前调用：历史窗口可见则隐藏——避免抓屏把面板截进画面
+    /// （旧实现试图按 CGWindowList 顺序插回原层级，实测该列表顶层在前，
+    /// order(.below) 每次把窗口再压低一层，多次截图后沉底）
     func stashZOrder() {
         wasVisibleBeforeCapture = window?.isVisible == true
         if wasVisibleBeforeCapture {
@@ -22,12 +21,14 @@ final class ShotHistoryPanelController {
         }
     }
 
-    /// 截图遮罩就绪后调用：恢复显示（不抢 key；遮罩为 screenSaver 层，
-    /// 此刻恢复仍在其下，用户点其它 app 后自然沉底，无遮挡感）
+    /// 截图会话结束后调用：恢复显示并置顶。必须用
+    /// orderFrontRegardless——截图全程 app 不激活（macshot 式无焦点
+    /// 设计），普通 orderFront 对非激活 app 的窗口不会跨 app 置顶，
+    /// 恢复出来就停在后台 app 的窗口下面（实测沉到 ZCode/Chrome 之下）
     func reassertZOrder() {
         guard wasVisibleBeforeCapture else { return }
         wasVisibleBeforeCapture = false
-        window?.orderFront(nil)
+        window?.orderFrontRegardless()
     }
 
     func show() {
@@ -132,7 +133,7 @@ struct ShotHistoryView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: DS.Space.s3)], spacing: DS.Space.s3) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 220), spacing: DS.Space.s3)], spacing: DS.Space.s3) {
                         ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                             ThumbnailCell(
                                 item: item,
@@ -251,21 +252,19 @@ private struct ThumbnailCell: View {
             ZStack {
                 Group {
                     if let image {
+                        // cellThumbnail 已在数据层中心裁剪到 220×155 的
+                        // 纵横比——显示比例 == 内容比例，fill 绘制无溢出
+                        // （宿主环境下视图层 clip 对超尺寸图片不可靠，
+                        // 曾致图片越界压到相邻卡片）
                         Image(nsImage: image)
                             .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 155)
-                            // fill 溢出按比例绘制在 frame 外：不裁会画到
-                            // 相邻卡片上（"截图卡片互相覆盖"的根因）
-                            .clipped()
+                            .frame(width: 220, height: 155)
                     } else {
                         Rectangle()
                             .fill(Color.primary.opacity(0.05))
+                            .frame(width: 220, height: 155)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 155)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 // 悬停操作条
@@ -328,8 +327,9 @@ private struct ThumbnailCell: View {
             y: hovering ? 3 : 1
         )
         .animation(.easeInOut(duration: 0.12), value: hovering)
+        .frame(width: 220)
         .task {
-            image = ShotHistoryStore.shared.thumbnail(for: item)
+            image = ShotHistoryStore.shared.cellThumbnail(for: item)
         }
     }
 
