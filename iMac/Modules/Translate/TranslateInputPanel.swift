@@ -67,14 +67,15 @@ enum TranslateLanguage: String, CaseIterable, Identifiable {
 
 private enum PanelMetrics {
     /// 窗口宽（含四周阴影余量）
-    static let width: CGFloat = 484
+    static let width: CGFloat = 508
     /// 毛玻璃主体宽
     static let materialWidth: CGFloat = 460
-    /// 阴影余量：无边框窗口会裁掉出界绘制，不留余量投影就被窗口边
-    /// 切成直边（"底部直角+圆角并存"的来源）
-    static let outerMargin: CGFloat = 12
+    /// 阴影余量：无边框窗口裁掉一切出界绘制，余量必须完整容纳投影
+    /// （radius+y 偏移），否则阴影在窗口边被切成硬边——此前 12pt 余量
+    /// 配 panelChrome 的 24pt 大投影，切出一圈曲折灰线
+    static let outerMargin: CGFloat = 24
     /// 无结果时的窗口高度（头部 + 输入区 + 提示行 + 边距 + 阴影余量）
-    static let baseHeight: CGFloat = 222
+    static let baseHeight: CGFloat = 246
     /// 结果区除正文外的固定开销（分隔线/标签行/动作行/间距）
     static let resultChrome: CGFloat = 86
     static let resultMin: CGFloat = 44
@@ -488,7 +489,7 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
     /// 夹在 [44, 320]：超出走结果区内部滚动
     private func measureResult() {
         let width = PanelMetrics.materialWidth - 16 * 2 - 20 // 主体边距 + 结果块内边距
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15)]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14)]
         let rect = (viewModel.resultText as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -525,7 +526,14 @@ struct TranslateInputPanelView: View {
         }
         .padding(DS.Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .panelChrome()
+        // 同 panelChrome 的材质+高光描边，但投影改紧凑款（radius 14/y 5，
+        // 24pt 余量完整容纳）——标准浮层投影 radius 24 会被窗口边裁切
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                .strokeBorder(DS.hairline, lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         .padding(PanelMetrics.outerMargin)
         .onAppear { inputFocused = true }
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
@@ -643,7 +651,7 @@ struct TranslateInputPanelView: View {
     private var inputSection: some View {
         ZStack(alignment: .topTrailing) {
             TextEditor(text: $viewModel.inputText)
-                .font(.system(size: 15))
+                .font(.system(size: 14))
                 .scrollContentBackground(.hidden)
                 .focused($inputFocused)
                 .frame(height: 92)
@@ -677,7 +685,7 @@ struct TranslateInputPanelView: View {
         .overlay(alignment: .topLeading) {
             if viewModel.inputText.isEmpty {
                 Text("输入要翻译的文本…")
-                    .font(.system(size: 15))
+                    .font(.system(size: 14))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
@@ -696,7 +704,7 @@ struct TranslateInputPanelView: View {
                 viewModel.submit()
             } label: {
                 Text("翻译")
-                    .font(.callout.weight(.medium))
+                    .font(.callout)
             }
             .controlSize(.small)
             .buttonStyle(.borderedProminent)
@@ -758,7 +766,7 @@ struct TranslateInputPanelView: View {
                 default:
                     ScrollView(.vertical) {
                         Text(viewModel.resultText)
-                            .font(.system(size: 15))
+                            .font(.system(size: 14))
                             .lineSpacing(4)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
