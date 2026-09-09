@@ -439,20 +439,26 @@ final class SelectionController {
 
     // MARK: - 窗口自动检测（步骤1：悬停高亮 / 单击确认）
 
-    /// 供覆盖层命中检测：屏幕上可见的他人应用窗口（只取正常图层，
-    /// 排除自身/桌面/菜单栏/Dock 等系统层）
+    /// 供覆盖层命中检测：屏幕上可见的他人应用窗口（正常图层、浮层
+    /// NSPanel、桌面小组件），排除自身/壁纸/菜单栏/Dock 等系统层
     private func gatherWindowHits() {
         windowHits = []
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        // 不用 .excludeDesktopElements：它会把桌面小组件（通知中心承载，
+        // layer -2147483601，壁纸/图标层之上、normal 层之下）连同壁纸
+        // 一起滤掉——悬停检测不到桌面小组件的原因
+        let options: CGWindowListOption = [.optionOnScreenOnly]
         guard let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return
         }
+        // 桌面小组件层（无公开常量，实测 kCGDesktopIconWindowLayer+2；
+        // 通知中心的天气/日历/电池等小组件都在这层）
+        let desktopWidgetLayer = -2147483601
         let ownPID = ProcessInfo.processInfo.processIdentifier
         for info in infos {
-            // 应用窗口层：normal(0) + floating(3)——含监控面板等浮层
-            // NSPanel；菜单栏(24)/Dock(25)/更高置顶层仍排除
+            // 应用窗口层：normal(0) + floating(3) + 桌面小组件层；
+            // 菜单栏(24)/Dock(25)/更高置顶层与壁纸/图标/兜底层仍排除
             let layer = info[kCGWindowLayer as String] as? Int ?? 0
-            guard layer == 0 || layer == 3,
+            guard layer == 0 || layer == 3 || layer == desktopWidgetLayer,
                   let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let x = bounds["X"] as? Double,
@@ -475,9 +481,25 @@ final class SelectionController {
             let appKitY = (NSScreen.screens.first?.frame.maxY ?? 0) - y - h
             let frame = CGRect(x: x, y: appKitY, width: w, height: h)
             if frame.width > 60, frame.height > 40 {
-                windowHits.append(WindowHit(frame: frame, ownerName: ownerName, title: title))
+                windowHits.append(WindowHit(
+                    frame: frame,
+                    ownerName: ownerName,
+                    title: friendlyWidgetTitle(title)
+                ))
             }
         }
+    }
+
+    /// 小组件窗口标题形如 "bundle.id::extension:widget"——剥掉 bundle
+    /// id 段只留友好名（"月"/"精选"原样），全是机器串则交回属主名兜底
+    private func friendlyWidgetTitle(_ title: String?) -> String? {
+        guard let title, !title.isEmpty else { return nil }
+        if !title.contains(":") { return title }
+        let friendly = title
+            .split(separator: ":")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.contains(".") }
+        return friendly ?? nil
     }
 
     /// 命中检测：包含点的最上层窗口
