@@ -101,6 +101,9 @@ final class SelectionController {
     /// 会话代次：确认抓取是异步的，期间 Esc 取消后旧抓取结果必须作废
     /// （否则"取消"后仍会弹出编辑器）
     private var generation = 0
+    /// 本会话遮罩是否已转 key（转 key = 抢键盘焦点，会让前台 app 的
+    /// 下拉/菜单收起，必须等冻结帧到手后做）
+    private var overlaysKeyed = false
     /// 当前选区会话状态（冻结帧挂在上面；begin 设置 / cancel 清除）
     private(set) var selectionState: SelectionState?
     /// 悬停窗口检测用的窗口列表（frame 为全局 AppKit 坐标）
@@ -114,6 +117,7 @@ final class SelectionController {
 
         generation += 1
         let sessionGeneration = generation
+        overlaysKeyed = false
         let selectionState = SelectionState()
         self.selectionState = selectionState
         // 活动屏 = 鼠标所在屏（只有该屏显示遮罩/检测 UI，多屏不整屏蒙黑）
@@ -218,9 +222,11 @@ final class SelectionController {
         // 冻结帧到屏后在压暗下淡入落位）。每屏一个并发 Task——串行时
         // 多屏的冻结延迟 = 单屏 × 屏数（实测两屏串行 60~100ms）。都在
         // MainActor 上：await 挂起点释放 actor，captureImage 的 I/O
-        // 真并发，而 freezeFrame 内部的 NSScreen 访问仍全程主线程
+        // 真并发，而 freezeFrame 内部的 NSScreen 访问仍全程主线程。
+        // 全部到帧后 keyOverlays 转 key 接收键盘
         Task { [weak self] in
             await CaptureEngine.loadDisplays()
+            await CaptureEngine.refreshOwnAppIfNeeded()
             guard let self, self.selectionState === selectionState,
                   self.generation == sessionGeneration else { return }
             let screens = NSScreen.screens ?? []
@@ -232,23 +238,34 @@ final class SelectionController {
                 }
                 Task { @MainActor in
                     let image = await CaptureEngine.freezeFrame(for: screen)
-                    guard selectionState === selectionState,
-                          generation == sessionGeneration else { return }
+                    guard self.selectionState === selectionState,
+                          self.generation == sessionGeneration else { return }
                     if let image {
                         selectionState.frozenFrames[id] = image
                     }
                     pending -= 1
                     if pending == 0 {
                         shotLog("冻结完成（\(selectionState.frozenFrames.count)/\(screens.count) 屏有帧）")
+                        keyOverlays(reason: "冻结就绪")
                     }
                 }
             }
         }
+        // 键盘超时兜底：冻结偶发慢/失败（SCK 抖动）也要转 key——否则
+        // Esc 一直无效。下拉保留的代价仅此窗口期（稳态 40~100ms）
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard let self, self.selectionState === selectionState,
+                  self.generation == sessionGeneration else { return }
+            self.keyOverlays(reason: "超时兜底")
+        }
     }
 
-    /// 出选区遮罩：每屏一个覆盖窗口 + 激活 + 十字光标。
-    /// begin() 里**立即**调用——窗口此刻是"透明输入盾"（吞事件防误操作
-    /// 打到真实 app），冻结帧/遮罩/检测 UI 由视图层在冻结完成后自行亮起
+    /// 出选区遮罩：每屏一个覆盖窗口。窗口**只上屏不夺键**（orderFront
+    /// 而非 makeKey）：makeKey 会让前台 app 打开的下拉框/菜单收起——
+    /// 若在抓帧前夺键，冻结画面里下拉已经没了（"截图后下拉框收起"的
+    /// 根因）。压暗/检测框随窗口即时亮起（自身已被 SCK 排除、不会烧进
+    /// 冻结帧），冻结帧到手后 keyOverlays 再转 key 接收键盘
     private func presentOverlays(
         state: SelectionState,
         generation sessionGeneration: Int,
@@ -273,12 +290,26 @@ final class SelectionController {
                 )
             )
             window.contentView = hosting
-            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
             overlayWindows.append(window)
         }
-        shotLog("输入盾已出：\(overlayWindows.count) 屏（app 不激活，无焦点战）")
+        shotLog("输入盾已出：\(overlayWindows.count) 屏（非 key：下拉/菜单保持打开）")
         // 进入截图立即大十字光标（等首次 mouseMoved 才换会慢半拍）
         DispatchQueue.main.async { CaptureCursor.crosshair.set() }
+    }
+
+    /// 遮罩转 key（键盘就绪：Esc/空格）。冻结帧到手后才夺键——此刻下拉
+    /// 即使收起也无所谓，定格画面里已经有了。超时兜底同样调用
+    /// （键盘不能无限等），一次会话只转一次
+    private func keyOverlays(reason: String) {
+        guard !overlaysKeyed, !overlayWindows.isEmpty else { return }
+        overlaysKeyed = true
+        let mouse = NSEvent.mouseLocation
+        let target = overlayWindows.first {
+            ($0 as? SelectionOverlayWindow)?.screen?.frame.contains(mouse) == true
+        } ?? overlayWindows.first
+        target?.makeKeyAndOrderFront(nil)
+        shotLog("遮罩转 key（\(reason)）")
     }
 
     /// 把选区所在屏的遮罩窗口**移交给编辑器复用**（macshot：同一个
@@ -321,6 +352,7 @@ final class SelectionController {
 
     func cancel() {
         generation += 1
+        overlaysKeyed = false
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
         }
@@ -341,6 +373,7 @@ final class SelectionController {
     /// 会话收场：撤键盘监控、收遮罩窗口、清状态。
     /// 确认交付与取消共用（确认成功即收场——编辑器自带遮罩视觉）。
     private func finishSession() {
+        overlaysKeyed = false
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
         }

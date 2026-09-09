@@ -16,6 +16,9 @@ enum CaptureEngine {
 
     /// 预热的可录制 display（SCK 枚举有异步开销，选区开始时预热）
     private static var sharedDisplays: [SCDisplay] = []
+    /// 本进程的 SCRunningApplication：冻结帧排除自身——遮罩压暗/检测框
+    /// 即时亮起后，抓到的帧才不会把自己的 UI 烧进去（双重压暗）
+    private static var ownSCApp: SCRunningApplication?
 
     /// 预热 SCK 显示器枚举（避免首次截图多等一轮异步枚举）
     static func warmUp() {
@@ -41,7 +44,23 @@ enum CaptureEngine {
         guard sharedDisplays.isEmpty else { return }
         if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
             sharedDisplays = content.displays
+            rememberOwnApp(content.applications)
         }
+    }
+
+    /// 补齐本进程的 SCRunningApplication（warmUp 时本 app 可能无屏上窗口
+    /// 查不到；遮罩上屏后重查一次，成功即缓存复用，不占稳态热路径）
+    static func refreshOwnAppIfNeeded() async {
+        guard ownSCApp == nil,
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        else { return }
+        rememberOwnApp(content.applications)
+    }
+
+    private static func rememberOwnApp(_ applications: [SCRunningApplication]) {
+        guard ownSCApp == nil,
+              let bid = Bundle.main.bundleIdentifier else { return }
+        ownSCApp = applications.first { $0.bundleIdentifier == bid }
     }
 
     static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
@@ -142,9 +161,12 @@ enum CaptureEngine {
         guard let display = sharedDisplays.first(where: { $0.frame.intersects(rect) }) else {
             return nil
         }
+        // 排除本进程：遮罩压暗/检测框已即时亮起，不排除会把自己的 UI
+        // 烧进冻结帧（双重压暗）。注意代价：本 app 自己的悬浮面板
+        // （监控 HUD 等）也不会出现在截图里
         let filter = SCContentFilter(
             display: display,
-            excludingApplications: [],
+            excludingApplications: ownSCApp != nil ? [ownSCApp!] : [],
             exceptingWindows: []
         )
         // AppKit rect（左下原点）→ CG 全局 rect（左上原点）
