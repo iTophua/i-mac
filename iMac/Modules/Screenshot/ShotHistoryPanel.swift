@@ -8,28 +8,12 @@ final class ShotHistoryPanelController {
     static let shared = ShotHistoryPanelController()
 
     private var window: NSWindow?
-    /// 截图前历史窗口是否可见（可见则截图期间隐藏，会话结束后置顶恢复）
-    private var wasVisibleBeforeCapture = false
 
-    /// 截图开始前调用：历史窗口可见则隐藏——避免抓屏把面板截进画面
-    /// （旧实现试图按 CGWindowList 顺序插回原层级，实测该列表顶层在前，
-    /// order(.below) 每次把窗口再压低一层，多次截图后沉底）
-    func stashZOrder() {
-        wasVisibleBeforeCapture = window?.isVisible == true
-        if wasVisibleBeforeCapture {
-            window?.orderOut(nil)
-        }
-    }
-
-    /// 截图会话结束后调用：恢复显示并置顶。必须用
-    /// orderFrontRegardless——截图全程 app 不激活（macshot 式无焦点
-    /// 设计），普通 orderFront 对非激活 app 的窗口不会跨 app 置顶，
-    /// 恢复出来就停在后台 app 的窗口下面（实测沉到 ZCode/Chrome 之下）
-    func reassertZOrder() {
-        guard wasVisibleBeforeCapture else { return }
-        wasVisibleBeforeCapture = false
-        window?.orderFrontRegardless()
-    }
+    /// 截图期间不隐藏历史窗口（用户要求保持可见）。此前多版"截图期
+    /// 隐藏/恢复"逻辑（orderOut→orderFront / 按 CGWindowList 顺序
+    /// order(.below) 插回）正是"截图后窗口沉到其它窗口下"的来源——
+    /// 截图流程本身（非激活设计）不会移动任何普通窗口，不碰它就
+    /// 不会沉。代价是窗口若挡在截区内会被截进画面，由用户自行摆放。
 
     func show() {
         if let window {
