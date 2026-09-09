@@ -33,11 +33,11 @@ struct TranslateSettingsView: View {
             }
 
             Section("目标语言") {
-                Picker("锁定目标语言（空 = 智能推断：中→英 / 其他→中）", selection: $lockedTarget) {
-                    Text("智能推断").tag("")
-                    Text("简体中文").tag("zh-Hans")
-                    Text("English").tag("en")
-                    Text("日本語").tag("ja")
+                Picker("锁定目标语言", selection: $lockedTarget) {
+                    Text("智能推断（中→英 / 其他→中）").tag("")
+                    ForEach(TranslateLanguage.allCases) { language in
+                        Text(language.nativeName).tag(language.rawValue)
+                    }
                 }
             }
 

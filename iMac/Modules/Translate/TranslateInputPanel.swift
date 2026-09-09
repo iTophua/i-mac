@@ -1,0 +1,776 @@
+import AppKit
+import AVFoundation
+import Combine
+import SwiftUI
+
+// MARK: - 目标语种目录
+
+/// 目标语种目录：输入窗口与设置页共用；
+/// deeplCode 把 BCP-47 码折算成 DeepL 接受的 target_lang
+/// （zh-Hans→ZH、en→EN-US、pt→PT-BR，其余取前两位大写）。
+enum TranslateLanguage: String, CaseIterable, Identifiable {
+    case zhHans = "zh-Hans"
+    case zhHant = "zh-Hant"
+    case en = "en"
+    case ja = "ja"
+    case ko = "ko"
+    case fr = "fr"
+    case de = "de"
+    case es = "es"
+    case it = "it"
+    case pt = "pt"
+    case ru = "ru"
+    case ar = "ar"
+    case th = "th"
+    case vi = "vi"
+
+    var id: String { rawValue }
+
+    var nativeName: String {
+        switch self {
+        case .zhHans: return "简体中文"
+        case .zhHant: return "繁體中文"
+        case .en: return "English"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .fr: return "Français"
+        case .de: return "Deutsch"
+        case .es: return "Español"
+        case .it: return "Italiano"
+        case .pt: return "Português"
+        case .ru: return "Русский"
+        case .ar: return "العربية"
+        case .th: return "ไทย"
+        case .vi: return "Tiếng Việt"
+        }
+    }
+
+    static func deeplCode(for code: String) -> String {
+        switch code.lowercased() {
+        case "zh", "zh-hans", "zh-hant": return "ZH"
+        case "en": return "EN-US"
+        case "pt": return "PT-BR"
+        default:
+            let prefix = String(code.prefix(2)).uppercased()
+            return prefix.isEmpty ? "EN-US" : prefix
+        }
+    }
+
+    /// 展示名：目录优先，未收录的语种退回系统本地化名
+    static func displayName(forCode code: String) -> String? {
+        if let match = TranslateLanguage(rawValue: code) { return match.nativeName }
+        return Locale.current.localizedString(forLanguageCode: code)
+    }
+}
+
+// MARK: - 面板尺寸常量（控制器测高与视图共用，文件内可见）
+
+private enum PanelMetrics {
+    static let width: CGFloat = 460
+    /// 无结果时的窗口高度（头部 + 输入区 + 提示行 + 边距）
+    static let baseHeight: CGFloat = 198
+    /// 结果区除正文外的固定开销（分隔线/标签行/动作行/间距）
+    static let resultChrome: CGFloat = 86
+    static let resultMin: CGFloat = 44
+    static let resultMax: CGFloat = 320
+}
+
+// MARK: - 视图模型
+
+/// 输入翻译视图模型：引擎链 LLM → DeepL → 系统翻译，
+/// 目标语种可指定（"" = 智能推断），检测到的源语种供回译交换。
+@MainActor
+final class TranslateInputViewModel: ObservableObject {
+    enum Phase: Equatable {
+        case idle
+        case translating
+        case done
+        case failed(String)
+    }
+
+    @Published var inputText = "" { didSet { scheduleDetect() } }
+    @Published var detectedLanguage: String?
+    @Published var sourceText = ""
+    @Published var resultText = ""
+    @Published var phase: Phase = .idle
+    @Published var engineIndex = 0
+    /// 结果区正文高度（控制器测量后写入，视图按此定高）
+    @Published var resultHeight: CGFloat = PanelMetrics.resultMin
+    /// 每次唤起 +1，驱动视图重新聚焦输入框
+    @Published var focusToken = 0
+
+    @Published var pinned = false {
+        didSet { UserDefaults.standard.set(pinned, forKey: "translate.input.pinned") }
+    }
+
+    /// 目标语种：与设置的"锁定目标语言"同一存储（"" = 智能推断），
+    /// 划词/截图翻译与本窗口保持一致
+    @Published var targetCode = "" {
+        didSet {
+            UserDefaults.standard.set(targetCode, forKey: "translate.lockedTarget")
+            // 换目标语言：已有原文则立即按新目标重译（Bob 同款）
+            if !isSwapping, !sourceText.isEmpty { submit() }
+        }
+    }
+
+    private var isSwapping = false
+    private var detectTask: Task<Void, Never>?
+    private var task: Task<Void, Never>?
+
+    /// 引擎链：LLM → DeepL → 苹果系统翻译（离线兜底）
+    private let engines: [TranslationService] = [
+        LLMTranslationService(),
+        DeepLTranslationService(),
+        AppleTranslationService(),
+    ]
+
+    init() {
+        pinned = UserDefaults.standard.bool(forKey: "translate.input.pinned")
+        targetCode = UserDefaults.standard.string(forKey: "translate.lockedTarget") ?? ""
+    }
+
+    var currentEngineName: String {
+        guard engines.indices.contains(engineIndex) else { return "" }
+        return engines[engineIndex].name
+    }
+
+    var effectiveTarget: String {
+        targetCode.isEmpty ? LanguageGuesser.targetLanguage(for: sourceText) : targetCode
+    }
+
+    var canSubmit: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var canSwap: Bool { phase == .done && !resultText.isEmpty }
+
+    var detectedDisplayName: String? {
+        detectedLanguage.flatMap(TranslateLanguage.displayName(forCode:))
+    }
+
+    // MARK: 翻译
+
+    func submit() {
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        sourceText = trimmed
+        detectedLanguage = LanguageGuesser.detect(trimmed)
+        translate()
+    }
+
+    private func translate() {
+        cancel()
+        let engine = engines.indices.contains(engineIndex) ? engines[engineIndex] : engines[0]
+        let text = sourceText
+        let target = effectiveTarget
+        let detected = detectedLanguage
+        phase = .translating
+        task = Task { [weak self] in
+            do {
+                let result = try await engine.translate(text: text, from: detected, to: target)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.resultText = result
+                    self.phase = .done
+                    TranslateStore.shared.insert(
+                        source: text, result: result,
+                        engine: engine.id, from: detected, to: target
+                    )
+                }
+            } catch {
+                // 当前引擎失败 → 自动降级到下一个引擎；全部失败才报错
+                guard !Task.isCancelled else { return }
+                let message = error.localizedDescription
+                let nextIndex = (self?.engineIndex ?? 0) + 1
+                if let self, nextIndex < self.engines.count {
+                    await MainActor.run {
+                        self.engineIndex = nextIndex
+                        self.translate()
+                    }
+                } else {
+                    await MainActor.run {
+                        self?.phase = .failed(message)
+                    }
+                }
+            }
+        }
+    }
+
+    func switchEngine() {
+        engineIndex = (engineIndex + 1) % max(engines.count, 1)
+        translate()
+    }
+
+    func retry() {
+        engineIndex = 0 // 用户可能刚在设置里补了 Key，从头走链
+        translate()
+    }
+
+    /// 回译：译文作为新输入，目标切到刚才识别到的源语种
+    func swap() {
+        guard canSwap else { return }
+        isSwapping = true
+        defer { isSwapping = false }
+        let backTarget = detectedLanguage
+        inputText = resultText
+        if let backTarget, TranslateLanguage(rawValue: backTarget) != nil {
+            targetCode = backTarget
+        }
+        submit()
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    // MARK: 检测
+
+    private func scheduleDetect() {
+        detectTask?.cancel()
+        let text = inputText
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            detectedLanguage = nil
+            return
+        }
+        detectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let detected = LanguageGuesser.detect(text)
+            await MainActor.run { self?.detectedLanguage = detected }
+        }
+    }
+
+    func requestFocus() {
+        focusToken &+= 1
+    }
+
+    // MARK: 动作
+
+    func copyResult() {
+        let text = resultText
+        guard !text.isEmpty else { return }
+        ClipboardMonitor.shared.performProgrammaticWrite {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+    }
+
+    // MARK: - TTS
+
+    private static let synthesizer = AVSpeechSynthesizer()
+
+    func speakResult() {
+        let text = resultText
+        guard !text.isEmpty else { return }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: effectiveTarget)
+        Self.synthesizer.stopSpeaking(at: .immediate)
+        Self.synthesizer.speak(utterance)
+    }
+}
+
+// MARK: - 面板
+
+/// borderless 窗口默认 canBecomeKey == false，makeKeyAndOrderFront 会
+/// 静默失败、编辑器永远收不到键盘（截图 EditorWindow 同款 override）。
+/// 不激活 app（macshot 模式）：成为 key 拿键盘即可，无前台焦点战。
+final class TranslateInputPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+// MARK: - 控制器
+
+/// 输入翻译窗口控制器：
+/// - 无边框悬浮玻璃面板（与翻译结果弹窗同一视觉语言）
+/// - 失焦（点击其他位置/⌘Tab）自动隐藏，钉住后常驻
+/// - 结果出现时窗口沿顶边自动长高，超过上限后结果区内滚动
+@MainActor
+final class TranslateInputController: NSObject, NSWindowDelegate {
+    static let shared = TranslateInputController()
+
+    let viewModel = TranslateInputViewModel()
+
+    private var panel: NSPanel?
+    private var keyMonitor: Any?
+    private var cancellables: Set<AnyCancellable> = []
+    private var measuredResultHeight: CGFloat = PanelMetrics.resultMin
+
+    private override init() {
+        super.init()
+    }
+
+    // MARK: 对外
+
+    /// 热键：可见 → 隐藏；不可见 → 唤起
+    func toggle() {
+        panel?.isVisible == true ? hide() : show()
+    }
+
+    func show() {
+        ensurePanel()
+        guard let panel else { return }
+        panel.alphaValue = 0
+        // 不 NSApp.activate（新系统对后台 app 抢焦点不可靠，且会引发
+        // 焦点战）：nonactivating panel 成为 key 即可接收键盘
+        panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            panel.animator().alphaValue = 1
+        }
+        viewModel.requestFocus()
+    }
+
+    func hide() {
+        viewModel.cancel()
+        guard let panel else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.1
+            panel.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+            panel.orderOut(nil)
+        }
+    }
+
+    // MARK: 面板搭建
+
+    private func ensurePanel() {
+        guard panel == nil else { return }
+        let panel = TranslateInputPanel(
+            contentRect: NSRect(x: 0, y: 0, width: PanelMetrics.width, height: PanelMetrics.baseHeight),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isMovableByWindowBackground = true
+        panel.delegate = self
+        panel.contentView = NSHostingView(
+            rootView: TranslateInputPanelView(viewModel: viewModel) { [weak self] in
+                self?.hide()
+            }
+        )
+        self.panel = panel
+        placeDefault()
+        installKeyMonitor()
+        observeViewModel()
+    }
+
+    /// 默认位置：首选屏幕顶部居中（Bob 唤起位）
+    private func placeDefault() {
+        guard let screen = ScreenPicker.preferred() ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let size = panel?.frame.size ?? NSSize(width: PanelMetrics.width, height: PanelMetrics.baseHeight)
+        panel?.setFrameOrigin(
+            NSPoint(
+                x: visible.midX - size.width / 2,
+                y: visible.maxY - size.height - 48
+            )
+        )
+    }
+
+    // MARK: 键盘
+
+    /// ⏎ 翻译 / ⇧⏎ 换行 / esc 隐藏。
+    /// 输入法组词中的 ⏎ 必须放行（提交候选词），否则中文无法上屏。
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let panel = self.panel, event.window === panel else { return event }
+            switch event.keyCode {
+            case 53: // esc
+                self.hide()
+                return nil
+            case 36: // return
+                let composing = (panel.firstResponder as? NSTextView)?.hasMarkedText() == true
+                if composing || event.modifierFlags.contains(.shift) { return event }
+                self.viewModel.submit()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    // MARK: 失焦隐藏（钉住除外）
+
+    nonisolated func windowDidResignKey(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            guard let self, let panel = self.panel,
+                  panel.isVisible, !self.viewModel.pinned else { return }
+            self.hide()
+        }
+    }
+
+    // MARK: 自适应高度
+
+    private func observeViewModel() {
+        viewModel.$resultText
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: true) }
+            .store(in: &cancellables)
+        viewModel.$phase
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: true) }
+            .store(in: &cancellables)
+    }
+
+    private func relayout(animated: Bool) {
+        guard let panel else { return }
+        let total = totalHeight()
+        let current = panel.frame
+        guard abs(current.height - total) > 0.6 else { return }
+        var frame = current
+        frame.origin.y = current.maxY - total // 顶边固定，向下生长
+        frame.size.height = total
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.allowsImplicitAnimation = true
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true)
+        }
+    }
+
+    private func totalHeight() -> CGFloat {
+        guard let panel else { return PanelMetrics.baseHeight }
+        guard viewModel.phase != .idle else { return PanelMetrics.baseHeight }
+        switch viewModel.phase {
+        case .failed:
+            return PanelMetrics.baseHeight + PanelMetrics.resultChrome + 64
+        case .translating:
+            // 保持现高度，只保底到"结果区最小"结构，避免跳变
+            return max(panel.frame.height, PanelMetrics.baseHeight + PanelMetrics.resultChrome + PanelMetrics.resultMin)
+        default:
+            measureResult()
+            return PanelMetrics.baseHeight + PanelMetrics.resultChrome + measuredResultHeight
+        }
+    }
+
+    /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 13pt），
+    /// 夹在 [44, 320]：超出走结果区内部滚动
+    private func measureResult() {
+        let width = PanelMetrics.width - 16 * 2 - 20 // 视图边距 + 结果块内边距
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13)]
+        let rect = (viewModel.resultText as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
+        )
+        measuredResultHeight = min(max(ceil(rect.height) + 4, PanelMetrics.resultMin), PanelMetrics.resultMax)
+        viewModel.resultHeight = measuredResultHeight
+    }
+}
+
+// MARK: - 视图
+
+/// Bob 式输入翻译面板：头部语种行（识别 → 目标 ⇄ + 钉住）、
+/// 输入区、提示行、结果区（引擎行 + 译文 + 复制/朗读）。
+struct TranslateInputPanelView: View {
+    @ObservedObject var viewModel: TranslateInputViewModel
+    let onClose: () -> Void
+
+    @FocusState private var inputFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            inputSection
+                .padding(.top, 10)
+            hintRow
+                .padding(.top, 8)
+            if viewModel.phase != .idle {
+                Divider()
+                    .padding(.top, 12)
+                resultSection
+                    .padding(.top, 10)
+            }
+        }
+        .padding(DS.Space.s4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .panelChrome()
+        .onAppear { inputFocused = true }
+        .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
+    }
+
+    // MARK: 头部：识别 → 目标 ⇄ … 📌 ✕
+
+    private var header: some View {
+        HStack(spacing: DS.Space.s2) {
+            Image(systemName: "character.book.closed")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.tint)
+
+            sourceChip
+
+            Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            targetMenu
+
+            Button {
+                viewModel.swap()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(viewModel.canSwap ? Color.primary : Color(nsColor: .tertiaryLabelColor))
+            .disabled(!viewModel.canSwap)
+            .help("回译：译文作为新输入，目标切换为源语种")
+
+            Spacer(minLength: DS.Space.s2)
+
+            Button {
+                viewModel.pinned.toggle()
+            } label: {
+                Image(systemName: viewModel.pinned ? "pin.fill" : "pin")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(viewModel.pinned ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(viewModel.pinned ? "已钉住：点击其他位置不隐藏" : "钉住后点击其他位置不隐藏")
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("关闭 (esc)")
+        }
+        .frame(height: 28)
+    }
+
+    private var sourceChip: some View {
+        Text(viewModel.detectedDisplayName ?? "自动识别")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .help("源语种：输入后自动检测")
+    }
+
+    private var targetMenu: some View {
+        Menu {
+            Button {
+                viewModel.targetCode = ""
+            } label: {
+                if viewModel.targetCode.isEmpty {
+                    Label("智能推断 · 中 ↔ 英", systemImage: "checkmark")
+                } else {
+                    Text("智能推断 · 中 ↔ 英")
+                }
+            }
+            Divider()
+            ForEach(TranslateLanguage.allCases) { language in
+                Button {
+                    viewModel.targetCode = language.rawValue
+                } label: {
+                    if viewModel.targetCode == language.rawValue {
+                        Label(language.nativeName, systemImage: "checkmark")
+                    } else {
+                        Text(language.nativeName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(targetLabel)
+                    .font(.caption.weight(.medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.3), lineWidth: 0.8))
+            .foregroundStyle(Color.accentColor)
+            .contentShape(Capsule())
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("选择翻译目标语言（划词/截图翻译同步生效）")
+    }
+
+    private var targetLabel: String {
+        if viewModel.targetCode.isEmpty { return "智能" }
+        return TranslateLanguage(rawValue: viewModel.targetCode)?.nativeName ?? viewModel.targetCode
+    }
+
+    // MARK: 输入区
+
+    private var inputSection: some View {
+        ZStack(alignment: .topTrailing) {
+            TextEditor(text: $viewModel.inputText)
+                .font(.callout)
+                .scrollContentBackground(.hidden)
+                .focused($inputFocused)
+                .frame(height: 92)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                        .strokeBorder(
+                            inputFocused ? Color.accentColor.opacity(0.55) : DS.hairline,
+                            lineWidth: inputFocused ? 1.2 : 1
+                        )
+                }
+
+            if !viewModel.inputText.isEmpty {
+                Button {
+                    viewModel.inputText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .padding(8)
+                .help("清空输入")
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if viewModel.inputText.isEmpty {
+                Text("输入要翻译的文本…")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    // MARK: 提示行
+
+    private var hintRow: some View {
+        HStack {
+            HintRow(pairs: [("⏎", "翻译"), ("⇧⏎", "换行"), ("esc", "隐藏")])
+            Spacer()
+            Button {
+                viewModel.submit()
+            } label: {
+                Text("翻译")
+                    .font(.callout.weight(.medium))
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+            .disabled(!viewModel.canSubmit)
+        }
+    }
+
+    // MARK: 结果区
+
+    private var resultSection: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s2) {
+            HStack(spacing: DS.Space.s2) {
+                Text("译文")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.purple)
+                        .frame(width: 5, height: 5)
+                    Text(viewModel.currentEngineName)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                Button {
+                    viewModel.switchEngine()
+                } label: {
+                    Image(systemName: "arrow.2.squarepath")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("切换引擎重查")
+            }
+
+            Group {
+                switch viewModel.phase {
+                case .translating:
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("翻译中…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
+                case .failed(let message):
+                    VStack(alignment: .leading, spacing: DS.Space.s2) {
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                        Button("重试") { viewModel.retry() }
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
+                default:
+                    ScrollView(.vertical) {
+                        Text(viewModel.resultText)
+                            .font(.callout)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(DS.Space.s2)
+                    }
+                    .scrollIndicators(.never)
+                    .frame(height: viewModel.resultHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                }
+            }
+
+            HStack(spacing: DS.Space.s3) {
+                Button {
+                    viewModel.copyResult()
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("复制译文")
+
+                Button {
+                    viewModel.speakResult()
+                } label: {
+                    Label("朗读", systemImage: "speaker.wave.2")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("朗读译文")
+
+                Spacer()
+            }
+        }
+    }
+}

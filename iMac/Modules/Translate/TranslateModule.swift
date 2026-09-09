@@ -13,7 +13,6 @@ final class TranslateModule: AppModule {
     var requiresScreenRecording: Bool { true } // 截图翻译
 
     private var hotkeyIDs: [UInt32] = []
-    private var inputWindow: NSPanel?
     private let selectionController = SelectionController()
 
     private init() {}
@@ -38,7 +37,7 @@ final class TranslateModule: AppModule {
             HotkeyCenter.shared.register(
                 HotkeyCenter.resolveCombo(key: "translate.input", default: KeyCombo(keyCode: VK.a, modifiers: [.option]))
             ) { [weak self] in
-                self?.showInputWindow()
+                self?.toggleInputWindow()
             } ?? 0
         )
         hotkeyIDs = ids.filter { $0 != 0 }
@@ -59,7 +58,7 @@ final class TranslateModule: AppModule {
     func deactivate() {
         hotkeyIDs.forEach { HotkeyCenter.shared.unregister($0) }
         hotkeyIDs = []
-        inputWindow?.orderOut(nil)
+        TranslateInputController.shared.hide()
         CommandRegistry.shared.unregister(id: "translate.input")
     }
 
@@ -143,38 +142,14 @@ final class TranslateModule: AppModule {
         TranslatePopupController.shared.show(at: shot.rect.origin, source: text)
     }
 
-    /// 输入翻译
+    /// 输入翻译：Bob 式窗口（目标语言可选、结果内嵌展示、可钉住常驻）
     func showInputWindow() {
-        if inputWindow == nil {
-            let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 420, height: 200),
-                styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            panel.title = "输入翻译"
-            panel.isFloatingPanel = true
-            panel.level = .floating
-            panel.isReleasedWhenClosed = false
-            panel.contentView = NSHostingView(
-                rootView: TranslateInputView { [weak self] text in
-                    self?.inputWindow?.orderOut(nil)
-                    TranslatePopupController.shared.show(at: nil, source: text)
-                }
-            )
-            inputWindow = panel
-        }
-        if let screen = ScreenPicker.preferred() {
-            let frame = screen.visibleFrame
-            inputWindow?.setFrameOrigin(
-                NSPoint(
-                    x: frame.midX - 210,
-                    y: frame.midY + 100
-                )
-            )
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        inputWindow?.makeKeyAndOrderFront(nil)
+        TranslateInputController.shared.show()
+    }
+
+    /// 热键行为：可见再按隐藏，不可见则唤起
+    private func toggleInputWindow() {
+        TranslateInputController.shared.toggle()
     }
 
     // MARK: - 历史
@@ -203,48 +178,6 @@ final class TranslateModule: AppModule {
 
     @objc private func showInputWindowFromMenu() {
         showInputWindow()
-    }
-}
-
-// MARK: - 输入翻译视图
-
-struct TranslateInputView: View {
-    let onSubmit: (String) -> Void
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Image(systemName: "character.book.closed")
-                    .foregroundStyle(.tint)
-                TextField("输入要翻译的文本，⏎ 翻译", text: $text)
-                    .textFieldStyle(.plain)
-                    .focused($focused)
-                    .onSubmit {
-                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        onSubmit(trimmed)
-                        text = ""
-                    }
-            }
-            HStack {
-                Text("中→英 / 其他→中，自动检测")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Button("翻译") {
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { return }
-                    onSubmit(trimmed)
-                    text = ""
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-        .padding(16)
-        .onAppear { focused = true }
     }
 }
 

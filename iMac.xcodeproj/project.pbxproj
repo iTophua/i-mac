@@ -644,6 +644,7 @@
 		FE18282C2801239643B9083F /* LockScreenWeatherPanelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A358977354DA3FB64F32130D /* LockScreenWeatherPanelManager.swift */; };
 		FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */; };
 		FEFBAB8514BF3318301E5B94 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A12AA251B1FD7341AF20A1 /* WelcomeView.swift */; };
+		FFB4B20FA457C98125C6F657 /* TranslateInputPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5F0D0573FBA5342D8FC31D8 /* TranslateInputPanel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -1047,6 +1048,7 @@
 		A4AC5DFAB7B591BE5484CE6B /* ExtensionEventBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionEventBridge.swift; sourceTree = "<group>"; };
 		A533C5E1026C71F0E31CD151 /* MenuBarSearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarSearchModel.swift; sourceTree = "<group>"; };
 		A5E94B1B7A27C104C59F7692 /* ProOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProOnboarding.swift; sourceTree = "<group>"; };
+		A5F0D0573FBA5342D8FC31D8 /* TranslateInputPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateInputPanel.swift; sourceTree = "<group>"; };
 		A6CB9F3794485A4E957D5C15 /* StatsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsManager.swift; sourceTree = "<group>"; };
 		A6D53B7D169C28A22141DE9D /* QuickLookService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookService.swift; sourceTree = "<group>"; };
 		A6EB9C50597F16969DDDA951 /* DynamicIslandViewCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicIslandViewCoordinator.swift; sourceTree = "<group>"; };
@@ -2235,6 +2237,7 @@
 			children = (
 				7A63DC2C4B131FE0EDE8CB2A /* AppleTranslationService.swift */,
 				0CBFE2D5F0860529B85B1DA7 /* TextFetcher.swift */,
+				A5F0D0573FBA5342D8FC31D8 /* TranslateInputPanel.swift */,
 				A7726C1712497A04095B7ED9 /* TranslateModule.swift */,
 				8B58356E07EF2D217D6F8475 /* TranslatePopup.swift */,
 				5D4310EA659CC21EF9FE61E9 /* TranslateSettingsView.swift */,
@@ -3603,6 +3606,7 @@
 				3F5D20F25BF77AD88766548C /* TimerPreset.swift in Sources */,
 				58943BDC133D6CE27CFB4ED0 /* TipStore.swift in Sources */,
 				BF33C5D7BDF4419B6985AB18 /* ToolSettingsPanel.swift in Sources */,
+				FFB4B20FA457C98125C6F657 /* TranslateInputPanel.swift in Sources */,
 				0CF5262862DE92D1D967F9B8 /* TranslateModule.swift in Sources */,
 				CF1969D8DE7444E2398EAA47 /* TranslatePopup.swift in Sources */,
 				725BE103D04CA1D05CD546E5 /* TranslateSettingsView.swift in Sources */,

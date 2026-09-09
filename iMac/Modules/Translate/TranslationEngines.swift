@@ -100,10 +100,10 @@ final class DeepLTranslationService: TranslationService {
 
         var body: [String: Any] = [
             "text": [text],
-            "target_lang": to.uppercased(),
+            "target_lang": TranslateLanguage.deeplCode(for: to),
         ]
         if let from {
-            body["source_lang"] = from.uppercased()
+            body["source_lang"] = TranslateLanguage.deeplCode(for: from)
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 

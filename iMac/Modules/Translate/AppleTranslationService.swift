@@ -47,14 +47,10 @@ final class AppleTranslationService: TranslationService {
         }
     }
 
-    /// "zh-Hans"→"zh-HANS"? Translation 框架用 BCP-47；zh-Hans/en 直接可用
+    /// Translation 框架用 BCP-47，zh-Hans/en 等直接可用；
+    /// 不支持的语种原样透传 → 框架抛错（可见失败优于静默翻成英语）
     private func normalizeLanguage(_ code: String) -> String {
-        switch code {
-        case "zh-Hans", "zh-Hant", "zh", "en", "ja", "ko", "fr", "de", "es", "it", "pt", "ru":
-            return code
-        default:
-            return "en"
-        }
+        code.isEmpty ? "en" : code
     }
 }
 
