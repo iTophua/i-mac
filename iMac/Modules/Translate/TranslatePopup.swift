@@ -214,6 +214,12 @@ final class TranslatePopupViewModel: ObservableObject {
         task = nil
     }
 
+    /// 用户主动取消：中断请求，UI 从"翻译中"回到空译文（可换引擎重查）
+    func cancelTranslation() {
+        cancel()
+        phase = .idle
+    }
+
     func copyResult() {
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
@@ -351,6 +357,8 @@ struct TranslatePopupView: View {
                         Text("翻译中…")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                        Button("取消") { viewModel.cancelTranslation() }
+                            .controlSize(.small)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 case .failed(let message):

@@ -54,7 +54,8 @@ final class LLMTranslationService: TranslationService {
         }
         var result = try await client.chat(
             messages: [.init(role: "user", content: prompt)],
-            system: preset.systemPrompt
+            system: preset.systemPrompt,
+            timeout: 30 // 翻译轻量场景：30s 无响应即失败降级，不再 120s 挂"翻译中"
         )
         result = result
             .trimmingCharacters(in: .whitespacesAndNewlines)

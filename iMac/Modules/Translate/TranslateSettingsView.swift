@@ -6,6 +6,40 @@ struct TranslateSettingsView: View {
     @AppStorage("translate.deeplKey") private var deeplKey = ""
     @AppStorage("translate.lockedTarget") private var lockedTarget = ""
     @AppStorage("translate.llmPreset") private var llmPreset = LLMTranslationService.Preset.standard.rawValue
+    @State private var connectionTest: String?
+    @State private var testingConnection = false
+
+    /// 测试连接：用当前配置发一条最小请求，10s 内返回成败
+    @ViewBuilder
+    private var testConnectionButton: some View {
+        Button {
+            guard !testingConnection else { return }
+            testingConnection = true
+            connectionTest = nil
+            let client = LLMClient() // init 读已存配置（上方输入已实时保存）
+            Task { @MainActor in
+                do {
+                    let reply = try await client.chat(
+                        messages: [.init(role: "user", content: "只回复两个字母：ok")],
+                        system: nil,
+                        timeout: 10
+                    )
+                    connectionTest = reply.isEmpty ? "✗ 引擎无返回，请检查模型名" : "✓ 连接成功（\(reply.prefix(30))）"
+                } catch {
+                    connectionTest = "✗ \(error.localizedDescription)"
+                }
+                testingConnection = false
+            }
+        } label: {
+            if testingConnection {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("测试连接")
+            }
+        }
+        .controlSize(.small)
+        .disabled(testingConnection)
+    }
 
     var body: some View {
         Form {
@@ -20,10 +54,20 @@ struct TranslateSettingsView: View {
                     }
                 }
                 LabeledContent("状态") {
-                    Text(llm.isConfigured ? "已配置" : "未配置（填 API Key 启用）")
-                        .foregroundStyle(llm.isConfigured ? .green : .secondary)
+                    HStack(spacing: DS.Space.s2) {
+                        Text(llm.isConfigured ? "已配置" : "未配置（填 API Key 启用）")
+                            .foregroundStyle(llm.isConfigured ? .green : .secondary)
+                        if llm.isConfigured {
+                            testConnectionButton
+                        }
+                    }
                 }
-                Text("默认模型 glm-4-flash 免费（智谱不扣费）；地址可改成任何 OpenAI 兼容厂商，只需改地址、Key 和模型名。")
+                if let connectionTest {
+                    Text(connectionTest)
+                        .font(.caption)
+                        .foregroundStyle(connectionTest.hasPrefix("✓") ? .green : .orange)
+                }
+                Text("默认模型 glm-4-flash 免费（智谱不扣费）；地址可改成任何 OpenAI 兼容厂商，只需改地址、Key 和模型名。翻译请求 30 秒超时，超时自动降级下一引擎。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -82,9 +126,17 @@ final class ObservableLLMConfig: ObservableObject {
     var isConfigured: Bool { client.isConfigured }
 
     private func save() {
-        client.config.baseURL = baseURL
-        client.config.apiKey = apiKey
-        client.config.model = model
+        // Key 清洗：网页/聊天工具复制常混入零宽字符、全角字符、首尾空白
+        // （实测出现过结尾带 å 的 key → 401）。只保留 ASCII 可打印字符
+        let cleaned = String(apiKey.unicodeScalars
+            .filter { $0.value > 0x20 && $0.value < 0x7f })
+        if cleaned != apiKey {
+            apiKey = cleaned // 再走一次 didSet 落盘
+            return
+        }
+        client.config.baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        client.config.apiKey = cleaned
+        client.config.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
         client.saveConfig()
     }
 }

@@ -225,6 +225,12 @@ final class TranslateInputViewModel: ObservableObject {
         task = nil
     }
 
+    /// 用户主动取消：中断请求并把 UI 从"翻译中"收回（结果区隐藏）
+    func cancelTranslation() {
+        cancel()
+        phase = .idle
+    }
+
     // MARK: 检测
 
     private func scheduleDetect() {
@@ -720,6 +726,9 @@ struct TranslateInputPanelView: View {
                         Text("翻译中…")
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("取消") { viewModel.cancelTranslation() }
+                            .controlSize(.small)
                     }
                     .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
                 case .failed(let message):

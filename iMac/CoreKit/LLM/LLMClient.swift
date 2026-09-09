@@ -36,8 +36,9 @@ final class LLMClient {
         !config.apiKey.isEmpty && !config.baseURL.isEmpty
     }
 
-    /// 流式聊天补全，逐段产出增量文本
-    func streamChat(messages: [Message], system: String?) -> AsyncThrowingStream<String, Error> {
+    /// 流式聊天补全，逐段产出增量文本。
+    /// timeout：资源超时（翻译等轻量场景传短值，默认 120s 供终端助手）
+    func streamChat(messages: [Message], system: String?, timeout: TimeInterval = 120) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             Task {
                 do {
@@ -60,7 +61,7 @@ final class LLMClient {
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-                    request.timeoutInterval = 120
+                    request.timeoutInterval = timeout
 
                     let body: [String: Any] = [
                         "model": config.model,
@@ -104,9 +105,9 @@ final class LLMClient {
     }
 
     /// 非流式（拼接全部）
-    func chat(messages: [Message], system: String?) async throws -> String {
+    func chat(messages: [Message], system: String?, timeout: TimeInterval = 120) async throws -> String {
         var result = ""
-        for try await chunk in streamChat(messages: messages, system: system) {
+        for try await chunk in streamChat(messages: messages, system: system, timeout: timeout) {
             result += chunk
         }
         return result
