@@ -371,7 +371,10 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // 系统窗口阴影关死：透明窗口上系统按不透明像素估算阴影，与
+        // SwiftUI 自绘投影叠出双层，边缘抖动成一圈曲折灰线（用户截图
+        // 实证）。阴影只在窗口内自绘（视图层 blur 形状，24pt 余量内）
+        panel.hasShadow = false
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
@@ -526,14 +529,17 @@ struct TranslateInputPanelView: View {
         }
         .padding(DS.Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 同 panelChrome 的材质+高光描边，但投影改紧凑款（radius 14/y 5，
-        // 24pt 余量完整容纳）——标准浮层投影 radius 24 会被窗口边裁切
+        // 阴影用 .shadow 自绘（radius 14 + y5，24pt 余量完整容纳）。
+        // 系统窗口阴影必须关（hasShadow=false）：透明窗口上它按不透明
+        // 像素估算阴影，与自绘投影叠双层、边缘抖动成曲折灰线。也不可
+        // 用"垫模糊形状"方案——ultraThinMaterial 半透明，会把垫底的
+        // 黑形状透出来让整面板发灰
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
                 .strokeBorder(DS.hairline, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
         .padding(PanelMetrics.outerMargin)
         .onAppear { inputFocused = true }
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
@@ -650,13 +656,18 @@ struct TranslateInputPanelView: View {
 
     private var inputSection: some View {
         ZStack(alignment: .topTrailing) {
-            TextEditor(text: $viewModel.inputText)
+            // TextField 纵轴版（macOS 13+）：占位符原生渲染，与光标/
+            // 正文同字号同缩进同基线——此前 TextEditor + 手叠 Text 的
+            // 占位符和 TextEditor 内部 inset 永远对不齐（"提示和光标
+            // 不在一条线上"）。回车翻译由 keyMonitor 拦截，不受
+            // 纵轴 Return 换行影响（组词中/⇧⏎ 照旧放行）
+            TextField("输入要翻译的文本…", text: $viewModel.inputText, axis: .vertical)
+                .textFieldStyle(.plain)
                 .font(.system(size: 14))
-                .scrollContentBackground(.hidden)
                 .focused($inputFocused)
                 .frame(height: 92)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
                         .fill(Color.primary.opacity(0.045))
@@ -680,16 +691,6 @@ struct TranslateInputPanelView: View {
                 .buttonStyle(.plain)
                 .padding(8)
                 .help("清空输入")
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if viewModel.inputText.isEmpty {
-                Text("输入要翻译的文本…")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .allowsHitTesting(false)
             }
         }
     }
@@ -767,7 +768,6 @@ struct TranslateInputPanelView: View {
                     ScrollView(.vertical) {
                         Text(viewModel.resultText)
                             .font(.system(size: 14))
-                            .lineSpacing(4)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(DS.Space.s2)
