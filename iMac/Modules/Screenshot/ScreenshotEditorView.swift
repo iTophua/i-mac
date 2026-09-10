@@ -383,7 +383,9 @@ struct ScreenshotEditorView: View {
                 case 36 where noMod && textInput == nil: // 裸 Enter = 复制退出（B5）
                     copyAction()
                     return nil
-                case 51 where textInput == nil: // ⌫ 删除选中标注
+                case 51 where textInput == nil && viewModel.selectedAnnotation != nil:
+                    // ⌫ 删除选中标注（须有选中才拦——输入态/无选中一律
+                    // 放行，此前无选中时也拦截会吃掉正常退格）
                     viewModel.deleteSelected()
                     return nil
                 case 53: // VK.escape
@@ -1172,7 +1174,7 @@ struct ScreenshotEditorView: View {
         let fontSize = max(13, viewModel.effectiveLineWidth * 5)
         let fillColor = viewModel.effectiveFillColor
         return TextEditor(text: $textInput ?? "")
-            .font(.system(size: fontSize, weight: .bold))
+            .font(.system(size: fontSize, weight: viewModel.effectiveTextBold ? .bold : .regular))
             .foregroundStyle(fillColor != nil ? .white : Color(nsColor: viewModel.effectiveColor))
             .scrollContentBackground(.hidden)
             .frame(width: 220, height: fontSize + 34)

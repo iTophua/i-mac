@@ -147,8 +147,9 @@ struct Annotation: Identifiable, Equatable {
     var stroked: Bool = false
     /// 箭头样式（仅箭头，C1）
     var arrowStyle: ArrowStyle = .single
-    /// 文字样式（C2）：粗体默认开（与历史版本渲染一致）
-    var textBold: Bool = true
+    /// 文字样式（C2）：默认不加粗（曾默认 true"与历史一致"——用户反馈
+    /// 默认就粗，改 false；旧渲染兼容无意义：标注不跨会话持久）
+    var textBold: Bool = false
     var textItalic: Bool = false
     var textUnderline: Bool = false
     var textStrikethrough: Bool = false
@@ -220,7 +221,7 @@ final class AnnotationViewModel: ObservableObject {
         var stroked = false
         // C1–C5 批次新增样式
         var arrowStyle: ArrowStyle = .single
-        var textBold = true
+        var textBold = false
         var textItalic = false
         var textUnderline = false
         var textStrikethrough = false
@@ -231,6 +232,13 @@ final class AnnotationViewModel: ObservableObject {
 
     @Published var toolStyles: [Tool: ToolStyle] = [:]
 
+    init() {
+        // 文字工具默认：字号档 4（字号 = 粗细×5 = 20pt）+ 不加粗
+        toolStyles[.text] = { var s = ToolStyle(); s.lineWidth = 4; s.textBold = false; return s }()
+        // 用户上次调过的样式优先于出厂默认
+        loadStyles()
+    }
+
     /// 读某工具的样式（无记录时给默认）
     func style(for tool: Tool) -> ToolStyle {
         toolStyles[tool] ?? ToolStyle()
@@ -240,6 +248,82 @@ final class AnnotationViewModel: ObservableObject {
         var style = style(for: tool)
         body(&style)
         toolStyles[tool] = style
+        persistStyles() // 记住上次选择：跨截图会话保留每个工具的样式
+    }
+
+    // MARK: - 样式持久化（记住上次选择）
+
+    private static let styleStorageKey = "screenshot.toolStyles"
+
+    /// 持久化条目（NSColor 不 Codable → hex 字符串；枚举存 rawValue）
+    private struct StoredStyle: Codable {
+        var colorHex: String
+        var lineWidth: CGFloat
+        var fillHex: String?
+        var lineStyle: Int
+        var stroked: Bool
+        var arrowStyle: Int
+        var textBold: Bool
+        var textItalic: Bool
+        var textUnderline: Bool
+        var textStrikethrough: Bool
+        var textAlign: Int
+        var numberStyle: Int
+        var stampEmoji: String
+
+        init(_ s: ToolStyle) {
+            colorHex = s.color.hexString
+            lineWidth = s.lineWidth
+            fillHex = s.fillColor?.hexString
+            lineStyle = s.lineStyle.rawValue
+            stroked = s.stroked
+            arrowStyle = s.arrowStyle.rawValue
+            textBold = s.textBold
+            textItalic = s.textItalic
+            textUnderline = s.textUnderline
+            textStrikethrough = s.textStrikethrough
+            textAlign = s.textAlign.rawValue
+            numberStyle = s.numberStyle.rawValue
+            stampEmoji = s.stampEmoji
+        }
+
+        var style: ToolStyle {
+            var s = ToolStyle()
+            s.color = NSColor(hex: colorHex)
+            s.lineWidth = lineWidth
+            s.fillColor = fillHex.map { NSColor(hex: $0) }
+            s.lineStyle = LineStyle(rawValue: lineStyle) ?? .solid
+            s.stroked = stroked
+            s.arrowStyle = ArrowStyle(rawValue: arrowStyle) ?? .single
+            s.textBold = textBold
+            s.textItalic = textItalic
+            s.textUnderline = textUnderline
+            s.textStrikethrough = textStrikethrough
+            s.textAlign = TextAlign(rawValue: textAlign) ?? .leading
+            s.numberStyle = NumberStyle(rawValue: numberStyle) ?? .numeric
+            s.stampEmoji = stampEmoji
+            return s
+        }
+    }
+
+    private func persistStyles() {
+        let dict = Dictionary(
+            uniqueKeysWithValues: toolStyles.map { ($0.rawValue, StoredStyle($1)) }
+        )
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: Self.styleStorageKey)
+        }
+    }
+
+    private func loadStyles() {
+        guard let data = UserDefaults.standard.data(forKey: Self.styleStorageKey),
+              let dict = try? JSONDecoder().decode([String: StoredStyle].self, from: data)
+        else { return }
+        for (raw, stored) in dict {
+            if let tool = Tool(rawValue: raw) {
+                toolStyles[tool] = stored.style
+            }
+        }
     }
 
     @Published var annotations: [Annotation] = []
@@ -889,7 +973,7 @@ final class AnnotationViewModel: ObservableObject {
         guard !text.isEmpty, canvasSize.width > 0, canvasSize.height > 0 else { return }
         let style = style(for: .text)
         let fontSize = max(13, style.lineWidth * 5)
-        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: style.textBold ? .bold : .regular)
         let textSize = NSAttributedString(string: text, attributes: [.font: font]).size()
         let pad: CGFloat = 7
         commit(
@@ -925,7 +1009,7 @@ final class AnnotationViewModel: ObservableObject {
         var after = before
         after.kind = .text(text)
         let fontSize = max(13, after.lineWidth * 5)
-        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: after.textBold ? .bold : .regular)
         let textSize = NSAttributedString(string: text, attributes: [.font: font]).size()
         let pad: CGFloat = 7
         after.rect = CGRect(
@@ -945,3 +1029,4 @@ final class AnnotationViewModel: ObservableObject {
         nextNumber = 1
     }
 }
+
