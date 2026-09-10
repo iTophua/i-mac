@@ -106,7 +106,10 @@ extension ScreenshotEditorView {
     }
 
     private func toolGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: DS.Space.s1) {
+        HStack(spacing: -4) {
+            // 负间距 + 按钮命中框 32 宽（原 28）：命中区互叠 4pt 且布局
+            // 总宽不变（32-4 == 28+4）——点击范围扩大，工具栏/图标视觉
+            // 尺寸零变化（重叠缝的点击归右钮/上层视图）
             content()
         }
         .padding(.horizontal, DS.Space.s1)
@@ -147,7 +150,7 @@ extension ScreenshotEditorView {
             Image(systemName: "cursorarrow.click")
                 .font(.system(size: 13))
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .frame(width: 28, height: 26)
+                .frame(width: 32, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control)
                         .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
@@ -194,7 +197,7 @@ extension ScreenshotEditorView {
                         .foregroundStyle(isSelected ? Color.white : Color.primary)
                 }
             }
-            .frame(width: 28, height: 26)
+            .frame(width: 32, height: 28)
             .background(
                 RoundedRectangle(cornerRadius: DS.Radius.control)
                     .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
@@ -202,7 +205,7 @@ extension ScreenshotEditorView {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            hoverHint = hovering ? tool.hint + " · 再次点击取消" : nil
+            hoverHint = hovering ? "选择模式 · 不落笔 · 点选标注 · 拖空白移动截图" : nil
         }
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
