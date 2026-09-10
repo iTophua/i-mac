@@ -35,6 +35,12 @@ final class EditorHostingView<Content: View>: NSHostingView<Content> {
     var onScrollDelta: ((CGFloat) -> Void)?
     var onMagnify: ((CGFloat) -> Void)?
 
+    /// app 全程不激活（macshot 设计）→ 编辑器窗口常处于"非激活 app 的
+    /// key 窗口"态，用户第一次点击会被系统当作"激活 app"吞掉（工具栏
+    /// 按钮"点两次才中"的根因；全屏路径用空格确认、之前从未点击过我们
+    /// 的窗口，必现）。接受首击：事件直达视图，不被激活点击吃掉
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func scrollWheel(with event: NSEvent) {
         // ⌘+滚轮 = 缩放（仅命中区域；纯滚轮不拦截，避免误触缩放）
         if event.modifierFlags.contains(.command),
@@ -450,6 +456,13 @@ final class ScreenshotModule: AppModule {
         // 无 NSApp.activate——曾靠 activate 抢焦点，收遮罩的 orderOut 又把
         // 激活权抖回旧 app，编辑器键盘全哑，整场焦点战是这一切的根源）
         window.makeKeyAndOrderFront(nil)
+        // **编辑器阶段激活 app**（选区阶段绝不激活，焦点战只源于那一程）：
+        // 后台 app 的 key 窗口上 SwiftUI hover 跟踪不触发、首次点击被系统
+        // 当"激活点击"吞掉——全屏路径用空格确认（纯键盘），进编辑器前从
+        // 未点击过我们的窗口，必现"工具栏无 hover 提示、按钮点两次才中"。
+        // 激活时机在遮罩全收之后，无 orderOut 抖动；编辑器退出时焦点
+        // 自然回落原 app。EditorHostingView.acceptsFirstMouse 双保险
+        NSApp.activate(ignoringOtherApps: true)
         editorWindow = window
         shotLog("editor 键状态：isKey=\(window.isKeyWindow)（复现 Esc 哑/首击不达按钮时看此行）")
         // 补键保险：全屏会话偶发开窗后未持键（现象即 Esc 失效、第一次
