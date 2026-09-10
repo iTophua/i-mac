@@ -84,11 +84,32 @@ final class ScreenshotModule: AppModule {
     private var quickSaveHotkeyID: UInt32?
     private let selectionController = SelectionController()
     private var editorWindow: NSWindow?
+    /// 编辑器会话内的鼠标点击坐标诊断（区分"点击点偏"与"命中被吃"）
+    private var editorClickDiagMonitor: Any?
+    /// 僵尸窗口安全网：无活动会话时，Esc 落在残留的遮罩/编辑器窗口上
+    /// → 强制收窗。现场证据（旧日志）：存在"遮罩持 key 但键盘监控已拆"
+    /// 的残留态——Esc 全哑、点击只激活窗口，用户只能点按钮逃脱
+    private var zombieGuard: Any?
 
     private init() {}
 
     func activate() {
         shotLog("screenshot 模块 activate()：开始注册热键")
+        // 僵尸窗口安全网（常驻）：无活动会话时 Esc 落在残留遮罩/编辑器
+        // 窗口上 → 强制收窗（残留态里 Esc 全哑、首击只激活窗口的逃生口）
+        zombieGuard = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 53 else { return event }
+            // 活动会话有自己的 Esc 处理（选区/编辑器监控），此处只兜残留
+            guard self.selectionController.selectionState == nil,
+                  self.editorWindow == nil,
+                  let window = event.window,
+                  window is SelectionOverlayWindow || window is EditorWindow
+            else { return event }
+            shotLog("僵尸安全网：收残留窗口（Esc 逃生）")
+            window.orderOut(nil)
+            self.selectionController.cancel()
+            return nil
+        }
         // 冻结管道预热：启动数秒后后台抓一帧丢弃（SCK 首抓冷启动在
         // 启动期焐掉，首次热键的冻结帧与稳态同速）；不阻塞启动
         Task {
@@ -176,6 +197,10 @@ final class ScreenshotModule: AppModule {
     }
 
     func deactivate() {
+        if let zombieGuard {
+            NSEvent.removeMonitor(zombieGuard)
+        }
+        zombieGuard = nil
         if let hotkeyID {
             HotkeyCenter.shared.unregister(hotkeyID)
         }
@@ -411,11 +436,32 @@ final class ScreenshotModule: AppModule {
             }
         }
         shotLog("editor open：screen=\(Int(screen.frame.width))×\(Int(screen.frame.height))")
+        // 会话点击诊断：编辑器窗口上每次左键点击记坐标（AppKit 左下原点）。
+        // 复现"点复制没反应"时看日志：坐标在按钮区域 → 命中被吃；
+        // 坐标偏离按钮 → 点偏（命中区已加大到 40×34）
+        editorClickDiagMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if let win = event.window, win === window {
+                let p = event.locationInWindow
+                shotLog("editor 左键点击：x=\(Int(p.x)) y=\(Int(p.y))")
+            }
+            return event
+        }
         // nonactivating 面板：makeKey 拿键盘但**不激活 app**（macshot 全程
         // 无 NSApp.activate——曾靠 activate 抢焦点，收遮罩的 orderOut 又把
         // 激活权抖回旧 app，编辑器键盘全哑，整场焦点战是这一切的根源）
         window.makeKeyAndOrderFront(nil)
         editorWindow = window
+        shotLog("editor 键状态：isKey=\(window.isKeyWindow)（复现 Esc 哑/首击不达按钮时看此行）")
+        // 补键保险：全屏会话偶发开窗后未持键（现象即 Esc 失效、第一次
+        // 点击只激活窗口不达按钮）——下一拍复查，未持键则重新 makeKey
+        DispatchQueue.main.async { [weak window] in
+            guard let window else { return }
+            if !window.isKeyWindow {
+                shotLog("editor 未持键：补 makeKey")
+                window.makeKeyAndOrderFront(nil)
+                shotLog("editor 补键后 isKey=\(window.isKeyWindow)")
+            }
+        }
     }
 
     @objc private func startCaptureFromMenu() {

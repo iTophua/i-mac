@@ -121,7 +121,10 @@ extension ScreenshotEditorView {
             Image(systemName: icon)
                 .font(.system(size: 13))
                 .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
-                .frame(width: 26, height: 24)
+                // 命中区 40×34（原 26×24）：工具栏按钮小，用户快速点击
+                // 容易偏 1~2px 点空（全屏截图从远处移来第一次点击尤其
+                // 常见——"点第一次没反应"的高概率来源）；图标仍居中
+                .frame(width: 40, height: 34)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
