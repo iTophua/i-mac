@@ -397,6 +397,10 @@ final class ScreenshotModule: AppModule {
                 shotLog("onDismiss：退出编辑器（按钮/Esc/右键触发）")
                 window?.orderOut(nil)
                 self.editorWindow = nil
+                // 编辑器期间的临时 .regular 在此还原（菜单栏应用形态）
+                if NSApp.activationPolicy() == .regular {
+                    NSApp.setActivationPolicy(.accessory)
+                }
             },
             onRegionDidChange: { [weak self] swiftRect in
                 // 选区变化：更新贴图尺寸基准（SwiftUI 左上 → AppKit 左下）
@@ -438,6 +442,9 @@ final class ScreenshotModule: AppModule {
                 }
                 window.orderOut(nil)
                 self.editorWindow = nil
+                if NSApp.activationPolicy() == .regular {
+                    NSApp.setActivationPolicy(.accessory)
+                }
                 return nil
             }
         }
@@ -456,13 +463,17 @@ final class ScreenshotModule: AppModule {
         // 无 NSApp.activate——曾靠 activate 抢焦点，收遮罩的 orderOut 又把
         // 激活权抖回旧 app，编辑器键盘全哑，整场焦点战是这一切的根源）
         window.makeKeyAndOrderFront(nil)
-        // **编辑器阶段激活 app**（选区阶段绝不激活，焦点战只源于那一程）：
-        // 后台 app 的 key 窗口上 SwiftUI hover 跟踪不触发、首次点击被系统
-        // 当"激活点击"吞掉——全屏路径用空格确认（纯键盘），进编辑器前从
-        // 未点击过我们的窗口，必现"工具栏无 hover 提示、按钮点两次才中"。
-        // 激活时机在遮罩全收之后，无 orderOut 抖动；编辑器退出时焦点
-        // 自然回落原 app。EditorHostingView.acceptsFirstMouse 双保险
+        // **编辑器阶段真正激活 app**（选区阶段绝不激活，焦点战只源于那一
+        // 程）：后台 app 的 key 窗口上 SwiftUI hover 跟踪不触发、首次点击
+        // 被系统当"激活点击"吞掉——全屏路径用空格确认（纯键盘），进编辑
+        // 器前从未点击过我们的窗口，必现"工具栏无 hover 提示、按钮点两次
+        // 才中"。activate() 在新版系统对后台 app 会被静默忽略（实测），
+        // 唯一可靠激活 = 临时切 .regular（policy 切换本身把 app 带前台）。
+        // 编辑器 screenSaver 层盖住菜单栏/Dock，视觉零副作用；退出时切回
+        // .accessory（见 closeEditorWindow）
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        shotLog("editor 激活：isActive=\(NSApp.isActive)")
         editorWindow = window
         shotLog("editor 键状态：isKey=\(window.isKeyWindow)（复现 Esc 哑/首击不达按钮时看此行）")
         // 补键保险：全屏会话偶发开窗后未持键（现象即 Esc 失效、第一次
