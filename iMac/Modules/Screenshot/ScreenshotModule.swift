@@ -448,9 +448,7 @@ final class ScreenshotModule: AppModule {
         // 复用遮罩窗口换 contentView 后必须重指 firstResponder：默认仍指向
         // 已移除的旧遮罩 hosting（悬空）——SwiftUI 的手势/hover 绑定
         // responder 链，悬空时整个交互层僵死（mouseDown 能到 AppKit 但
-        // 按钮/onHover 全不响应；键盘监控不走 responder 所以 Esc 正常）。
-        // 换 contentView 的时机竞争决定悬空与否 = "偶尔中招"的来源
-        window.makeFirstResponder(hosting)
+        // 按钮/onHover 全不响应；键盘监控不走 responder 所以 Esc 正常）
         if gapEscMonitor == nil {
             // 视图 onAppear 尚未跑（contentView 刚挂上）：装临时监控
             gapEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -494,17 +492,20 @@ final class ScreenshotModule: AppModule {
         // nonactivating 面板：makeKey 拿键盘但**不激活 app**（macshot 全程
         // 无 NSApp.activate——曾靠 activate 抢焦点，收遮罩的 orderOut 又把
         // 激活权抖回旧 app，编辑器键盘全哑，整场焦点战是这一切的根源）
-        window.makeKeyAndOrderFront(nil)
-        // **编辑器阶段真正激活 app**（选区阶段绝不激活，焦点战只源于那一
-        // 程）：后台 app 的 key 窗口上 SwiftUI hover 跟踪不触发、首次点击
-        // 被系统当"激活点击"吞掉——全屏路径用空格确认（纯键盘），进编辑
-        // 器前从未点击过我们的窗口，必现"工具栏无 hover 提示、按钮点两次
-        // 才中"。activate() 在新版系统对后台 app 会被静默忽略（实测），
-        // 唯一可靠激活 = 临时切 .regular（policy 切换本身把 app 带前台）。
-        // 编辑器 screenSaver 层盖住菜单栏/Dock，视觉零副作用；退出时切回
-        // .accessory（见 closeEditorWindow）
+        //
+        // 上屏时序（防 SwiftUI 事件系统偶发不 attach——死会话现场：渲染
+        // 在、mouseDown 到达 hosting、responder/key/active 全对，但
+        // hover/按钮/光标全死 = SwiftUI 内部 tracking 未挂上窗口）：
+        // 1) contentView 替换后立即同步布局一轮（不等 runloop）
+        // 2) 先切 policy 激活 app、后上屏窗口——系统消化 policy 与窗口
+        //    排序/SwiftUI attach 并发是时序竞争的温床
+        // 3) makeKey → firstResponder → 立即合成首帧
+        hosting.layoutSubtreeIfNeeded()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(hosting)
+        window.displayIfNeeded()
         shotLog("editor 激活：isActive=\(NSApp.isActive)")
         editorWindow = window
         shotLog("editor 键状态：isKey=\(window.isKeyWindow)（复现 Esc 哑/首击不达按钮时看此行）")

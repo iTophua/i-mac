@@ -332,6 +332,17 @@ struct ScreenshotEditorView: View {
                 regionRect = initialCanvas
             }
             shotLog("editor onAppear：region=\(Int(regionRect.width))×\(Int(regionRect.height))@(\(Int(regionRect.minX)),\(Int(regionRect.minY)))")
+            // 兜底：SwiftUI 树建好后再幂等重抬一次窗口+responder——强制
+            // AppKit 重新评估 tracking/事件挂载（"上屏但事件系统未挂"的
+            // 偶发僵死兜底；已 key 已 responder 时为无害空操作）
+            DispatchQueue.main.async {
+                if let win = NSApp.windows.first(where: { $0.contentView is NSHostingView<ScreenshotEditorView> }) {
+                    win.makeKeyAndOrderFront(nil)
+                    if let hosting = win.contentView {
+                        win.makeFirstResponder(hosting)
+                    }
+                }
+            }
             // 键盘统一走 NSEvent monitor（SwiftUI onKeyPress 依赖焦点链，
             // 焦点在滑杆/按钮/输入框时收不到——空格曾因此失效）
             escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
