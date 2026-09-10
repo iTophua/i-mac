@@ -141,7 +141,10 @@ extension ScreenshotEditorView {
         }
     }
 
-    /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除
+    /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除。
+    /// 选中态 = 图标染主色 + 底部小圆点（不用大色块——视觉膨胀且与
+    /// 邻钮拥挤）。contentShape 必须：否则可点/hover 区域只有图标
+    /// 字形像素，周边点击无效、hover 串到相邻按钮
     private var selectModeButton: some View {
         let isSelected = viewModel.currentTool == nil
         return Button {
@@ -149,12 +152,17 @@ extension ScreenshotEditorView {
         } label: {
             Image(systemName: "cursorarrow.click")
                 .font(.system(size: 13))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 .frame(width: 32, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: DS.Radius.control)
-                        .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
-                )
+                .overlay(alignment: .bottom) {
+                    if isSelected {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 3, height: 3)
+                            .offset(y: 1)
+                    }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -173,11 +181,19 @@ extension ScreenshotEditorView {
             Group {
                 switch tool {
                 case .number:
+                    // 序号圆片：选中加 accent 外圈（原"白底彩字"反色在无
+                    // 色块选中态下显得突兀）
                     Text("\(viewModel.nextNumber)")
                         .font(.caption.bold())
                         .frame(width: 18, height: 18)
-                        .background(Circle().fill(isSelected ? Color.white : numberColor))
-                        .foregroundStyle(isSelected ? numberColor : .white)
+                        .background(Circle().fill(numberColor))
+                        .foregroundStyle(.white)
+                        .overlay {
+                            if isSelected {
+                                Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
+                                    .frame(width: 22, height: 22)
+                            }
+                        }
                 case .stamp:
                     // C5：Emoji 按钮直接显示当前表情
                     Text(viewModel.style(for: .stamp).stampEmoji)
@@ -186,26 +202,34 @@ extension ScreenshotEditorView {
                     // 标注工具惯例的 T 字图标
                     Text("T")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 case .blur:
                     Image(systemName: "drop.fill")
                         .font(.system(size: 13))
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 default:
                     Image(systemName: tool.symbolName)
                         .font(.system(size: 13))
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 }
             }
             .frame(width: 32, height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: DS.Radius.control)
-                    .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear))
-            )
+            .overlay(alignment: .bottom) {
+                // 选中态小圆点（轻量指示，不用大色块——视觉膨胀且拥挤）
+                if isSelected {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 3, height: 3)
+                        .offset(y: 1)
+                }
+            }
+            // contentShape 必须：否则可点/hover 区域只有图标字形像素
+            //（SF Symbol 线条），周边点击无效、hover 串到相邻按钮
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            hoverHint = hovering ? "选择模式 · 不落笔 · 点选标注 · 拖空白移动截图" : nil
+            hoverHint = hovering ? tool.hint + " · 再次点击取消" : nil
         }
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
