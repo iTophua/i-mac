@@ -132,6 +132,9 @@ extension ScreenshotEditorView {
         // 不用 .help（系统 tooltip 延迟长、跟着鼠标漂）——说明统一走
         // 工具栏下方的即时提示条（hoverHint）
         .onHover { hovering in
+            if help.contains("复制") {
+                shotLog("hover 复制按钮：\(hovering)（hover 是否到达按钮的诊断）")
+            }
             hoverHint = hovering ? help : nil
         }
     }

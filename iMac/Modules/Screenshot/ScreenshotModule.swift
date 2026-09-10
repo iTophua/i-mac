@@ -41,6 +41,18 @@ final class EditorHostingView<Content: View>: NSHostingView<Content> {
     /// 的窗口，必现）。接受首击：事件直达视图，不被激活点击吃掉
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// 分层诊断：mouseDown 到达 hosting 视图时的命中目标 + 窗口状态。
+    /// 复现"首击被吞"时对照 editor 左键点击（local monitor）日志：
+    /// monitor 有 + 本行无 → 事件被窗口/AppKit 层吞；
+    /// 本行有 + 按钮不触发 → SwiftUI 内部（手势/命中）吞
+    override func mouseDown(with event: NSEvent) {
+        let target = hitTest(event.locationInWindow)
+        let typeName = target.map { String(describing: type(of: $0)) } ?? "nil"
+        let responder = window?.firstResponder.map { String(describing: type(of: $0)).prefix(50) } ?? "nil"
+        shotLog("hosting mouseDown：hit=\(typeName.prefix(60)) window=\(window?.isKeyWindow == true ? "key" : "非key") app=\(NSApp.isActive ? "active" : "后台") responder=\(responder)")
+        super.mouseDown(with: event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         // ⌘+滚轮 = 缩放（仅命中区域；纯滚轮不拦截，避免误触缩放）
         if event.modifierFlags.contains(.command),
@@ -430,6 +442,12 @@ final class ScreenshotModule: AppModule {
         )
         let hosting = EditorHostingView(rootView: contentView)
         window.contentView = hosting
+        // 复用遮罩窗口换 contentView 后必须重指 firstResponder：默认仍指向
+        // 已移除的旧遮罩 hosting（悬空）——SwiftUI 的手势/hover 绑定
+        // responder 链，悬空时整个交互层僵死（mouseDown 能到 AppKit 但
+        // 按钮/onHover 全不响应；键盘监控不走 responder 所以 Esc 正常）。
+        // 换 contentView 的时机竞争决定悬空与否 = "偶尔中招"的来源
+        window.makeFirstResponder(hosting)
         if gapEscMonitor == nil {
             // 视图 onAppear 尚未跑（contentView 刚挂上）：装临时监控
             gapEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
