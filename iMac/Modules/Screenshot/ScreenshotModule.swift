@@ -412,6 +412,14 @@ final class ScreenshotModule: AppModule {
                 //（实测：新编辑器交互全哑、点击落在旧窗口上）
                 self?.editorWindow?.orderOut(nil)
                 self?.editorWindow = nil
+                // 终极兜底：一切**可见的**编辑器窗口全部离屏——任何路径
+                // 被误拉起的历史孤儿（死状态、无法正常退出）在此一并收掉，
+                // Esc 永远能退干净
+                for stale in NSApp.windows
+                where stale.isVisible && stale.contentView is NSHostingView<ScreenshotEditorView> {
+                    shotLog("onDismiss：额外收可见编辑器窗口 \(stale.frame)")
+                    stale.orderOut(nil)
+                }
                 // 编辑器期间的临时 .regular 在此还原（菜单栏应用形态）
                 if NSApp.activationPolicy() == .regular {
                     NSApp.setActivationPolicy(.accessory)
@@ -480,8 +488,11 @@ final class ScreenshotModule: AppModule {
             }
         }
         // 会话点击诊断：编辑器窗口上每次左键点击记坐标（AppKit 左下原点）。
-        // 复现"点复制没反应"时看日志：坐标在按钮区域 → 命中被吃；
-        // 坐标偏离按钮 → 点偏（命中区已加大到 40×34）
+        // 先卸旧再装新：monitor 闭包强捕获 window——不卸载则旧编辑器窗口
+        // 永不释放（孤儿池），任何全局窗口搜索都会命中它们
+        if let editorClickDiagMonitor {
+            NSEvent.removeMonitor(editorClickDiagMonitor)
+        }
         editorClickDiagMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
             if let win = event.window, win === window {
                 let p = event.locationInWindow

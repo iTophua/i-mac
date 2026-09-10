@@ -334,9 +334,14 @@ struct ScreenshotEditorView: View {
             shotLog("editor onAppear：region=\(Int(regionRect.width))×\(Int(regionRect.height))@(\(Int(regionRect.minX)),\(Int(regionRect.minY)))")
             // 兜底：SwiftUI 树建好后再幂等重抬一次窗口+responder——强制
             // AppKit 重新评估 tracking/事件挂载（"上屏但事件系统未挂"的
-            // 偶发僵死兜底；已 key 已 responder 时为无害空操作）
+            // 偶发僵死兜底；已 key 已 responder 时为无害空操作）。
+            // 只作用于当前 key 窗口——绝不能用 first(where:) 全局找编辑器
+            // 窗口：退出窗口被监控闭包强引用不释放，全局搜索会命中历史
+            // 孤儿并 makeKeyAndOrderFront 把它拉回屏幕（"截图完成后又
+            // 重新进入截图页"的元凶，孤儿是死状态且无法退出）
             DispatchQueue.main.async {
-                if let win = NSApp.windows.first(where: { $0.contentView is NSHostingView<ScreenshotEditorView> }) {
+                if let win = NSApp.keyWindow,
+                   win.contentView is NSHostingView<ScreenshotEditorView> {
                     win.makeKeyAndOrderFront(nil)
                     if let hosting = win.contentView {
                         win.makeFirstResponder(hosting)
