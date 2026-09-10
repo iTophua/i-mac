@@ -123,7 +123,7 @@ final class ScreenshotModule: AppModule {
                   let window = event.window,
                   window is SelectionOverlayWindow || window is EditorWindow
             else { return event }
-            shotLog("僵尸安全网：收残留窗口（Esc 逃生）")
+            shotLog("僵尸安全网：收残留窗口 \(type(of: window)) \(window.frame)（Esc 逃生）")
             window.orderOut(nil)
             self.selectionController.cancel()
             return nil
@@ -405,10 +405,13 @@ final class ScreenshotModule: AppModule {
             initialCanvas: initialCanvas,
             windowSwiftOrigin: windowSwiftOrigin,
             windowSwiftSize: screen.frame.size,
-            onDismiss: { [weak window] in
+            onDismiss: { [weak self] in
                 shotLog("onDismiss：退出编辑器（按钮/Esc/右键触发）")
-                window?.orderOut(nil)
-                self.editorWindow = nil
+                // 强引用链收窗：此前 [weak window]——窗口若提前失去强引用
+                // orderOut 被静默跳过，孤儿窗口留在屏上吞吃后续会话的点击
+                //（实测：新编辑器交互全哑、点击落在旧窗口上）
+                self?.editorWindow?.orderOut(nil)
+                self?.editorWindow = nil
                 // 编辑器期间的临时 .regular 在此还原（菜单栏应用形态）
                 if NSApp.activationPolicy() == .regular {
                     NSApp.setActivationPolicy(.accessory)
@@ -467,6 +470,17 @@ final class ScreenshotModule: AppModule {
             }
         }
         shotLog("editor open：screen=\(Int(screen.frame.width))×\(Int(screen.frame.height))")
+        // 清场：一切孤儿遮罩/编辑器窗口强制离屏——上会话任何路径漏收的
+        // 残留窗口会盖在屏上吞吃本会话的点击/hover（实测：新编辑器交互
+        // 全哑，点击其实落在旧窗口上）。新窗口本身排除；finishSession
+        // 随后再收其余遮罩（orderOut 幂等，双收无害）
+        for orphan in NSApp.windows
+        where orphan !== window && (orphan is SelectionOverlayWindow || orphan is EditorWindow) {
+            if orphan.isVisible {
+                shotLog("清场：收孤儿窗口 \(type(of: orphan)) \(orphan.frame)")
+                orphan.orderOut(nil)
+            }
+        }
         // 会话点击诊断：编辑器窗口上每次左键点击记坐标（AppKit 左下原点）。
         // 复现"点复制没反应"时看日志：坐标在按钮区域 → 命中被吃；
         // 坐标偏离按钮 → 点偏（命中区已加大到 40×34）
