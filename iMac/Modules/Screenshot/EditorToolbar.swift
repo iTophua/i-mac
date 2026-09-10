@@ -8,7 +8,7 @@ import SwiftUI
 extension ScreenshotEditorView {
     /// 工具条（右下角固定常驻，纯图标 + hover/help 提示；样式走内联面板）
     var toolbar: some View {
-        HStack(spacing: DS.Space.s2) {
+        HStack(spacing: DS.Space.s1) {
                 // 标注工具组（首位"选择模式"= 无工具态：不落笔，只点选/
                 // 拖动/删除标注、拖空白移动区域。选择能力已融合进各工具
                 //（工具态点/拖标注=选中编辑，空白落笔），此按钮用于纯改图；
@@ -121,10 +121,9 @@ extension ScreenshotEditorView {
             Image(systemName: icon)
                 .font(.system(size: 13))
                 .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
-                // 命中区 40×34（原 26×24）：工具栏按钮小，用户快速点击
-                // 容易偏 1~2px 点空（全屏截图从远处移来第一次点击尤其
-                // 常见——"点第一次没反应"的高概率来源）；图标仍居中
-                .frame(width: 40, height: 34)
+                // 命中区 32×30（原 26×24 太小易点偏；40×34 又让图标间距
+                // 视觉过宽——取中），图标居中
+                .frame(width: 32, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

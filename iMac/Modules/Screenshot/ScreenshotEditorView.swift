@@ -65,6 +65,8 @@ struct ScreenshotEditorView: View {
     /// 文字输入中的内容（nil = 未输入；AnnotationCanvas 手柄光标也读它）
     @State var textInput: String?
     @State private var textInputPosition: CGPoint?
+    /// 双击编辑中的文字标注 id（nil = 新建输入）；确认时更新而非新建
+    @State private var editingTextID: UUID?
     @FocusState private var textFocused: Bool
     /// 完成动作防重入：复制/保存/贴图任一开始即置位——双击按钮或
     /// 按钮+⌘↩ 连发时只执行一次（此前每次点击都全套重活+重复入库，
@@ -508,6 +510,7 @@ struct ScreenshotEditorView: View {
         if textInput != nil {
             textInput = nil
             textInputPosition = nil
+            editingTextID = nil
         } else {
             onDismiss()
         }
@@ -572,6 +575,11 @@ struct ScreenshotEditorView: View {
                     commitTextInput()
                     viewModel.selectTool(.text) // 继续打字：保持文字工具
                     openTextInput(at: normalize(location, in: geometry.size))
+                } else if viewModel.select(at: normalize(location, in: geometry.size)),
+                          let selected = viewModel.selectedAnnotation,
+                          case .text = selected.kind {
+                    // 双击文字标注 → 回填内容原位编辑（改完可继续双击再改）
+                    beginEditTextEditing(selected)
                 }
             }
             .gesture(
@@ -1128,17 +1136,35 @@ struct ScreenshotEditorView: View {
         guard let point else { return }
         textInputPosition = point
         textInput = ""
+        editingTextID = nil
         DispatchQueue.main.async { textFocused = true }
     }
 
-    /// 确认当前文字输入（⌘Enter / 点击别处时调用）
+    /// 双击文字标注 → 原位重开输入框编辑（内容回填，确认后更新标注）
+    private func beginEditTextEditing(_ annotation: Annotation) {
+        guard case .text(let existing) = annotation.kind else { return }
+        editingTextID = annotation.id
+        textInput = existing
+        // 输入框锚到标注左上角（两者同用归一化坐标）
+        textInputPosition = CGPoint(x: annotation.rect.minX, y: annotation.rect.minY)
+        DispatchQueue.main.async { textFocused = true }
+    }
+
+    /// 确认当前文字输入（⌘Enter / 点击别处时调用）：
+    /// 双击编辑态 = 更新既有标注（清空文字 = 删除）；否则新建
     private func commitTextInput() {
-        defer {
-            textInput = nil
-            textInputPosition = nil
+        let editingID = editingTextID
+        let text = textInput?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let position = textInputPosition
+        editingTextID = nil
+        textInput = nil
+        textInputPosition = nil
+        guard let text, let position else { return }
+        if let editingID {
+            viewModel.updateText(editingID, to: text, canvasSize: canvasSize)
+        } else if !text.isEmpty {
+            viewModel.addText(text, at: position, canvasSize: canvasSize)
         }
-        guard let text = textInput, !text.isEmpty, let position = textInputPosition else { return }
-        viewModel.addText(text, at: position, canvasSize: canvasSize)
         // 工具常驻：文字确认后保持文字工具（连续放多处文字不重选工具）
     }
 

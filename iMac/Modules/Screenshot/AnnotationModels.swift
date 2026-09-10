@@ -199,7 +199,7 @@ final class AnnotationViewModel: ObservableObject {
             case .arrow: return "箭头 · 从起点拖向终点（⇧ 锁定角度；面板可换单线/双头/粗旗）"
             case .line: return "直线 · 拖拽绘制（⇧ 锁定角度）"
             case .pen: return "画笔 · 按住自由绘制"
-            case .text: return "文字 · 点击画面输入；Enter 换行，⌘Enter/点击空白确认，Esc 取消；粗细决定字号"
+            case .text: return "文字 · 点击画面输入；双击文字标注可修改；Enter 换行，⌘Enter/点击空白确认，Esc 取消"
             case .mosaic: return "马赛克 · 拖选区域；粗细=粒度"
             case .blur: return "模糊 · 拖选区域；粗细=强度"
             case .number: return "序号 · 点击放置递增数字；面板可改起始值与格式（1/I/A/a）"
@@ -251,6 +251,7 @@ final class AnnotationViewModel: ObservableObject {
         case add(Annotation)                            // 新增（画完/文字/序号/⌥复制）
         case remove(Int, Annotation)                    // 删除（记原位）
         case clear(removed: [Annotation], number: Int)  // 清空
+        case textEdit(before: Annotation, after: Annotation) // 文字标注双击改字（按 id 定位）
     }
     private var undoStack: [HistoryOp] = []
     private var redoStack: [HistoryOp] = []
@@ -671,6 +672,10 @@ final class AnnotationViewModel: ObservableObject {
                 annotations = removed
                 nextNumber = number
             }
+        case .textEdit(let before, let after):
+            if let index = annotations.firstIndex(where: { $0.id == before.id }) {
+                annotations[index] = redo ? after : before
+            }
         }
     }
 
@@ -903,6 +908,34 @@ final class AnnotationViewModel: ObservableObject {
                 stroked: style.stroked
             )
         )
+    }
+
+    /// 双击编辑既有文字标注：更新内容并按新文字重算包围框（左上角
+    /// 不动）；文字清空 = 删除该标注。可撤销（textEdit 一步）
+    func updateText(_ id: UUID, to text: String, canvasSize: CGSize) {
+        guard let index = annotations.firstIndex(where: { $0.id == id }),
+              case .text = annotations[index].kind else { return }
+        guard !text.isEmpty, canvasSize.width > 0, canvasSize.height > 0 else {
+            let removed = annotations.remove(at: index)
+            push(.remove(index, removed))
+            if selectedID == id { selectedID = nil }
+            return
+        }
+        let before = annotations[index]
+        var after = before
+        after.kind = .text(text)
+        let fontSize = max(13, after.lineWidth * 5)
+        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let textSize = NSAttributedString(string: text, attributes: [.font: font]).size()
+        let pad: CGFloat = 7
+        after.rect = CGRect(
+            x: before.rect.minX,
+            y: before.rect.minY,
+            width: (textSize.width + pad * 2) / canvasSize.width,
+            height: (textSize.height + pad * 2) / canvasSize.height
+        )
+        annotations[index] = after
+        push(.textEdit(before: before, after: after))
     }
 
     func clearAll() {
