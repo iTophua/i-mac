@@ -15,6 +15,7 @@ enum AnnotationExporter {
             return base
         }
         let scale = max(1, CGFloat(baseCG.width) / max(size.width, 1))
+        shotLog("导出诊断：base=\(baseCG.width)×\(baseCG.height)px size=\(Int(size.width))×\(Int(size.height))pt scale=\(scale) → 画布=\(Int((size.width*scale).rounded()))×\(Int((size.height*scale).rounded()))px")
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: Int((size.width * scale).rounded()),

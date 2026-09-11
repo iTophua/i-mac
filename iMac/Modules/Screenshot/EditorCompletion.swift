@@ -42,6 +42,7 @@ extension ScreenshotEditorView {
         }
         let scaleX = CGFloat(cg.width) / max(frozenFrame.width, 1)
         let scaleY = CGFloat(cg.height) / max(frozenFrame.height, 1)
+        shotLog("成图诊断：冻结帧=\(cg.width)×\(cg.height)px frame=\(Int(frozenFrame.width))×\(Int(frozenFrame.height))pt scaleX=\(String(format: "%.3f", scaleX))")
         // 裁剪 = 区域相对冻结帧的**左上偏移** × 像素比（CG 裁剪坐标原点在
         // 图像左上）。曾误用 (frozenFrame.maxY - regionRect.maxY)（=区域下方
         // 留白），导致成图整体下移——"最终图与选定区域不符"的根因。
@@ -195,23 +196,34 @@ extension ScreenshotEditorView {
     }
 
     /// 另存为并退出（D2：PNG / JPEG，JPEG 质量 0.92；美化开时为美化成图）。
-    /// 编码与写盘在后台（保存大图也几百 ms，不再阻塞退出）
+    /// 编码与写盘在后台（保存大图也几百 ms，不再阻塞退出）。
+    /// 保存框必须以编辑器窗口的 **sheet** 弹出：编辑器遮罩在 screenSaver
+    /// 层盖满全屏，NSSavePanel 默认层级会被整体挡住——runModal 看似
+    /// "点了没反应"（面板其实开了，藏在遮罩后面）；sheet 挂在编辑器
+    /// 窗口上、继承其层级，必定可见
     func saveAction() {
         guard !isCompleting else { return }
+        guard let hostWindow = NSApp.windows.first(where: { $0.isVisible && $0 is EditorWindow })
+            ?? NSApp.keyWindow else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
         panel.directoryURL = FileManager.default.urls(
             for: .picturesDirectory, in: .userDomainMask
         ).first
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         isCompleting = true
-        let image = exportImage
-        ShotHistoryStore.shared.recordAsync(image)
-        DispatchQueue.global(qos: .userInitiated).async {
-            Self.writeImage(image, to: url)
+        panel.beginSheetModal(for: hostWindow) { response in
+            guard response == .OK, let url = panel.url else {
+                isCompleting = false // 取消保存：回编辑器继续
+                return
+            }
+            let image = exportImage
+            ShotHistoryStore.shared.recordAsync(image)
+            DispatchQueue.global(qos: .userInitiated).async {
+                Self.writeImage(image, to: url)
+            }
+            onDismiss()
         }
-        onDismiss()
     }
 
     /// 按扩展名编码写盘（png 无损 / jpeg 质量 0.92 / 其他按 png）。
