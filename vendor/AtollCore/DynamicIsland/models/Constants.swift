@@ -840,6 +840,8 @@ extension Defaults.Keys {
     static let keepAwakeEnabled = Key<Bool>("keepAwakeEnabled", default: false)
     /// 屏幕常亮：改用阻止显示熄灭的断言（显示不灭蕴含系统不休眠）
     static let keepAwakeAlsoDisplay = Key<Bool>("keepAwakeAlsoDisplay", default: false)
+    /// 灵动岛头部快捷开关（取色器左侧咖啡杯按钮）是否显示
+    static let showKeepAwakeHeaderToggle = Key<Bool>("showKeepAwakeHeaderToggle", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
     static let releaseName = Key<String>("releaseName", default: "Kaafu")

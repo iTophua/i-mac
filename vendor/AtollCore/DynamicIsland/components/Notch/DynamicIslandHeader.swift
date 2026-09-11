@@ -40,6 +40,8 @@ struct DynamicIslandHeader: View {
     @Default(.showBatteryPercentInside) var showBatteryPercentInside
     @Default(.showMinimalisticBatteryIndicator) var showMinimalisticBatteryIndicator
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
+    @Default(.showKeepAwakeHeaderToggle) var showKeepAwakeHeaderToggle
+    @Default(.keepAwakeEnabled) var keepAwakeEnabled
     
     var body: some View {
         HStack(spacing: 0) {
@@ -133,6 +135,31 @@ struct DynamicIslandHeader: View {
                         }
                     }
                     
+                    // 快捷开关：防休眠（取色器左侧；点亮 = 断言生效中）
+                    if showKeepAwakeHeaderToggle {
+                        Button {
+                            Defaults[.keepAwakeEnabled] = !keepAwakeEnabled
+                            CaffeineManager.shared.refresh()
+                            coordinator.toggleSneakPeek(
+                                status: true,
+                                type: .caffeine,
+                                duration: 2.0,
+                                value: !keepAwakeEnabled ? 1 : 0
+                            )
+                        } label: {
+                            Capsule()
+                                .fill(keepAwakeEnabled ? Color.green.opacity(0.28) : .black)
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    Image(systemName: "cup.and.saucer.fill")
+                                        .foregroundColor(keepAwakeEnabled ? .green : .white)
+                                        .imageScale(.medium)
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help(keepAwakeEnabled ? "防休眠：已开启（点按关闭）" : "防休眠：已关闭（点按开启）")
+                    }
+
                     // ColorPicker button
                     if Defaults[.enableColorPickerFeature] && showColorPickerIcon{
                         Button(action: {

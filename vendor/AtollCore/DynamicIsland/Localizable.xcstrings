@@ -110958,6 +110958,28 @@
         }
       }
     },
+    "Show quick toggle in island header": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show quick toggle in island header"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在灵动岛头部显示快捷开关"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在灵动岛头部显示快捷开关"
+          }
+        }
+      }
+    },
     "Show shuffle and repeat buttons": {
       "comment": "merge:ko:alt='임의 재생 및 반복 버튼 표시'",
       "extractionState": "stale",

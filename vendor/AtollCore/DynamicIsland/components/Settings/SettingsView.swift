@@ -1241,6 +1241,10 @@ struct AtollGeneralSettings: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Keep the display awake as well"))
+                Defaults.Toggle(key: .showKeepAwakeHeaderToggle) {
+                    Text("Show quick toggle in island header")
+                }
+                .settingsHighlight(id: highlightID("Show quick toggle in island header"))
             } header: {
                 Text("Caffeine")
             } footer: {
