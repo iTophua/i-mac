@@ -206,16 +206,19 @@ final class LauncherModule: AppModule {
         outsideMonitors.append(
             NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard event.keyCode == 53 else { return }
-                DispatchQueue.main.async { self?.hide() }
+                DispatchQueue.main.async {
+                    // IME 组字中：Esc 先交给输入法取消组字，不关启动台
+                    guard !imeComposing else { return }
+                    self?.hide()
+                }
             }
         )
         outsideMonitors.append(
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                if event.keyCode == 53 {
-                    self?.hide()
-                    return nil
-                }
-                return event
+                guard event.keyCode == 53 else { return event }
+                if imeComposing { return event }
+                self?.hide()
+                return nil
             }
         )
     }

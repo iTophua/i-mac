@@ -1,4 +1,13 @@
+import AppKit
 import SwiftUI
+
+/// 输入法组字中（拼音候选未上屏）：此时回车/方向键/退格/空格都属于
+/// 输入法操作（确认候选/翻页/删拼音字母），面板的按键拦截必须放行，
+/// 否则回车会误启动选中项、Esc 会误关面板。组字期间文本框看似为空，
+/// 仅判断搜索文本会误拦。
+var imeComposing: Bool {
+    (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
+}
 
 /// iMac 设计系统（需求文档 11.2 的 tokens 落地）。
 /// 全 app 统一从这里取半径/间距/投影/描边，容器用 chrome 修饰符保证毛玻璃质感一致。

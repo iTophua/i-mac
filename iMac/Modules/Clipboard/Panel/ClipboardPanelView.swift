@@ -71,13 +71,9 @@ struct iMacClipboardPanelView: View {
 
     // MARK: - 键盘处理
 
-    /// 输入法组字中（拼音候选未上屏）：按键属于输入法（空格选字/退格删字母），
-    /// 不做任何快捷键拦截。组字期间文本框看似为空，仅判断 searchText 会误拦。
-    private var imeComposing: Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
-    }
-
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        // IME 组字中：回车=确认候选、方向键=翻页、退格=删拼音，全部放行
+        if imeComposing { return .ignored }
         let hasCommand = press.modifiers.contains(.command)
 
         switch press.key {
@@ -98,7 +94,6 @@ struct iMacClipboardPanelView: View {
             viewModel.toggleMultiSelect()
             return .handled
         case .delete:
-            if imeComposing { return .ignored }
             let deleted = viewModel.deleteSelectedIfSearchEmpty()
             return deleted ? .handled : .ignored
         default:

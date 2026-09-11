@@ -113,6 +113,9 @@ struct LauncherPanelView: View {
     }
 
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        // IME 组字中（拼音候选未上屏）：全部放行给输入法——
+        // 回车=确认候选、方向键=翻页选字，拦截会误启动选中应用
+        if imeComposing { return .ignored }
         let hasCommand = press.modifiers.contains(.command)
 
         switch press.key {
