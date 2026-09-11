@@ -153,7 +153,9 @@ final class TerminalSessionsViewModel: ObservableObject {
             ofSize: fontSize > 0 ? fontSize : 13,
             weight: .regular
         )
-        view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
+        // 不透明纯黑底：iTerm2 风格深色满铺（曾用半透明叠毛玻璃，现已整体深色化）
+        view.nativeBackgroundColor = .black
+        view.nativeForegroundColor = .white
         view.optionAsMetaKey = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
 
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
@@ -238,84 +240,146 @@ struct TerminalPaneHost: NSViewRepresentable {
 }
 
 /// 键盘命令监控（⌘T 标签 / ⌘D·⇧⌘D 分屏 / ⌘W 关闭）——
-/// 由 TabsView 统一安装/卸载，避免多容器重复响应。
+/// 抽屉与多个独立窗口可同时在场：按第一响应者把命令路由到
+/// 所在容器的 VM，命中不了则回退最近挂载的容器。
 @MainActor
 final class TerminalKeysMonitor {
     private static var monitor: Any?
+    private static var viewModels: [WeakBox] = []
 
     static func install(_ viewModel: TerminalSessionsViewModel) {
+        viewModels.removeAll { $0.viewModel == nil || $0.viewModel === viewModel }
+        viewModels.append(WeakBox(viewModel))
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let key = event.charactersIgnoringModifiers
-            if flags == .command, key == "t" {
-                MainActor.assumeIsolated { viewModel.newSession() }
-                return nil
-            }
-            if flags == .command, key == "d" {
-                MainActor.assumeIsolated { viewModel.splitCurrent(stacked: false) }
-                return nil
-            }
-            if flags == [.command, .shift], key == "d" {
-                MainActor.assumeIsolated { viewModel.splitCurrent(stacked: true) }
-                return nil
-            }
-            if flags == .command, key == "w" {
-                MainActor.assumeIsolated { viewModel.closeCurrent() }
-                return nil
-            }
-            return event
+            MainActor.assumeIsolated { Self.handle(event) }
         }
     }
 
-    static func uninstall() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
+    static func uninstall(_ viewModel: TerminalSessionsViewModel) {
+        viewModels.removeAll { $0.viewModel == nil || $0.viewModel === viewModel }
+        guard viewModels.isEmpty, let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+    }
+
+    private static func handle(_ event: NSEvent) -> NSEvent? {
+        guard let viewModel = viewModel(for: event) else { return event }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let key = event.charactersIgnoringModifiers
+        if flags == .command, key == "t" {
+            viewModel.newSession()
+            return nil
         }
-        monitor = nil
+        if flags == .command, key == "d" {
+            viewModel.splitCurrent(stacked: false)
+            return nil
+        }
+        if flags == [.command, .shift], key == "d" {
+            viewModel.splitCurrent(stacked: true)
+            return nil
+        }
+        if flags == .command, key == "w" {
+            viewModel.closeCurrent()
+            return nil
+        }
+        return event
+    }
+
+    /// 第一响应者落在哪个容器的终端视图里，命令就归谁
+    private static func viewModel(for event: NSEvent) -> TerminalSessionsViewModel? {
+        if let responder = event.window?.firstResponder as? NSView {
+            for box in viewModels.reversed() {
+                guard let viewModel = box.viewModel else { continue }
+                let ownsResponder = viewModel.sessions.contains { session in
+                    session.panes.contains {
+                        $0.view === responder || responder.isDescendant(of: $0.view)
+                    }
+                }
+                if ownsResponder { return viewModel }
+            }
+        }
+        return viewModels.reversed().compactMap(\.viewModel).first
+    }
+
+    private final class WeakBox {
+        weak var viewModel: TerminalSessionsViewModel?
+        init(_ viewModel: TerminalSessionsViewModel?) {
+            self.viewModel = viewModel
+        }
     }
 }
 
 
-/// 标签栏 + 终端区
+/// 标签栏 + 终端区（iTerm2 风格深色满铺：终端占满标签栏以外的全部空间）
 struct TerminalTabsView: View {
     @ObservedObject var viewModel: TerminalSessionsViewModel
+    /// 抽屉容器传入（右上角显示「转独立窗口」按钮）；独立窗口为 nil
+    var onDetach: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: DS.Space.s1) {
-                // 标签
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(viewModel.sessions) { session in
-                            tabChip(session)
-                        }
+            tabBar
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.5)
+            terminalArea
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+        .onAppear { TerminalKeysMonitor.install(viewModel) }
+        .onDisappear { TerminalKeysMonitor.uninstall(viewModel) }
+    }
+
+    // MARK: - 标签栏
+
+    private var tabBar: some View {
+        HStack(spacing: DS.Space.s2) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(viewModel.sessions) { session in
+                        tabChip(session)
                     }
                 }
-                // 新建
-                Button {
-                    viewModel.newSession()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.caption.weight(.medium))
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                .padding(.vertical, 1)
+            }
+            // 新建
+            Button {
+                viewModel.newSession()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.white.opacity(0.10)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("新标签 (⌘T)")
+
+            Spacer(minLength: DS.Space.s2)
+
+            if let onDetach {
+                Text("⌘T 标签 · ⌘D 分屏 · ⌥⇧Space 隐藏")
+                    .font(.caption2)
+                    .foregroundStyle(Color.white.opacity(0.32))
+                    .lineLimit(1)
+                    .fixedSize()
+                Button(action: onDetach) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("新标签 (⌘T)")
+                .help("转为独立窗口（全局终端下次呼出为全新会话）")
             }
-            .padding(.horizontal, DS.Space.s3)
-            .padding(.top, DS.Space.s2)
-            .padding(.bottom, DS.Space.s1)
-
-            Divider().opacity(0.35)
-
-            terminalArea
-                .padding(.horizontal, 6)
-                .padding(.vertical, DS.Space.s1)
         }
-        .onAppear { TerminalKeysMonitor.install(viewModel) }
-        .onDisappear { TerminalKeysMonitor.uninstall() }
+        .padding(.horizontal, DS.Space.s3)
+        .padding(.top, 10)
+        .padding(.bottom, 7)
+        .background(Color.white.opacity(0.045))
     }
 
     @ViewBuilder
@@ -353,17 +417,18 @@ struct TerminalTabsView: View {
 
     private func tabChip(_ session: TerminalSessionsViewModel.Session) -> some View {
         let isSelected = viewModel.selectedID == session.id
-        return HStack(spacing: DS.Space.s1) {
+        return HStack(spacing: 6) {
             Text(session.title)
                 .font(.caption)
+                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.55))
                 .lineLimit(1)
-                .frame(maxWidth: 120)
+                .frame(maxWidth: 140)
             Button {
                 viewModel.close(id: session.id)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(isSelected ? 0.6 : 0.4))
             }
             .buttonStyle(.plain)
             .help("关闭标签 (⌘W)")
@@ -371,8 +436,11 @@ struct TerminalTabsView: View {
         .padding(.horizontal, DS.Space.s2)
         .padding(.vertical, 4)
         .background(
-            Capsule().fill(isSelected ? AnyShapeStyle(Color.primary.opacity(0.12)) : AnyShapeStyle(Color.primary.opacity(0.04)))
+            Capsule().fill(
+                isSelected ? Color.white.opacity(0.16) : Color.white.opacity(0.05)
+            )
         )
+        .contentShape(Capsule())
         .onTapGesture { viewModel.select(session.id) }
         .animation(.easeInOut(duration: 0.12), value: viewModel.selectedID)
     }

@@ -113,36 +113,65 @@ final class TerminalModule: NSObject, AppModule {
 
     func toggleDrawer() {
         if drawer == nil {
-            let hosting = NSHostingView(rootView: TerminalDrawerView(viewModel: drawerSessions))
+            let hosting = NSHostingView(
+                rootView: TerminalDrawerView(
+                    viewModel: drawerSessions,
+                    onDetach: { [weak self] in self?.detachDrawer() }
+                )
+            )
             hosting.autoresizingMask = [.width, .height]
-            drawer = BottomDrawerController(content: hosting, widthFraction: 0.7, height: 420)
+            drawer = BottomDrawerController(content: hosting, widthFraction: 0.85, height: 540)
         }
         drawer?.toggle()
+    }
+
+    // MARK: - 抽屉转独立窗口
+
+    /// 当前全局终端整体转为独立窗口：会话随窗口迁移；全局终端重置为新会话，
+    /// 下次 ⌥⇧Space 呼出即是全新终端（与独立窗口互不相干）。
+    func detachDrawer() {
+        guard drawer != nil else { return }
+        let sessions = drawerSessions
+        drawer?.hide() // 收起动画的 completion 强持有面板，直接释放引用无残留
+        drawer = nil // 下次呼出重建抽屉（承载新 VM 的宿主视图）
+        drawerSessions = TerminalSessionsViewModel()
+        openWindow(with: sessions)
     }
 
     // MARK: - 普通窗口
 
     func openNormalWindow() {
+        openWindow(with: TerminalSessionsViewModel())
+    }
+
+    /// 统一开窗：⌘N 新窗口传新 VM；抽屉转出传迁移 VM（会话保活）
+    private func openWindow(with sessions: TerminalSessionsViewModel) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 980, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "终端"
+        // iTerm2 式深色一体化：透明标题栏 + 黑底，红绿灯悬浮其上
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = .black
+        window.appearance = NSAppearance(named: .darkAqua)
         // ⌘, 直达终端设置
         ModuleSettingsShortcut.install(for: window, moduleID: "terminal")
-        // 每个普通窗口独立一套标签会话
-        let windowSessions = TerminalSessionsViewModel()
-        window.contentView = NSHostingView(
-            rootView: TerminalTabsView(viewModel: windowSessions).padding(8)
-        )
-        windowSessionsMetadata[ObjectIdentifier(window)] = windowSessions
+        window.contentView = NSHostingView(rootView: TerminalTabsView(viewModel: sessions))
+        windowSessionsMetadata[ObjectIdentifier(window)] = sessions
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("iMacTerminalWindow")
         window.delegate = self
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // 焦点直达终端（转出场景立即可输入）
+        if let view = sessions.currentView {
+            DispatchQueue.main.async {
+                window.makeFirstResponder(view)
+            }
+        }
         normalWindows.append(window)
         DockPolicyManager.shared.push()
     }
