@@ -67,7 +67,14 @@ final class PinWindowController {
             let fit = min(1, visible.width / size.width, visible.height / size.height)
             size = CGSize(width: size.width * fit, height: size.height * fit)
         }
-        size = NSSize(width: max(60, size.width), height: max(60, size.height))
+        // 小图 1:1 原样贴出：不再强制放大到 60pt——放大必然重采样发虚
+        // （"小范围截图贴图模糊"的根源），且两轴独立 max(60,·) 还会破坏
+        // 宽高比（窄长图被拉方）。仅对 <8pt 的退化尺寸等比兜底；
+        // 悬浮控制按钮悬停叠加显示，不依赖窗口大小
+        let degenerateUpscale = max(1, 8 / max(0.1, min(size.width, size.height)))
+        if degenerateUpscale > 1 {
+            size = CGSize(width: size.width * degenerateUpscale, height: size.height * degenerateUpscale)
+        }
         initialSize = size
 
         let panel = PinPanel(
