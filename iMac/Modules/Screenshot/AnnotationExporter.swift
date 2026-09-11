@@ -7,13 +7,36 @@ import Foundation
 /// AppKit 绘制上下文原点左下，转换时必须翻转 y（否则标注上下镜像错位）。
 enum AnnotationExporter {
     /// 渲染最终图。cornerRadius > 0 时对四角做圆角裁剪（PNG 透明角）。
+    /// 画布密度跟随原图（像素:点）：lockFocus 按主屏 2x 建位图，1x 屏
+    /// 截图会被硬放大一倍发虚；显式建同密度位图保证像素 1:1 直绘。
     static func render(base: NSImage, annotations: [Annotation], cornerRadius: CGFloat = 0) -> NSImage {
         let size = base.size
-        let output = NSImage(size: size)
-        output.lockFocusFlipped(false) // AppKit 左下原点
-        defer { output.unlockFocus() }
+        guard let baseCG = base.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return base
+        }
+        let scale = max(1, CGFloat(baseCG.width) / max(size.width, 1))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int((size.width * scale).rounded()),
+            pixelsHigh: Int((size.height * scale).rounded()),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return base }
+        rep.size = size
+        guard let nsContext = NSGraphicsContext(bitmapImageRep: rep) else { return base }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsContext
+        defer {
+            nsContext.flushGraphics()
+            NSGraphicsContext.restoreGraphicsState()
+        }
 
-        guard let context = NSGraphicsContext.current?.cgContext else { return output }
+        let context = nsContext.cgContext
 
         if cornerRadius > 0 {
             let path = CGPath(
@@ -26,6 +49,7 @@ enum AnnotationExporter {
             context.clip()
         }
 
+        nsContext.imageInterpolation = .high
         base.draw(in: NSRect(origin: .zero, size: size))
 
         for annotation in annotations {
@@ -38,6 +62,8 @@ enum AnnotationExporter {
             )
             draw(annotation, on: context, base: base, imageSize: size, pixelRect: pixelRect)
         }
+        let output = NSImage(size: size)
+        output.addRepresentation(rep)
         return output
     }
 

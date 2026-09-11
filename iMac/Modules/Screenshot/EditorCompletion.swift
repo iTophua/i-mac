@@ -78,7 +78,8 @@ extension ScreenshotEditorView {
         ) ?? image
     }
 
-    /// 美化合成：渐变底 + 圆角裁剪绘图 + NSShadow（阴影在边距内呈现）
+    /// 美化合成：渐变底 + 圆角裁剪绘图 + NSShadow（阴影在边距内呈现）。
+    /// 画布密度跟随成图（lockFocus 固定按主屏 2x，1x 屏成图会被放大发虚）
     static func beautified(
         _ base: NSImage,
         preset: [NSColor],
@@ -86,15 +87,35 @@ extension ScreenshotEditorView {
         cornerRadius: CGFloat,
         shadow: Bool
     ) -> NSImage? {
-        guard let gradient = NSGradient(colors: preset) else { return nil }
+        guard let gradient = NSGradient(colors: preset),
+              let baseCG = base.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        let scale = max(1, CGFloat(baseCG.width) / max(base.size.width, 1))
         let shadowMargin: CGFloat = shadow ? 20 : 0
         let total = NSSize(
             width: base.size.width + padding * 2 + shadowMargin * 2,
             height: base.size.height + padding * 2 + shadowMargin * 2
         )
-        let canvas = NSImage(size: total)
-        canvas.lockFocus()
-        defer { canvas.unlockFocus() }
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int((total.width * scale).rounded()),
+            pixelsHigh: Int((total.height * scale).rounded()),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        rep.size = total
+        guard let nsContext = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsContext
+        defer {
+            nsContext.flushGraphics()
+            NSGraphicsContext.restoreGraphicsState()
+        }
 
         gradient.draw(in: NSRect(origin: .zero, size: total), angle: 90)
 
@@ -111,11 +132,14 @@ extension ScreenshotEditorView {
             nsShadow.shadowOffset = NSSize(width: 0, height: -3)
             nsShadow.set()
         }
+        nsContext.imageInterpolation = .high
         NSGraphicsContext.current?.saveGraphicsState()
         NSBezierPath(roundedRect: imageRect, xRadius: cornerRadius, yRadius: cornerRadius).addClip()
         base.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
         NSGraphicsContext.current?.restoreGraphicsState()
         NSShadow().set() // 清除阴影状态
+        let canvas = NSImage(size: total)
+        canvas.addRepresentation(rep)
         return canvas
     }
 
