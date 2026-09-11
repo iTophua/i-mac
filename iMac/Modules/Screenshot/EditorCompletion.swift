@@ -53,15 +53,20 @@ extension ScreenshotEditorView {
             height: regionRect.height * scaleY
         ).integral
         let base: NSImage
+        var basePixels: CGSize?
         if let cropped = cg.cropping(to: crop) {
             base = NSImage(cgImage: cropped, size: regionRect.size)
+            // 原生像素直传：编辑器进程内 cgImage(forProposedRect:) 会按
+            // 在屏 2x 窗口重新栅格化 1x 图（导出发虚的根因），必须绕开
+            basePixels = CGSize(width: cropped.width, height: cropped.height)
         } else {
             base = frozenImage
         }
         return AnnotationExporter.render(
             base: base,
             annotations: viewModel.annotations,
-            cornerRadius: exportCornerRadius
+            cornerRadius: exportCornerRadius,
+            basePixelSize: basePixels
         )
     }
 
@@ -88,10 +93,18 @@ extension ScreenshotEditorView {
         cornerRadius: CGFloat,
         shadow: Bool
     ) -> NSImage? {
-        guard let gradient = NSGradient(colors: preset),
-              let baseCG = base.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else { return nil }
-        let scale = max(1, CGFloat(baseCG.width) / max(base.size.width, 1))
+        guard let gradient = NSGradient(colors: preset) else { return nil }
+        // 像素尺寸优先取自身 rep（render 产物 rep 像素即原生）；
+        // cgImage(forProposedRect:) 在编辑器进程会被在屏 2x 窗口重栅格化
+        let pxSize: CGSize
+        if let rep = base.representations.first as? NSBitmapImageRep {
+            pxSize = CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+        } else if let cg = base.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            pxSize = CGSize(width: cg.width, height: cg.height)
+        } else {
+            return nil
+        }
+        let scale = max(1, pxSize.width / max(base.size.width, 1))
         let shadowMargin: CGFloat = shadow ? 20 : 0
         let total = NSSize(
             width: base.size.width + padding * 2 + shadowMargin * 2,
@@ -168,11 +181,26 @@ extension ScreenshotEditorView {
         isCompleting = true
         shotLog("copyAction 开始")
         let image = exportImage
-        // 剪贴板优先写（立即可用，粘贴不等待后台）
+        // 剪贴板优先写（立即可用，粘贴不等待后台）。
+        // 微信/企微式双风味：PNG 字节直写（字节级所见即所得，接收方
+        // 优先取 PNG 风味）+ TIFF（NSImage 兼容）。均从自身 rep 编码，
+        // 绝不经过 tiffRepresentation 重栅格化
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
-            if !pasteboard.writeObjects([image]) {
+            var written = false
+            if let rep = image.representations.first as? NSBitmapImageRep,
+               let png = rep.representation(using: .png, properties: [:]) {
+                pasteboard.setData(png, forType: .png)
+                if let tiff = rep.tiffRepresentation {
+                    pasteboard.setData(tiff, forType: .tiff)
+                }
+                written = true
+            }
+            if !written {
+                written = pasteboard.writeObjects([image])
+            }
+            if !written {
                 shotLog("copyAction：剪贴板写入失败")
                 NSSound.beep()
             }
@@ -227,10 +255,17 @@ extension ScreenshotEditorView {
     }
 
     /// 按扩展名编码写盘（png 无损 / jpeg 质量 0.92 / 其他按 png）。
-    /// 后台调用：编码 + 文件写都在工作队列，失败记日志不打断退出
+    /// 后台调用：编码 + 文件写都在工作队列，失败记日志不打断退出。
+    /// rep 优先取像素：tiffRepresentation 在编辑器进程会按在屏 2x 窗口
+    /// 重栅格化（保存文件翻倍发虚，与剪贴板历史同源）
     private static func writeImage(_ image: NSImage, to url: URL) {
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else {
+        let rep: NSBitmapImageRep
+        if let own = image.representations.first as? NSBitmapImageRep {
+            rep = own
+        } else if let tiff = image.tiffRepresentation,
+                  let fromTIFF = NSBitmapImageRep(data: tiff) {
+            rep = fromTIFF
+        } else {
             NSLog("[Editor] 保存：图像编码失败")
             return
         }

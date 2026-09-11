@@ -7,19 +7,29 @@ import Foundation
 /// AppKit 绘制上下文原点左下，转换时必须翻转 y（否则标注上下镜像错位）。
 enum AnnotationExporter {
     /// 渲染最终图。cornerRadius > 0 时对四角做圆角裁剪（PNG 透明角）。
-    /// 画布密度跟随原图（像素:点）：lockFocus 按主屏 2x 建位图，1x 屏
-    /// 截图会被硬放大一倍发虚；显式建同密度位图保证像素 1:1 直绘。
-    static func render(base: NSImage, annotations: [Annotation], cornerRadius: CGFloat = 0) -> NSImage {
+    /// 画布密度由 basePixelSize 决定（调用方直传裁剪产物的原生像素，
+    /// 绕开 NSImage.cgImage(forProposedRect:) 的重栅格化陷阱——编辑器
+    /// 进程持有 2x 全屏窗口时它会把 1x 图重新栅格化成 2x，全图发虚）。
+    static func render(
+        base: NSImage,
+        annotations: [Annotation],
+        cornerRadius: CGFloat = 0,
+        basePixelSize: CGSize? = nil
+    ) -> NSImage {
         let size = base.size
-        guard let baseCG = base.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        let pxSize: CGSize
+        if let basePixelSize {
+            pxSize = basePixelSize
+        } else if let baseCG = base.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            pxSize = CGSize(width: baseCG.width, height: baseCG.height)
+        } else {
             return base
         }
-        let scale = max(1, CGFloat(baseCG.width) / max(size.width, 1))
-        shotLog("导出诊断：base=\(baseCG.width)×\(baseCG.height)px size=\(Int(size.width))×\(Int(size.height))pt scale=\(scale) → 画布=\(Int((size.width*scale).rounded()))×\(Int((size.height*scale).rounded()))px")
+        shotLog("导出诊断：px=\(Int(pxSize.width))×\(Int(pxSize.height)) size=\(Int(size.width))×\(Int(size.height))pt → 画布=\(Int(pxSize.width))×\(Int(pxSize.height))px")
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: Int((size.width * scale).rounded()),
-            pixelsHigh: Int((size.height * scale).rounded()),
+            pixelsWide: Int(pxSize.width),
+            pixelsHigh: Int(pxSize.height),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,

@@ -39,7 +39,14 @@ final class ShotHistoryStore: ObservableObject {
     /// 它接着入库剪贴板历史，不再重复编码。
     @discardableResult
     func recordAsync(_ image: NSImage, completion: ((Data?) -> Void)? = nil) -> UUID? {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        // 像素优先取自身 rep（编辑器导出图 rep 即原生像素）；
+        // cgImage(forProposedRect:) 在编辑器进程会被在屏 2x 窗口重栅格化放大
+        let rep: NSBitmapImageRep
+        if let own = image.representations.first as? NSBitmapImageRep {
+            rep = own
+        } else if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            rep = NSBitmapImageRep(cgImage: cg)
+        } else {
             completion?(nil)
             return nil
         }
@@ -53,8 +60,7 @@ final class ShotHistoryStore: ObservableObject {
                 DispatchQueue.main.async { completion?(nil) }
                 return
             }
-            // 原图 PNG（后台编码；CGImage 不可变，跨线程安全）
-            let rep = NSBitmapImageRep(cgImage: cgImage)
+            // 原图 PNG（后台编码；rep 像素数据不可变，跨线程安全）
             guard let png = rep.representation(using: .png, properties: [:]) else {
                 DispatchQueue.main.async { completion?(nil) }
                 return
@@ -66,14 +72,16 @@ final class ShotHistoryStore: ObservableObject {
                 DispatchQueue.main.async { completion?(nil) }
                 return
             }
-            // 缩略图（后台 CGContext，线程安全）
-            Self.writeThumb(cgImage: cgImage, id: id, directory: directory)
+            // 缩略图（后台 CGContext，线程安全；从 rep 像素取 CGImage）
+            if let cgThumb = rep.cgImage {
+                Self.writeThumb(cgImage: cgThumb, id: id, directory: directory)
+            }
 
             let item = Item(
                 id: id,
                 date: Date(),
-                pixelWidth: cgImage.width,
-                pixelHeight: cgImage.height
+                pixelWidth: rep.pixelsWide,
+                pixelHeight: rep.pixelsHigh
             )
             DispatchQueue.main.async {
                 self?.items.insert(item, at: 0)
