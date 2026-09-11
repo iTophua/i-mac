@@ -33,6 +33,7 @@ enum SneakContentType: Equatable {
     case recording
     case doNotDisturb
     case bluetoothAudio
+    case caffeine
     case privacy
     case lockScreen
     case capsLock
@@ -54,6 +55,7 @@ extension SneakContentType {
              (.recording, .recording),
              (.doNotDisturb, .doNotDisturb),
              (.bluetoothAudio, .bluetoothAudio),
+             (.caffeine, .caffeine),
              (.privacy, .privacy),
              (.lockScreen, .lockScreen),
              (.capsLock, .capsLock):
@@ -349,7 +351,8 @@ class DynamicIslandViewCoordinator: ObservableObject {
             resolvedDuration = duration
         }
         sneakPeekDuration = resolvedDuration
-        let bypassedTypes: [SneakContentType] = [.music, .timer, .reminder, .bluetoothAudio]
+        // 岛自身功能（非系统 HUD）：不依赖「系统 HUD」总开关也能反馈
+        let bypassedTypes: [SneakContentType] = [.music, .timer, .reminder, .bluetoothAudio, .caffeine]
         
         // Check if it's an extension type
         let isExtensionType: Bool

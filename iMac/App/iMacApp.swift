@@ -47,6 +47,9 @@ final class iMacAppDelegate: AppDelegate {
 
         // 唯一菜单栏图标（模块之后创建：菜单内容包含各模块入口）
         MenuBarCoordinator.shared.start()
+
+        // 防休眠启动恢复：上次开着则重建 IOPMAssertion（进程退出断言即失效）
+        CaffeineManager.shared.refresh()
     }
 
     /// imac:// 深链入口（自动化/快捷方式/自测通道），其余 URL 交给 Atoll（Shelf 文件拖入）

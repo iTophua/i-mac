@@ -1127,9 +1127,21 @@ struct AtollGeneralSettings: View {
     @Default(.reverseScrollGestures) var reverseScrollGestures
     @Default(.externalDisplayStyle) var externalDisplayStyle
     @Default(.hideNonNotchUntilHover) var hideNonNotchUntilHover
+    @Default(.keepAwakeEnabled) var keepAwakeEnabled
+    @Default(.keepAwakeAlsoDisplay) var keepAwakeAlsoDisplay
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.general.highlightID(for: title)
+    }
+
+    /// 防休眠开关反馈：灵动岛弹出咖啡杯 HUD（已开启/已关闭）
+    private func presentKeepAwakeFeedback(enabled: Bool) {
+        DynamicIslandViewCoordinator.shared.toggleSneakPeek(
+            status: true,
+            type: .caffeine,
+            duration: 2.0,
+            value: enabled ? 1 : 0
+        )
     }
 
     var body: some View {
@@ -1206,6 +1218,35 @@ struct AtollGeneralSettings: View {
                 .settingsHighlight(id: highlightID("Hide Dynamic Island during screenshots & recordings"))
             } header: {
                 Text("System features")
+            }
+
+            // KeepingYouAwake：IOPMAssertion 防休眠，切换即生效并在岛上弹出反馈
+            Section {
+                Defaults.Toggle(key: .keepAwakeEnabled) {
+                    Text("Keep the Mac awake (caffeine)")
+                }
+                .onChange(of: keepAwakeEnabled) { _, enabled in
+                    CaffeineManager.shared.refresh()
+                    presentKeepAwakeFeedback(enabled: enabled)
+                }
+                .settingsHighlight(id: highlightID("Keep the Mac awake (caffeine)"))
+                Defaults.Toggle(key: .keepAwakeAlsoDisplay) {
+                    Text("Keep the display awake as well")
+                }
+                .disabled(!keepAwakeEnabled)
+                .onChange(of: keepAwakeAlsoDisplay) { _, _ in
+                    CaffeineManager.shared.refresh()
+                    if keepAwakeEnabled {
+                        presentKeepAwakeFeedback(enabled: true)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Keep the display awake as well"))
+            } header: {
+                Text("Caffeine")
+            } footer: {
+                Text("Prevents idle sleep while enabled; manual sleep (closing the lid or the Sleep menu) still works.")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
             }
 
             Section {

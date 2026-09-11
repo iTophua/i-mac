@@ -297,6 +297,11 @@ struct InlineHUD: View {
                                     .contentTransition(.interpolate)
                                     .frame(width: 20, height: 15, alignment: .center)
                             }
+                        case .caffeine:
+                            Image(systemName: icon.isEmpty ? "cup.and.saucer.fill" : icon)
+                                .symbolRenderingMode(.hierarchical)
+                                .contentTransition(.interpolate)
+                                .frame(width: 20, height: 15, alignment: .center)
                         case .capsLock:
                             Image(systemName: "capslock.fill")
                                 .symbolRenderingMode(.hierarchical)
@@ -343,6 +348,15 @@ struct InlineHUD: View {
             HStack {
                 if (type == .mic) {
                     Text(value.isZero ? "muted" : "unmuted")
+                        .foregroundStyle(.gray)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .contentTransition(.interpolate)
+                } else if (type == .caffeine) {
+                    // 防休眠反馈：value>0 已开启（灰字同 mic 风格）
+                    Text(value > 0 ? String(localized: "已开启") : String(localized: "已关闭"))
                         .foregroundStyle(.gray)
                         .lineLimit(1)
                         .allowsTightening(true)
@@ -592,6 +606,8 @@ struct InlineHUD: View {
                 return BluetoothAudioManager.shared.lastConnectedDevice?.name ?? "Bluetooth"
             case .capsLock:
                 return String(localized: "Caps Lock")
+            case .caffeine:
+                return String(localized: "Keep Awake")
             default:
                 return ""
         }

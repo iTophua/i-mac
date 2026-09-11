@@ -835,6 +835,11 @@ extension Defaults.Keys {
     static let updateChannel = Key<UpdateChannel>("updateChannel", default: .stable)
     static let logLevel = Key<LogLevel>("logLevel", default: .none)
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
+    // MARK: - KeepingYouAwake（防休眠）
+    /// 防休眠总开关（IOPMAssertion 阻止系统空闲睡眠）
+    static let keepAwakeEnabled = Key<Bool>("keepAwakeEnabled", default: false)
+    /// 屏幕常亮：改用阻止显示熄灭的断言（显示不灭蕴含系统不休眠）
+    static let keepAwakeAlsoDisplay = Key<Bool>("keepAwakeAlsoDisplay", default: false)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
     static let releaseName = Key<String>("releaseName", default: "Kaafu")
