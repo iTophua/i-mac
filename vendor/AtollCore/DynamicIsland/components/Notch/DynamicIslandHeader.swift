@@ -138,13 +138,16 @@ struct DynamicIslandHeader: View {
                     // 快捷开关：防休眠（取色器左侧；点亮 = 断言生效中）
                     if showKeepAwakeHeaderToggle {
                         Button {
-                            Defaults[.keepAwakeEnabled] = !keepAwakeEnabled
+                            // 先落局部再写 Defaults：@Default 包装在赋值后同步翻新，
+                            // 闭包内再读 keepAwakeEnabled 拿到的已是新值，反馈会反向
+                            let enabling = !keepAwakeEnabled
+                            Defaults[.keepAwakeEnabled] = enabling
                             CaffeineManager.shared.refresh()
                             coordinator.toggleSneakPeek(
                                 status: true,
                                 type: .caffeine,
                                 duration: 2.0,
-                                value: !keepAwakeEnabled ? 1 : 0
+                                value: enabling ? 1 : 0
                             )
                         } label: {
                             Capsule()
