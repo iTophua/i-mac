@@ -2614,12 +2614,14 @@ private struct DevicesSettingsView: View {
                             isSelected: !useBluetoothHUD3DIcon
                         ) {
                             useBluetoothHUD3DIcon = false
+                            previewBluetoothHUDStyle()
                         }
                         BluetoothHUDIconStyleCard(
                             style: .threeD,
                             isSelected: useBluetoothHUD3DIcon
                         ) {
                             useBluetoothHUD3DIcon = true
+                            previewBluetoothHUDStyle()
                         }
                         Spacer(minLength: 0)
                     }
@@ -2658,6 +2660,19 @@ private struct DevicesSettingsView: View {
             }
         }
         .navigationTitle("Devices")
+    }
+
+    /// 选择 HUD 图标样式时在灵动岛上弹一条实测预览：
+    /// 与真实蓝牙连接 HUD 走同一渲染路径（InlineHUD 的 bluetoothAudio 分支），
+    /// 所见即所选样式（符号 / 3D 动画 + 电量条）。
+    private func previewBluetoothHUDStyle() {
+        DynamicIslandViewCoordinator.shared.toggleSneakPeek(
+            status: true,
+            type: .bluetoothAudio,
+            duration: 2.5,
+            value: 0.8,
+            icon: BluetoothAudioDeviceType.airpods.sfSymbol
+        )
     }
 }
 

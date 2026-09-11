@@ -277,9 +277,18 @@ struct InlineHUD: View {
                                     .contentTransition(.interpolate)
                                     .frame(width: 20, height: 15, alignment: .center)
                             } else if useBluetoothHUD3DIcon,
-                               let deviceType = bluetoothManager.lastConnectedDevice?.deviceType,
-                               let url = Bundle.main.url(forResource: deviceType.inlineHUDAnimationBaseName, withExtension: "mov", subdirectory: "BluetoothHUDAnimations")
-                                      ?? Bundle.main.url(forResource: deviceType.inlineHUDAnimationBaseName, withExtension: "mov") {
+                               // 无最近连接设备（如设置里的样式预览）时回退 AirPods 动画，
+                               // 3D 样式不再静默降级成 SF Symbol
+                               let url = Bundle.main.url(
+                                   forResource: (bluetoothManager.lastConnectedDevice?.deviceType ?? .airpods)
+                                       .inlineHUDAnimationBaseName,
+                                   withExtension: "mov",
+                                   subdirectory: "BluetoothHUDAnimations"
+                               ) ?? Bundle.main.url(
+                                   forResource: (bluetoothManager.lastConnectedDevice?.deviceType ?? .airpods)
+                                       .inlineHUDAnimationBaseName,
+                                   withExtension: "mov"
+                               ) {
                                 LoopingVideoIcon(url: url, size: CGSize(width: 20, height: 20))
                                     .frame(width: 20, height: 20, alignment: .center)
                             } else {
