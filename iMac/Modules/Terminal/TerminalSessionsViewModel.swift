@@ -60,6 +60,18 @@ final class TerminalSessionsViewModel: ObservableObject {
     /// ⌘D 左右分屏 / ⇧⌘D 上下分屏（v1 最多两格）
     func splitCurrent(stacked: Bool) {
         guard let index = currentIndex else { return }
+        split(sessionIndex: index, stacked: stacked)
+    }
+
+    /// 右键菜单：按点击的终端视图定位分屏（不依赖键盘焦点）
+    func split(at view: LocalProcessTerminalView, stacked: Bool) {
+        guard let index = sessions.firstIndex(where: { session in
+            session.panes.contains { $0.view === view }
+        }) else { return }
+        split(sessionIndex: index, stacked: stacked)
+    }
+
+    private func split(sessionIndex index: Int, stacked: Bool) {
         guard sessions[index].layout == .single, sessions[index].panes.count == 1 else {
             NSSound.beep() // 已分屏
             return
@@ -67,6 +79,7 @@ final class TerminalSessionsViewModel: ObservableObject {
         let pane = Pane(view: Self.makeTerminalView())
         sessions[index].panes.append(pane)
         sessions[index].layout = stacked ? .stacked : .sideBySide
+        selectedID = sessions[index].id
         focusCurrent()
     }
 
@@ -78,6 +91,23 @@ final class TerminalSessionsViewModel: ObservableObject {
         return session.panes.firstIndex { pane in
             view === pane.view || view.isDescendant(of: pane.view)
         } ?? 0
+    }
+
+    /// 键盘焦点所在的终端视图（跨标签；⌘C/⌘V 剪贴板路由用）
+    func focusedPaneView() -> LocalProcessTerminalView? {
+        guard let responder = NSApp.keyWindow?.firstResponder as? NSView else { return nil }
+        for session in sessions {
+            for pane in session.panes
+            where pane.view === responder || responder.isDescendant(of: pane.view) {
+                return pane.view
+            }
+        }
+        return nil
+    }
+
+    /// 包含指定终端视图的会话（右键菜单定位用）
+    func session(containing view: LocalProcessTerminalView) -> Session? {
+        sessions.first { $0.panes.contains { $0.view === view } }
     }
 
     /// ⌘W：分屏时关焦点格，单格时关标签
@@ -93,6 +123,24 @@ final class TerminalSessionsViewModel: ObservableObject {
             return
         }
         close(id: sessions[index].id)
+    }
+
+    /// 按视图关闭分屏格（右键菜单/格子关闭按钮）；最后一个格等价关闭标签
+    func closePane(view: LocalProcessTerminalView) {
+        guard let session = session(containing: view),
+              let index = sessions.firstIndex(where: { $0.id == session.id })
+        else { return }
+        if session.panes.count > 1 {
+            view.process?.terminate()
+            if let paneIndex = sessions[index].panes.firstIndex(where: { $0.view === view }) {
+                sessions[index].panes.remove(at: paneIndex)
+                sessions[index].layout = .single
+            }
+            selectedID = session.id
+            focusCurrent()
+        } else {
+            close(id: session.id)
+        }
     }
 
     // MARK: - 标签管理
@@ -145,7 +193,7 @@ final class TerminalSessionsViewModel: ObservableObject {
         var options = TerminalOptions.default
         if scrollback > 0 { options.scrollback = scrollback }
 
-        let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480), options: options)
+        let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480), options: options)
         let delegate = TerminalTabDelegate.shared
         view.processDelegate = delegate
         let fontSize = UserDefaults.standard.double(forKey: "terminal.fontSize")
@@ -161,11 +209,26 @@ final class TerminalSessionsViewModel: ObservableObject {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         view.startProcess(
             executable: shell,
-            args: ["-i"],
-            environment: nil,
-            execName: URL(fileURLWithPath: shell).lastPathComponent
+            // 登录 shell（与 Terminal.app/iTerm2 一致）：/etc/zprofile 的 path_helper
+            // 会设置 PATH；否则 zshrc 工具链（p10k 等）初始化时找不到命令报错，
+            // 触发 Powerlevel10k「console output during initialization」警告
+            args: ["-l", "-i"],
+            environment: makeShellEnvironment(),
+            execName: URL(fileURLWithPath: shell).lastPathComponent,
+            currentDirectory: NSHomeDirectory() // 会话默认在用户目录
         )
         return view
+    }
+
+    /// 完整登录环境：SwiftTerm 的 nil 默认环境故意不带 PATH（zshrc 工具全哑），
+    /// 这里继承 app 环境再补终端标识
+    private static func makeShellEnvironment() -> [String] {
+        var env = ProcessInfo.processInfo.environment
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        env["TERM_PROGRAM"] = "iMac"
+        if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
+        return env.map { "\($0.key)=\($0.value)" }
     }
 }
 
@@ -211,6 +274,14 @@ final class TerminalSessionRegistry {
         viewModel.updateTitle(of: sessionID, title: title)
     }
 
+    /// 右键菜单：视图 → 所属会话/VM
+    func context(for view: LocalProcessTerminalView) -> (sessionID: UUID, viewModel: TerminalSessionsViewModel)? {
+        guard let (sessionID, weakVM) = mapping[ObjectIdentifier(view)],
+              let viewModel = weakVM.viewModel
+        else { return nil }
+        return (sessionID, viewModel)
+    }
+
     private func cleanup() {
         mapping = mapping.filter { $0.value.1.viewModel != nil }
     }
@@ -223,17 +294,102 @@ final class TerminalSessionRegistry {
     }
 }
 
-/// 单 pane 挂载（NSView 由 VM 持有，视图树装卸不影响进程）
+/// 接管右键的终端视图：弹出剪贴板 + 会话管理菜单（SwiftTerm 自身无右键菜单）
+final class AppTerminalView: LocalProcessTerminalView {
+    override func rightMouseDown(with event: NSEvent) {
+        MainActor.assumeIsolated {
+            // 右键不扰动选中；把焦点拿到本格，后续 ⌘W/⌘C 作用对象明确
+            window?.makeFirstResponder(self)
+            TerminalContextMenu.show(for: self, at: convert(event.locationInWindow, from: nil))
+        }
+    }
+}
+
+/// 终端右键菜单：拷贝/粘贴/全选 + 标签/分屏管理（动作经 Registry 路由到所属 VM）
+@MainActor
+enum TerminalContextMenu {
+    static func show(for view: AppTerminalView, at location: NSPoint) {
+        guard let (sessionID, viewModel) = TerminalSessionRegistry.shared.context(for: view) else { return }
+        let menu = NSMenu()
+        // popUp 是同步模态循环：局部强引用让 target 活过弹窗
+        let box = ActionBox()
+
+        func addItem(_ title: String, key: String = "", enabled: Bool = true, action: (() -> Void)? = nil) {
+            let item = NSMenuItem(title: title, action: #selector(ActionBox.run(_:)), keyEquivalent: key)
+            item.target = box
+            item.isEnabled = enabled
+            item.representedObject = action
+            menu.addItem(item)
+        }
+
+        addItem("拷贝", key: "c", enabled: view.selectionActive) { [weak view] in
+            view?.copy(view)
+        }
+        addItem("粘贴", key: "v") { [weak view] in
+            view?.paste(view)
+        }
+        addItem("全选") { [weak view] in
+            view?.selectAll(nil)
+        }
+        menu.addItem(.separator())
+        addItem("新建标签", key: "t") {
+            viewModel.newSession()
+        }
+        addItem("左右分屏", key: "d") {
+            viewModel.split(at: view, stacked: false)
+        }
+        addItem("上下分屏", key: "D") {
+            viewModel.split(at: view, stacked: true)
+        }
+        if (viewModel.session(containing: view)?.panes.count ?? 0) > 1 {
+            addItem("关闭此分屏") {
+                viewModel.closePane(view: view)
+            }
+        }
+        menu.addItem(.separator())
+        addItem("关闭标签", key: "w") {
+            viewModel.close(id: sessionID)
+        }
+
+        menu.popUp(positioning: nil, at: location, in: view)
+    }
+
+    private final class ActionBox: NSObject {
+        @objc func run(_ sender: NSMenuItem) {
+            MainActor.assumeIsolated {
+                (sender.representedObject as? () -> Void)?()
+            }
+        }
+    }
+}
+
+/// 单 pane 挂载（NSView 由 VM 持有，视图树装卸不影响进程）；
+/// 外垫一层容器提供内容内边距（终端视图自身无内容边距 API）
 struct TerminalPaneHost: NSViewRepresentable {
     let pane: TerminalSessionsViewModel.Pane
     let sessionID: UUID
     let viewModel: TerminalSessionsViewModel
 
+    /// 终端内容四周留白（黑底无缝，iTerm2 式呼吸感）
+    static let contentInset: CGFloat = 6
+
     func makeNSView(context: Context) -> NSView {
         TerminalSessionRegistry.shared.register(
             view: pane.view, sessionID: sessionID, viewModel: viewModel
         )
-        return pane.view
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.black.cgColor
+        let terminal = pane.view
+        terminal.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(terminal)
+        NSLayoutConstraint.activate([
+            terminal.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.contentInset),
+            terminal.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.contentInset),
+            terminal.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.contentInset),
+            terminal.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Self.contentInset),
+        ])
+        return container
     }
 
     func updateNSView(_ view: NSView, context: Context) {}
@@ -281,6 +437,19 @@ final class TerminalKeysMonitor {
         }
         if flags == .command, key == "w" {
             viewModel.closeCurrent()
+            return nil
+        }
+        // ⌘C 拷贝选中（无选中不动作、不误清剪贴板）；⌘V 粘贴
+        if flags == .command, key == "c" {
+            if let view = viewModel.focusedPaneView(), view.selectionActive {
+                view.copy(view)
+            }
+            return nil
+        }
+        if flags == .command, key == "v" {
+            if let view = viewModel.focusedPaneView() {
+                view.paste(view)
+            }
             return nil
         }
         return event
@@ -360,7 +529,7 @@ struct TerminalTabsView: View {
             Spacer(minLength: DS.Space.s2)
 
             if let onDetach {
-                Text("⌘T 标签 · ⌘D 分屏 · ⌥⇧Space 隐藏")
+                Text("⌘T 标签 · ⌘D 分屏 · ⌘W 关闭 · ⌥⇧Space 隐藏")
                     .font(.caption2)
                     .foregroundStyle(Color.white.opacity(0.32))
                     .lineLimit(1)
@@ -413,6 +582,15 @@ struct TerminalTabsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+            // 分屏后每格右上角给显式关闭入口（⌘W 关焦点格之外的可见入口）
+            if session.panes.count > 1, session.panes.indices.contains(paneIndex) {
+                let paneView = session.panes[paneIndex].view
+                PaneCloseOverlay {
+                    viewModel.closePane(view: paneView)
+                }
+            }
+        }
     }
 
     private func tabChip(_ session: TerminalSessionsViewModel.Session) -> some View {
@@ -443,5 +621,26 @@ struct TerminalTabsView: View {
         .contentShape(Capsule())
         .onTapGesture { viewModel.select(session.id) }
         .animation(.easeInOut(duration: 0.12), value: viewModel.selectedID)
+    }
+}
+
+/// 分屏格右上角关闭按钮（平时半透明，悬停点亮）
+private struct PaneCloseOverlay: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color.white.opacity(hovering ? 0.9 : 0.35))
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color.white.opacity(hovering ? 0.18 : 0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+        .onHover { hovering = $0 }
+        .help("关闭此分屏")
     }
 }
