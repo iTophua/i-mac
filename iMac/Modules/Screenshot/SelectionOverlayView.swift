@@ -81,10 +81,10 @@ struct SelectionOverlayView: View {
         )
     }
 
-    /// 当前检测洞（本屏局部）：选区 > 悬停窗口 > 桌面目标（工作区/菜单栏）
+    /// 当前检测洞（本屏局部）：选区 > 元素/悬停窗口 > 桌面目标（工作区/菜单栏）
     private var detectionHoleLocal: CGRect? {
         if let rect = highlightedRect { return rect }
-        if let hovered = effectiveHoveredLocal { return hovered }
+        if let hovered = effectiveDetectionLocal { return hovered }
         guard isActive else { return nil }
         return toLocal(desktopZoneFrame)
     }
@@ -116,7 +116,7 @@ struct SelectionOverlayView: View {
                 // 底部提示
                 VStack {
                     Spacer()
-                    Text("拖动=画选区（⇧ 正方形 · 按住空格平移） · 单击检测框=截取 · 双击/空格=整屏 · Esc 取消")
+                    Text("拖动=画选区（⇧ 正方形 · 按住空格平移） · 单击检测框=截取 · 滚轮=调层级 · 双击/空格=整屏 · Esc 取消")
                         .font(.caption)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -217,10 +217,11 @@ struct SelectionOverlayView: View {
             confirm(screen.frame)
         }
         .onTapGesture {
-            // 单击确认当前检测框：悬停窗口（指针在其内）> 桌面目标（菜单栏条/工作区）
+            // 单击确认当前检测框：元素（智能分级/滚轮选定）> 悬停窗口
+            // > 桌面目标（菜单栏条/工作区）
             guard isActive, state.selectionRect == nil else { return }
-            if let frame = effectiveHoveredWindowFrame {
-                confirm(frame)
+            if let detection = effectiveDetectionFrame {
+                confirm(detection.frame)
             } else {
                 confirm(desktopZoneFrame)
             }
@@ -364,8 +365,24 @@ struct SelectionOverlayView: View {
         return frame
     }
 
-    private var effectiveHoveredLocal: CGRect? {
-        effectiveHoveredWindowFrame.map(toLocal)
+    /// 统一生效检测框（AppKit 全局）：元素（智能分级/滚轮选定）优先，
+    /// 否则悬停窗口。挖洞遮罩、检测框渲染、单击确认共用一个真相源
+    private var effectiveDetectionFrame: (frame: CGRect, label: String?)? {
+        if let element = state.effectiveElement {
+            // 多层可用时标注层级（用户知道可滚轮调整）
+            let level = state.elementChain.count > 1
+                ? " · \(state.elementIndex! + 1)/\(state.elementChain.count) 层（滚轮调整）"
+                : ""
+            return (element.frame, element.kind.label + level)
+        }
+        if let frame = effectiveHoveredWindowFrame {
+            return (frame, state.hoveredWindow?.label)
+        }
+        return nil
+    }
+
+    private var effectiveDetectionLocal: CGRect? {
+        effectiveDetectionFrame.map { toLocal($0.frame) }
     }
 
     @ViewBuilder
@@ -381,7 +398,7 @@ struct SelectionOverlayView: View {
         // 只压暗被排除的菜单栏条（整屏窗口/整屏选区悬停则完全不遮）
         let isWorkspaceTarget = holeCovers
             && state.selectionRect == nil
-            && effectiveHoveredWindowFrame == nil
+            && effectiveDetectionFrame == nil
             && !mouseOnMenuBar
         Canvas { context, size in
             let bounds = CGRect(origin: .zero, size: size)
@@ -508,20 +525,21 @@ struct SelectionOverlayView: View {
         .allowsHitTesting(false)
     }
 
-    /// 检测框：手画选区（带尺寸）/ 悬停窗口 / 桌面工作区 / 菜单栏条
+    /// 检测框：手画选区（带尺寸）/ 元素·悬停窗口 / 桌面工作区 / 菜单栏条
     @ViewBuilder
     private var detectionHighlight: some View {
         if let rect = highlightedRect {
             selectionBorder(rect)
-        } else if let hovered = effectiveHoveredLocal {
-            // 圆角贴合：macOS 标准窗口圆角 10pt；全屏窗口无圆角。
-            // 框直接带四角/四边可拖圆点（视觉提示，点击/拖动手势仍统一）
-            let coversScreen = hovered.width >= screen.frame.width * 0.995
-                && hovered.height >= screen.frame.height * 0.995
+        } else if let detection = effectiveDetectionFrame {
+            let local = toLocal(detection.frame)
+            // 元素框圆角小于窗口（网页卡片 6~8pt）；全屏尺寸无圆角
+            let coversScreen = local.width >= screen.frame.width * 0.995
+                && local.height >= screen.frame.height * 0.995
+            let isElement = state.effectiveElement != nil
             detectFrame(
-                hovered,
-                corner: coversScreen ? 0 : 10,
-                label: state.hoveredWindow?.label,
+                local,
+                corner: coversScreen ? 0 : (isElement ? 6 : 10),
+                label: detection.label,
                 showDots: true
             )
         } else if isActive {
@@ -583,6 +601,8 @@ private final class HoverTracker: NSView {
         // 放大镜取景：全局鼠标位置（AppKit 坐标）
         state.mousePoint = global
         state.hoveredWindow = controller.windowHit(at: global)
+        // 元素检测（智能分级：网页弹窗/卡片/图片；内部节流合并）
+        controller.hoverMoved(to: global)
     }
 
     /// 步骤1：覆盖层内基线光标 = 大号十字准星（进入截图即生效，无需先动

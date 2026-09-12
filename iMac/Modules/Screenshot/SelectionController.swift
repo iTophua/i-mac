@@ -21,6 +21,8 @@ struct WindowHit {
     let frame: CGRect
     let ownerName: String
     let title: String?
+    /// 归属进程 pid（元素检测按它定向查目标应用 AX 树，绕开自家覆盖层）
+    var ownerPID: Int32 = 0
 
     /// 悬停提示文案：App 名 · 窗口标题
     var label: String {
@@ -95,6 +97,10 @@ final class SelectionController {
     private var overlayWindows: [NSWindow] = []
     private var keyMonitor: Any?
     private var keyUpMonitor: Any?
+    /// 滚轮 = 检测层级调整（元素链逐层缩放）。本地监控而非视图层
+    /// scrollWheel：覆盖层内容是 SwiftUI 宿主视图，滚轮命中链先到它，
+    /// 垫底的 HoverTracker 未必收得到
+    private var scrollMonitor: Any?
     /// 选区阶段右键退出监控（编辑器阶段有自己的右键监控，职责不重叠：
     /// 成功交付后 finishSession 会先撤掉这个）
     private var rightMonitor: Any?
@@ -108,6 +114,9 @@ final class SelectionController {
     private(set) var selectionState: SelectionState?
     /// 悬停窗口检测用的窗口列表（frame 为全局 AppKit 坐标）
     private(set) var windowHits: [WindowHit] = []
+    /// 元素检测引擎（网页弹窗/卡片/图片级选区；无辅助功能权限或目标
+    /// 应用不实现 AX 时静默降级回窗口级，用户无感知）
+    private let elementDetector = ElementDetector()
 
     /// 开始选区；结果回调主线程
     func begin(completion: @escaping (Result<CapturedShot, SelectionError>) -> Void) {
@@ -120,6 +129,21 @@ final class SelectionController {
         overlaysKeyed = false
         let selectionState = SelectionState()
         self.selectionState = selectionState
+        // 元素检测：会话启动（权限预检）+ 链到达回调
+        elementDetector.beginSession()
+        elementDetector.onChain = { [weak self] pid, point, raw in
+            self?.installElementChain(pid: pid, queriedAt: point, raw: raw)
+        }
+        // 滚轮调层级（本地监控，会话期独占；消费后返回 nil）
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self,
+                  let state = self.selectionState,
+                  state.selectionRect == nil,
+                  event.scrollingDeltaY != 0
+            else { return event }
+            self.cycleElement(delta: event.scrollingDeltaY)
+            return nil
+        }
         // 活动屏 = 鼠标所在屏（只有该屏显示遮罩/检测 UI，多屏不整屏蒙黑）
         let mouse = NSEvent.mouseLocation
         selectionState.activeDisplayID = (NSScreen.screens ?? []).first { $0.frame.contains(mouse) }
@@ -379,8 +403,13 @@ final class SelectionController {
             NSEvent.removeMonitor(rightMonitor)
         }
         rightMonitor = nil
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
+        }
+        scrollMonitor = nil
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
+        elementDetector.endSession()
         selectionState = nil
     }
 
@@ -400,8 +429,13 @@ final class SelectionController {
             NSEvent.removeMonitor(rightMonitor)
         }
         rightMonitor = nil
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
+        }
+        scrollMonitor = nil
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
+        elementDetector.endSession()
         selectionState = nil
     }
 
@@ -435,6 +469,111 @@ final class SelectionController {
             frozenScreenFrame: frozenScreenImage != nil ? screen?.frame : nil
         )
         return .success(shot)
+    }
+
+    // MARK: - 元素检测（步骤1 智能分级：网页弹窗/卡片/图片 + 滚轮层级）
+
+    /// 悬停移动驱动元素检测（OverlayView 的 HoverTracker 每 mouseMoved 调）。
+    /// 已画出选区时不查（检测 UI 已被选区取代，省 IPC）
+    func hoverMoved(to point: NSPoint) {
+        guard let selectionState, selectionState.selectionRect == nil else { return }
+        elementDetector.hoverMoved(to: point, window: selectionState.hoveredWindow)
+    }
+
+    /// 滚轮调整检测层级：元素链内逐层缩放（下滚=更深/更小，上滚=更外/
+    /// 更大），滚出最外层回窗口级。单击确认随时可用
+    func cycleElement(delta: CGFloat) {
+        guard let selectionState, selectionState.selectionRect == nil,
+              !selectionState.elementChain.isEmpty
+        else { return }
+        let outerMax = selectionState.elementChain.count - 1
+        if let index = selectionState.elementIndex {
+            if delta > 0 {
+                selectionState.elementIndex = index >= outerMax ? nil : index + 1
+            } else {
+                selectionState.elementIndex = max(0, index - 1)
+            }
+        } else if delta < 0 {
+            // 窗口级下滚进入元素链：从智能默认起跳（无推荐则最外层）
+            selectionState.elementIndex = selectionState.elementDefaultIndex ?? outerMax
+        }
+    }
+
+    /// 元素链到达（检测引擎回调）：坐标转换 + 合理性过滤 + 智能分级安装
+    private func installElementChain(
+        pid: Int32,
+        queriedAt point: NSPoint,
+        raw: [ElementDetector.RawLevel]
+    ) {
+        guard let selectionState, selectionState.selectionRect == nil,
+              let window = selectionState.hoveredWindow, window.ownerPID == pid
+        else { return }
+        let state = selectionState
+        // 结果可能滞后于鼠标：悬停点须还在该窗口内、且鼠标没划远
+        guard window.frame.insetBy(dx: -24, dy: -24).contains(point),
+              abs(NSEvent.mouseLocation.x - point.x) <= 24,
+              abs(NSEvent.mouseLocation.y - point.y) <= 24
+        else { return }
+
+        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        var chain: [ElementCandidate] = []
+        for level in raw {
+            // CG 左上原点 → AppKit 左下原点
+            let frame = CGRect(
+                x: level.cgFrame.minX,
+                y: mainMaxY - level.cgFrame.maxY,
+                width: level.cgFrame.width,
+                height: level.cgFrame.height
+            )
+            // 合理性：包含悬停点（父链天然满足，防异常 frame）、尺寸
+            // 下限（太小是控件碎片）、不显著超出所属窗口（菜单等系统
+            // 浮层可略溢出，留 80pt 余量）
+            guard frame.insetBy(dx: -2, dy: -2).contains(point),
+                  frame.width >= 32, frame.height >= 24,
+                  frame.width <= window.frame.width + 80,
+                  frame.height <= window.frame.height + 80
+            else { continue }
+            // 连续同尺寸去重（AX 常见多级包装同 frame）
+            if let last = chain.last, last.frame == frame { continue }
+            chain.append(ElementCandidate(frame: frame, kind: .from(role: level.role)))
+        }
+        // 最外层 AXWindow 与窗口本身重复 → 摘掉（窗口级检测已覆盖）
+        if let last = chain.last,
+           abs(last.frame.width - window.frame.width) < 2,
+           abs(last.frame.height - window.frame.height) < 2 {
+            chain.removeLast()
+        }
+        guard !chain.isEmpty else {
+            state.elementChain = []
+            state.elementIndex = nil
+            return
+        }
+
+        // 智能分级：语义弹窗 > 图片 > 容器突变（冻结帧视觉裁决）
+        let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(chain[0].frame) }
+        let frozen = screen.flatMap { state.frozenImage(for: $0) }
+        var defaultIndex: Int?
+        if let index = ElementDetector.semanticIndex(in: chain, windowFrame: window.frame) {
+            defaultIndex = index
+        } else if let index = ElementDetector.imageIndex(in: chain) {
+            defaultIndex = index
+        } else {
+            for index in ElementDetector.jumpIndices(in: chain, windowFrame: window.frame) {
+                if let screen, let frozen,
+                   !ElementDetector.visuallyBounded(chain[index].frame, screen: screen, frozen: frozen) {
+                    continue
+                }
+                defaultIndex = index
+                break
+            }
+        }
+        state.elementChain = chain
+        state.elementDefaultIndex = defaultIndex
+        state.elementIndex = defaultIndex
+        shotLog("""
+        元素链：\(chain.count) 层 [\(chain.map { $0.kind.label }.joined(separator: "→"))] \
+        默认=\(defaultIndex.map { "\($0)" } ?? "无(窗口级)")
+        """)
     }
 
     // MARK: - 窗口自动检测（步骤1：悬停高亮 / 单击确认）
@@ -484,7 +623,8 @@ final class SelectionController {
                 windowHits.append(WindowHit(
                     frame: frame,
                     ownerName: ownerName,
-                    title: friendlyWidgetTitle(title)
+                    title: friendlyWidgetTitle(title),
+                    ownerPID: pid
                 ))
             }
         }
@@ -532,6 +672,8 @@ final class SelectionState: ObservableObject {
             if activeDisplayID != oldValue {
                 selectionRect = nil
                 hoveredWindow = nil
+                elementChain = []
+                elementIndex = nil
             }
         }
     }
@@ -539,6 +681,14 @@ final class SelectionState: ObservableObject {
     @Published var selectionRect: CGRect?
     /// 悬停命中的窗口
     @Published var hoveredWindow: WindowHit?
+    /// 元素检测链（当前悬停点在目标应用 AX 树的父链，最深→最外，
+    /// AppKit 全局）；空 = 该点无可用元素，检测回退窗口级
+    @Published var elementChain: [ElementCandidate] = []
+    /// 当前选中层级：nil = 窗口级；0..count-1 = 元素链层级
+    /// （滚轮手动调整或智能分级默认）
+    @Published var elementIndex: Int?
+    /// 智能分级推荐层级（滚轮从窗口级首次进入元素模式时从这里起跳）
+    var elementDefaultIndex: Int?
     /// 各屏冻结帧（开始截图时抓取；遮罩下显示定格画面）
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
     /// 鼠标当前位置（AppKit 全局；HoverTracker 每 mouseMoved 更新，
@@ -559,6 +709,17 @@ final class SelectionState: ObservableObject {
     }
 
     var hoveredWindowFrame: CGRect? { hoveredWindow?.frame }
+
+    /// 当前生效的元素候选（链非空 + 选中层级有效 + 鼠标仍在框内——
+    /// 与悬停窗口同款防残留校验）
+    var effectiveElement: ElementCandidate? {
+        guard let index = elementIndex, elementChain.indices.contains(index) else { return nil }
+        let candidate = elementChain[index]
+        guard let mouse = mousePoint,
+              candidate.frame.insetBy(dx: -6, dy: -6).contains(mouse)
+        else { return nil }
+        return candidate
+    }
 
     var effectiveRect: CGRect? {
         if let selectionRect, selectionRect.width > 8, selectionRect.height > 8 { return selectionRect }
