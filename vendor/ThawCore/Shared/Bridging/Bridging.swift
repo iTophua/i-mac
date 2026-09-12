@@ -467,6 +467,11 @@ nonisolated extension Bridging {
 
         if option.contains(.activeSpace) {
             let activeSpaceID = getActiveSpaceID()
+            // 活跃空间变化（切换/进退全屏/显示器热插导致 space 重编号）
+            // 时清空 space 缓存：新空间可能被加入菜单栏窗口的归属列表，
+            // 旧缓存会把它误过滤。本调用已拿到最新 activeSpaceID（1 次
+            // IPC），比较即可检测变化，无需额外监听。
+            menuBarTickCache.noteActiveSpace(activeSpaceID)
             diagLog.debug("getMenuBarWindowList: activeSpace filter active, spaceID = \(activeSpaceID)")
             predicates.append { windowID in
                 menuBarTickCache.spaceList(for: windowID) {
@@ -506,7 +511,19 @@ nonisolated extension Bridging {
         private let lock = NSLock()
         private var levels: [CGWindowID: CGWindowLevel] = [:]
         private var spaceLists: [CGWindowID: [ThawCGSSpaceID]] = [:]
+        private var lastActiveSpaceID: ThawCGSSpaceID?
         private let maxEntries = 2048
+
+        /// 活跃空间变化时使 space 缓存失效（见调用点注释）。
+        /// 首次调用（lastActiveSpaceID 为 nil）清的是空表，无副作用。
+        func noteActiveSpace(_ id: ThawCGSSpaceID) {
+            lock.lock()
+            defer { lock.unlock() }
+            if lastActiveSpaceID != id {
+                lastActiveSpaceID = id
+                spaceLists.removeAll(keepingCapacity: true)
+            }
+        }
 
         func level(for windowID: CGWindowID, query: () -> CGWindowLevel?) -> CGWindowLevel? {
             lock.lock()
