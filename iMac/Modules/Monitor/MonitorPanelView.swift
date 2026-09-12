@@ -1050,6 +1050,17 @@ private struct BatteryDetail: View {
 
 private struct CPUDetail: View {
     @ObservedObject var collector: MetricsCollector
+    /// 使用率排行是否包含系统守护进程（WindowServer/coreaudiod 等
+    /// 非 .app 进程）；默认关——只列应用，同 CleanMyMac 口径
+    @AppStorage("monitor.showSystemProcesses") private var showSystemProcesses = false
+
+    /// 排行数据：CPU 降序；关闭开关时过滤掉系统进程（isApp 判定
+    /// 依据归组键是否为 .app bundle 路径），取前 12 条
+    private var rankedProcesses: [ProcessEntry] {
+        let sorted = collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }
+        let filtered = showSystemProcesses ? sorted : sorted.filter(\.isApp)
+        return Array(filtered.prefix(12))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1084,9 +1095,27 @@ private struct CPUDetail: View {
 
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                    ForEach(Array(collector.topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(12))) { p in
+                    HStack(spacing: 8) {
+                        Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
+                        if !showSystemProcesses {
+                            Text("（仅应用）").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                        }
+                        Spacer()
+                        // 默认只列 .app 应用（同 CleanMyMac 口径）；打开后
+                        // 附带 WindowServer/coreaudiod 等系统守护进程
+                        Toggle("系统进程", isOn: $showSystemProcesses)
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .font(.system(size: 11))
+                    }
+                    ForEach(rankedProcesses) { p in
                         processRow(p, value: String(format: "%.1f%%", p.cpuPercent))
+                    }
+                    if rankedProcesses.isEmpty {
+                        Text("当前没有应用产生可测的 CPU 占用")
+                            .font(.system(size: 11))
+                            .foregroundStyle(CMM.textSub)
+                            .padding(.vertical, 4)
                     }
                 }
             }
