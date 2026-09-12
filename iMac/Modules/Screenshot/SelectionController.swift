@@ -533,8 +533,15 @@ final class SelectionController {
                   frame.width <= window.frame.width + 80,
                   frame.height <= window.frame.height + 80
             else { continue }
-            // 连续同尺寸去重（AX 常见多级包装同 frame）
-            if let last = chain.last, last.frame == frame { continue }
+            // 连续近同尺寸去重（AX 常见多级包装同 frame；浮点坐标有
+            // 噪声，精确相等会漏——0.5pt 容差）
+            if let last = chain.last,
+               abs(last.frame.width - frame.width) < 0.5,
+               abs(last.frame.height - frame.height) < 0.5,
+               abs(last.frame.minX - frame.minX) < 0.5,
+               abs(last.frame.minY - frame.minY) < 0.5 {
+                continue
+            }
             chain.append(ElementCandidate(frame: frame, kind: .from(role: level.role)))
         }
         // 最外层 AXWindow 与窗口本身重复 → 摘掉（窗口级检测已覆盖）
@@ -549,9 +556,8 @@ final class SelectionController {
             return
         }
 
-        // 智能分级：语义弹窗 > 图片 > 容器突变（冻结帧视觉裁决）
-        let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(chain[0].frame) }
-        let frozen = screen.flatMap { state.frozenImage(for: $0) }
+        // 智能分级：语义弹窗 > 图片 > 容器突变（冻结帧视觉裁决；
+        // 冻结帧按候选所在屏取——元素与链首分属两屏时也能正确验证）
         var defaultIndex: Int?
         if let index = ElementDetector.semanticIndex(in: chain, windowFrame: window.frame) {
             defaultIndex = index
@@ -559,8 +565,10 @@ final class SelectionController {
             defaultIndex = index
         } else {
             for index in ElementDetector.jumpIndices(in: chain, windowFrame: window.frame) {
-                if let screen, let frozen,
-                   !ElementDetector.visuallyBounded(chain[index].frame, screen: screen, frozen: frozen) {
+                let candidate = chain[index]
+                let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(candidate.frame) }
+                if let screen, let frozen = state.frozenImage(for: screen),
+                   !ElementDetector.visuallyBounded(candidate.frame, screen: screen, frozen: frozen) {
                     continue
                 }
                 defaultIndex = index
@@ -578,8 +586,10 @@ final class SelectionController {
 
     // MARK: - 窗口自动检测（步骤1：悬停高亮 / 单击确认）
 
-    /// 供覆盖层命中检测：屏幕上可见的他人应用窗口（正常图层、浮层
-    /// NSPanel、桌面小组件），排除自身/壁纸/菜单栏/Dock 等系统层
+    /// 供覆盖层命中检测：屏幕上可见的应用窗口（正常图层、浮层 NSPanel、
+    /// 桌面小组件）——**含自家窗口**（监控面板/控制台/终端抽屉等都要能
+    /// 悬停检测与截图）。选区遮罩自身在 screenSaver 图层，由下方图层
+    /// 过滤排除；刘海/菜单栏浮层在 statusBar(24) 及以上同样排除
     private func gatherWindowHits() {
         windowHits = []
         // 不用 .excludeDesktopElements：它会把桌面小组件（通知中心承载，
@@ -592,13 +602,15 @@ final class SelectionController {
         // 桌面小组件层（无公开常量，实测 kCGDesktopIconWindowLayer+2；
         // 通知中心的天气/日历/电池等小组件都在这层）
         let desktopWidgetLayer = -2147483601
-        let ownPID = ProcessInfo.processInfo.processIdentifier
         for info in infos {
             // 应用窗口层：normal(0) + floating(3) + 桌面小组件层；
-            // 菜单栏(24)/Dock(25)/更高置顶层与壁纸/图标/兜底层仍排除
+            // 菜单栏(24)/Dock(25)/更高置顶层与壁纸/图标/兜底层仍排除；
+            // 透明度下限排除隐藏中的自家园面板（0 alpha 但仍在屏列表）
             let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
             guard layer == 0 || layer == 3 || layer == desktopWidgetLayer,
-                  let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
+                  alpha > 0.05,
+                  let pid = info[kCGWindowOwnerPID as String] as? Int32,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let x = bounds["X"] as? Double,
                   let y = bounds["Y"] as? Double,

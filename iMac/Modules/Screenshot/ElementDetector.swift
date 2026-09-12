@@ -80,6 +80,9 @@ final class ElementDetector {
     private var sessionToken = UUID()
     private var inFlight = false
     private var queryID = 0
+    /// 当前在飞查询的 id（看门狗精确判定用：只废掉它自己的那次查询，
+    /// 不误伤链式启动的后继查询）
+    private var activeQueryID: Int?
     private var queued: (point: CGPoint, pid: Int32)?
     private var lastQueried: (point: CGPoint, pid: Int32)?
     private var axAvailable: Bool?
@@ -130,6 +133,7 @@ final class ElementDetector {
         queued = nil
         inFlight = true
         let id = queryID
+        activeQueryID = id
         let token = sessionToken
         lastQueried = next
 
@@ -141,8 +145,8 @@ final class ElementDetector {
             let levels = Self.queryChain(pid: next.pid, at: cgPoint)
             await MainActor.run { [weak self] in
                 guard let self, self.sessionToken == token else { return }
-                let stillCurrent = self.queryID == id
-                if stillCurrent {
+                if self.activeQueryID == id {
+                    self.activeQueryID = nil
                     self.inFlight = false
                     self.onChain?(next.pid, next.point, levels)
                     self.pumpIfNeeded()
@@ -150,11 +154,13 @@ final class ElementDetector {
             }
         }
         // 看门狗：目标应用卡死时 IPC 永不返回——0.35s 后复位飞行位，
-        // 让后续悬停还能继续查（迟到的结果因 queryID 变化作废）
+        // 让后续悬停还能继续查。按 activeQueryID 精确判定：只处理自己
+        // 那次查询（前序查询的看门狗不得误伤链式启动的后继查询）
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             await MainActor.run { [weak self] in
-                guard let self, self.sessionToken == token, self.queryID == id, self.inFlight else { return }
+                guard let self, self.sessionToken == token, self.activeQueryID == id else { return }
+                self.activeQueryID = nil
                 self.inFlight = false
                 self.queryID += 1
                 shotLog("元素检测：查询超时（目标应用无响应），复位")
@@ -188,21 +194,30 @@ final class ElementDetector {
             var sizeCF: CFTypeRef?
             AXUIElementCopyAttributeValue(node, kAXPositionAttribute as CFString, &posCF)
             AXUIElementCopyAttributeValue(node, kAXSizeAttribute as CFString, &sizeCF)
+            // CF 类型先校验再转：as! 遇到非 AXValue 会直接 trap 崩应用
             if let posCF, let sizeCF,
-               AXValueGetType(posCF as! AXValue) == .cgPoint,
-               AXValueGetType(sizeCF as! AXValue) == .cgSize {
-                var p = CGPoint.zero, s = CGSize.zero
-                AXValueGetValue(posCF as! AXValue, .cgPoint, &p)
-                AXValueGetValue(sizeCF as! AXValue, .cgSize, &s)
-                if s.width > 1, s.height > 1 {
-                    levels.append(RawLevel(role: role, cgFrame: CGRect(origin: p, size: s)))
+               CFGetTypeID(posCF) == AXValueGetTypeID(),
+               CFGetTypeID(sizeCF) == AXValueGetTypeID() {
+                let pos = unsafeBitCast(posCF, to: AXValue.self)
+                let size = unsafeBitCast(sizeCF, to: AXValue.self)
+                if AXValueGetType(pos) == .cgPoint, AXValueGetType(size) == .cgSize {
+                    var p = CGPoint.zero, s = CGSize.zero
+                    AXValueGetValue(pos, .cgPoint, &p)
+                    AXValueGetValue(size, .cgSize, &s)
+                    if s.width > 1, s.height > 1 {
+                        levels.append(RawLevel(role: role, cgFrame: CGRect(origin: p, size: s)))
+                    }
                 }
             }
 
             if role == "AXWindow" { break }
             var parentCF: CFTypeRef?
             AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parentCF)
-            current = parentCF.map { unsafeBitCast($0, to: AXUIElement.self) }
+            if let parentCF, CFGetTypeID(parentCF) == AXUIElementGetTypeID() {
+                current = unsafeBitCast(parentCF, to: AXUIElement.self)
+            } else {
+                current = nil
+            }
         }
         return levels
     }
