@@ -123,11 +123,24 @@ final class LauncherViewModel: ObservableObject {
         refresh()
     }
 
+    /// 面板展开态（键盘导航域跟随：默认态=最近使用可见项，展开态=全部
+    /// 应用+命令可见项）。否则方向键在"看不见的列表"里移动，回车启动
+    /// 的不是眼前高亮的应用
+    private(set) var expandedMode = false
+
+    func setExpanded(_ on: Bool) {
+        guard expandedMode != on else { return }
+        expandedMode = on
+        refresh()
+    }
+
     func refresh() {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             fileSearch.cancel()
-            results = recentItems + commandItems
+            // 键盘域 = 当前界面可见项：默认态只有最近使用网格；
+            // 展开态是全部应用+命令分区
+            results = expandedMode ? (allAppItems + commandItems) : recentItems
         } else {
             fileSearch.search(trimmed)
             results = search(trimmed.lowercased())

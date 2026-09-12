@@ -68,7 +68,8 @@ struct LauncherPanelView: View {
             viewModel.refresh()
             notifyLayoutChange()
         }
-        .onChange(of: expanded) { _, _ in
+        .onChange(of: expanded) { _, newValue in
+            viewModel.setExpanded(newValue) // 键盘导航域跟随界面形态
             notifyLayoutChange()
         }
         .onChange(of: viewModel.results.isEmpty) { _, _ in
@@ -278,14 +279,19 @@ struct LauncherPanelView: View {
             spacing: DS.Space.s2
         ) {
             ForEach(Array(items.enumerated()), id: \.element.id) { _, item in
-                LauncherCardView(item: item, isSelected: false)
-                    .onTapGesture {
-                        if let index = viewModel.results.firstIndex(where: { $0.id == item.id }) {
-                            viewModel.selectedIndex = index
-                        }
-                        viewModel.openItem(item)
+                // 展开态分区网格：选中按 id 对齐键盘域 results[selectedIndex]
+                // （分区本地 index 与全列表 index 无关，不能用 index 比较）
+                LauncherCardView(
+                    item: item,
+                    isSelected: viewModel.selectedItem?.id == item.id
+                )
+                .onTapGesture {
+                    if let index = viewModel.results.firstIndex(where: { $0.id == item.id }) {
+                        viewModel.selectedIndex = index
                     }
-                    .contextMenu { itemContextMenu(item, index: nil) }
+                    viewModel.openItem(item)
+                }
+                .contextMenu { itemContextMenu(item, index: nil) }
             }
         }
     }
