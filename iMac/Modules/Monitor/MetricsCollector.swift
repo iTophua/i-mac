@@ -119,8 +119,12 @@ final class MetricsCollector: ObservableObject {
     // MARK: - 调度
 
     func addConsumer() {
+        let becameVisible = visibleConsumerCount == 0
         visibleConsumerCount += 1
         startForegroundSampling()
+        // 后台模式已停采进程榜；首个消费者出现立即补一轮，
+        // 面板打开即可见数据（否则要等 2s 定时器首跳）
+        if becameVisible { sample() }
     }
 
     func removeConsumer() {
@@ -184,12 +188,22 @@ final class MetricsCollector: ObservableObject {
         )
         let procBaseline = lastProcCPU
         let procElapsed = lastProcTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
+        // 进程榜只在有可见消费者时采（前台 2s 模式）：后台 15s 只保历史
+        // 曲线与告警，快照全是轻量 syscall。ps 全量扫描（子进程 fork +
+        // 每 pid 一次 proc_pidinfo + 解析归并 ≈ 90ms）只服务面板/控制台
+        // 的 Top 列表，后台空跑白烧 ~0.6% 平均 CPU 并每天多 spawn 数千
+        // 个 ps 进程。
+        let needsProcesses = visibleConsumerCount > 0
         Task.detached(priority: .utility) {
             let result = Self.takeSnapshot(baseline: baseline)
-            let (processes, newProcCPU) = Self.fetchTopProcesses(
-                cpuBaseline: procBaseline,
-                elapsed: procElapsed
-            )
+            var processes: [ProcessEntry] = []
+            var newProcCPU = procBaseline
+            if needsProcesses {
+                (processes, newProcCPU) = Self.fetchTopProcesses(
+                    cpuBaseline: procBaseline,
+                    elapsed: procElapsed
+                )
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.latest = result.snapshot
@@ -202,7 +216,12 @@ final class MetricsCollector: ObservableObject {
                 self.lastNetBytes = result.newNet
                 self.lastSampleTime = Date()
                 self.lastProcCPU = newProcCPU
-                self.lastProcTime = Date()
+                // lastProcTime 只在真实采过进程榜时前进：它是 cputime 基线
+                // 的配套时间戳，若后台（未采榜）也刷新，重开面板时 elapsed
+                // 只有几秒而 cputime 差是几小时 → 进程 CPU 算出天文数字
+                if needsProcesses {
+                    self.lastProcTime = Date()
+                }
                 self.topProcesses = processes
                 self.history.append(result.snapshot)
                 self.historyDates.append(Date())

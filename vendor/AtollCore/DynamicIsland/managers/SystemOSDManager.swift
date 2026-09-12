@@ -407,7 +407,11 @@ class SystemOSDManager {
     /// 原实现每 150ms fork 一次 /usr/bin/pgrep 子进程（≈57.6 万次/天，
     /// 每次 fork+exec 约 10ms CPU），是应用空置 CPU 的最大来源。
     /// 现改为进程内 proc_listpids + proc_pidpath 扫描：零子进程创建，
-    /// 单次全表扫描 ≈ 1ms 以内，语义与 pgrep -n 一致（取 PID 最大者）。
+    /// 语义与 pgrep -n 一致（取 PID 最大者）。
+    /// 再优化：proc_pidpath 每次调用都是带 MAXPATHLEN 缓冲的重量级系统
+    /// 调用，全表 ~600 个 pid 逐个调 ≈ 3ms/次 × 6.7 次/秒仍烧 ~0.3% CPU。
+    /// 先用 PROC_PIDT_SHORTBSDINFO 读 pbsi_comm（固定小结构，微秒级）
+    /// 按名字预筛，命中才用 proc_pidpath 验证完整路径防同名误杀。
     private static func osduiHelperPID() -> Int32? {
         let pidSize = MemoryLayout<pid_t>.size
         var needed = proc_listpids(UInt32(KERN_PROC_ALL), 0, nil, 0)
@@ -418,6 +422,10 @@ class SystemOSDManager {
         let count = Int(needed) / pidSize
         // proc_listpids 按 PID 升序返回；倒序首个命中 = 最新进程（同 pgrep -n）
         for pid in pids[..<count].reversed() where pid > 0 {
+            var info = proc_bsdshortinfo()
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdshortinfo>.size)) > 0,
+                  String(cString: &info.pbsi_comm.0) == "OSDUIHelper"
+            else { continue }
             var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
             guard proc_pidpath(pid, &path, UInt32(MAXPATHLEN)) > 0 else { continue }
             if String(cString: path).hasSuffix("/OSDUIHelper.app/Contents/MacOS/OSDUIHelper") {

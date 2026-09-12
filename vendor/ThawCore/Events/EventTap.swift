@@ -99,6 +99,11 @@ final nonisolated class EventTap: @unchecked Sendable {
         var machPort: CFMachPort?
         var source: CFRunLoopSource?
         var isInvalidated = false
+        // 本地启停镜像。回调高频触发（mouseMoved 每秒上百次），若每次
+        // 都调 CGEvent.tapIsEnabled 会向 WindowServer 发一趟同步 mach_msg
+        // 往返（实测占整机 ~2% CPU）。启停只经 enable()/disable()，本地
+        // 标志与系统状态一致，读它零开销。
+        var isEnabled = false
     }
 
     private let state = OSAllocatedUnfairLock(uncheckedState: TapState())
@@ -117,6 +122,13 @@ final nonisolated class EventTap: @unchecked Sendable {
     /// A Boolean value that indicates whether the tap is actively
     /// listening for events.
     var isEnabled: Bool {
+        state.withLock { $0.isEnabled }
+    }
+
+    /// 权威启停状态：直接问系统（一次 WindowServer IPC）。仅供 30s 一轮的
+    /// 健康检查使用——系统可能不派发回调就静默禁用 tap（如辅助功能授权
+    /// 变更），本地镜像发现不了；高频路径（每事件回调）必须读 isEnabled。
+    var systemIsEnabled: Bool {
         state.withLock { state in
             guard let machPort = state.machPort else { return false }
             return CGEvent.tapIsEnabled(tap: machPort)
@@ -333,6 +345,7 @@ final nonisolated class EventTap: @unchecked Sendable {
         state.withLockUnchecked { state in
             state.machPort = newMachPort
             state.source = newSource
+            state.isEnabled = false // 新 tap 创建即禁用，等 enable() 重启
         }
         Self.diagLog.info("Successfully recreated event tap \"\(tapLabel)\"")
         return true
@@ -420,6 +433,7 @@ final nonisolated class EventTap: @unchecked Sendable {
     func enable() {
         state.withLock { state in
             guard let source = state.source, let machPort = state.machPort else { return }
+            state.isEnabled = true
             CGEvent.tapEnable(tap: machPort, enable: true)
             CFRunLoopAddSource(runLoop, source, .commonModes)
         }
@@ -429,6 +443,7 @@ final nonisolated class EventTap: @unchecked Sendable {
     func disable() {
         state.withLock { state in
             guard let source = state.source, let machPort = state.machPort else { return }
+            state.isEnabled = false
             CFRunLoopRemoveSource(runLoop, source, .commonModes)
             CGEvent.tapEnable(tap: machPort, enable: false)
         }

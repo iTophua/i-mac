@@ -721,11 +721,12 @@ final class HIDEventManager {
             monitor.ensureRunning()
         }
 
-        // Check the mouseMovedTap if it should be active.
+        // Check the mouseMovedTap if it should be active.（健康检查 30s 一轮，
+        // 用权威 systemIsEnabled 查询以防系统静默禁用；高频回调读本地镜像）
         if let appState,
            needsMouseMovedTap(appState: appState),
            mouseMovedTap.ensureValid(),
-           !mouseMovedTap.isEnabled
+           !mouseMovedTap.systemIsEnabled
         {
             Self.diagLog.warning("mouseMovedTap was valid but not enabled, re-enabling")
             mouseMovedTap.start()
@@ -2009,7 +2010,7 @@ extension EventTap: EventMonitorProtocol {
     @discardableResult
     fileprivate func ensureRunning() -> Bool {
         if ensureValid() {
-            if !isEnabled {
+            if !systemIsEnabled {
                 enable()
             }
             return true
