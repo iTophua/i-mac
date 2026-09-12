@@ -97,6 +97,7 @@ final class MonitorModule: NSObject, AppModule {
         heightObservation?.cancel()
         closePanel(animated: false)
         collector.shutdown()
+        SubRegionRegistry.set("monitor", [])
         CommandRegistry.shared.unregister(id: "monitor.panel")
     }
 
@@ -125,18 +126,24 @@ final class MonitorModule: NSObject, AppModule {
         showPanel()
     }
 
+    /// 面板卡顶与状态栏的视觉间隔（窗口定位偏移承载，非窗口内边距：
+    /// 保证窗口框与可视卡片重合，截图检测/成品不带透明带）
+    private static let topGap: CGFloat = 10
+
     private func makeMainPanel() -> NSPanel {
         let screen = NSScreen.screenWithActiveMenuBar ?? NSScreen.main ?? NSScreen.screens.first!
         let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
-        // 高度自适应：宽度固定，取内容理想高度（内部已含顶部 8pt 间隔，不再额外加高）
+        // 高度自适应：宽度固定，取内容理想高度（视图内已无窗口级边距）
         host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))
         let height = max(480, host.fittingSize.height)
         // 视图首帧布局前先以此值兜底，首帧上报后由 contentHeight 接管
         panelState.contentHeight = height
         let panel = NSPanel(
             contentRect: NSRect(
-                origin: NSPoint(x: screen.visibleFrame.maxX - MonitorPanelState.mainWidth,
-                                y: screen.visibleFrame.maxY - height),
+                origin: NSPoint(
+                    x: screen.visibleFrame.maxX - MonitorPanelState.mainWidth,
+                    y: screen.visibleFrame.maxY - height - Self.topGap
+                ),
                 size: CGSize(width: MonitorPanelState.mainWidth, height: height)
             ),
             styleMask: [.nonactivatingPanel, .borderless],
@@ -180,7 +187,7 @@ final class MonitorModule: NSObject, AppModule {
                                   visible.height - 16))
         let finalFrame = NSRect(
             x: visible.maxX - width - 8,
-            y: visible.maxY - height - 2,
+            y: visible.maxY - height - Self.topGap,
             width: width,
             height: height
         )
@@ -196,6 +203,7 @@ final class MonitorModule: NSObject, AppModule {
             // 滑入完成后解除挂起并按当前状态对齐尺寸（深链展开详情也由此接续）
             self?.isPresenting = false
             self?.resizePanelForDetail()
+            self?.updateSubRegions()
         }
 
         installOutsideClickDismissal()
@@ -216,7 +224,7 @@ final class MonitorModule: NSObject, AppModule {
         let height = max(480, min(panelState.contentHeight, visible.height - 16))
         let target = NSRect(
             x: visible.maxX - width - 8,
-            y: visible.maxY - height - 2,
+            y: visible.maxY - height - Self.topGap,
             width: width,
             height: height
         )
@@ -224,7 +232,39 @@ final class MonitorModule: NSObject, AppModule {
             || abs(target.height - panel.frame.height) > 0.5 else { return }
         slideAnimation?.stop()
         (slideAnimation, _) = startSlide(panel: panel, from: panel.frame, to: target,
-                                                     curve: .easeIn, duration: 0.28)
+                                                     curve: .easeIn, duration: 0.28) { [weak self] in
+            // 尺寸落定后刷新子区域注册（窗口 frame 变了，卡片屏幕坐标跟着变）
+            self?.updateSubRegions()
+        }
+    }
+
+    /// 两张卡片的全局 frame 注册给截图检测（SwiftUI .global 左上原点 →
+    /// AppKit 屏幕），悬停即可分别框选一/二级卡片；面板不在屏上则清除
+    private func updateSubRegions() {
+        guard let panel, panel.isVisible, !isClosing else {
+            SubRegionRegistry.set("monitor", [])
+            return
+        }
+        var entries: [SubRegionRegistry.Entry] = []
+        func appKitGlobal(_ swiftUIGlobal: CGRect?) -> CGRect? {
+            guard let rect = swiftUIGlobal else { return nil }
+            // borderless：hostingView 铺满窗口，窗口坐标 = 内容坐标；
+            // SwiftUI 上翻下：window.y = 内容高 - global.maxY
+            let windowRect = CGRect(
+                x: rect.minX,
+                y: panel.frame.height - rect.maxY,
+                width: rect.width,
+                height: rect.height
+            )
+            return panel.convertToScreen(windowRect)
+        }
+        if let frame = appKitGlobal(panelState.mainCardFrame) {
+            entries.append(.init(frame: frame, label: "系统监控", owner: "monitor"))
+        }
+        if let frame = appKitGlobal(panelState.detailCardFrame), panelState.selectedCard != nil {
+            entries.append(.init(frame: frame, label: "系统监控 · \(panelState.selectedCard!.rawValue)", owner: "monitor"))
+        }
+        SubRegionRegistry.set("monitor", entries)
     }
 
     // MARK: - 点击外部收起
@@ -263,6 +303,7 @@ final class MonitorModule: NSObject, AppModule {
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()
         MetricsCollector.shared.removeConsumer()
+        SubRegionRegistry.set("monitor", [])
 
         guard let panel, panel.isVisible else {
             isClosing = false // 早退路径也复位，否则面板永远打不开/关不净

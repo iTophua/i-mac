@@ -39,6 +39,16 @@ struct MonitorPanelView: View {
     @ObservedObject var collector: MetricsCollector
     @ObservedObject private var state = MonitorPanelState.shared
 
+    /// 卡片全局 frame 上报（SwiftUI .global = 窗口左上原点；模块再转
+    /// 屏幕坐标注册给截图检测）。首帧 + 变化时上报
+    private func cardFrameReporter(_ report: @escaping (CGRect?) -> Void) -> some View {
+        GeometryReader { geo in
+            Color.clear
+                .onAppear { report(geo.frame(in: .global)) }
+                .onChange(of: geo.frame(in: .global)) { _, frame in report(frame) }
+        }
+    }
+
     var body: some View {
         // 顶对齐 + 各卡自然高度：矮卡圆角收在自己内容底部（独立小窗观感），
         // 窗口高度由 contentHeight 上报（= 两卡较高者），不再把矮卡拉伸留空底
@@ -52,6 +62,9 @@ struct MonitorPanelView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .transition(.move(edge: .leading).combined(with: .opacity))
+                    // 卡片全局 frame 上报（截图子区域检测用）
+                    .background(cardFrameReporter { state.detailCardFrame = $0 })
+                    .onDisappear { state.detailCardFrame = nil }
             }
             MainPanel(collector: collector)
                 .frame(width: MonitorPanelState.mainWidth)
@@ -59,12 +72,16 @@ struct MonitorPanelView: View {
                     LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
         .animation(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
         .environment(\.colorScheme, .dark)
-        // 与状态栏的间隔（窗口顶 8pt）
-        .padding(.top, 8)
+        // 与状态栏的间隔不再用窗口内边距实现（曾 .padding(.top, 8)）：
+        // 内边距让窗口框比可视卡片高出一条透明带，截图窗口检测框顶部
+        // 高出卡片、截出的图也带一条背景条。间隔改由窗口定位偏移承载
+        // （MonitorModule 的 y = visible.maxY - height - topGap），窗口框
+        // 与卡片完全重合
         // 内容保持理想高度不压缩：窗口偶发偏矮时只裁切不挤压变形
         .fixedSize(horizontal: false, vertical: true)
         // 高度上报：排版后的真实高度驱动窗口高度（事件式，替代 fittingSize 轮询）

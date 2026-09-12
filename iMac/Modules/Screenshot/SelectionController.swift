@@ -31,6 +31,26 @@ struct WindowHit {
     }
 }
 
+/// 复合面板子区域注册表：应用内"一窗多卡"的面板（如监控一二级卡片，
+/// 共用一个 borderless 窗口）把各卡片的全局 frame 挂进来，截图窗口
+/// 检测即可分别框选各卡片——否则窗口级检测只能框整个复合窗口。
+/// 仅主线程读写；owner 隔离不同模块的条目。
+enum SubRegionRegistry {
+    struct Entry {
+        let frame: CGRect   // AppKit 全局
+        let label: String
+        let owner: String
+    }
+
+    /// 整组替换某 owner 的条目（空数组即清除）
+    static func set(_ owner: String, _ newEntries: [Entry]) {
+        entries.removeAll { $0.owner == owner }
+        entries.append(contentsOf: newEntries)
+    }
+
+    private(set) static var entries: [Entry] = []
+}
+
 /// 大号选区十字光标：系统默认十字偏小、在亮背景下不醒目。
 /// 自绘 32pt「＋」：2pt 黑线 + 1.5pt 白晕（白晕先画垫底，深浅背景都可见）。
 enum CaptureCursor {
@@ -639,6 +659,20 @@ final class SelectionController {
                     ownerPID: pid
                 ))
             }
+        }
+        // 注册的复合面板子卡片插到最前：命中检测取首个包含点的条目，
+        // 子卡片必须排在整窗命中之前（卡片视觉上也在窗口最上层）
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        for entry in SubRegionRegistry.entries.reversed() where entry.frame.width > 60 && entry.frame.height > 40 {
+            windowHits.insert(
+                WindowHit(
+                    frame: entry.frame,
+                    ownerName: entry.label,
+                    title: nil,
+                    ownerPID: ownPID
+                ),
+                at: 0
+            )
         }
     }
 

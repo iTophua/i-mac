@@ -27,6 +27,12 @@ final class MonitorPanelState: ObservableObject {
     /// 主面板「测速」按钮置位 → 网络详情挂载时自动开始测速（一次性）
     @Published var autoStartSpeedTest = false
 
+    /// 两张卡片在 SwiftUI .global（窗口左上原点）坐标的实时 frame——
+    /// 模块转成屏幕坐标注册给截图检测（一窗两卡可分别框选）。
+    /// 详情收回时由视图 onDisappear 清空
+    @Published var mainCardFrame: CGRect?
+    @Published var detailCardFrame: CGRect?
+
     /// 主面板宽度（高度随内容自适应）
     static let mainWidth: CGFloat = 430
     /// 详情窗口宽度
