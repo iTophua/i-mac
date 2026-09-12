@@ -131,7 +131,35 @@ final class LauncherViewModel: ObservableObject {
     func setExpanded(_ on: Bool) {
         guard expandedMode != on else { return }
         expandedMode = on
+        selectedIndex = 0 // 域切换：旧 index 在新列表里无意义
         refresh()
+    }
+
+    /// 面板每次呼出的显式重置。VM 与面板窗口常驻复用、SwiftUI 视图树
+    /// 不销毁（onAppear 只在首次跑）——上次会话的 expandedMode/query
+    /// 会残留，视图显示"最近使用"网格而键盘域还是上次的"全部应用"，
+    /// 高亮 A 回车启动 B 的根源
+    func resetForAppearance() {
+        expandedMode = false
+        query = ""
+        fileSearch.cancel()
+        refresh()
+        selectedIndex = 0
+    }
+
+    /// 展开态分区视图源（与键盘域 results 同一切片，顺序严格一致）
+    var resultApps: [Item] {
+        results.filter { item in
+            if case .app = item { return true }
+            return false
+        }
+    }
+
+    var resultCommands: [Item] {
+        results.filter { item in
+            if case .command = item { return true }
+            return false
+        }
     }
 
     func refresh() {
@@ -144,6 +172,7 @@ final class LauncherViewModel: ObservableObject {
         } else {
             fileSearch.search(trimmed)
             results = search(trimmed.lowercased())
+            selectedIndex = 0 // 新搜索：从头选起
         }
         selectedIndex = min(selectedIndex, max(results.count - 1, 0))
     }

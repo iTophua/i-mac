@@ -115,7 +115,9 @@ final class LauncherModule: AppModule {
             panel?.setFrame(NSRect(origin: CGPoint(x: x, y: max(y, frame.minY + 40)), size: size), display: false)
         }
 
-        viewModel?.query = ""
+        // 呼出重置：清上次会话残留（展开态/搜索词/键盘域），保证
+        // "所见列表 = 键盘选中域"（VM/视图常驻，onAppear 不会再触发）
+        viewModel?.resetForAppearance()
         viewModel?.resetToken += 1 // 每次打开重置为默认收起态
         viewModel?.initialMouseLocation = NSEvent.mouseLocation
         // 出现动效：fade + scale 弹出（0.97→1 spring）

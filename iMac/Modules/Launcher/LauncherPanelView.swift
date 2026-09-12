@@ -169,7 +169,9 @@ struct LauncherPanelView: View {
                 ),
                 spacing: DS.Space.s2
             ) {
-                ForEach(Array(viewModel.recentItems.enumerated()), id: \.element.id) { index, item in
+                // 渲染源 = 键盘域 results（默认态 results 即最近使用网格）：
+                // 视图与回车取项永为同一数组，从结构上杜绝"高亮 A 启动 B"
+                ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
                     LauncherCardView(item: item, isSelected: index == viewModel.selectedIndex)
                         .onTapGesture {
                             viewModel.selectedIndex = index
@@ -233,12 +235,12 @@ struct LauncherPanelView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.s3) {
-                    sectionHeader("全部应用", count: appIndex.entries.count)
-                    itemGrid(viewModel.allAppItems)
+                    sectionHeader("全部应用", count: viewModel.resultApps.count)
+                    itemGrid(viewModel.resultApps)
 
-                    if !viewModel.commandItems.isEmpty {
-                        sectionHeader("命令", count: viewModel.commandItems.count)
-                        itemGrid(viewModel.commandItems)
+                    if !viewModel.resultCommands.isEmpty {
+                        sectionHeader("命令", count: viewModel.resultCommands.count)
+                        itemGrid(viewModel.resultCommands)
                     }
                 }
                 .padding(.horizontal, DS.Space.s3)
