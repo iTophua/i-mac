@@ -1026,7 +1026,11 @@ private struct BatteryDetail: View {
             .reduce(0.0) { $0 + $1.downBytesPerSec + $1.upBytesPerSec }
         // 无线电功耗折算：1MB/s ≈ +5，封顶 +40（估算权重）
         let netAdd = min(40, netBytesPerSec / 1_048_576 * 5)
-        return p.cpuPercent + netAdd
+        // cpuPercent 已改为单核口径（活动监视器同款）；本评分的权重体系
+        // 沿用机器口径（全机占比），除以运行时动态检测的逻辑核数——
+        // 跨机器自适应，不在公式里写死核数
+        let coreCount = Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
+        return p.cpuPercent / coreCount + netAdd
     }
 
     /// nettop 进程名（pid/Helper 后缀已剥离）与品牌归并后的组名宽松匹配

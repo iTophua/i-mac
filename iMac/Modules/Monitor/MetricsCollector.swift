@@ -62,6 +62,8 @@ struct ProcessEntry: Identifiable, Hashable {
     let executablePath: String
     /// 组内全部 pid（pids[0] = 主进程）
     let pids: [Int32]
+    /// 瞬时 CPU 占用（单核口径 %，同活动监视器/CleanMyMac：100% = 跑满
+    /// 1 个核心，与机器核数无关）
     let cpuPercent: Double
     /// 组内累计 CPU 时间求和（秒；开机以来）——电池页能耗排行的
     /// 代理指标（无 root 拿不到 powermetrics 的 Energy Impact）
@@ -504,9 +506,9 @@ final class MetricsCollector: ObservableObject {
     // MARK: - Top 进程（ps 累计 CPU 时间差分 + 同程序进程合并）
 
     /// ps 全量采样 → 按"程序"分组（App bundle 路径 / 可执行路径）合并：
-    /// Chrome 的十几个 Helper 合成一条"Google Chrome"。CPU 占用 = 两次
-    /// 采样间每进程 cputime 增量 / 间隔 / 核数（机器口径瞬时值，与总占用
-    /// 可比）——ps 的 pcpu 是生命周期平均，Chrome 空闲后仍显高。
+    /// Chrome 的十几个 Helper 合成一条"Google Chrome"。CPU 占用（单核
+    /// 口径，同活动监视器：100% = 跑满 1 核）= 两次采样间每进程 cputime
+    /// 增量 / 间隔——ps 的 pcpu 是生命周期平均，Chrome 空闲后仍显高。
     /// 返回 (条目, 新的每 pid CPU 累计基线)
     nonisolated static func fetchTopProcesses(
         cpuBaseline: [Int32: Double],
@@ -521,7 +523,6 @@ final class MetricsCollector: ObservableObject {
         else { return ([], cpuBaseline) }
 
         let physicalMemory = Double(ProcessInfo.processInfo.physicalMemory)
-        let coreCount = Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
         struct Row {
             var pid: Int32
             var cpuPercent: Double
@@ -545,11 +546,13 @@ final class MetricsCollector: ObservableObject {
             guard !path.isEmpty else { continue }
             newCPU[pid] = cpuSeconds
 
-            // 瞬时占用（机器口径 %）：基线增量 / 间隔 / 核数；无基线（新
-            // 进程/首采）计 0，下一周期起有值
+            // 瞬时占用（单核口径 %，与活动监视器/CleanMyMac/主流工具一致）：
+            // 基线增量 / 间隔；100% = 跑满 1 个核心，与核数无关——跨机器
+            // 天然一致，无需检测核心数。无基线（新进程/首采）计 0，下一
+            // 周期起有值
             var cpuPercent = 0.0
             if elapsed > 0, let last = cpuBaseline[pid] {
-                cpuPercent = max(0, (cpuSeconds - last) / elapsed / coreCount * 100)
+                cpuPercent = max(0, (cpuSeconds - last) / elapsed * 100)
             }
 
             // 内存：proc_pidinfo 精确常驻字节（Activity Monitor 同源）；
