@@ -404,35 +404,62 @@ class SystemOSDManager {
 
     /// Returns the newest OSDUIHelper PID, or nil if none.
     ///
-    /// 原实现每 150ms fork 一次 /usr/bin/pgrep 子进程（≈57.6 万次/天，
-    /// 每次 fork+exec 约 10ms CPU），是应用空置 CPU 的最大来源。
-    /// 现改为进程内 proc_listpids + proc_pidpath 扫描：零子进程创建，
-    /// 语义与 pgrep -n 一致（取 PID 最大者）。
-    /// 再优化：proc_pidpath 每次调用都是带 MAXPATHLEN 缓冲的重量级系统
-    /// 调用，全表 ~600 个 pid 逐个调 ≈ 3ms/次 × 6.7 次/秒仍烧 ~0.3% CPU。
-    /// 先用 PROC_PIDT_SHORTBSDINFO 读 pbsi_comm（固定小结构，微秒级）
-    /// 按名字预筛，命中才用 proc_pidpath 验证完整路径防同名误杀。
+    /// 演进史：pgrep 子进程（150ms 一次 fork+exec ≈ 10ms CPU）→ 进程内
+    /// proc_listpids + 逐 pid proc_pidpath（全表重量级调用）→ 逐 pid
+    /// proc_pidinfo 预筛。现改为 sysctl(KERN_PROC_ALL) 一次批量取全表
+    /// kinfo_proc（1 次系统调用），字节级比较 p_comm 匹配后取最大 pid
+    /// （= 最新进程，同 pgrep -n 语义，不依赖返回顺序），命中才用
+    /// proc_pidpath 验证完整路径防同名误杀；验证失败的匹配继续尝试更旧
+    /// 者，与逐 pid 扫描行为一致。
+    /// 注意 Swift 侧实现陷阱（实测崩溃/变慢过）：p_comm 是 16 字节定长
+    /// 数组且内核不保证 NUL 结尾——禁止 String(cString:)（无终止符直接
+    /// trap）；也不得每次调用新建 [kinfo_proc] 数组（~1100 进程 ≈ 780KB
+    /// 零填 + 拷贝，稳态每 150ms 一次反而比逐 pid 查询更贵）——复用
+    /// 缓冲 + 字节比较后单次 ≈ 0.2ms。
+    private static let osdNameBytes: [UInt8] = Array("OSDUIHelper".utf8)
+    private static let procTableLock = NSLock()
+    private static var procTable: UnsafeMutablePointer<kinfo_proc>?
+    private static var procTableCapacity = 0
+
     private static func osduiHelperPID() -> Int32? {
-        let pidSize = MemoryLayout<pid_t>.size
-        var needed = proc_listpids(UInt32(KERN_PROC_ALL), 0, nil, 0)
-        guard needed > 0 else { return nil }
-        var pids = [pid_t](repeating: 0, count: Int(needed) / pidSize + 16)
-        needed = proc_listpids(UInt32(KERN_PROC_ALL), 0, &pids, Int32(pids.count * pidSize))
-        guard needed > 0 else { return nil }
-        let count = Int(needed) / pidSize
-        // proc_listpids 按 PID 升序返回；倒序首个命中 = 最新进程（同 pgrep -n）
-        for pid in pids[..<count].reversed() where pid > 0 {
-            var info = proc_bsdshortinfo()
-            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdshortinfo>.size)) > 0,
-                  String(cString: &info.pbsi_comm.0) == "OSDUIHelper"
-            else { continue }
-            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            guard proc_pidpath(pid, &path, UInt32(MAXPATHLEN)) > 0 else { continue }
-            if String(cString: path).hasSuffix("/OSDUIHelper.app/Contents/MacOS/OSDUIHelper") {
-                return pid
+        procTableLock.lock()
+        defer { procTableLock.unlock() }
+
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        let count = size / MemoryLayout<kinfo_proc>.stride
+        if procTable == nil || procTableCapacity < count {
+            procTable?.deallocate()
+            procTable = UnsafeMutablePointer<kinfo_proc>.allocate(capacity: count)
+            procTableCapacity = count
+        }
+        guard let buffer = procTable,
+              sysctl(&mib, 3, buffer, &size, nil, 0) == 0
+        else { return nil }
+        let actual = size / MemoryLayout<kinfo_proc>.stride
+        let nameLen = osdNameBytes.count
+
+        var newestMatch: Int32 = 0
+        for index in 0..<actual {
+            // 字节级精确匹配（闭包内完成，无分配、无逃逸）：全名字节相等
+            // 且其后一位为 NUL——防 "OSDUIHelperX" 类前缀误匹配；名字恰
+            // 占满 16 字节无 NUL 的情况也不等于目标名，天然排除
+            let matched = withUnsafeBytes(of: buffer[index].kp_proc.p_comm) { raw in
+                guard raw.count > nameLen else { return false }
+                for i in 0..<nameLen where raw[i] != osdNameBytes[i] { return false }
+                return raw[nameLen] == 0
+            }
+            if matched {
+                newestMatch = max(newestMatch, buffer[index].kp_proc.p_pid)
             }
         }
-        return nil
+        guard newestMatch > 0 else { return nil }
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard proc_pidpath(newestMatch, &path, UInt32(MAXPATHLEN)) > 0,
+              String(cString: path).hasSuffix("/OSDUIHelper.app/Contents/MacOS/OSDUIHelper")
+        else { return nil }
+        return newestMatch
     }
 
     /// Sends SIGSTOP to all OSDUIHelper processes. Idempotent.

@@ -469,13 +469,17 @@ nonisolated extension Bridging {
             let activeSpaceID = getActiveSpaceID()
             diagLog.debug("getMenuBarWindowList: activeSpace filter active, spaceID = \(activeSpaceID)")
             predicates.append { windowID in
-                isWindowOnSpace(windowID, activeSpaceID)
+                menuBarTickCache.spaceList(for: windowID) {
+                    getSpaceList(for: windowID, visibleSpacesOnly: false)
+                }.contains(activeSpaceID)
             }
         }
 
         if option.contains(.itemsOnly) {
             predicates.append { windowID in
-                getWindowLevel(for: windowID) != kCGMainMenuWindowLevel
+                menuBarTickCache.level(for: windowID) {
+                    getWindowLevel(for: windowID)
+                } != kCGMainMenuWindowLevel
             }
         }
 
@@ -487,6 +491,54 @@ nonisolated extension Bridging {
         }
         diagLog.debug("getMenuBarWindowList: \(rawList.count) raw -> \(filtered.count) after filtering (options: onScreen=\(option.contains(.onScreen)), activeSpace=\(option.contains(.activeSpace)), itemsOnly=\(option.contains(.itemsOnly)))")
         return filtered
+    }
+
+    /// 菜单栏 tick 查询的记忆化缓存（仅 getMenuBarWindowList 的谓词使用）。
+    /// 调用方（MenuBarItemManager 3s 缓存 tick 等）对每个窗口分别查一次
+    /// level、一次 space 归属——每趟都是 WindowServer IPC，~30 个菜单栏
+    /// 窗口即 ~60 次 IPC/tick。菜单栏窗口的 level 创建后不变；space 归属
+    /// 缓存整张 space 列表、键为 windowID：切活跃空间时 activeSpaceID 变
+    /// 化而列表本身不变，语义与逐次实查一致；新窗口（含 marker 窗口）
+    /// 首次出现即缓存未命中、立即实查。容量上限防 marker churn 无界增长。
+    private static let menuBarTickCache = MenuBarTickCache()
+
+    private final class MenuBarTickCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var levels: [CGWindowID: CGWindowLevel] = [:]
+        private var spaceLists: [CGWindowID: [ThawCGSSpaceID]] = [:]
+        private let maxEntries = 2048
+
+        func level(for windowID: CGWindowID, query: () -> CGWindowLevel?) -> CGWindowLevel? {
+            lock.lock()
+            if let cached = levels[windowID] {
+                lock.unlock()
+                return cached
+            }
+            lock.unlock()
+            // 实查放在锁外：查询本身是一趟同步 IPC，锁内等待会让并发
+            // 调用方（tick 与 App 事件触发的 recache）互相阻塞
+            guard let value = query() else { return nil }
+            lock.lock()
+            if levels.count > maxEntries { levels.removeAll(keepingCapacity: true) }
+            levels[windowID] = value
+            lock.unlock()
+            return value
+        }
+
+        func spaceList(for windowID: CGWindowID, query: () -> [ThawCGSSpaceID]) -> [ThawCGSSpaceID] {
+            lock.lock()
+            if let cached = spaceLists[windowID] {
+                lock.unlock()
+                return cached
+            }
+            lock.unlock()
+            let value = query()
+            lock.lock()
+            if spaceLists.count > maxEntries { spaceLists.removeAll(keepingCapacity: true) }
+            spaceLists[windowID] = value
+            lock.unlock()
+            return value
+        }
     }
 
     // MARK: - CGWindowList Helpers
