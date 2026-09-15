@@ -226,9 +226,12 @@ final class ControlItem {
     /// 被任何强引用钉住时 deinit 不会发生，分隔图标就残留在菜单栏。
     /// （读取 lazy storage 会触发初始化；模块运行期间三段分隔符必然
     /// 已创建过 storage，"为销毁而创建"只是极端未显示场景的廉价兜底）
+    /// 超宽屏扩展用的 spacer 状态项一并摘除——macOS 27 起状态项进系统
+    /// 合成层，残留的 spacer 会一直占着菜单栏区（屏外 status 窗口）
     @MainActor
     func dispose() {
         storage.dispose()
+        removeSpacerItems()
     }
 
     /// Storage for observers whose subscriptions are bound to the specific
