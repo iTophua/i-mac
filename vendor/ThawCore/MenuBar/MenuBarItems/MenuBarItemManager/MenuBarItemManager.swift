@@ -281,6 +281,17 @@ final class MenuBarItemManager {
         navigationStateObservationTask?.cancel()
     }
 
+    /// iMac 模块停用：显式停掉周期任务（deinit 版本依赖整对象图释放，
+    /// 被强引用钉住时不会触发）。与 deinit 同款清单
+    @MainActor
+    func stopPeriodicWork() {
+        rehideTimer?.invalidate()
+        rehideCancellable?.cancel()
+        cacheTickCancellable?.cancel()
+        menuOpenCheckTask?.cancel()
+        navigationStateObservationTask?.cancel()
+    }
+
     /// Continuations waiting for a background cache cycle to complete,
     /// keyed by an opaque token.
     ///

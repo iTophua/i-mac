@@ -207,6 +207,25 @@ final class AppState {
         }
     }
 
+    /// iMac 模块总开关停用时的显式收场。AppState 的"释放即清场"依赖
+    /// 整对象图无强引用——设置页 environment、NotificationCenter 回调
+    /// 等任何一处钉住它，deinit 连带的 ControlItem 移除与定时器取消
+    /// 就都不会发生（菜单栏图标与后台任务残留）。可见效果与热路径
+    /// 逐项停用，不赌析构。
+    @MainActor
+    func performTeardown() {
+        // 三段控制图标（可见/隐藏/始终隐藏分隔符）——菜单栏可见残留
+        for section in menuBarManager.sections {
+            section.controlItem.dispose()
+        }
+        // 周期任务：3s 缓存 tick / rehide / 菜单开合检查 / 观察任务
+        itemManager.stopPeriodicWork()
+        // Mission Control 探针（5Hz 查询探针窗口位置）
+        appearanceManager.missionControlDetector.stop()
+        // 打开中的替换菜单栏浮层
+        menuBarManager.iceBarPanel.hide()
+    }
+
     /// Configures the internal observers for the app state.
     private func configureCancellables() {
         var c = Set<AnyCancellable>()

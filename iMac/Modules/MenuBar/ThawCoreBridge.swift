@@ -45,8 +45,11 @@ final class ThawCoreBridge: @unchecked Sendable {
 
     }
 
-    /// 停止（模块总开关关闭）：释放 AppState，ControlItem 随 deinit 移除
+    /// 停止（模块总开关关闭）：先显式收场（三段控制图标/周期任务/
+    /// 探针/浮层——"释放即清场"依赖整图无强引用，设置页 environment
+    /// 等任何一处钉住 AppState 就会残留），再释放引用
     func stop() {
+        appState?.performTeardown()
         appState = nil
         started = false
     }

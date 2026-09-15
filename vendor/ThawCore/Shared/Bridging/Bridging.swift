@@ -503,16 +503,27 @@ nonisolated extension Bridging {
     /// level、一次 space 归属——每趟都是 WindowServer IPC，~30 个菜单栏
     /// 窗口即 ~60 次 IPC/tick。菜单栏窗口的 level 创建后不变；space 归属
     /// 缓存整张 space 列表、键为 windowID：切活跃空间时 activeSpaceID 变
-    /// 化而列表本身不变，语义与逐次实查一致；新窗口（含 marker 窗口）
-    /// 首次出现即缓存未命中、立即实查。容量上限防 marker churn 无界增长。
+    /// 化而列表本身不变，语义与逐次实查一致。
+    /// 条目带 TTL：CGWindowID 会被系统回收复用，marker 窗口高频生灭下
+    /// 新窗口可能顶到旧 ID——旧缓存会把新图标误过滤（隐藏区显示缺项）。
+    /// TTL 内自愈，代价仅是每 TTL 一轮全量重查（仍远低于每 tick 重查）。
+    /// 容量上限防 churn 无界增长。
     private static let menuBarTickCache = MenuBarTickCache()
 
     private final class MenuBarTickCache: @unchecked Sendable {
+        private typealias SpaceList = [ThawCGSSpaceID]
+
+        private struct Entry<Value> {
+            var value: Value
+            var at: Date
+        }
+
         private let lock = NSLock()
-        private var levels: [CGWindowID: CGWindowLevel] = [:]
-        private var spaceLists: [CGWindowID: [ThawCGSSpaceID]] = [:]
+        private var levels: [CGWindowID: Entry<CGWindowLevel>] = [:]
+        private var spaceLists: [CGWindowID: Entry<SpaceList>] = [:]
         private var lastActiveSpaceID: ThawCGSSpaceID?
         private let maxEntries = 2048
+        private let ttl: TimeInterval = 8
 
         /// 活跃空间变化时使 space 缓存失效（见调用点注释）。
         /// 首次调用（lastActiveSpaceID 为 nil）清的是空表，无副作用。
@@ -527,9 +538,9 @@ nonisolated extension Bridging {
 
         func level(for windowID: CGWindowID, query: () -> CGWindowLevel?) -> CGWindowLevel? {
             lock.lock()
-            if let cached = levels[windowID] {
+            if let entry = levels[windowID], Date().timeIntervalSince(entry.at) < ttl {
                 lock.unlock()
-                return cached
+                return entry.value
             }
             lock.unlock()
             // 实查放在锁外：查询本身是一趟同步 IPC，锁内等待会让并发
@@ -537,22 +548,22 @@ nonisolated extension Bridging {
             guard let value = query() else { return nil }
             lock.lock()
             if levels.count > maxEntries { levels.removeAll(keepingCapacity: true) }
-            levels[windowID] = value
+            levels[windowID] = Entry(value: value, at: Date())
             lock.unlock()
             return value
         }
 
-        func spaceList(for windowID: CGWindowID, query: () -> [ThawCGSSpaceID]) -> [ThawCGSSpaceID] {
+        func spaceList(for windowID: CGWindowID, query: () -> SpaceList) -> SpaceList {
             lock.lock()
-            if let cached = spaceLists[windowID] {
+            if let entry = spaceLists[windowID], Date().timeIntervalSince(entry.at) < ttl {
                 lock.unlock()
-                return cached
+                return entry.value
             }
             lock.unlock()
             let value = query()
             lock.lock()
             if spaceLists.count > maxEntries { spaceLists.removeAll(keepingCapacity: true) }
-            spaceLists[windowID] = value
+            spaceLists[windowID] = Entry(value: value, at: Date())
             lock.unlock()
             return value
         }
