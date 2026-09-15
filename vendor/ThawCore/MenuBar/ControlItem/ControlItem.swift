@@ -222,6 +222,15 @@ final class ControlItem {
         isDraggingMenuBarItemObservationTask?.cancel()
     }
 
+    /// iMac 模块停用：立即摘除底层 NSStatusItem。不等 deinit——AppState
+    /// 被任何强引用钉住时 deinit 不会发生，分隔图标就残留在菜单栏。
+    /// （读取 lazy storage 会触发初始化；模块运行期间三段分隔符必然
+    /// 已创建过 storage，"为销毁而创建"只是极端未显示场景的廉价兜底）
+    @MainActor
+    func dispose() {
+        storage.dispose()
+    }
+
     /// Storage for observers whose subscriptions are bound to the specific
     /// `NSStatusItem` instance backing `storage`. Combine's KVO publishers
     /// latch onto object identity at subscription time, so these must be

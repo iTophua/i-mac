@@ -511,7 +511,7 @@ nonisolated extension Bridging {
     private static let menuBarTickCache = MenuBarTickCache()
 
     private final class MenuBarTickCache: @unchecked Sendable {
-        private typealias SpaceList = [ThawCGSSpaceID]
+        fileprivate typealias SpaceList = [ThawCGSSpaceID]
 
         private struct Entry<Value> {
             var value: Value
@@ -536,7 +536,7 @@ nonisolated extension Bridging {
             }
         }
 
-        func level(for windowID: CGWindowID, query: () -> CGWindowLevel?) -> CGWindowLevel? {
+        fileprivate func level(for windowID: CGWindowID, query: () -> CGWindowLevel?) -> CGWindowLevel? {
             lock.lock()
             if let entry = levels[windowID], Date().timeIntervalSince(entry.at) < ttl {
                 lock.unlock()
@@ -553,7 +553,7 @@ nonisolated extension Bridging {
             return value
         }
 
-        func spaceList(for windowID: CGWindowID, query: () -> SpaceList) -> SpaceList {
+        fileprivate func spaceList(for windowID: CGWindowID, query: () -> SpaceList) -> SpaceList {
             lock.lock()
             if let entry = spaceLists[windowID], Date().timeIntervalSince(entry.at) < ttl {
                 lock.unlock()
