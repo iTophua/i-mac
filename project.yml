@@ -85,6 +85,8 @@ targets:
       - path: iMac
       - path: vendor/AtollCore/DynamicIsland
         createIntermediateGroups: true
+      - path: vendor/ThawCore
+        createIntermediateGroups: true
       - path: vendor/AtollCore/DynamicIsland/audio/AudioBridge.mm
       - path: vendor/AtollCore/DynamicIsland/audio/AudioProcessor.cpp
       # 媒体控制器 perl 适配器：脚本与框架都须位于 Resources 根
