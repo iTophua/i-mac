@@ -165,6 +165,10 @@ final class MenuBarEngine {
             mbLog("applyLayout：首轮扫描未完成，跳过（防全隐藏）")
             return
         }
+        // 展开态图标已回栏，悬停面板随之收起
+        if revealTier > 0 {
+            MenuBarHoverPanelController.shared.hide()
+        }
         if isRestricting {
             let allowed = allowedBundles
             mbLog("applyLayout：断言，允许 \(allowed.count) 项（隐藏\(hiddenBundles.count)/始终\(alwaysHiddenBundles.count)，层级\(revealTier)）")
@@ -212,17 +216,75 @@ final class MenuBarEngine {
 
     // MARK: - 控制图标（原版可见段 chevron 等价物）
 
+    /// 控制图标屏幕坐标（悬停面板定位锚点；自有 item 的 button window
+    /// 在 27 上由 AppKit 保留，转屏坐标即得）
+    var controlItemScreenFrame: NSRect? {
+        guard let window = controlItem?.button?.window else { return nil }
+        return window.convertToScreen(window.contentView?.bounds ?? .zero)
+    }
+
     private func installControlItem() {
         guard controlItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.action = #selector(controlItemClicked)
         item.button?.target = self
-        item.button?.toolTip = "点击展开/收起隐藏的菜单栏图标（⌥H 同效；右键更多）"
+        item.button?.toolTip = "悬停查看隐藏图标；点击展开/收起隐藏段（⌥H 同效）；右键更多"
         // 右键弹出菜单（NSStatusBarButton 设置 menu 后左键也会触发菜单，
         // 用 sendAction 分流：左键走 action，右键走 menu）
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp, .mouseEntered, .mouseExited])
+        installHoverTracking(on: item.button)
         controlItem = item
         updateControlItem()
+    }
+
+    /// 悬停跟踪（mouseEntered/Exited 走 action 分流）：
+    /// 进入 → 弹悬停面板；离开 → 延迟收起（面板自身 hover 会续命）
+    private func installHoverTracking(on button: NSStatusBarButton?) {
+        guard let button else { return }
+        let view = HoverTrackingView(frame: button.bounds)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            view.topAnchor.constraint(equalTo: button.topAnchor),
+            view.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+        ])
+        hoverTrackingView = view
+    }
+
+    private var hoverTrackingView: HoverTrackingView?
+
+    private final class HoverTrackingView: NSView {
+        var trackingArea: NSTrackingArea?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func updateTrackingAreas() {
+            if let trackingArea {
+                removeTrackingArea(trackingArea)
+            }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            MenuBarHoverPanelController.shared.showIfNeeded()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            MenuBarHoverPanelController.shared.scheduleHide()
+        }
     }
 
     private func removeControlItem() {
@@ -230,6 +292,9 @@ final class MenuBarEngine {
             NSStatusBar.system.removeStatusItem(controlItem)
         }
         controlItem = nil
+        hoverTrackingView?.removeFromSuperview()
+        hoverTrackingView = nil
+        MenuBarHoverPanelController.shared.hide()
     }
 
     @objc private func controlItemClicked() {
@@ -261,6 +326,46 @@ final class MenuBarEngine {
     }
 
     @objc private func revealAllFromMenu() { toggleRevealAll() }
+
+    /// 悬停面板点击：AXPress 该应用菜单栏项的第一个 extras 子元素——
+    /// 图标保持隐藏也能拉起它的原生菜单（app 的 AX 树里按钮仍在）
+    func pressMenuBarItem(of bundleID: String) {
+        mbLog("pressMenuBarItem：\(bundleID)")
+        Task.detached(priority: .userInitiated) {
+            let pid = await Self.firstPID(of: bundleID)
+            guard let pid else {
+                mbLog("pressMenuBarItem：\(bundleID) 未在运行")
+                return
+            }
+            let axApp = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(axApp, 0.5)
+            var bar: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, "AXExtrasMenuBar" as CFString, &bar) == .success,
+                  let value = bar,
+                  CFGetTypeID(value) == AXUIElementGetTypeID()
+            else {
+                mbLog("pressMenuBarItem：\(bundleID) 无 extras bar")
+                return
+            }
+            var children: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(value as! AXUIElement, kAXChildrenAttribute as CFString, &children) == .success,
+                  let kids = children as? [AXUIElement],
+                  let first = kids.first
+            else {
+                mbLog("pressMenuBarItem：\(bundleID) extras 无子元素")
+                return
+            }
+            let err = AXUIElementPerformAction(first, kAXPressAction as CFString)
+            mbLog("pressMenuBarItem：\(bundleID) AXPress 结果=\(err.rawValue)")
+        }
+    }
+
+    nonisolated private static func firstPID(of bundleID: String) async -> pid_t? {
+        await MainActor.run {
+            NSWorkspace.shared.runningApplications
+                .first { $0.bundleIdentifier == bundleID }?.processIdentifier
+        }
+    }
 
     @objc private func openSettingsFromMenu() {
         SettingsWindowController.shared.showWindow()

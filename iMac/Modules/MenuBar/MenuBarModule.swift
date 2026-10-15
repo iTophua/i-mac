@@ -125,6 +125,10 @@ private struct MenuBarEngineSettingsView: View {
                 }
             } else {
                 Section {
+                    Toggle("悬停 « 显示隐藏图标面板", isOn: Binding(
+                        get: { MenuBarHoverPanelController.shared.isEnabled },
+                        set: { MenuBarHoverPanelController.shared.isEnabled = $0 }
+                    ))
                     Text("点按应用循环换段：显示 → 隐藏 → 始终隐藏。菜单栏最左侧的 « 控制图标（或 ⌥H）展开/收起隐藏段；右键控制图标可「显示全部」。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
