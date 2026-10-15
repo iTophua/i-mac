@@ -207,6 +207,9 @@ final class MediaKeyInterceptor {
         let keyFlags = data1 & 0x0000FFFF
         let keyState = ((keyFlags & 0xFF00) >> 8) == 0xA // 0xA = keyDown, 0xB = keyUp
         let isRepeat = (keyFlags & 0x0001) == 1
+        if [NX_KEYTYPE_SOUND_UP, NX_KEYTYPE_SOUND_DOWN, NX_KEYTYPE_MUTE].contains(Int32(keyCode)) {
+            volLog("按键：code=\(keyCode) down=\(keyState) repeat=\(isRepeat) 拦截音量=\(configuration.interceptVolume)")
+        }
         let step = step(for: nsEvent)
         let modifiers = nsEvent.modifierFlags
 

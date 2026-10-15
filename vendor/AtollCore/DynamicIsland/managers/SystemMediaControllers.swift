@@ -27,6 +27,20 @@ extension Notification.Name {
     static let systemAudioRouteDidChange = Notification.Name("DynamicIsland.systemAudioRouteDidChange")
 }
 
+/// 音量链路诊断日志（追加写 /tmp/imac_volume_dbg.log；复现"音量被弹回
+/// 100"类问题时读文件定位写入方）
+func volLog(_ message: @autoclosure () -> String) {
+    let line = "\(Date().timeIntervalSince1970)] \(message())\n"
+    let url = URL(fileURLWithPath: "/tmp/imac_volume_dbg.log")
+    if let handle = try? FileHandle(forWritingTo: url) {
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        if let data = line.data(using: .utf8) { try? handle.write(contentsOf: data) }
+    } else {
+        try? line.data(using: .utf8)?.write(to: url)
+    }
+}
+
 final class HUDSuppressionCoordinator {
     static let shared = HUDSuppressionCoordinator()
 
@@ -98,11 +112,13 @@ final class SystemVolumeController {
 
     func adjust(by delta: Float) {
         guard delta != 0 else { return }
+        let before = currentVolume
         if isMuted {
             setMuted(false)
         }
         var newValue = currentVolume + delta
         newValue = max(0, min(1, newValue))
+        volLog("adjust：delta=\(delta) 读到当前=\(before)→\(currentVolume) 目标=\(newValue)")
         setVolume(newValue)
     }
 
@@ -121,6 +137,7 @@ final class SystemVolumeController {
     func setVolume(_ value: Float) {
         let clamped = max(0, min(1, value))
         let currentlyMuted = isMuted
+        volLog("setVolume：请求=\(value) 设备=\(currentDeviceID) elements=\(volumeElements()) 静音中=\(currentlyMuted)")
 
         if clamped <= silenceThreshold {
             if !currentlyMuted {
@@ -248,6 +265,7 @@ final class SystemVolumeController {
     private func notifyCurrentState() {
         let volume = getVolume()
         let muted = getMuteState()
+        volLog("系统回调：volume=\(volume) muted=\(muted) 设备=\(currentDeviceID)")
         DispatchQueue.main.async {
             self.onVolumeChange?(volume, muted)
             NotificationCenter.default.post(name: .systemVolumeDidChange, object: nil, userInfo: ["value": volume, "muted": muted])
