@@ -43,7 +43,6 @@ final class iMacAppDelegate: AppDelegate {
         ModuleRegistry.shared.register(TerminalModule.shared)
         ModuleRegistry.shared.register(SystemCareModule.shared)
         ModuleRegistry.shared.register(NotchModule.shared)
-        ModuleRegistry.shared.register(MenuBarModule.shared)
 
         // 唯一菜单栏图标（模块之后创建：菜单内容包含各模块入口）
         MenuBarCoordinator.shared.start()
@@ -93,11 +92,6 @@ final class iMacAppDelegate: AppDelegate {
                 let items = comps.queryItems ?? []
                 if let moduleID = items.first(where: { $0.name == "module" })?.value {
                     iMacSettingsRouter.shared.selectedID = moduleID
-                }
-                if let page = items.first(where: { $0.name == "page" })?.value {
-                    // 菜单栏管理二级页直达：root 用 @AppStorage 读取（持久化，
-                    // 视图重建/窗口已开场景都生效）
-                    UserDefaults.standard.set(page, forKey: "menubar.settings.subpage")
                 }
             }
             CommandRegistry.shared.perform(id: commandID)

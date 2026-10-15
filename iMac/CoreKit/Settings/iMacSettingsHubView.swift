@@ -189,7 +189,7 @@ struct iMacSettingsHubView: View {
     private static let tints: [String: Color] = [
         "clipboard": .blue, "launcher": .orange, "terminal": .gray,
         "screenshot": .purple, "translate": .green,
-        "systemcare": .red, "menubar": .mint, "notch": .black,
+        "systemcare": .red, "notch": .black,
     ]
 }
 
@@ -528,7 +528,6 @@ final class iMacSettingsRouter: ObservableObject {
         "screenshot": "截图、录屏、滚动截屏、OCR",
         "translate": "划词翻译、多引擎降级",
         "systemcare": "系统监控 + 智能清理 + 应用卸载",
-        "menubar": "菜单栏三段管理、自动收起（Thaw）",
         "notch": "刘海灵动岛（媒体/日历/计时器/Shelf）",
     ]
 }
