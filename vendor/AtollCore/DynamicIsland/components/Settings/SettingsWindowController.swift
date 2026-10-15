@@ -32,7 +32,11 @@ class SettingsWindowController: NSWindowController {
     private init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 940, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            // fullSizeContentView：内容延伸到标题栏下方。macOS 27 上
+            // NavigationSplitView 侧栏的"浮起圆角卡片"形态要求窗口为
+            // 全尺寸内容（侧栏卡片在标题栏区域内浮起）；缺此标记时
+            // 侧栏退化为贴边的普通分栏（用户反馈"卡片没有圆角"）
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )

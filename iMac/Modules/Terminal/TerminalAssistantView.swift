@@ -136,6 +136,9 @@ struct TerminalSettingsView: View {
 
     var body: some View {
         Form {
+            // 快捷键置于首项：与截图/剪贴板/翻译等模块统一（全局约定）
+            ModuleHotkeySection(moduleID: "terminal", entries: ModuleHotkeys.entries(for: "terminal"))
+
             Section("外观") {
                 Stepper("字体大小：\(Int(fontSize))pt", value: $fontSize, in: 10...20)
             }
@@ -180,7 +183,6 @@ struct TerminalSettingsView: View {
                     showEditor = true
                 }
             }
-                    ModuleHotkeySection(moduleID: "terminal", entries: ModuleHotkeys.entries(for: "terminal"))
         }
         .formStyle(.grouped)
         .navigationTitle("终端")

@@ -75,6 +75,23 @@ struct iMacSettingsHubView: View {
             }
         }
         .listStyle(.sidebar)
+        // 浮起圆角卡片（macOS 27 系统不再为分栏侧栏绘制卡片形态：系统设置
+        // 自身的侧栏也是贴边的）。自绘：内容裁进圆角 + 卡片底 + 细描边 +
+        // 微投影，四周留边浮在窗口底上
+        .scrollContentBackground(.hidden)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(DS.hairline, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
+        .padding(EdgeInsets(top: 6, leading: 8, bottom: 8, trailing: 8))
+        // 卡片四周的"窗口底"（留边可见的区域）
+        .background(Color(nsColor: .windowBackgroundColor))
         // 顺序实验：removing 在前、columnWidth 在后（此前 removing 在后
         // 会吞掉 columnWidth 导致 sidebar 钉死 148pt）
         .toolbar(removing: .sidebarToggle)

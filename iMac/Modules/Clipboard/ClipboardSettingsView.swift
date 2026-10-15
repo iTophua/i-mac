@@ -16,6 +16,9 @@ struct ClipboardSettingsView: View {
 
     var body: some View {
         Form {
+            // 快捷键置于首项：与截图/翻译/终端等模块统一（全局约定）
+            ModuleHotkeySection(moduleID: "clipboard", entries: ModuleHotkeys.entries(for: "clipboard"))
+
             Section("采集") {
                 Toggle("暂停记录（隐身模式）", isOn: Binding(
                     get: { monitor.isPaused },
@@ -78,7 +81,6 @@ struct ClipboardSettingsView: View {
                     addAppToBlacklist()
                 }
             }
-        ModuleHotkeySection(moduleID: "clipboard", entries: ModuleHotkeys.entries(for: "clipboard"))
         }
         .formStyle(.grouped)
         .navigationTitle("剪贴板")

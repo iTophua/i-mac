@@ -43,6 +43,9 @@ struct TranslateSettingsView: View {
 
     var body: some View {
         Form {
+            // 快捷键置于首项：与截图/剪贴板/终端等模块统一（全局约定）
+            ModuleHotkeySection(moduleID: "translate", entries: ModuleHotkeys.entries(for: "translate"))
+
             Section("AI 翻译（主力引擎）") {
                 TextField("API 地址（任意 OpenAI 兼容厂商）", text: $llm.baseURL)
                     .font(.system(.caption, design: .monospaced))
@@ -93,7 +96,6 @@ struct TranslateSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-                    ModuleHotkeySection(moduleID: "translate", entries: ModuleHotkeys.entries(for: "translate"))
         }
         .formStyle(.grouped)
         .navigationTitle("翻译")

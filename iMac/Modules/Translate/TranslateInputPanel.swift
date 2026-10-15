@@ -513,6 +513,11 @@ struct TranslateInputPanelView: View {
 
     @FocusState private var inputFocused: Bool
 
+    // 面板拖动：isMovableByWindowBackground 在 NSHostingView 下不生效
+    //（SwiftUI 吃掉鼠标事件），头部整条作为拖拽把手
+    @State private var dragWindowOrigin: CGPoint?
+    @State private var dragMouseOrigin: CGPoint?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -542,8 +547,41 @@ struct TranslateInputPanelView: View {
         }
         .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
         .padding(PanelMetrics.outerMargin)
+        // 整窗空白区可拖：手势挂在根上，AppKit 控件（输入框/语种菜单/
+        // 按钮/结果滚动区）自己消费鼠标事件，拖拽只落在空白处——
+        // 顶部与四周余量、头部空白、标签行都能拖
+        .contentShape(Rectangle())
+        .gesture(panelDrag)
         .onAppear { inputFocused = true }
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
+    }
+
+    // MARK: 面板拖动
+
+    /// 位移用 NSEvent.mouseLocation 的屏幕坐标计算（免 SwiftUI/AppKit
+    /// y 轴翻转换算）。拖动后位置保留：placeDefault 仅窗口首次创建时调用
+    private var panelDrag: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { _ in
+                guard let window = NSApp.windows.first(where: { $0 is TranslateInputPanel }),
+                      window.isVisible else { return }
+                let mouse = NSEvent.mouseLocation
+                if dragWindowOrigin == nil {
+                    dragWindowOrigin = window.frame.origin
+                    dragMouseOrigin = mouse
+                }
+                guard let windowOrigin = dragWindowOrigin, let mouseOrigin = dragMouseOrigin else { return }
+                window.setFrameOrigin(
+                    NSPoint(
+                        x: windowOrigin.x + mouse.x - mouseOrigin.x,
+                        y: windowOrigin.y + mouse.y - mouseOrigin.y
+                    )
+                )
+            }
+            .onEnded { _ in
+                dragWindowOrigin = nil
+                dragMouseOrigin = nil
+            }
     }
 
     // MARK: 头部：识别 → 目标 ⇄ … 📌 ✕

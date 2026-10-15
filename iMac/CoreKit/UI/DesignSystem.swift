@@ -10,7 +10,7 @@ var imeComposing: Bool {
 }
 
 /// iMac 设计系统（需求文档 11.2 的 tokens 落地）。
-/// 全 app 统一从这里取半径/间距/投影/描边，容器用 chrome 修饰符保证毛玻璃质感一致。
+/// 全 app 统一从这里取半径/间距/投影/描边，容器用 chrome 修饰符保证面板质感一致（实色底）。
 enum DS {
     // MARK: - 圆角
 
@@ -37,6 +37,11 @@ enum DS {
     static let floatShadow: (color: Color, radius: CGFloat, y: CGFloat) = (
         .black.opacity(0.18), 24, 10
     )
+    /// 紧凑浮层投影 + 所需窗口余量（启动台等贴屏元素）。
+    /// 余量必须容纳投影 radius+y 的可见主体，否则被无边框窗口切硬边
+    static let compactShadow: (color: Color, radius: CGFloat, y: CGFloat, margin: CGFloat) = (
+        .black.opacity(0.18), 5, 2, 6
+    )
     /// 卡片微投影
     static let cardShadow: (radius: CGFloat, y: CGFloat) = (4, 1)
 
@@ -46,16 +51,32 @@ enum DS {
 
 // MARK: - 容器修饰符
 
-/// 浮层面板外观：毛玻璃 + 圆角 + 浮层投影 + 顶边高光
+/// 浮层面板外观：实色面板底 + 圆角 + 浮层投影 + 顶边高光。
+/// 不用 material：透明无边框窗口里 material 的模糊区由窗口服务器按
+/// 方形边框裁剪，圆角外会漏出半透明灰膜（用户可见"四个小直角"），
+/// SwiftUI 的 clipShape 剪不掉（真机两次实证）。实色底跟随深浅色、
+/// 文字对比度稳定——剪贴板/翻译面板同款方案（见各自注释）。
+/// 注意：自绘投影出界部分会被无边框窗口裁掉，宿主需自带投影余量
+///（如启动台 .padding(24)，参照 TranslateInputPanelView 的 outerMargin 注释）。
 extension View {
-    func panelChrome() -> some View {
-        self
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+    /// - Parameter compact: 紧凑投影（radius 12），宿主余量可用
+    ///   DS.compactShadow.margin（12pt）；默认大投影需 ≥24pt 余量
+    func panelChrome(compact: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+        let shadow = compact ? DS.compactShadow : nil
+        return self
+            .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            // 滚动内容等一切出界绘制锁进圆角
+            .clipShape(shape)
             .overlay {
-                RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                shape
                     .strokeBorder(DS.hairline, lineWidth: 1)
             }
-            .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+            .shadow(
+                color: shadow?.color ?? DS.floatShadow.color,
+                radius: shadow?.radius ?? DS.floatShadow.radius,
+                y: shadow?.y ?? DS.floatShadow.y
+            )
     }
 
     /// 卡片外观：浅底 + 圆角 + 微投影

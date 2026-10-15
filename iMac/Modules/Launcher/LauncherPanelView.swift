@@ -51,7 +51,11 @@ struct LauncherPanelView: View {
         .frame(width: 680)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expanded)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
-        .panelChrome()
+        .panelChrome(compact: true)
+        // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
+        // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
+        // 紧凑投影 12pt 即可。窗口尺寸来自 fittingSize，padding 自动计入
+        .padding(DS.compactShadow.margin)
         .onAppear {
             viewModel.refresh()
             searchFocused = true
