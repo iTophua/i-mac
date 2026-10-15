@@ -131,7 +131,9 @@ final class MonitorModule: NSObject, AppModule {
     private static let topGap: CGFloat = 10
 
     private func makeMainPanel() -> NSPanel {
-        let screen = NSScreen.screenWithActiveMenuBar ?? NSScreen.main ?? NSScreen.screens.first!
+        // screenWithActiveMenuBar 原是 ThawCore 扩展（vendor 已随 2.x 退役）：
+        // NSScreen.main（键鼠焦点屏）语义足够
+        let screen = NSScreen.main ?? NSScreen.screens.first!
         let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
         // 高度自适应：宽度固定，取内容理想高度（视图内已无窗口级边距）
         host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))

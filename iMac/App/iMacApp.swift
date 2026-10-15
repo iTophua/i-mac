@@ -57,7 +57,25 @@ final class iMacAppDelegate: AppDelegate {
     /// 常用：imac://launcher / clipboard.openPanel / clean.smartScan / terminal.toggle /
     ///       monitor.panel / console.open / translate.input / screenshot.start
     override func application(_ application: NSApplication, open urls: [URL]) {
-        let imacURLs = urls.filter { $0.scheme == "imac" }
+        // 深链去重：macOS 对 open URL 存在双投递（Apple 事件 + NSApp delegate
+        // 各一次，实测同 URL 252ms 内到达两次——toggle 类命令会藏了又显，
+        // 启动台深链"时灵时不灵"的根因）。同 URL 800ms 内只处理一次
+        let now = Date().timeIntervalSince1970
+        let deduped = urls.filter { url in
+            guard url.scheme == "imac" else { return true }
+            if let last = lastDeepLinkTimes[url.absoluteString], now - last < 0.8 {
+                return false
+            }
+            lastDeepLinkTimes[url.absoluteString] = now
+            return true
+        }
+        urls.forEach { url in // 清理过期记录，防字典无限增长
+            if let last = lastDeepLinkTimes[url.absoluteString], now - last >= 0.8 {
+                lastDeepLinkTimes.removeValue(forKey: url.absoluteString)
+            }
+        }
+
+        let imacURLs = deduped.filter { $0.scheme == "imac" }
         for url in imacURLs {
             let host = url.host ?? url.pathComponents.dropFirst().first ?? ""
             let commandID = host.replacingOccurrences(of: "-", with: ".")
@@ -85,9 +103,12 @@ final class iMacAppDelegate: AppDelegate {
             CommandRegistry.shared.perform(id: commandID)
         }
         // 非 imac URL（文件/shelf）仍走 Atoll 原生处理
-        let others = urls.filter { $0.scheme != "imac" }
+        let others = deduped.filter { $0.scheme != "imac" }
         if !others.isEmpty {
             super.application(application, open: others)
         }
     }
+
+    /// 深链去重表（url → 上次处理时间；见 application(_:open:) 注释）
+    private var lastDeepLinkTimes: [String: TimeInterval] = [:]
 }

@@ -94,6 +94,8 @@ enum ModuleHotkeys {
                 .init(key: "translate.screenshot", title: "截图翻译", defaultCombo: KeyCombo(keyCode: VK.s, modifiers: [.option])),
                 .init(key: "translate.input", title: "输入翻译", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.option])),
             ]
+        case "menubar":
+            return [.init(key: "menubar.toggleHidden", title: "隐藏/显示菜单栏图标", defaultCombo: KeyCombo(keyCode: VK.h, modifiers: [.option]))]
         default:
             return []
         }
