@@ -211,6 +211,13 @@ struct ScreenshotEditorView: View {
             dimMask
                 .allowsHitTesting(false)
                 .ignoresSafeArea()
+                // 切走文字工具 = 结束本次输入：草稿立即上画布（Snipaste 式），
+                // 否则草稿悬空漂浮到下一次画布点击才提交
+                .onChange(of: viewModel.currentTool) { _, newTool in
+                    if textInput != nil, newTool != .text {
+                        commitTextInput()
+                    }
+                }
 
             // 选区外扩 8pt 的透明抓取带：贴边框外侧按住即可拖边调整
             // （配合区内 8pt 热区，四周大小编辑起手更自由）
@@ -221,18 +228,22 @@ struct ScreenshotEditorView: View {
                     y: regionRect.midY - windowSwiftOrigin.y
                 )
 
-            // D1 美化预览环：选区外圈按当前设置绘制渐变边距（圆角同步），
-            // 洞外所见即导出边圈；阴影用同参阴影示意
+            // D1 美化预览环：选区外圈按当前设置绘制渐变边距，改为真正的
+            // "环"（even-odd 挖洞）——此前是实心圆角矩形，盖在冻结帧之上、
+            // 透明画布之下，把洞里透出的截图内容整个盖成渐变底色（用户可见
+            // "开美化后内容不可见"）。外矩形=导出卡片（方形，beautified()
+            // 的成图就是矩形卡片）、内洞圆角=图片圆角，所见即导出
             if beautifyOn {
                 let pad = beautifyPadding + (beautifyShadow ? 6 : 0)
                 let preset = Self.beautifyGradients[min(max(beautifyGradient, 0), Self.beautifyGradients.count - 1)]
-                RoundedRectangle(cornerRadius: beautifyRadius + beautifyPadding, style: .continuous)
+                BeautifyPreviewRing(innerSize: regionRect.size, innerRadius: beautifyRadius)
                     .fill(
                         LinearGradient(
                             colors: preset.colors,
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
-                        )
+                        ),
+                        style: FillStyle(eoFill: true)
                     )
                     .frame(
                         width: regionRect.width + pad * 2,
@@ -540,10 +551,10 @@ struct ScreenshotEditorView: View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 // 画布透明：洞里已透出冻结帧（选区内容零重采样）；
-                // 选区边框（设置色）
+                // 选区边框（设置色，2pt 圆角与选区阶段 selectionBorder 一致）
                 Color.clear
                     .overlay {
-                        Rectangle()
+                        RoundedRectangle(cornerRadius: 2)
                             .strokeBorder(selectionBorderColor, lineWidth: 2)
                     }
 
@@ -829,7 +840,9 @@ struct ScreenshotEditorView: View {
                 width: regionRect.width,
                 height: regionRect.height
             ).intersection(bounds)
-            path.addRect(hole)
+            // 圆角洞（3pt，与选区阶段 SelectionOverlayView.dimMask 一致）：
+            // 此前 addRect 直角洞，选区时圆角、进编辑器突变直角
+            path.addRoundedRect(in: hole, cornerSize: CGSize(width: 3, height: 3), style: .continuous)
             context.fill(path, with: .color(.black.opacity(0.55)), style: FillStyle(eoFill: true))
         }
     }
@@ -1161,6 +1174,11 @@ struct ScreenshotEditorView: View {
     /// 双击文字标注 → 原位重开输入框编辑（内容回填，确认后更新标注）
     private func beginEditTextEditing(_ annotation: Annotation) {
         guard case .text(let existing) = annotation.kind else { return }
+        // 有未确认草稿先提交（非文字工具下双击进编辑时，旧草稿不上画布
+        // 就会被下面 textInput = existing 直接覆盖丢弃）
+        if textInput != nil {
+            commitTextInput()
+        }
         editingTextID = annotation.id
         textInput = existing
         // 输入框锚到标注左上角（两者同用归一化坐标）
@@ -1169,8 +1187,10 @@ struct ScreenshotEditorView: View {
     }
 
     /// 确认当前文字输入（⌘Enter / 点击别处时调用）：
-    /// 双击编辑态 = 更新既有标注（清空文字 = 删除）；否则新建
-    private func commitTextInput() {
+    /// 双击编辑态 = 更新既有标注（清空文字 = 删除）；否则新建。
+    /// 非 private：EditorCompletion 的导出动作（复制/保存/贴图/OCR）
+    /// 开头也要先提交草稿——点工具栏按钮 = 点击别处，语义一致
+    func commitTextInput() {
         let editingID = editingTextID
         let text = textInput?.trimmingCharacters(in: .whitespacesAndNewlines)
         let position = textInputPosition
@@ -1340,4 +1360,28 @@ extension DiagonalCursor {
         draw(grow: 0, color: .black)
         return NSCursor(image: image, hotSpot: NSPoint(x: c, y: c))
     }()
+}
+
+/// 美化预览环：外矩形卡片（与导出成图同形）挖出内容洞（even-odd 填充
+/// 即洞）。洞内透出下层冻结帧 = 截图内容，内洞圆角 = 导出图片圆角
+private struct BeautifyPreviewRing: Shape {
+    let innerSize: CGSize
+    let innerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addRect(rect)
+        let inner = CGRect(
+            x: rect.midX - innerSize.width / 2,
+            y: rect.midY - innerSize.height / 2,
+            width: innerSize.width,
+            height: innerSize.height
+        )
+        path.addRoundedRect(
+            in: inner,
+            cornerSize: CGSize(width: innerRadius, height: innerRadius),
+            style: .continuous
+        )
+        return path
+    }
 }

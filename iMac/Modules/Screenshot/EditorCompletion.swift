@@ -33,11 +33,16 @@ extension ScreenshotEditorView {
 
     /// 标注渲染（不含美化/降采样——OCR 用这份纯净图）
     private func renderAnnotated() -> NSImage {
+        // 美化模式：图片圆角全权交给美化滑杆（beautified() 内按 beautifyRadius
+        // 裁剪）。此前这里仍先按 exportCornerRadius（设置页默认 16）剪一轮，
+        // 像素只能裁不能补 → 美化滑杆 >16 的值全部被封顶在 16、滑到 0 也
+        // 仍是 16 圆角（叠加 bug）。导出圆角设置只在非美化导出时生效
+        let preRadius: CGFloat = beautifyOn ? 0 : exportCornerRadius
         guard let cg = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return AnnotationExporter.render(
                 base: frozenImage,
                 annotations: viewModel.annotations,
-                cornerRadius: exportCornerRadius
+                cornerRadius: preRadius
             )
         }
         let scaleX = CGFloat(cg.width) / max(frozenFrame.width, 1)
@@ -65,7 +70,7 @@ extension ScreenshotEditorView {
         return AnnotationExporter.render(
             base: base,
             annotations: viewModel.annotations,
-            cornerRadius: exportCornerRadius,
+            cornerRadius: preRadius,
             basePixelSize: basePixels
         )
     }
@@ -179,6 +184,7 @@ extension ScreenshotEditorView {
             return
         }
         isCompleting = true
+        commitTextInput() // 输入中的文字草稿先进标注模型，成图才带得上
         shotLog("copyAction 开始")
         let image = exportImage
         // 剪贴板优先写（立即可用，粘贴不等待后台）。
@@ -233,12 +239,14 @@ extension ScreenshotEditorView {
         guard !isCompleting else { return }
         guard let hostWindow = NSApp.windows.first(where: { $0.isVisible && $0 is EditorWindow })
             ?? NSApp.keyWindow else { return }
+        commitTextInput() // 点保存 = 点击别处：草稿先上画布（取消保存也不丢字）
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .jpeg]
         panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
-        panel.directoryURL = FileManager.default.urls(
-            for: .picturesDirectory, in: .userDomainMask
-        ).first
+        // 默认目录 = 设置页的截图目录（未配置回落 ~/Pictures/iMac，与快速保存同处）
+        let screenshotDir = ScreenshotModule.resolvedSaveDirectory
+        try? FileManager.default.createDirectory(at: screenshotDir, withIntermediateDirectories: true)
+        panel.directoryURL = screenshotDir
         isCompleting = true
         panel.beginSheetModal(for: hostWindow) { response in
             guard response == .OK, let url = panel.url else {
@@ -288,6 +296,7 @@ extension ScreenshotEditorView {
     func pinAction() {
         guard !isCompleting else { return }
         isCompleting = true
+        commitTextInput() // 输入中的文字草稿先进标注模型
         let image = exportImage
         ShotHistoryStore.shared.recordAsync(image)
         onPin(image)
@@ -296,6 +305,7 @@ extension ScreenshotEditorView {
 
     /// OCR 识别（结果浮层展示，不退出）
     func ocrAction() {
+        commitTextInput() // 输入中的文字草稿先进标注模型，识别范围一致
         ocrRunning = true
         let image = finalImage
         Task {

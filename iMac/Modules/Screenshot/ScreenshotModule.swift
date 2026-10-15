@@ -552,7 +552,29 @@ final class ScreenshotModule: AppModule {
         }
     }
 
-    /// 快速保存落盘：~/Pictures/iMac/截图 yyyyMMdd_HHmmss.png + 入历史 + 复制
+    /// 默认截图目录（未配置时的目录选择起点）
+    static var defaultSaveDirectory: URL {
+        URL(fileURLWithPath: NSHomeDirectory() + "/Pictures/iMac", isDirectory: true)
+    }
+
+    /// 当前生效的保存目录（已配置返回；未配置返回默认，用于打开面板起点）
+    static var resolvedSaveDirectory: URL {
+        let configured = UserDefaults.standard.string(forKey: "screenshot.saveDirectory") ?? ""
+        return configured.isEmpty
+            ? defaultSaveDirectory
+            : URL(fileURLWithPath: configured, isDirectory: true)
+    }
+
+    private static func timestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        return formatter.string(from: Date())
+    }
+
+    /// 快速保存落盘：入历史 + 按配置落盘（自动目录 / 首次询问后记住 / 每次询问）+ 复制。
+    /// - 未设置目录：弹目录选择，选中后记住（下次自动）；取消 = 放弃本次落盘
+    /// - 「每次询问」模式：每张弹 NSSavePanel
+    /// - 复制 + 蜂鸣仅在实际写出文件后给出（取消无副作用，图仍可在历史面板找回）
     private func quickSave(image: NSImage) {
         ShotHistoryStore.shared.recordAsync(image)
         guard let tiff = image.tiffRepresentation,
@@ -561,21 +583,57 @@ final class ScreenshotModule: AppModule {
             NSSound.beep()
             return
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let directory = ShotHistoryStore.directory
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent("截图 \(formatter.string(from: Date())).png")
+        let defaults = UserDefaults.standard
+        // 键不存在时 bool(forKey:) 返回 false，与「默认每次询问」不符 → 显式回落
+        let askEveryTime = defaults.object(forKey: "screenshot.saveAskEveryTime") as? Bool ?? true
+        if askEveryTime {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.png]
+            panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
+            panel.directoryURL = Self.resolvedSaveDirectory
+            NSApp.activate(ignoringOtherApps: true)
+            guard panel.runModal() == .OK, let url = panel.url else {
+                shotLog("quickSave：询问模式用户取消")
+                return
+            }
+            writeQuickSave(png: png, rep: rep, to: url)
+            return
+        }
+        let configured = defaults.string(forKey: "screenshot.saveDirectory") ?? ""
+        var directory = Self.resolvedSaveDirectory
+        if configured.isEmpty {
+            guard let picked = ScreenshotSettingsView.presentDirectoryChooser() else {
+                shotLog("quickSave：首次目录选择被取消，放弃落盘（图已入历史）")
+                return
+            }
+            defaults.set(picked.path, forKey: "screenshot.saveDirectory")
+            directory = picked
+        }
+        writeQuickSave(png: png, rep: rep, to: directory.appendingPathComponent("截图 \(Self.timestamp()).png"))
+    }
+
+    /// 写出 PNG + 双风味剪贴板 + 完成蜂鸣（失败蜂鸣示警）
+    private func writeQuickSave(png: Data, rep: NSBitmapImageRep, to url: URL) {
         do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
             try png.write(to: url)
+            // 双风味直写（与编辑器 copyAction 同约定）：PNG 字节优先
+            //（微信/企微取 PNG 风味的字节级所见即所得）+ TIFF（NSImage 兼容）。
+            // 此前 writeObjects([image]) 只产出 TIFF 风味
             ClipboardMonitor.shared.performProgrammaticWrite {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
-                pasteboard.writeObjects([image])
+                pasteboard.setData(png, forType: .png)
+                if let tiff = rep.tiffRepresentation {
+                    pasteboard.setData(tiff, forType: .tiff)
+                }
             }
             NSSound.beep() // 完成 Feedback（macshot 快速模式同款轻提示）
-            shotLog("quickSave 完成：\(url.lastPathComponent)")
+            shotLog("quickSave 完成：\(url.path)")
         } catch {
+            shotLog("quickSave 写入失败：\(error.localizedDescription)")
             NSSound.beep()
         }
     }
@@ -662,6 +720,27 @@ private struct ScreenshotSettingsView: View {
     @AppStorage("screenshot.cornerRadius") private var cornerRadius = 16.0
     /// 选区/窗口高亮边框颜色（hex，默认系统蓝）
     @AppStorage("screenshot.selectionBorderColor") private var borderColor = "3478F6"
+    /// 快速保存目录（自动保存模式的落点；未设置时切换模式即弹目录选择）
+    @AppStorage("screenshot.saveDirectory") private var saveDirectory = ""
+    /// 快速保存方式：true = 每次询问位置（默认）；false = 自动保存到截图目录
+    @AppStorage("screenshot.saveAskEveryTime") private var saveAskEveryTime = true
+
+    /// 目录选择（设置页「选择…」与首次快速保存共用）
+    static func presentDirectoryChooser() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "选择"
+        panel.message = "选择快速保存的截图目录"
+        let current = UserDefaults.standard.string(forKey: "screenshot.saveDirectory") ?? ""
+        panel.directoryURL = current.isEmpty
+            ? ScreenshotModule.defaultSaveDirectory
+            : URL(fileURLWithPath: current, isDirectory: true)
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
 
     var body: some View {
         Form {
@@ -682,6 +761,9 @@ private struct ScreenshotSettingsView: View {
                             .frame(width: 160)
                     }
                 }
+                Text("仅作用于未开美化的导出；美化开启时图片圆角由编辑器美化面板的圆角滑杆控制。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("选区") {
                 LabeledContent("边框颜色") {
@@ -717,11 +799,48 @@ private struct ScreenshotSettingsView: View {
                 }
             }
             Section("保存") {
+                // 切到「自动保存」前必须先有目录：没有则立即弹目录选择；
+                // 取消选择 = 保持「每次询问」（选择即生效，无需二次确认）
+                Picker("快速保存方式", selection: Binding(
+                    get: { saveAskEveryTime },
+                    set: { newValue in
+                        if !newValue, saveDirectory.isEmpty {
+                            if let picked = Self.presentDirectoryChooser() {
+                                saveDirectory = picked.path
+                                saveAskEveryTime = false
+                            } // 取消 → 留在每次询问
+                        } else {
+                            saveAskEveryTime = newValue
+                        }
+                    }
+                )) {
+                    Text("每次询问保存位置").tag(true)
+                    Text("自动保存到截图目录").tag(false)
+                }
                 LabeledContent("截图目录") {
-                    Button("在 Finder 中打开") {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Pictures/iMac"))
+                    HStack(spacing: 8) {
+                        if saveDirectory.isEmpty {
+                            Text(saveAskEveryTime ? "未设置（仅自动保存需要）" : "未设置")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(saveDirectory)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                            Button("打开") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: saveDirectory, isDirectory: true))
+                            }
+                        }
+                        Button("选择…") {
+                            if let picked = Self.presentDirectoryChooser() {
+                                saveDirectory = picked.path
+                            }
+                        }
                     }
                 }
+                Text("快速截图保存（⇧⌘S）默认每次询问位置；选自动保存后直接落盘到截图目录。编辑器内 ⌘S 另存为默认定位到该目录。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("能力") {
                 Text("区域截图（矩形/椭圆/箭头/直线/画笔/文字/序号/马赛克/高斯模糊）、窗口智能检测与边缘磁吸、贴图（双击关闭）、截图历史、录屏（含系统音频）、滚动截屏、OCR 取词。")
