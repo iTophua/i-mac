@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Defaults
 import SwiftUI
 
 /// 灵动岛模块（总开关）：开关直接控制 Atoll 原生刘海窗口的显隐。
@@ -33,6 +34,12 @@ final class NotchModule: AppModule {
     func deactivate() {
         CommandRegistry.shared.unregister(id: "notch.toggle")
         setNotchWindowsHidden(true)
+        // 防休眠随灵动岛整体关闭：其全部开关 UI（岛头快捷键/设置页）都在
+        // 本模块内，模块关闭后断言继续持有将既无绿灯指示也无入口可关；
+        // 这里开关一并落"关"并释放断言，重新开启模块后按需手动再开。
+        // register() 对"启动即禁用"也走此路径，启动恢复不会复活断言
+        Defaults[.keepAwakeEnabled] = false
+        CaffeineManager.shared.refresh()
     }
 
     func menuItems() -> [NSMenuItem] {

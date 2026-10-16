@@ -9,10 +9,21 @@ final class ModuleRegistry: ObservableObject {
     /// 已注册模块（按注册顺序）
     @Published private(set) var modules: [AppModule] = []
 
-    /// 模块启用状态（id -> enabled），持久化到 UserDefaults
+    /// 模块启用状态（id -> enabled），持久化到 UserDefaults。
+    /// 值兼容布尔与 0/1 整数：CLI `defaults write -dict key 0` 写入的是
+    /// 整数，若直接 `as? [String: Bool]` 会整字典强转失败回退空字典，
+    /// 表现为"所有模块被当作默认启用"，且下次任一开关切换会把
+    /// 兄弟键挤掉——这里逐值归一化
     private var enabledStates: [String: Bool] {
         get {
-            UserDefaults.standard.dictionary(forKey: "ModuleRegistry.enabledStates") as? [String: Bool] ?? [:]
+            guard let raw = UserDefaults.standard.dictionary(forKey: "ModuleRegistry.enabledStates") else {
+                return [:]
+            }
+            return raw.mapValues { value in
+                if let bool = value as? Bool { return bool }
+                if let number = value as? NSNumber { return number.boolValue }
+                return true
+            }
         }
         set {
             UserDefaults.standard.set(newValue, forKey: "ModuleRegistry.enabledStates")
