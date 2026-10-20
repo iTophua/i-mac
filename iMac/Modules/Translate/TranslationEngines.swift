@@ -125,6 +125,23 @@ final class DeepLTranslationService: TranslationService {
     }
 }
 
+// MARK: - 引擎目录
+
+/// 历史记录里持久化的是引擎 id（`TranslationService.id`），展示层需要
+/// 翻译成人话。id → 展示名与上面三个服务的实现一一对应，新增引擎时
+/// 同步补一条；查不到的未知 id 原样返回（好过显示空串，便于排障）。
+enum TranslateEngineCatalog {
+    private static let names: [String: String] = [
+        "llm": "AI 翻译",
+        "deepl": "DeepL",
+        "apple": "系统翻译",
+    ]
+
+    static func displayName(for id: String) -> String {
+        names[id] ?? id
+    }
+}
+
 // MARK: - 错误
 
 enum TranslateError: LocalizedError {

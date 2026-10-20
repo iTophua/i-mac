@@ -12,6 +12,12 @@ final class TranslateStore {
         var fromLanguage: String?
         var toLanguage: String
         var createdAt: Date
+
+        /// 引擎展示名：库里存的是引擎 id（llm/deepl/apple），
+        /// 直接渲染会露出内部标识，历史行一律走这里
+        var engineDisplayName: String {
+            TranslateEngineCatalog.displayName(for: engine)
+        }
     }
 
     private let database: SQLiteDatabase
@@ -82,10 +88,25 @@ final class TranslateStore {
         }
     }
 
+    /// 异步版本：历史面板首屏与清空后走后台线程，主线程不等 SQLite
+    func recentAsync(limit: Int = 100) async -> [Record] {
+        await Task.detached(priority: .userInitiated) {
+            TranslateStore.shared.recent(limit: limit)
+        }.value
+    }
+
+    /// 异步版本：搜索逐字触发，全表 LIKE 不能压在主线程
+    /// （source/result 两列 TEXT 全扫，历史量上千后主线程会明显掉帧）
+    func searchAsync(_ query: String, limit: Int = 100) async -> [Record] {
+        await Task.detached(priority: .userInitiated) {
+            TranslateStore.shared.search(query, limit: limit)
+        }.value
+    }
+
     func search(_ query: String, limit: Int = 100) -> [Record] {
         queue.sync {
             var records: [Record] = []
-            let escaped = "%" + query.replacingOccurrences(of: "%", with: "\\%") + "%"
+            let escaped = Self.likeContains(Self.escapeLike(query))
             try? database.query(
                 """
                 SELECT * FROM translate_history
@@ -108,6 +129,30 @@ final class TranslateStore {
             }
             return records
         }
+    }
+
+    // MARK: LIKE 转义
+
+    /// LIKE 通配符转义：除了 % 还要转义 _ ——只转义 % 时，用户输入
+    /// "a_b" 会被当成单字符通配符，匹配到完全不相干的记录；
+    /// ESCAPE 字符本身（\）同样要转义，否则尾号斜杠会吞掉下一个字符
+    static func escapeLike(_ query: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(query.count * 2)
+        for character in query {
+            switch character {
+            case "\\", "%", "_":
+                escaped.append("\\")
+                escaped.append(character)
+            default:
+                escaped.append(character)
+            }
+        }
+        return escaped
+    }
+
+    static func likeContains(_ escaped: String) -> String {
+        "%" + escaped + "%"
     }
 
     func clear() {

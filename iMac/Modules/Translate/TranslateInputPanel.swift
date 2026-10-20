@@ -80,6 +80,13 @@ private enum PanelMetrics {
     static let resultChrome: CGFloat = 86
     static let resultMin: CGFloat = 44
     static let resultMax: CGFloat = 320
+    /// 结果区正文可用宽度（视图侧 = 主体宽 - 面板左右边距 16×2 - 结果块内边距 20）
+    static let resultTextWidth: CGFloat = materialWidth - 16 * 2 - 20
+    /// 失败态内的固定开销：提示文案与「重试」按钮之间的间距 + small
+    /// 按钮高（宁可略高：矮了会把按钮裁掉一角）
+    static let failureButtonChrome: CGFloat = DS.Space.s2 + 26
+    /// 失败态提示是 Label（图标 + 文字），图标与间隔占掉的水平宽度
+    static let failureIconWidth: CGFloat = 28
 }
 
 // MARK: - 视图模型
@@ -310,6 +317,8 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var cancellables: Set<AnyCancellable> = []
     private var measuredResultHeight: CGFloat = PanelMetrics.resultMin
+    /// 失败态实测高度（写死值会把「重试」按钮挤出可视区）
+    private var measuredFailureHeight: CGFloat = PanelMetrics.resultMin
 
     private override init() {
         super.init()
@@ -477,8 +486,11 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         guard let panel else { return PanelMetrics.baseHeight }
         guard viewModel.phase != .idle else { return PanelMetrics.baseHeight }
         switch viewModel.phase {
-        case .failed:
-            return PanelMetrics.baseHeight + PanelMetrics.resultChrome + 64
+        case .failed(let message):
+            // 按文案实测：错误提示换行成两行时，原先写死的 +64 装不下
+            // 提示 + 「重试」按钮，按钮被挤出可视区
+            measureFailure(message)
+            return PanelMetrics.baseHeight + PanelMetrics.resultChrome + measuredFailureHeight
         case .translating:
             // 保持现高度，只保底到"结果区最小"结构，避免跳变
             return max(panel.frame.height, PanelMetrics.baseHeight + PanelMetrics.resultChrome + PanelMetrics.resultMin)
@@ -488,17 +500,31 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 13pt），
-    /// 夹在 [44, 320]：超出走结果区内部滚动
-    private func measureResult() {
-        let width = PanelMetrics.materialWidth - 16 * 2 - 20 // 主体边距 + 结果块内边距
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14)]
-        let rect = (viewModel.resultText as NSString).boundingRect(
+    /// 失败态文字高度（.callout ≈ 13pt），夹在 [44, 320]
+    private func measureFailure(_ message: String) {
+        let width = PanelMetrics.resultTextWidth - PanelMetrics.failureIconWidth
+        let height = ceil(Self.textHeight(message, width: width, size: 13))
+        let total = height + PanelMetrics.failureButtonChrome
+        measuredFailureHeight = min(max(total, PanelMetrics.resultMin), PanelMetrics.resultMax)
+    }
+
+    private static func textHeight(_ text: String, width: CGFloat, size: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size)]
+        let rect = (text as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: attrs
         )
-        measuredResultHeight = min(max(ceil(rect.height) + 6, PanelMetrics.resultMin), PanelMetrics.resultMax)
+        return rect.height
+    }
+
+    /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 13pt），
+    /// 夹在 [44, 320]：超出走结果区内部滚动
+    private func measureResult() {
+        let width = PanelMetrics.resultTextWidth
+        let measured = ceil(Self.textHeight(viewModel.resultText, width: width, size: 14))
+        measuredResultHeight = min(max(measured + 6, PanelMetrics.resultMin), PanelMetrics.resultMax)
         viewModel.resultHeight = measuredResultHeight
     }
 }
@@ -526,32 +552,36 @@ struct TranslateInputPanelView: View {
             hintRow
                 .padding(.top, 8)
             if viewModel.phase != .idle {
-                Divider()
-                    .padding(.top, 12)
-                resultSection
-                    .padding(.top, 10)
+                VStack(spacing: 0) {
+                    Divider()
+                    resultSection
+                        .padding(.top, 10)
+                }
+                .padding(.top, 12)
+                // 结果区出现/消失与窗口高度动画（0.16s）同步：
+                // 插入时随窗口向下推 + 淡入，收回时只淡出（不再往上抽，
+                // 否则会和收拢中的窗口顶边打架）
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .move(edge: .top)),
+                    removal: .opacity
+                ))
             }
         }
         .padding(DS.Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 实色面板（跟随系统深浅色）：白/黑底 + 细描边 + 自绘投影。
-        // 相比毛玻璃：文字对比度稳定（不透出桌面底色）、渲染干净
-        //（无透明窗口的阴影裁切/噪声问题）
-        .background(
-            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.12), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+        // 实色面板外壳走设计系统：白/黑底跟随深浅色 + 圆角 + 内容裁剪 +
+        // 细描边 + 大投影。相比毛玻璃：文字对比度稳定、渲染干净。
+        // 原先手写的 black.opacity(0.12) 描边在深色模式下几乎不可见，
+        // 且缺少 clipShape（结果区滚动内容会画到圆角外）
+        .panelChrome(.float)
         .padding(PanelMetrics.outerMargin)
         // 整窗空白区可拖：手势挂在根上，AppKit 控件（输入框/语种菜单/
         // 按钮/结果滚动区）自己消费鼠标事件，拖拽只落在空白处——
         // 顶部与四周余量、头部空白、标签行都能拖
         .contentShape(Rectangle())
         .gesture(panelDrag)
+        // 结果区的出现/消失折叠过渡；开启「减弱动态效果」后自动降级为直接切换
+        .dsAnimate(.easeOut(duration: 0.16), value: viewModel.phase)
         .onAppear { inputFocused = true }
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
     }
@@ -701,6 +731,12 @@ struct TranslateInputPanelView: View {
             // Padding=0 + inset(10,10)，文字起点精确 = (10,10)，与占位
             // Text 的 padding(10) 逐像素对齐；文字天然顶格排版
             InputTextView(text: $viewModel.inputText, focused: $inputFocused)
+                // 右侧让出清空按钮的位置：按钮浮右上角画在文字之上，
+                // 原本首行长句一律压在按钮底下（尤其中文/长英文尤甚）。
+                // 这里用固定留白而不是 TextKit 的 exclusionPaths——后者
+                // 只绕开第一行，且容器坐标系依赖版本行为；固定留白可读、
+                // 结果可预期，视觉上与系统搜索框一致
+                .padding(.trailing, Self.clearButtonGutter)
                 .frame(height: 92)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
@@ -733,11 +769,16 @@ struct TranslateInputPanelView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .padding(8)
+                // 上下 8 / 右侧 8，落在输入框自身让出的右下角空白里
+                .padding(.top, 8)
+                .padding(.trailing, 8)
                 .help("清空输入")
             }
         }
     }
+
+    /// 输入区右侧为清空按钮预留的宽度（按钮 16pt + 左右各留白）
+    private static let clearButtonGutter: CGFloat = 26
 
     // MARK: 提示行
 
