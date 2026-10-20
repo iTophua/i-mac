@@ -792,7 +792,12 @@ struct KittyKeyboardEncoder {
         default: return nil
         }
 
-        if applicationKeypad && modifiers.isEmpty, let applicationFinal {
+        // application keypad 下仅 Enter 保留 SS3 M：xterm-256color terminfo
+        // 的 kent 有定义（readline/vim 均认）。数字/运算符的 SS3 finals
+        // （p-y）在 macOS/Linux 的 xterm-256color terminfo 里没有对应能力，
+        // vim/htop/less 等收到即丢弃（小键盘失效的根因）——一律直发文本，
+        // 与 Terminal.app/iTerm2 默认行为一致
+        if applicationKeypad && modifiers.isEmpty, key == .keypadEnter, let applicationFinal {
             return [ControlCodes.ESC, UInt8(ascii: "O"), applicationFinal]
         }
         if key == .keypadEnter {
