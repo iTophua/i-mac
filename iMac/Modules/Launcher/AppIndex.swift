@@ -31,7 +31,15 @@ final class AppIndex: ObservableObject {
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var rebuildTask: Task<Void, Never>?
     /// 图标缓存（图标不属于 Entry 以保持值语义轻量）
-    static let iconCache = NSCache<NSString, NSImage>()
+    /// NSCache 默认无条目上限：扫描 Applications 树能上千，全部常驻
+    /// 内存只增不减。NSImage 图标本身小，按条目数封顶即可
+    ///（顺便设了 cost 兜底，极端情况下由系统回收）
+    static let iconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 400
+        cache.totalCostLimit = 64 * 1024 * 1024 // 64MB 兜底
+        return cache
+    }()
 
     func start() {
         rebuild()
@@ -64,7 +72,9 @@ final class AppIndex: ObservableObject {
             return cached
         }
         let icon = NSWorkspace.shared.icon(forFile: entry.url.path)
-        iconCache.setObject(icon, forKey: entry.bundleID as NSString)
+        // cost 取像素点数的粗略字节代价（4 字节/像素），供 totalCostLimit 兜底
+        let cost = Int(icon.size.width * icon.size.height) * 4
+        iconCache.setObject(icon, forKey: entry.bundleID as NSString, cost: max(cost, 1))
         return icon
     }
 

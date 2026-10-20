@@ -92,7 +92,6 @@ final class LauncherModule: AppModule {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            panel.hasShadow = true // panelChrome 内含阴影，窗口阴影关闭避免叠加
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = false
             let hosting = NSHostingView(
@@ -102,6 +101,7 @@ final class LauncherModule: AppModule {
             )
             hosting.wantsLayer = true
             panel.contentView = hosting
+            // 投影交给 panelChrome(.compact) 自绘，窗口阴影关闭避免叠加
             panel.hasShadow = false
             self.panel = panel
         }

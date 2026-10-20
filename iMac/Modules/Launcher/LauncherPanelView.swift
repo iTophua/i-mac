@@ -51,7 +51,7 @@ struct LauncherPanelView: View {
         .frame(width: 680)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expanded)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
-        .panelChrome(compact: true)
+        .panelChrome(.compact)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
         // 紧凑投影 12pt 即可。窗口尺寸来自 fittingSize，padding 自动计入
@@ -90,28 +90,13 @@ struct LauncherPanelView: View {
     // MARK: - 搜索区
 
     private var searchBar: some View {
-        HStack {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.tint.opacity(0.75))
-            TextField("搜索应用或命令…", text: $viewModel.query)
-                .font(.system(size: 18, weight: .semibold))
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-                .onKeyPress { press in
-                    handleKeyPress(press)
-                }
-            if !viewModel.query.isEmpty {
-                Button {
-                    viewModel.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help("清空")
-            }
+        DSSearchField(
+            text: $viewModel.query,
+            placeholder: "搜索应用或命令…",
+            scale: .hero,
+            focus: $searchFocused
+        ) { press in
+            handleKeyPress(press)
         }
         .padding(.horizontal, DS.Space.s4)
         .padding(.vertical, DS.Space.s3)
@@ -176,7 +161,11 @@ struct LauncherPanelView: View {
                 // 渲染源 = 键盘域 results（默认态 results 即最近使用网格）：
                 // 视图与回车取项永为同一数组，从结构上杜绝"高亮 A 启动 B"
                 ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
-                    LauncherCardView(item: item, isSelected: index == viewModel.selectedIndex)
+                    LauncherCardView(
+                        item: item,
+                        isSelected: index == viewModel.selectedIndex,
+                        highlight: viewModel.query
+                    )
                         .onTapGesture {
                             viewModel.selectedIndex = index
                             viewModel.openSelected()
@@ -289,7 +278,8 @@ struct LauncherPanelView: View {
                 // （分区本地 index 与全列表 index 无关，不能用 index 比较）
                 LauncherCardView(
                     item: item,
-                    isSelected: viewModel.selectedItem?.id == item.id
+                    isSelected: viewModel.selectedItem?.id == item.id,
+                    highlight: viewModel.query
                 )
                 .onTapGesture {
                     if let index = viewModel.results.firstIndex(where: { $0.id == item.id }) {
@@ -344,7 +334,11 @@ struct LauncherPanelView: View {
                             spacing: DS.Space.s2
                         ) {
                             ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
-                                LauncherCardView(item: item, isSelected: index == viewModel.selectedIndex)
+                                LauncherCardView(
+                                    item: item,
+                                    isSelected: index == viewModel.selectedIndex,
+                                    highlight: viewModel.query
+                                )
                                     .id(item.id)
                                     .onTapGesture {
                                         viewModel.selectedIndex = index
@@ -418,6 +412,8 @@ struct LauncherPanelView: View {
 struct LauncherCardView: View {
     let item: LauncherViewModel.Item
     let isSelected: Bool
+    /// 面板搜索词：标出标题里的命中片段（拼音命中时自动不高亮）
+    var highlight: String = ""
 
     @State private var hover = false
 
@@ -425,15 +421,32 @@ struct LauncherCardView: View {
         VStack(spacing: DS.Space.s1) {
             iconView
                 .frame(width: 38, height: 38)
-            Text(item.title)
+            Text(highlightedText(item.title, query: highlight, base: .system(size: 10.5)))
                 .font(.system(size: 10.5))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
         }
         .padding(.vertical, DS.Space.s2)
         .padding(.horizontal, 2)
+        // hover 底色垫在 cardChrome 的半透明填充之下（其 fill 为 opacity 0.045，可透出），
+        // 避免后加的 overlay 盖住 cardChrome 自己的描边
+        .background(
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .fill(hover && !isSelected ? Color.primary.opacity(0.05) : Color.clear)
+        )
         .cardChrome(selected: isSelected)
-        .shadow(color: isSelected ? Color.accentColor.opacity(0.35) : .clear, radius: 6)
+        // 选中只靠描边 + 底色 + accent 光晕表达，不做 scaleEffect：
+        // 1.05 放大会让相邻卡片压住描边（无 zIndex 时后绘制的在上）；
+        // 2. 10.5pt 标题放大后重新光栅化，边缘发虚。
+        // 与剪贴板卡片同一套「不缩放」方案（见 ClipCardView 注释）
+        .shadow(color: isSelected ? Color.accentColor.opacity(0.35) : .clear, radius: 8)
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .strokeBorder(
+                    hover && !isSelected ? Color.primary.opacity(0.14) : Color.clear,
+                    lineWidth: 1
+                )
+        }
         .overlay {
             if case .command(let command) = item {
                 VStack {
@@ -449,8 +462,7 @@ struct LauncherCardView: View {
                 .padding(3)
             }
         }
-        .scaleEffect(isSelected ? 1.05 : hover ? 1.03 : 1.0)
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isSelected)
+        .animation(.easeInOut(duration: 0.12), value: isSelected)
         .animation(.easeInOut(duration: 0.12), value: hover)
         .onHover { hover = $0 }
     }
