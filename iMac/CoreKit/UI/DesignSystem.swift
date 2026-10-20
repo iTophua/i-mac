@@ -44,9 +44,24 @@ enum DS {
     )
     /// 卡片微投影
     static let cardShadow: (radius: CGFloat, y: CGFloat) = (4, 1)
+    /// 底部抽屉投影：宿主 NSPanel 自带系统窗口阴影，这里补一层更深的软影
+    /// 增加厚度。抽屉窗口高度为固定值（非 fittingSize），不另外要余量 padding
+    static let drawerShadow: (color: Color, radius: CGFloat, y: CGFloat) = (
+        .black.opacity(0.28), 28, 12
+    )
 
     /// 玻璃顶边高光描边（模拟玻璃厚度）
     static let hairline = Color.primary.opacity(0.08)
+}
+
+/// 面板 chrome 预设：决定投影形态与宿主需要具备的窗口余量
+enum DSPanelChrome {
+    /// 大浮层：24pt 软投影（翻译窗、截图工具条等）。宿主需 ≥24pt 余量
+    case float
+    /// 贴屏紧凑浮层：小投影（启动台）。宿主需 DS.compactShadow.margin 余量
+    case compact
+    /// 底部抽屉：宿主窗口尺寸固定，自带厚重投影，无需额外余量
+    case drawer
 }
 
 // MARK: - 容器修饰符
@@ -59,11 +74,20 @@ enum DS {
 /// 注意：自绘投影出界部分会被无边框窗口裁掉，宿主需自带投影余量
 ///（如启动台 .padding(24)，参照 TranslateInputPanelView 的 outerMargin 注释）。
 extension View {
-    /// - Parameter compact: 紧凑投影（radius 12），宿主余量可用
-    ///   DS.compactShadow.margin（12pt）；默认大投影需 ≥24pt 余量
-    func panelChrome(compact: Bool = false) -> some View {
+    /// 面板统一外观（背景 / 圆角 / 内容裁剪 / 描边 / 投影）。
+    /// - Parameter style: 投影与余量预设；选 `.float` 或 `.compact` 时宿主要留
+    ///   够余量，否则出界投影会被无边框窗口切成硬边
+    func panelChrome(_ style: DSPanelChrome = .float) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-        let shadow = compact ? DS.compactShadow : nil
+        let shadow: (color: Color, radius: CGFloat, y: CGFloat)
+        switch style {
+        case .float:
+            shadow = (DS.floatShadow.color, DS.floatShadow.radius, DS.floatShadow.y)
+        case .compact:
+            shadow = (DS.compactShadow.color, DS.compactShadow.radius, DS.compactShadow.y)
+        case .drawer:
+            shadow = (DS.drawerShadow.color, DS.drawerShadow.radius, DS.drawerShadow.y)
+        }
         return self
             .background(Color(nsColor: .windowBackgroundColor), in: shape)
             // 滚动内容等一切出界绘制锁进圆角
@@ -72,11 +96,7 @@ extension View {
                 shape
                     .strokeBorder(DS.hairline, lineWidth: 1)
             }
-            .shadow(
-                color: shadow?.color ?? DS.floatShadow.color,
-                radius: shadow?.radius ?? DS.floatShadow.radius,
-                y: shadow?.y ?? DS.floatShadow.y
-            )
+            .shadow(color: shadow.color, radius: shadow.radius, y: shadow.y)
     }
 
     /// 卡片外观：浅底 + 圆角 + 微投影
@@ -166,6 +186,88 @@ struct KbdKey: View {
     }
 }
 
+// MARK: - 面板搜索框（启动台大搜索 / 剪贴板工具条内嵌搜索共用）
+
+struct DSSearchField: View {
+    /// hero：面板主搜索区，大字号、放大镜走 accent
+    /// compact：工具条内的搜索，小字号、中性色
+    enum Scale {
+        case hero
+        case compact
+
+        var font: Font {
+            switch self {
+            case .hero: return .system(size: 18, weight: .semibold)
+            case .compact: return .system(size: 13)
+            }
+        }
+
+        var iconSize: CGFloat { self == .hero ? 17 : 12 }
+        var iconWeight: Font.Weight { self == .hero ? .semibold : .medium }
+        var clearSize: CGFloat { self == .hero ? 14 : 11 }
+    }
+
+    @Binding var text: String
+    let placeholder: String
+    let scale: Scale
+    var focus: FocusState<Bool>.Binding
+    /// 按键钩子：默认全部放行（宿主自己处理 esc/上下键）
+    var onKeyPress: (KeyPress) -> KeyPress.Result = { _ in .ignored }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: scale.iconSize, weight: scale.iconWeight))
+                .foregroundStyle(scale == .hero ? Color.accentColor.opacity(0.75) : Color.secondary)
+            TextField(placeholder, text: $text)
+                .font(scale.font)
+                .textFieldStyle(.plain)
+                .focused(focus)
+                .onKeyPress(action: onKeyPress)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: scale.clearSize))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("清空")
+            }
+        }
+    }
+}
+
+// MARK: - 搜索命中高亮
+
+/// 把命中的子串加粗并染成 accent，让读者一眼看到「这条为什么被匹配」。
+/// 拼音/首字母命中时原文里找不到对应字符（wx→微信），自然退化为不高亮。
+/// - Parameter base: 未命中部分的字号。命中片段按 base 加粗，
+///   显式传入以免 AttributedString 里的 font 覆盖掉外层 Text 的字号
+func highlightedText(_ content: String, query: String, base: Font = .body) -> AttributedString {
+    let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !needle.isEmpty, !content.isEmpty else { return AttributedString(content) }
+
+    var result = AttributedString()
+    var cursor = content.startIndex
+    while let hit = content.range(of: needle, options: .caseInsensitive, range: cursor..<content.endIndex) {
+        if hit.lowerBound > cursor {
+            result += AttributedString(String(content[cursor..<hit.lowerBound]))
+        }
+        var piece = AttributedString(String(content[hit]))
+        piece.font = base.weight(.semibold)
+        piece.foregroundColor = .accentColor
+        result += piece
+        cursor = hit.upperBound
+        guard cursor < content.endIndex else { break }
+    }
+    if cursor < content.endIndex {
+        result += AttributedString(String(content[cursor...]))
+    }
+    return result
+}
+
 /// 提示行（键帽 + 说明），如 [⏎] 打开
 struct HintRow: View {
     let pairs: [(String, String)]
@@ -181,5 +283,32 @@ struct HintRow: View {
             }
         }
         .font(.caption)
+    }
+}
+
+// MARK: - 动效降级（遵循系统「减弱动态效果」）
+
+/// 遵循系统「减弱动态效果」（辅助功能 → 显示 → 减弱动态效果）：
+/// 开启时把所有 .animation(_:value:) 降级为无动画
+private struct ReduceMotionAnimationModifier<V: Equatable>: ViewModifier {
+    let animation: Animation
+    let value: V
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : animation, value: value)
+    }
+}
+
+extension View {
+    /// 受「减弱动态效果」控制的动画：未开启该开关时与 `.animation(_:value:)`
+    /// 完全等价；开启后自动降级为无动画（状态直接切换，不做补间）。
+    ///
+    /// **覆盖范围（重要）**：本 API 只覆盖 `.animation(_:value:)` 这一种写法。
+    /// `withAnimation { ... }` 需要在每个视图里显式读取
+    /// `@Environment(\.accessibilityReduceMotion)`，再自行选择传 `Animation` 还是
+    /// `nil`，改动面过大，本次未纳入——这类调用仍沿用系统原生行为。
+    func dsAnimate<V: Equatable>(_ animation: Animation, value: V) -> some View {
+        modifier(ReduceMotionAnimationModifier(animation: animation, value: value))
     }
 }
