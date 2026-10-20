@@ -196,11 +196,7 @@ final class TerminalSessionsViewModel: ObservableObject {
         let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480), options: options)
         let delegate = TerminalTabDelegate.shared
         view.processDelegate = delegate
-        let fontSize = UserDefaults.standard.double(forKey: "terminal.fontSize")
-        view.font = NSFont.monospacedSystemFont(
-            ofSize: fontSize > 0 ? fontSize : 13,
-            weight: .regular
-        )
+        view.font = Self.resolvedFont()
         // 不透明纯黑底：iTerm2 风格深色满铺（曾用半透明叠毛玻璃，现已整体深色化）
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = .white
@@ -218,6 +214,34 @@ final class TerminalSessionsViewModel: ObservableObject {
             currentDirectory: NSHomeDirectory() // 会话默认在用户目录
         )
         return view
+    }
+
+    /// 终端等宽字号：读设置项，缺省或越界值兜底到 13pt
+    private static func resolvedFont() -> NSFont {
+        let size = UserDefaults.standard.double(forKey: "terminal.fontSize")
+        return NSFont.monospacedSystemFont(ofSize: size > 0 ? size : 13, weight: .regular)
+    }
+
+    /// 设置页改动即时生效：把字号与 Option-Meta 套到所有活着终端视图上。
+    /// 这两个值原先只在 makeTerminalView 里读一次，改完设置必须新开标签
+    /// 才看得见（用户视角 = "设置没用"）。
+    /// 注：回滚缓冲是会话构造时写死给终端实例的，无法热改，那一项只能
+    /// 对新标签生效，设置页对此单独标注。
+    static func applyAppearance() {
+        let font = Self.resolvedFont()
+        let meta = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
+        for box in viewModels {
+            guard let viewModel = box.viewModel else { continue }
+            for session in viewModel.sessions {
+                for pane in session.panes {
+                    pane.view.font = font
+                    pane.view.optionAsMetaKey = meta
+                    // 字号变了 → cell 尺寸变了，逼一次 re-layout 让行列数重算
+                    pane.view.needsLayout = true
+                    pane.view.layoutSubtreeIfNeeded()
+                }
+            }
+        }
     }
 
     /// 完整登录环境：SwiftTerm 的 nil 默认环境故意不带 PATH（zshrc 工具全哑），
@@ -504,15 +528,34 @@ struct TerminalTabsView: View {
 
     private var tabBar: some View {
         HStack(spacing: DS.Space.s2) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(viewModel.sessions) { session in
-                        tabChip(session)
-                    }
+            tabStrip
+            // 右侧控件先取固有尺寸，剩下的全给标签条
+            barControls
+                .layoutPriority(1)
+        }
+        .padding(.horizontal, DS.Space.s3)
+        .padding(.top, 10)
+        .padding(.bottom, 7)
+        .background(Color.white.opacity(0.045))
+    }
+
+    /// 标签条：ScrollView 的理想宽度等于全部标签宽度之和，在 HStack 里又
+    /// 不肯自行收缩——标签一多就把右侧的「+」和分离按钮挤没（甚至撑破
+    /// 抽屉）。maxWidth: .infinity 让它吃剩余宽度改为内部滚动
+    private var tabStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(viewModel.sessions) { session in
+                    tabChip(session)
                 }
-                .padding(.vertical, 1)
             }
-            // 新建
+            .padding(.vertical, 1)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity)
+    }
+
+    private var barControls: some View {
+        HStack(spacing: DS.Space.s2) {
             Button {
                 viewModel.newSession()
             } label: {
@@ -545,10 +588,6 @@ struct TerminalTabsView: View {
                 .help("转为独立窗口（全局终端下次呼出为全新会话）")
             }
         }
-        .padding(.horizontal, DS.Space.s3)
-        .padding(.top, 10)
-        .padding(.bottom, 7)
-        .background(Color.white.opacity(0.045))
     }
 
     @ViewBuilder

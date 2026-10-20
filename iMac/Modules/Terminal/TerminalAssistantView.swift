@@ -36,7 +36,28 @@ struct TerminalAssistantView: View {
 
             Divider()
 
-            ScrollView {
+            ScrollViewReader { proxy in
+                answerScroll(proxy: proxy)
+            }
+
+            if let command = extractedCommand, !running {
+                Button {
+                    onInsert(command)
+                } label: {
+                    Label("插入终端（不自动回车）", systemImage: "terminal")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(14)
+        .onAppear { focused = true }
+    }
+
+    /// 答案区（流式追加时自动跟到底部）
+    @ViewBuilder
+    private func answerScroll(proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
                 if running {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -55,23 +76,24 @@ struct TerminalAssistantView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-
-            if let command = extractedCommand, !running {
-                Button {
-                    onInsert(command)
-                } label: {
-                    Label("插入终端（不自动回车）", systemImage: "terminal")
-                }
-                .buttonStyle(.borderedProminent)
+                // 锚点：流式输出时跟着最后一行走，否则长回答一直停在顶部，
+                // 用户看不到正在生成的内容（要手动滚才知道有没有吐完）
+                Color.clear
+                    .frame(height: 1)
+                    .id(Self.bottomAnchorID)
             }
         }
-        .padding(14)
-        .onAppear { focused = true }
+        .onChange(of: answer) { _, _ in
+            proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+        }
+        .onChange(of: running) { _, newValue in
+            if newValue { proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+        }
     }
 
+    private static let bottomAnchorID = "assistant.bottom"
+
     private func ask() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !running else { return }
         running = true
         answer = ""
@@ -141,16 +163,22 @@ struct TerminalSettingsView: View {
 
             Section("外观") {
                 Stepper("字体大小：\(Int(fontSize))pt", value: $fontSize, in: 10...20)
+                    .onChange(of: fontSize) { _, _ in applyAppearance() }
+                Text("已打开的标签即时生效")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("行为") {
-                Stepper("回滚缓冲：\(Int(scrollback)) 行", value: $scrollback, in: 1000...100000, step: 1000)
-                Toggle("Option 作为 Meta 键", isOn: $optionAsMeta)
-                if optionAsMeta {
-                    Text("开启后终端内 ⌥ 组合键发送 ESC 前缀（emacs/bash 元键），需新标签生效")
+                VStack(alignment: .leading, spacing: 6) {
+                    Stepper("回滚缓冲：\(Int(scrollback)) 行", value: $scrollback, in: 1000...100000, step: 1000)
+                    // 回滚缓冲是会话构造时一次性传给终端实例的，热改不了
+                    Text("回滚缓冲在会话创建时固定，对新标签生效")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Toggle("Option 作为 Meta 键", isOn: $optionAsMeta)
+                    .onChange(of: optionAsMeta) { _, _ in applyAppearance() }
             }
 
             Section("SSH 主机") {
@@ -193,11 +221,16 @@ struct TerminalSettingsView: View {
                     SSHStore.shared.add(saved)
                     hosts = SSHStore.shared.all()
                     showEditor = false
-                } onCancel: {
+                }                 onCancel: {
                     showEditor = false
                 }
             }
         }
+    }
+
+    /// 把字号/Option-Meta 推给已存在的终端视图（两者原先只在建会话时读一次）
+    private func applyAppearance() {
+        TerminalSessionsViewModel.applyAppearance()
     }
 }
 
