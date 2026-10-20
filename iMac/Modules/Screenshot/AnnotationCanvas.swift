@@ -43,10 +43,22 @@ extension ScreenshotEditorView {
                     width: hovered.rect.width * size.width + 4,
                     height: hovered.rect.height * size.height + 4
                 )
+                // 悬停提示框走「黑晕白芯」（DiagonalCursor 同款画法）：先描
+                // 一条较粗的深色实底虚线，再叠白色细虚线。此前只有纯白
+                // 1.2pt 虚线、没有深色垫底，在白色网页/文档截图上完全看不见
+                //（选中框是 accentColor、手柄是白底彩边+黑描边，唯独 hover
+                // 漏了对比度）
+                let hoverPath = Path(rect)
+                let hoverDash: [CGFloat] = [4, 3]
                 context.stroke(
-                    Path(rect),
-                    with: .color(.white.opacity(0.9)),
-                    style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                    hoverPath,
+                    with: .color(.black.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: 3, dash: hoverDash)
+                )
+                context.stroke(
+                    hoverPath,
+                    with: .color(.white.opacity(0.95)),
+                    style: StrokeStyle(lineWidth: 1.2, dash: hoverDash)
                 )
             }
         }

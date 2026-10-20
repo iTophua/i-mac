@@ -182,13 +182,18 @@ struct ShotHistoryView: View {
 
     private func pin(_ item: ShotHistoryStore.Item) {
         guard let image = store.image(for: item) else { return }
-        // 历史存的是原始像素（Retina 2x），按屏幕 scale 折算成逻辑尺寸 1:1 贴图
-        let scale = max(1, NSScreen.main?.backingScaleFactor ?? 2)
+        // 历史存的是原始像素（Retina 2x），按 1:1 折算成逻辑尺寸贴图。
+        // 折算因子必须取**放置点所在屏**：截图可能在另一块屏完成（1x/2x
+        // 不一致），用 NSScreen.main 会按错屏折算，贴图整倍放大或缩小
+        //（PinWindowController.init 的窗口适配也是按放置点所在屏，同口径）
+        let point = NSEvent.mouseLocation
+        let screen = (NSScreen.screens ?? []).first { $0.frame.contains(point) } ?? NSScreen.main
+        let scale = max(1, screen?.backingScaleFactor ?? 2)
         let pointSize = CGSize(
             width: CGFloat(item.pixelWidth) / scale,
             height: CGFloat(item.pixelHeight) / scale
         )
-        PinWindowManager.shared.pin(image: image, preferredSize: pointSize)
+        PinWindowManager.shared.pin(image: image, preferredSize: pointSize, at: point)
     }
 
     private func save(_ item: ShotHistoryStore.Item) {

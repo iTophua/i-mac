@@ -143,7 +143,14 @@ final class ShotHistoryStore: ObservableObject {
     }
 
     /// 卡片格缩略图缓存（数据层裁剪结果）
-    private let cellCache = NSCache<NSURL, NSImage>()
+    /// 裁剪后的位图已经很小（440×310），但 NSCache 默认不封顶，
+    /// 数百条历史来回滚动会一直堆着；按条目数封顶 + cost 兜底
+    private let cellCache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 240
+        cache.totalCostLimit = 128 * 1024 * 1024 // 128MB 兜底
+        return cache
+    }()
 
     /// 卡片格缩略图：中心裁剪到与卡片图区**完全一致的纵横比**
     /// （图区 220×155pt → 位图 440×310px @2x）。在数据层裁剪而不是
@@ -174,7 +181,7 @@ final class ShotHistoryStore: ObservableObject {
         )
         guard let cropped = cg.cropping(to: cropRect) else { return nil }
         let result = NSImage(cgImage: cropped, size: NSSize(width: 220, height: 155))
-        cellCache.setObject(result, forKey: item.thumbURL as NSURL)
+        cellCache.setObject(result, forKey: item.thumbURL as NSURL, cost: targetW * targetH * 4)
         return result
     }
 

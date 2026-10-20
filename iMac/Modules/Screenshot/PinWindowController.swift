@@ -341,20 +341,51 @@ final class PinView: NSView {
 
     override func layout() {
         super.layout()
-        // 顶行右对齐：✕（最右）· ✏️（其左）· 百分比（再左）——macshot 布局
+        // 顶行右对齐：✕（最右）· ✏️（其左）· 百分比（再左）——macshot 布局。
+        // 一律按 bounds 收边（max(0, …)）：init 允许小图 1:1 原样贴出
+        //（40×25pt 也不强制放大避免发虚），旧的"从右往左减固定值"在窄/矮
+        // 窗口上会算出负坐标、控件跑到窗口外点不到。
+        // 可用宽度不够就按优先级降级显示：✕ > ✏️ > 百分比（递归最小保证：
+        // 任何尺寸下都至少能关掉贴图）；隐藏用零尺寸框而非改 isHidden
+        //（hover 进出只切 isHidden，不必依赖 layout 重摆）
         let btnSize: CGFloat = 24
-        let y = bounds.maxY - 30
-        closeButton?.frame = NSRect(x: bounds.maxX - 30, y: y, width: btnSize, height: btnSize)
-        editButton?.frame = NSRect(x: bounds.maxX - 58, y: y, width: btnSize, height: btnSize)
-        if let label = zoomLabel {
-            let width = max(label.intrinsicContentSize.width + 14, 42)
-            label.frame = NSRect(
-                x: bounds.maxX - 58 - width - 6,
-                y: y,
-                width: width,
-                height: btnSize
-            )
+        let inset: CGFloat = 6
+        let editGap: CGFloat = 4
+        let labelGap: CGFloat = 6
+        let w = bounds.width
+        let h = bounds.height
+        let rowHeight = max(0, min(btnSize, h - inset))
+        let y = max(0, h - inset - rowHeight)
+        let hiddenRect = NSRect(x: 0, y: 0, width: 0, height: 0)
+
+        // ✕：始终在场，横向/纵向都夹进 bounds
+        let closeX = max(0, w - inset - btnSize)
+        closeButton?.frame = NSRect(
+            x: closeX,
+            y: y,
+            width: max(0, min(btnSize, w - closeX)),
+            height: rowHeight
+        )
+        let editNeeded = inset + btnSize * 2 + editGap
+        guard w >= editNeeded else {
+            editButton?.frame = hiddenRect
+            zoomLabel?.frame = hiddenRect
+            return
         }
+        let editX = max(0, closeX - editGap - btnSize)
+        editButton?.frame = NSRect(x: editX, y: y, width: btnSize, height: rowHeight)
+        guard let label = zoomLabel else { return }
+        let labelWidth = max(label.intrinsicContentSize.width + 14, 42)
+        guard w >= editNeeded + labelGap + labelWidth else {
+            label.frame = hiddenRect
+            return
+        }
+        label.frame = NSRect(
+            x: max(0, editX - labelGap - labelWidth),
+            y: y,
+            width: labelWidth,
+            height: rowHeight
+        )
     }
 
     override func draw(_ dirtyRect: NSRect) {

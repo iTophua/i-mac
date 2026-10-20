@@ -90,10 +90,19 @@ struct ScreenshotEditorView: View {
     @State private var dragMouseAnchor: CGPoint?
     /// 工具栏实测尺寸（右下角跟随选区锚点、样式面板叠放用）
     @State var toolbarSize: CGSize = CGSize(width: 480, height: 46)
-    /// 样式面板实测尺寸（叠在工具栏上方，垂直居中计算用）
-    @State private var settingsPanelSize: CGSize = CGSize(width: 320, height: 200)
-    /// 美化面板实测尺寸（同上）
-    @State private var beautifyPanelSize: CGSize = CGSize(width: 320, height: 132)
+    /// 样式面板实测尺寸（叠在工具栏上方，垂直居中计算 + 横向收边用）。
+    /// 初值必须是**真实宽度**：面板 = content settingsPanelWidth(320)
+    /// + 前后各 12pt padding = 344；首帧量到真值前也按 344 收边，
+    /// 否则靠屏边时右侧会被窗口切掉 6pt
+    @State private var settingsPanelSize: CGSize = CGSize(
+        width: ScreenshotEditorView.settingsPanelWidth + 24,
+        height: 200
+    )
+    /// 美化面板实测尺寸（同上；与样式面板同样 +24 padding）
+    @State private var beautifyPanelSize: CGSize = CGSize(
+        width: ScreenshotEditorView.settingsPanelWidth + 24,
+        height: 132
+    )
     /// 无工具拖动选中标注时的目标与上次位置（归一化）
     @State private var annotationDragID: UUID?
     @State private var annotationDragPoint: CGPoint?
@@ -122,6 +131,14 @@ struct ScreenshotEditorView: View {
         let winW = windowSwiftSize.width, winH = windowSwiftSize.height
         let W = toolbarSize.width, H = toolbarSize.height
         let gap: CGFloat = 6, pad: CGFloat = 12
+        // 收边边距：**按可用空间自适应**。工具栏的自绘投影（radius 24 /
+        // y 10）必须完整落在 EditorWindow 里，否则被窗口矩形裁成硬边——
+        // 全屏选区时工具栏就在屏右下内侧，旧的固定 12pt 边距远不够。
+        // 空间足够（ "> 投影半径 + y 偏移" ）就按 34pt 收边，小屏放不下
+        // 再退回原来的小边距（gap/pad），避免把工具栏挤出可视区
+        let shadowMargin = DS.floatShadow.radius + DS.floatShadow.y
+        let marginX = max(gap, min(shadowMargin, (winW - W) / 2))
+        let marginY = max(gap, min(shadowMargin, (winH - H) / 2))
         let regionRight = min(regionRect.maxX, windowSwiftOrigin.x + winW) - windowSwiftOrigin.x
         let regionBottom = min(regionRect.maxY, windowSwiftOrigin.y + winH) - windowSwiftOrigin.y
         let regionTop = max(regionRect.minY - windowSwiftOrigin.y, 0)
@@ -133,13 +150,15 @@ struct ScreenshotEditorView: View {
                 // 下方放不下：翻到选区上方外侧（底边贴选区上缘 -gap）
                 bottomEdge = regionTop - gap
             } else {
-                // 上下都放不下（全屏选区等）→ 右下内侧（屏右下角内）
-                rightEdge = regionRight - pad
-                bottomEdge = regionBottom - pad
+                // 上下都放不下（全屏选区等）→ 右下内侧（屏右下角内）。
+                // 此时工具栏四边都在屏内，边距按 max(pad, 自适应边距) 取：
+                // 够就留足投影、不够保原样
+                rightEdge = regionRight - max(pad, marginX)
+                bottomEdge = regionBottom - max(pad, marginY)
             }
         }
-        rightEdge = min(max(rightEdge, W + 6), winW - 6)
-        bottomEdge = min(max(bottomEdge, H + 6), winH - 6)
+        rightEdge = min(max(rightEdge, W + marginX), winW - marginX)
+        bottomEdge = min(max(bottomEdge, H + marginY), winH - marginY)
         return CGPoint(x: rightEdge - W / 2, y: bottomEdge - H / 2)
     }
 
@@ -148,14 +167,26 @@ struct ScreenshotEditorView: View {
         guard let tool = settingsTool, let frame = chevronFrames[tool] else {
             return toolbarCenterInWindow.x
         }
-        let half = ScreenshotEditorView.settingsPanelWidth / 2
+        // clamp 边界必须用**实测宽度**而非 settingsPanelWidth：后者只是
+        // content 宽度（320），真实面板还带前后各 12pt padding（344）——
+        // 少算 24pt 会让靠屏边时的面板右侧被窗口切掉 6pt
+        let half = settingsPanelSize.width / 2
         return min(max(frame.midX, half + 6), windowSwiftSize.width - half - 6)
     }
 
-    /// 样式面板中心 y：紧贴工具栏上方 6pt；上方放不下时翻到工具栏下方
-    /// （面板永远紧挨工具栏，不再悬空）
-    private var settingsPanelCenterY: CGFloat {
-        let half = settingsPanelSize.height / 2
+    /// 美化面板中心 x：与样式面板同款 x 收边（按实测宽度 clamp 在窗口内）。
+    /// 此前只给了 y，窄屏或工具栏被推到最左时面板会横向出屏
+    private var beautifyPanelCenterX: CGFloat {
+        let half = beautifyPanelSize.width / 2
+        return min(max(toolbarCenterInWindow.x, half + 6), windowSwiftSize.width - half - 6)
+    }
+
+    /// 叠在工具栏旁的浮层面板通用 y 定位：紧贴工具栏上方 6pt；上方放不下
+    /// 时翻到工具栏下方（面板永远紧挨工具栏，不再悬空）。
+    /// 样式面板与美化面板共用同一份公式——此前两处逐行重复且互不知情，
+    /// 同 zIndex 下两个面板会叠在同一档互相穿插
+    private func panelCenterY(panelHeight: CGFloat) -> CGFloat {
+        let half = panelHeight / 2
         let toolbarTop = toolbarCenterInWindow.y - toolbarSize.height / 2
         let y = toolbarTop - 6 - half
         if y >= half + 6 {
@@ -165,16 +196,14 @@ struct ScreenshotEditorView: View {
         return min(max(below, half + 6), windowSwiftSize.height - half - 6)
     }
 
-    /// 美化面板中心 y（实测尺寸，同样紧贴工具栏上方、放不下翻下方）
+    /// 样式面板中心 y（见 panelCenterY）
+    private var settingsPanelCenterY: CGFloat {
+        panelCenterY(panelHeight: settingsPanelSize.height)
+    }
+
+    /// 美化面板中心 y（实测尺寸，见 panelCenterY）
     private var beautifyPanelCenterY: CGFloat {
-        let half = beautifyPanelSize.height / 2
-        let toolbarTop = toolbarCenterInWindow.y - toolbarSize.height / 2
-        let y = toolbarTop - 6 - half
-        if y >= half + 6 {
-            return min(y, windowSwiftSize.height - half - 6)
-        }
-        let below = toolbarTop + toolbarSize.height + 6 + half
-        return min(max(below, half + 6), windowSwiftSize.height - half - 6)
+        panelCenterY(panelHeight: beautifyPanelSize.height)
     }
 
     /// 即时提示条中心 y：紧贴工具栏下方 8pt（跟随工具栏翻转位置）；
@@ -303,15 +332,20 @@ struct ScreenshotEditorView: View {
                         .transition(.opacity)
                         .zIndex(9)
                 }
-                // D1 美化设置面板（开关打开时常驻工具栏上方居中；尺寸实测）
-                if beautifyOn {
+                // D1 美化设置面板（开关打开时常驻工具栏上方居中；尺寸实测）。
+                // 与工具设置面板互斥：两者同 zIndex(9)、y 都贴工具栏同一
+                // 档，同时显示会叠在一起互相穿插——样式面板优先（正要调
+                // 当前工具的样式），关掉它美化面板自动回来
+                if beautifyOn, settingsTool == nil {
                     beautifySettingsPanel
                         .onGeometryChange(for: CGSize.self) { proxy in
                             proxy.size
                         } action: { size in
                             beautifyPanelSize = size
                         }
-                        .position(x: toolbarCenterInWindow.x, y: beautifyPanelCenterY)
+                        // x 与 y 都按实测尺寸 clamp：只用 y 会在窄屏/工具栏
+                        // 贴最左时把面板顶出窗口
+                        .position(x: beautifyPanelCenterX, y: beautifyPanelCenterY)
                         .transition(.opacity)
                         .zIndex(9)
                 }
@@ -480,20 +514,23 @@ struct ScreenshotEditorView: View {
     /// 右键退出的排除区：可见的设置/美化面板（估算矩形）
     private var panelExclusionRects: [CGRect] {
         var rects: [CGRect] = []
+        // 排除矩形一律用**实测尺寸**（content 320 + 前后各 12pt padding
+        // = 344）：沿用 settingsPanelWidth 常量会少算 24pt，面板贴屏边时
+        // 右侧一段不算排除区，在那儿右键会误退出截图
         if settingsTool != nil {
             rects.append(CGRect(
-                x: settingsPanelCenterX - ScreenshotEditorView.settingsPanelWidth / 2 - 6,
+                x: settingsPanelCenterX - settingsPanelSize.width / 2 - 6,
                 y: settingsPanelCenterY - settingsPanelSize.height / 2 - 6,
-                width: ScreenshotEditorView.settingsPanelWidth + 12,
+                width: settingsPanelSize.width + 12,
                 height: settingsPanelSize.height + 12
             ))
         }
-        if beautifyOn {
+        if beautifyOn, settingsTool == nil {
             rects.append(CGRect(
-                x: toolbarCenterInWindow.x - ScreenshotEditorView.settingsPanelWidth / 2 - 6,
-                y: beautifyPanelCenterY - 72,
-                width: ScreenshotEditorView.settingsPanelWidth + 12,
-                height: 144
+                x: beautifyPanelCenterX - beautifyPanelSize.width / 2 - 6,
+                y: beautifyPanelCenterY - beautifyPanelSize.height / 2 - 6,
+                width: beautifyPanelSize.width + 12,
+                height: beautifyPanelSize.height + 12
             ))
         }
         return rects

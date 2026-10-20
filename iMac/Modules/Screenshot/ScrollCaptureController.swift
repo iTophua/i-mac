@@ -67,8 +67,20 @@ final class ScrollCaptureController: ObservableObject {
 
     private func showPanel() {
         if panel == nil {
+            // 窗口 = 内容尺寸 + 四周投影余量（各 DS.compactShadow.margin）：
+            // panelChrome 的自绘投影由窗口矩形裁剪，此前窗口跟内容完全
+            // 等尺寸（零余量），.float 的 24/10 大投影被切成一圈硬边，
+            // 同时 hasShadow 又按矩形补了一圈系统阴影——改 .compact 小
+            // 投影 + 留余量（启动台 LauncherPanelView 同款做法）
+            let margin = DS.compactShadow.margin
+            let content = ScrollCaptureControlView.contentSize
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 220, height: 330),
+                contentRect: NSRect(
+                    x: 0,
+                    y: 0,
+                    width: content.width + margin * 2,
+                    height: content.height + margin * 2
+                ),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -78,14 +90,22 @@ final class ScrollCaptureController: ObservableObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            panel.hasShadow = true
+            // 投影交给 panelChrome(.compact) 自绘，窗口阴影关闭避免叠加
+            // 一圈矩形系统阴影
+            panel.hasShadow = false
             panel.isReleasedWhenClosed = false
             panel.contentView = NSHostingView(rootView: ScrollCaptureControlView(controller: self))
             self.panel = panel
         }
         if let screen = ScreenPicker.preferred() {
             let visible = screen.visibleFrame
-            panel?.setFrameOrigin(NSPoint(x: visible.maxX - 240, y: visible.maxY - 380))
+            // 窗口比内容四周各大 margin（里外对称），origin 左/下各移
+            // margin —— 内容的屏幕位置与改前完全一致
+            let inset = DS.compactShadow.margin
+            panel?.setFrameOrigin(NSPoint(
+                x: visible.maxX - 240 - inset,
+                y: visible.maxY - 380 - inset
+            ))
         }
         panel?.orderFrontRegardless()
     }
@@ -99,6 +119,10 @@ final class ScrollCaptureController: ObservableObject {
 
 /// 控制浮窗视图：预览 + 帧数 + 停止
 private struct ScrollCaptureControlView: View {
+    /// 内容尺寸（固定）。窗口 = 本尺寸 + 四周各 DS.compactShadow.margin
+    /// 的投影余量，见 ScrollCaptureController.showPanel
+    static let contentSize = CGSize(width: 220, height: 330)
+
     @ObservedObject var controller: ScrollCaptureController
 
     var body: some View {
@@ -107,7 +131,7 @@ private struct ScrollCaptureControlView: View {
                 Label("长截图", systemImage: "arrow.down.doc")
                     .font(.caption.bold())
                 Spacer()
-                Text("\\(controller.frameCount) 帧")
+                Text("\(controller.frameCount) 帧")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -146,7 +170,10 @@ private struct ScrollCaptureControlView: View {
             .controlSize(.large)
         }
         .padding(DS.Space.s3)
-        .frame(width: 220, height: 330)
-        .panelChrome()
+        .frame(width: Self.contentSize.width, height: Self.contentSize.height)
+        // 投影余量：无边框窗口裁掉一切出界绘制，紧凑投影需要四周各
+        // DS.compactShadow.margin 才不被切边（窗口 contentRect 已同步 +12）
+        .padding(DS.compactShadow.margin)
+        .panelChrome(.compact)
     }
 }

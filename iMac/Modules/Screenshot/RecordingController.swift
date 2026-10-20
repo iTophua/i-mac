@@ -63,8 +63,20 @@ final class RecordingController: ObservableObject {
 
     private func showIndicator() {
         if panel == nil {
+            // 窗口 = 原 150×40 各向 +12（四周各留 margin）：内容的
+            // panelChrome 自绘投影被无边框窗口按矩形裁剪，零余量时投影
+            // 全被切成硬边，hasShadow 还额外补了一圈矩形系统阴影 ——
+            // 改用 .compact 小投影并留余量（启动台同款做法）。
+            // 内容是 intrinsic 宽度的胶囊（横向不铺满、居中），加窗口宽
+            // 度不改视觉宽度；纵向本来就接近撑满，窗口必须整体长高一档
+            let margin = DS.compactShadow.margin
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 150, height: 40),
+                contentRect: NSRect(
+                    x: 0,
+                    y: 0,
+                    width: 150 + margin * 2,
+                    height: 40 + margin * 2
+                ),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -74,7 +86,8 @@ final class RecordingController: ObservableObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            panel.hasShadow = true
+            // 投影交给 panelChrome(.compact) 自绘，窗口阴影关闭避免叠加
+            panel.hasShadow = false
             panel.isReleasedWhenClosed = false
             panel.isMovableByWindowBackground = true
             panel.contentView = NSHostingView(rootView: RecordingIndicatorView())
@@ -82,7 +95,13 @@ final class RecordingController: ObservableObject {
         }
         if let screen = ScreenPicker.preferred() {
             let visible = screen.visibleFrame
-            panel?.setFrameOrigin(NSPoint(x: visible.minX + 20, y: visible.maxY - 60))
+            // 内容在窗口里居中：窗口各向 +12 ⇒ origin 左/下各移 6 才保持
+            // 内容视觉位置不变
+            let inset = DS.compactShadow.margin
+            panel?.setFrameOrigin(NSPoint(
+                x: visible.minX + 20 - inset,
+                y: visible.maxY - 60 - inset
+            ))
         }
         panel?.orderFrontRegardless()
     }
@@ -207,7 +226,10 @@ struct RecordingIndicatorView: View {
         }
         .padding(.horizontal, DS.Space.s3)
         .padding(.vertical, DS.Space.s2)
-        .panelChrome()
+        // 投影余量：无边框窗口裁掉一切出界绘制，紧凑投影需要四周各
+        // DS.compactShadow.margin 才不被切边（窗口 contentRect 已同步 +12）
+        .padding(DS.compactShadow.margin)
+        .panelChrome(.compact)
     }
 
     private func timeString(_ interval: TimeInterval) -> String {
