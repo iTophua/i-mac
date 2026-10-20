@@ -17,7 +17,13 @@ INSTALL_DIR="/Applications"
 APP_NAME="iMac.app"
 
 echo "==> Release 构建…"
-xcodebuild -project iMac.xcodeproj -scheme iMac -configuration "$CONFIGURATION" build -quiet
+# SWIFT_COMPILATION_MODE=incremental：Release 默认的 wholemodule（WMO）在
+# Xcode 27 beta 的 xcodebuild CLI 下有缓存失效 bug——零改动也会把全部
+# SwiftPM 依赖包 + 主模块从头重编（实测每次 ~5 分钟；命令行覆盖会应用到
+# 包括依赖包在内的所有 target）。改 incremental 后零改动构建 ~8s，且按文件
+# 粒度增量 + 并行（WMO 几乎串行）。代价是失去跨文件优化，对常驻工具类 app
+# 的运行性能影响可忽略。Xcode 修复 WMO 缓存后可去掉此行。
+xcodebuild -project iMac.xcodeproj -scheme iMac -configuration "$CONFIGURATION" build -quiet SWIFT_COMPILATION_MODE=incremental
 
 APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/iMac-*/Build/Products/$CONFIGURATION/$APP_NAME 2>/dev/null | head -1)
 if [ -z "$APP" ]; then
