@@ -9,6 +9,14 @@ final class MonitorAlerts {
     private var lastFired: [AlertType: Date] = [:]
     private let throttle: TimeInterval = 600
 
+    /// 容量格式化器复用：ByteCountFormatter 不是 Sendable，本类整体
+    /// @MainActor，静态常量只在主线程访问
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     enum AlertType: String, CaseIterable {
         case cpuHot = "cpu"
         case memoryCritical = "memory"
@@ -64,7 +72,7 @@ final class MonitorAlerts {
                 fire(.diskLow, body: String(
                     format: "磁盘剩余 %.0f%%（%@），建议运行智能扫描清理",
                     freeRatio * 100,
-                    ByteCountFormatter.string(fromByteCount: snapshot.diskFree, countStyle: .file)
+                    Self.byteFormatter.string(fromByteCount: snapshot.diskFree)
                 ))
             }
         }

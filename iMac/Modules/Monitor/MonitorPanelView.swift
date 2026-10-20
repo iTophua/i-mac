@@ -74,7 +74,7 @@ struct MonitorPanelView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
-        .animation(.easeInOut(duration: 0.28), value: state.selectedCard)
+        .dsAnimate(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
         .environment(\.colorScheme, .dark)
         // 与状态栏的间隔不再用窗口内边距实现（曾 .padding(.top, 8)）：
@@ -147,6 +147,7 @@ private struct MainPanel: View {
             }
             .buttonStyle(.plain)
             .help("打开设置")
+            .accessibilityLabel("打开设置")
         }
     }
 
@@ -206,9 +207,9 @@ private struct MainPanel: View {
     private var chartRangeText: (String, String)? {
         let dates = collector.historyDates.suffix(48)
         guard let first = dates.first, let last = dates.last else { return nil }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return (formatter.string(from: first), formatter.string(from: last))
+        // 复用常量：这个 computed property 随采样每秒求值多次，原来每次都新建
+        // DateFormatter 并设 dateFormat
+        return (MonitorFormat.chartTime.string(from: first), MonitorFormat.chartTime.string(from: last))
     }
 
     // 左右布局卡内容：左侧图标列，右侧标题（放大）+ 信息（缩小更清晰）
@@ -229,6 +230,8 @@ private struct MainPanel: View {
                 }
             }
             .frame(width: 24)
+            // 卡片图标是装饰，标题文字已经说明这张卡是什么
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 15, weight: .semibold))
                 info()
@@ -386,6 +389,7 @@ private struct MainPanel: View {
                         Image(systemName: "sparkles")
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(LinearGradient(colors: [Color.pink, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(suggestionTitle).font(.system(size: 13, weight: .semibold))
                             Text(suggestionDesc).font(.system(size: 12)).foregroundStyle(CMM.textSub).lineLimit(3)
@@ -431,6 +435,10 @@ private struct MainPanel: View {
                     Image(systemName: "checkmark.shield.fill").font(.system(size: 11)).foregroundStyle(CMM.green)
                     Text("防护已开启").font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
+                // 徽章是一个整体状态：图标颜色（绿色）不足以传达，值单独给
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("防护状态")
+                .accessibilityValue("已开启")
                 Spacer()
                 Button {
                     CleanModule.shared.openScanWindowPublic(page: .smartScan)
@@ -440,6 +448,8 @@ private struct MainPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("智能扫描")
+                .accessibilityLabel("智能扫描")
+                .accessibilityHint("打开清理中心并运行智能扫描")
             }
         }
         .frame(height: 28)
@@ -762,6 +772,8 @@ private struct StorageDetail: View {
                             }
                             .buttonStyle(.plain).foregroundStyle(CMM.accent)
                             .help("重新扫描")
+                            .accessibilityLabel("重新扫描")
+                            .accessibilityHint("重新统计各目录占用")
                         }
                     }
                     // 左图右文：甜甜圈 + 右侧分类明细（CleanMyMac 存储页版式）
@@ -778,7 +790,7 @@ private struct StorageDetail: View {
                                 storageRow(row)
                             }
                         }
-                        .animation(.easeInOut(duration: 0.25), value: store.states)
+                        .dsAnimate(.easeInOut(duration: 0.25), value: store.states)
                     }
                     if hasFailed {
                         Text("部分目录无法读取——请在系统设置中授予本应用「完全磁盘访问权限」后重新扫描")
@@ -1106,7 +1118,7 @@ private struct CPUDetail: View {
             }
 
             HStack(spacing: 12) {
-                infoCard("clock", "正常运行时间", uptimeText, "系统已稳定运行。")
+                infoCard("clock", "正常运行时间", uptimeText, uptimeDescription)
                 infoCard("thermometer.medium", "温度", tempText, "CPU 当前温度与散热状态。")
             }
 
@@ -1124,6 +1136,8 @@ private struct CPUDetail: View {
                             .toggleStyle(.switch)
                             .controlSize(.mini)
                             .font(.system(size: 11))
+                            // 开关本身有可见标题，这里只补"打开会多出什么"
+                            .accessibilityHint("附带 WindowServer、coreaudiod 等系统守护进程")
                     }
                     ForEach(rankedProcesses) { p in
                         processRow(p, value: String(format: "%.1f%%", p.cpuPercent))
@@ -1144,6 +1158,13 @@ private struct CPUDetail: View {
         let days = Int(boot / 86400)
         let hours = Int(boot.truncatingRemainder(dividingBy: 86400) / 3600)
         return days > 0 ? "\(days) 天" : "\(hours) 小时"
+    }
+
+    /// 副标题跟随实际数值：原来硬编码"系统已稳定运行。"，刚开机（0 天 /
+    /// 0 小时）时与"已稳定运行"语义冲突。这里与 uptimeText 同源取天数
+    private var uptimeDescription: String {
+        let days = Int(ProcessInfo.processInfo.systemUptime / 86400)
+        return days > 0 ? "距上次启动已 \(days) 天。" : "本次启动后运行不足 1 天。"
     }
 
     private var tempText: String {
@@ -1169,7 +1190,10 @@ private struct NetworkDetail: View {
             // Wi-Fi 连接状态（CleanMyMac 式：图标 + 网络 + 类型 + 连接时长）
             CMCard {
                 HStack(spacing: 10) {
-                    Image(systemName: "wifi").font(.system(size: 17)).foregroundStyle(CMM.accent)
+                    Image(systemName: "wifi")
+                        .font(.system(size: 17))
+                        .foregroundStyle(CMM.accent)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(WiFiInfo.ssid ?? "Wi-Fi").font(.system(size: 13, weight: .semibold))
                         Text("Wi-Fi·连接").font(.system(size: 11)).foregroundStyle(CMM.textSub)
@@ -1276,9 +1300,12 @@ private struct NetworkDetail: View {
                 ForEach(items, id: \.0) { item in
                     let ok = r.downloadMbps >= item.1
                     HStack(spacing: 8) {
+                        // 勾选/叉号是状态图标，右侧已有「适用 / 不适用」文字，
+                        // 这里隐藏避免 VoiceOver 重复朗读
                         Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .font(.system(size: 13))
                             .foregroundStyle(ok ? CMM.green : Color.red.opacity(0.8))
+                            .accessibilityHidden(true)
                         Text(item.0).font(.system(size: 12))
                         Spacer()
                         Text(ok ? "适用" : "不适用")
@@ -1373,6 +1400,22 @@ private struct SpeedtestGauge: View {
             }
         }
         .buttonStyle(.plain)
+        // 仪表主体是 Canvas 自绘的点阵，VoiceOver 读不到任何信息，
+        // 统一给一句按下去会发生什么
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// 仪表按钮的朗读文案（随阶段变化）
+    private var spokenLabel: String {
+        if running {
+            return "正在测速，已完成 \(Int(progress * 100))%"
+        }
+        if let r = result, r.downloadMbps > 0 {
+            return "重新测速，上次下载 \(Int(r.downloadMbps.rounded())) Mbps"
+        }
+        return "开始测速"
     }
 
     @ViewBuilder
@@ -1401,6 +1444,7 @@ private struct SpeedtestGauge: View {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(CMM.accent)
+                    .accessibilityHidden(true)
                 Text("测速")
                     .font(.system(size: 13, weight: .semibold))
             }
@@ -1459,7 +1503,9 @@ private struct DevicesDetail: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(volumes, id: \.path) { v in
                             HStack {
-                                Image(systemName: "externaldrive").foregroundStyle(CMM.textSub)
+                                Image(systemName: "externaldrive")
+                                    .foregroundStyle(CMM.textSub)
+                                    .accessibilityHidden(true)
                                 Text(v.name).font(.system(size: 13)).lineLimit(1)
                                 Spacer()
                                 Text("\(formatBytes(v.free)) 可用").font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
@@ -1552,22 +1598,14 @@ private struct ThinBar: View {
     }
 }
 
-private func cardHeader(_ symbol: String, _ title: String) -> some View {
-    HStack(spacing: 6) {
-        Image(systemName: symbol).font(.system(size: 13))
-        Text(title).font(.system(size: 13, weight: .semibold))
-    }
-}
-
-private func actionLink(_ title: String) -> some View {
-    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(CMM.accent)
-}
-
 private func infoCard(_ symbol: String, _ title: String, _ value: String, _ desc: String) -> some View {
     CMCard {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(CMM.accent)
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(CMM.accent)
+                    .accessibilityHidden(true)
                 Text(title).font(.system(size: 13, weight: .semibold))
             }
             Text(value).font(.system(size: 20, weight: .bold))
@@ -1607,6 +1645,7 @@ private func processRow(_ entry: ProcessEntry, value: String) -> some View {
             .resizable()
             .scaledToFit()
             .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
         Text(entry.name).font(.system(size: 13)).lineLimit(1)
         if entry.processCount > 1 {
             // 合并组：×N 提示同程序多进程（CPU/内存是组内求和值）
@@ -1896,33 +1935,6 @@ struct ChartView: View {
     }
 }
 
-/// 圆形测速按钮
-struct SpeedTestButton: View {
-    let running: Bool
-    let progress: Double
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle().fill(Color.white.opacity(0.08))
-                Circle().strokeBorder(CMM.accent.opacity(0.3), lineWidth: 4)
-                Circle()
-                    .trim(from: 0, to: running ? max(0.02, progress) : 0)
-                    .stroke(CMM.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                if running {
-                    Text("\(Int(progress * 100))%").font(.system(size: 13, weight: .semibold))
-                } else {
-                    Text("测试速").font(.system(size: 13, weight: .semibold))
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(running)
-    }
-}
-
 /// 蓝牙设备小环形电量
 struct DeviceGauge: View {
     let percent: Int
@@ -1935,7 +1947,9 @@ struct DeviceGauge: View {
                 .trim(from: 0, to: max(0, min(1, Double(percent) / 100)))
                 .stroke(percent <= 20 ? Color.orange : CMM.green, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Image(systemName: symbol).font(.system(size: 12))
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .accessibilityHidden(true)
         }
         .frame(width: 34, height: 34)
     }
@@ -1943,8 +1957,26 @@ struct DeviceGauge: View {
 
 // MARK: - 数据辅助
 
+/// 复用常量：DateFormatter / ByteCountFormatter 构造成本不低，原实现在
+/// computed property（chartRangeText）与每次格式化时重建。两者都不是
+/// Sendable，只在主线程（SwiftUI 渲染）使用
+private enum MonitorFormat {
+    /// 图表时间刻度（时:分）
+    static let chartTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    static let fileBytes: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+}
+
 private func formatBytes(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    MonitorFormat.fileBytes.string(fromByteCount: bytes)
 }
 
 private func formatRate(_ bytesPerSec: Double) -> String {
@@ -2014,7 +2046,10 @@ enum DevicesInfo {
     }
 }
 
-/// 蓝牙设备包装（IOBluetoothDevice 不可 Hashable 的桥接）
+/// 蓝牙设备包装（IOBluetoothDevice 不可 Hashable 的桥接）。
+/// 只做只读读取（名称/地址/连接态）供列表展示：下面的 disconnect/connect
+/// 是对 IOBluetooth 的一层封装，目前详情页并未暴露任何入口，也不构成
+/// "管理设备"——主面板的「管理设备」按钮只是跳到设备详情页
 struct BluetoothDeviceInfo: Identifiable {
     var id: String { addressString }
     let addressString: String
