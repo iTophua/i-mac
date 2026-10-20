@@ -51,15 +51,10 @@ struct iMacClipboardPanelView: View {
             footerBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            Color(nsColor: .windowBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.28), radius: 28, y: 12)
+        // 面板外壳走设计系统：背景/圆角/内容裁剪/描边/投影一处定义。
+        // .drawer = 宿主 NSPanel 自带系统窗口阴影、窗口高度固定（316）不再
+        // 为投影留余量 padding（留了会压缩卡带可视区）
+        .panelChrome(.drawer)
         .overlay {
             grabHandle()
         }
@@ -119,46 +114,21 @@ struct iMacClipboardPanelView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.tertiary)
-            TextField("搜索剪贴板…", text: $viewModel.searchText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($searchFocused)
-                .onKeyPress { press in
-                    handleKeyPress(press)
-                }
-            if !viewModel.searchText.isEmpty {
-                Button {
-                    viewModel.searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
+            DSSearchField(
+                text: $viewModel.searchText,
+                placeholder: "搜索剪贴板…",
+                scale: .compact,
+                focus: $searchFocused
+            ) { press in
+                handleKeyPress(press)
             }
+            // 搜索限宽：工具条一行里 chips 与工具钮优先拿到想要的宽度，
+            // 搜索在 180~300 之间伸缩（原先不限宽，会把 chips 挤成一坨）
+            .frame(minWidth: 180, maxWidth: 300)
 
             Divider().frame(height: 18)
 
-            // 类型筛选 chips（窄面板时横向滚动，不挤压搜索）
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    chip(title: "全部", isActive: viewModel.typeFilter == nil && !viewModel.pinnedOnly) {
-                        viewModel.typeFilter = nil
-                        viewModel.pinnedOnly = false
-                    }
-                    chip(title: "📌", isActive: viewModel.pinnedOnly) {
-                        viewModel.pinnedOnly.toggle()
-                    }
-                    ForEach([iMacClipboardItemType.text, .url, .image, .files, .color], id: \.self) { type in
-                        chip(title: type.displayName, isActive: viewModel.typeFilter == type) {
-                            viewModel.typeFilter = viewModel.typeFilter == type ? nil : type
-                        }
-                    }
-                }
-            }
-            .fixedSize()
+            typeFilterChips
 
             Divider().frame(height: 18)
 
@@ -184,6 +154,30 @@ struct iMacClipboardPanelView: View {
         .animation(.easeInOut(duration: 0.15), value: searchFocused)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    /// 类型筛选 chips：占剩余宽度，超出后横向滚动（不反向挤压搜索框）。
+    /// 单独拆成计算属性而不是内联在 topBar 里——内联时整条工具条是一个
+    /// 巨型 ViewBuilder 表达式，编译器会报「unable to type-check this expression
+    /// in reasonable time」
+    private var typeFilterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                chip(title: "全部", isActive: viewModel.typeFilter == nil && !viewModel.pinnedOnly) {
+                    viewModel.typeFilter = nil
+                    viewModel.pinnedOnly = false
+                }
+                chip(title: "📌", isActive: viewModel.pinnedOnly) {
+                    viewModel.pinnedOnly.toggle()
+                }
+                ForEach([iMacClipboardItemType.text, .url, .image, .files, .color], id: \.self) { type in
+                    chip(title: type.displayName, isActive: viewModel.typeFilter == type) {
+                        viewModel.typeFilter = viewModel.typeFilter == type ? nil : type
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func toolbarIcon(icon: String, tip: String, action: @escaping () -> Void) -> some View {
@@ -252,6 +246,7 @@ struct iMacClipboardPanelView: View {
                                     item: item,
                                     isSelected: index == viewModel.selectedIndex,
                                     isMultiSelected: viewModel.multiSelection.contains(item.id),
+                                    highlight: viewModel.searchText,
                                     ocrRunning: ocrStatus == .running,
                                     ocrDone: { if case .done = ocrStatus { return true } else { return false } }(),
                                     onPin: { viewModel.togglePin(item: $0) },
@@ -327,6 +322,8 @@ struct ClipCardView: View {
     let item: iMacClipboardItem
     let isSelected: Bool
     let isMultiSelected: Bool
+    /// 面板搜索词：用于在卡片正文里标出命中片段（拼音命中时自动不高亮）
+    var highlight: String = ""
     var ocrRunning = false
     var ocrDone = false
     var onPin: ((iMacClipboardItem) -> Void)?
@@ -504,8 +501,7 @@ struct ClipCardView: View {
                     iMacClipboardSourceIcon(bundleID: item.sourceApp)
                         .frame(width: 13, height: 13)
                 }
-                Text(ClipCardView.relativeTime(item.copiedAt))
-                    .font(.system(size: 10))
+                RelativeTimeText(date: item.copiedAt)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
@@ -521,7 +517,15 @@ struct ClipCardView: View {
     private var contentBody: some View {
         switch item.type {
         case .text:
-            Text(Self.charWrapped(item.text ?? ""))
+            // 预览按 charWrapped 插了零宽空格，搜索词同样过一遍 charWrapped：
+            // 两边都带零宽空格，命中范围才能在同一条文本上对齐
+            Text(
+                highlightedText(
+                    Self.charWrapped(item.text ?? ""),
+                    query: Self.charWrapped(highlight),
+                    base: .system(size: 14)
+                )
+            )
                 .font(.system(size: 14))
                 .lineSpacing(2.5)
                 .lineLimit(6)
@@ -532,10 +536,10 @@ struct ClipCardView: View {
         case .url:
             let url = item.text ?? ""
             VStack(alignment: .leading, spacing: 5) {
-                Text(Self.host(of: url))
+                Text(highlightedText(Self.host(of: url), query: highlight, base: .system(size: 16, weight: .semibold)))
                     .font(.system(size: 16, weight: .semibold))
                     .lineLimit(1)
-                Text(url)
+                Text(highlightedText(url, query: highlight, base: .system(size: 12)))
                     .font(.system(size: 12))
                     .lineLimit(3)
                     .truncationMode(.middle)
@@ -549,7 +553,7 @@ struct ClipCardView: View {
                 Text(paths.count > 1 ? "\(paths.count) 个文件" : "单个文件")
                     .font(.system(size: 14, weight: .medium))
                 ForEach(paths.prefix(3), id: \.self) { path in
-                    Text(String(path))
+                    Text(highlightedText(String(path), query: highlight, base: .system(size: 12)))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -632,8 +636,7 @@ struct ClipCardView: View {
                 iMacClipboardSourceIcon(bundleID: item.sourceApp)
                     .frame(width: 13, height: 13)
             }
-            Text(ClipCardView.relativeTime(item.copiedAt))
-                .font(.system(size: 10))
+            RelativeTimeText(date: item.copiedAt)
         }
     }
 
@@ -656,8 +659,23 @@ struct ClipCardView: View {
         return formatter
     }()
 
-    static func relativeTime(_ date: Date) -> String {
-        relativeFormatter.localizedString(for: date, relativeTo: Date())
+    static func relativeTime(_ date: Date, now: Date = Date()) -> String {
+        relativeFormatter.localizedString(for: date, relativeTo: now)
+    }
+}
+
+// MARK: - 相对时间（面板常驻，需自刷新）
+
+/// 面板视图树不销毁，「3 分钟前」会停在首次渲染那一刻。周期时间线驱动刷新；
+/// 等宽数字避免「9 秒前→10 秒前」时整行元信息左右抖动
+private struct RelativeTimeText: View {
+    let date: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            Text(ClipCardView.relativeTime(date, now: context.date))
+                .font(.system(size: 10).monospacedDigit())
+        }
     }
 }
 
@@ -670,7 +688,21 @@ private struct CardImage: View {
     let item: iMacClipboardItem
     @State private var image: NSImage?
 
-    private static let cache = NSCache<NSString, NSImage>()
+    /// 卡内图片缓存：原先无 countLimit，且缓存的是**原始分辨率**位图
+    /// ——卡片只有 276×196pt，5K 截图（5120×2880）全解一张约 60MB，
+    /// 来回滚动几屏就能吃掉几个 G。这里先降采样到 2× 卡面（552px），
+    /// 再按条目数 + 总成本封顶（约 128MB）
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 160
+        cache.totalCostLimit = 128 * 1024 * 1024
+        return cache
+    }()
+
+    /// 降采样目标：卡面 pt × 2（Retina），即显示所需的最大精度
+    private static let maxPixelSize: CGFloat = max(
+        ClipCardView.cardWidth, ClipCardView.cardHeight
+    ) * 2
 
     var body: some View {
         ZStack {
@@ -694,15 +726,37 @@ private struct CardImage: View {
             }
             let hash = item.contentHash
             let path = item.imagePath
+            let maxPixel = Self.maxPixelSize
             let loaded: NSImage? = await Task.detached(priority: .utility) {
                 guard let path, let data = ClipboardBlobStore.shared.load(path) else { return nil }
-                return NSImage(data: data)
+                // ImageIO 缩略图：只读需要的像素，不把整张大图解码进内存
+                //（NSImage(data:) 会完整解码原图）
+                return Self.downsampledImage(from: data, maxPixelSize: maxPixel)
+                    ?? NSImage(data: data)
             }.value
             if let loaded {
-                Self.cache.setObject(loaded, forKey: hash as NSString)
+                let cost = Int(loaded.size.width * loaded.size.height) * 4
+                Self.cache.setObject(loaded, forKey: hash as NSString, cost: max(cost, 1))
                 image = loaded
             }
         }
+    }
+
+    /// 用 CGImageSource 直接生成缩略图：按最长边约束到 maxPixelSize，
+    /// 保留朝向 Transform；失败返回 nil 由调用方退化到整图解码。
+    /// nonisolated：在 detached 任务里调用，且只碰 ImageIO，无关主线程状态
+    nonisolated private static func downsampledImage(from data: Data, maxPixelSize: CGFloat) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 }
 
