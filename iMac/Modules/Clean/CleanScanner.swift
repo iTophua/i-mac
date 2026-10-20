@@ -26,6 +26,16 @@ final class CleanScanner: ObservableObject {
 
     private var scanTask: Task<Void, Never>?
 
+    /// 回到起始态：清理完成后要让 mainArea 的 .idle 分支渲染结果页
+    ///（phase / findings 都是 private(set)，视图侧无法自行复位）
+    func reset() {
+        scanTask?.cancel()
+        scanTask = nil
+        phase = .idle
+        findings = []
+        foundBytes = 0
+    }
+
     /// 扫描范围（nil = 全部类别）
     func startScan(categories: [CleanCategory]? = nil) {
         scanTask?.cancel()

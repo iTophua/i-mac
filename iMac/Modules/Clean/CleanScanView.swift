@@ -63,6 +63,41 @@ struct CleanScanView: View {
 
     private var phase: CleanScanner.Phase { scanner.phase }
 
+    // MARK: - findings 派生（一次遍历）
+
+    /// findings 的一次遍历派生：按类别分组 + 每类字节 + 总字节 + 已选字节。
+    /// 这些值在 body 里被多处需要（汇总行、每个类别卡片、扫描进度每行），
+    /// 原来各算一遍 filter/reduce，扫描期间 body 每秒重建就退化成 4~6 次
+    /// 全表遍历，这里合并成一次
+    private struct FindingsSummary {
+        /// 按类别分组（组内保持 findings 原顺序）
+        var grouped: [CleanCategory: [CleanFinding]] = [:]
+        var bytesByCategory: [CleanCategory: Int64] = [:]
+        var totalBytes: Int64 = 0
+        var selectedBytes: Int64 = 0
+    }
+
+    private var findingsSummary: FindingsSummary {
+        var grouped: [CleanCategory: [CleanFinding]] = [:]
+        var bytesByCategory: [CleanCategory: Int64] = [:]
+        var total: Int64 = 0
+        var selectedTotal: Int64 = 0
+        for finding in scanner.findings {
+            grouped[finding.category, default: []].append(finding)
+            bytesByCategory[finding.category, default: 0] += finding.sizeBytes
+            total += finding.sizeBytes
+            if selectedIDs.contains(finding.id) {
+                selectedTotal += finding.sizeBytes
+            }
+        }
+        return FindingsSummary(
+            grouped: grouped,
+            bytesByCategory: bytesByCategory,
+            totalBytes: total,
+            selectedBytes: selectedTotal
+        )
+    }
+
     var body: some View {
         ZStack {
             LinearGradient(colors: [CM.bgTop, CM.bgMid, CM.bgBottom], startPoint: .top, endPoint: .bottom)
@@ -76,6 +111,40 @@ struct CleanScanView: View {
         .environment(\.colorScheme, .dark)
         // 渐变铺满整窗（含标题栏区域）——否则 safe area 上方露出透明底
         .ignoresSafeArea()
+        .confirmationDialog(
+            "确认清理",
+            isPresented: $showConfirm,
+            titleVisibility: .visible,
+            presenting: selectedTargets
+        ) { targets in
+            Button("移入废纸篓（\(targets.count) 项）", role: .destructive) {
+                Task { await runClean(targets) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { targets in
+            Text(
+                "共 \(ByteCountFormatter.string(fromByteCount: targets.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))，均先移入废纸篓，可随时找回"
+            )
+        }
+    }
+
+    // MARK: - 清理执行
+
+    /// 勾选中的条目（保持 findings 顺序，执行器按此顺序删除）
+    private var selectedTargets: [CleanFinding] {
+        scanner.findings.filter { selectedIDs.contains($0.id) }
+    }
+
+    /// 清理所选 → 结果页。
+    /// 执行完必须 `scanner.reset()`：phase 停在 .done 的话 mainArea 走的是
+    /// findingsPage，cleanedPage 永远不会被渲染（修这条之前按「清理」就是静默无反应）
+    private func runClean(_ targets: [CleanFinding]) async {
+        isCleaning = true
+        defer { isCleaning = false }
+        let result = await CleanExecutor.clean(targets)
+        cleanResult = result
+        selectedIDs.removeAll()
+        scanner.reset()
     }
 
     // MARK: - 左栏（主菜单 + 智能扫描的范围选择）
@@ -121,6 +190,10 @@ struct CleanScanView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // 行内图标是纯装饰：整行统一成一个可访问元素，选中态走 trait 而不是背景色
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(page.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : AccessibilityTraits())
     }
 
     private func pageTint(_ page: Page) -> Color {
@@ -214,6 +287,7 @@ struct CleanScanView: View {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(categoryColor(category).opacity(0.9))
                                 )
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(category.rawValue).font(.system(size: 14, weight: .semibold))
                                 Text(category.summary).font(.system(size: 12)).foregroundStyle(CM.textSub)
@@ -247,12 +321,24 @@ struct CleanScanView: View {
         .buttonStyle(.plain)
         .disabled(!scanButtonEnabled)
         .opacity(scanButtonEnabled ? 1 : 0.5)
+        // 圆钮内容随阶段变化（扫描 / 已发现 X / 清理 / 完成），图标本身不表意：
+        // 统一给一句可朗读的语义，避免只读到数字或 SF 符号名
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(scanButtonSpokenLabel)
+        .accessibilityAddTraits(.isButton)
         .padding(.bottom, 26)
     }
 
     @ViewBuilder
     private var buttonContent: some View {
-        if isScanning {
+        if isCleaning {
+            VStack(spacing: 3) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                Text("清理中").font(.system(size: 10)).opacity(0.8)
+            }
+        } else if isScanning {
             VStack(spacing: 3) {
                 Text(ByteCountFormatter.string(fromByteCount: scanner.foundBytes, countStyle: .file))
                     .font(.system(size: 13, weight: .bold, design: .rounded))
@@ -284,6 +370,19 @@ struct CleanScanView: View {
         return true
     }
 
+    /// 圆钮的朗读文案：阶段不同动作不同，说清"按下去会发生什么"
+    private var scanButtonSpokenLabel: String {
+        if isCleaning { return "正在清理，请稍候" }
+        if isScanning { return "正在扫描" }
+        if let result = cleanResult {
+            return "清理完成，已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))"
+        }
+        if case .done = phase {
+            return "清理所选 \(selectedIDs.count) 项"
+        }
+        return "开始\(pageTitle)"
+    }
+
     private func handleScanButton() {
         switch phase {
         case .idle:
@@ -303,7 +402,9 @@ struct CleanScanView: View {
     // MARK: - 扫描中
 
     private var scanningPage: some View {
-        ZStack(alignment: .bottom) {
+        // 每行进度都要类别字节，这里一次遍历算好，避免每个类别各 filter 一遍
+        let summary = findingsSummary
+        return ZStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
                 Spacer()
                 VStack(alignment: .leading, spacing: 10) {
@@ -316,7 +417,7 @@ struct CleanScanView: View {
                 .padding(.bottom, 26)
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(CleanCategory.allCases.enumerated()), id: \.element) { _, category in
-                        scanningRow(category)
+                        scanningRow(category, bytes: summary.bytesByCategory[category] ?? 0)
                     }
                 }
                 Spacer()
@@ -328,7 +429,7 @@ struct CleanScanView: View {
         }
     }
 
-    private func scanningRow(_ category: CleanCategory) -> some View {
+    private func scanningRow(_ category: CleanCategory, bytes: Int64) -> some View {
         let state = rowState(category)
         return HStack(spacing: 12) {
             Group {
@@ -340,11 +441,12 @@ struct CleanScanView: View {
                 }
             }
             .frame(width: 22)
+            // 图标形状/颜色单独不表意，补一句状态文案给 VoiceOver
+            .accessibilityLabel(stateSpokenText(state))
             Text(category.rawValue)
                 .font(.system(size: 14, weight: state == .running ? .semibold : .regular))
                 .foregroundStyle(state == .skipped ? CM.textSub.opacity(0.5) : .white)
             Spacer()
-            let bytes = scanner.findings.filter { $0.category == category }.reduce(0) { $0 + $1.sizeBytes }
             if bytes > 0 {
                 Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                     .font(.system(size: 12).monospacedDigit())
@@ -354,6 +456,16 @@ struct CleanScanView: View {
     }
 
     private enum RowState { case done, running, pending, skipped }
+
+    /// 扫描行状态图标的朗读文案
+    private func stateSpokenText(_ state: RowState) -> String {
+        switch state {
+        case .done: return "已完成"
+        case .running: return "正在扫描"
+        case .pending: return "等待扫描"
+        case .skipped: return "本次跳过"
+        }
+    }
 
     private func rowState(_ category: CleanCategory) -> RowState {
         let active = effectiveCategories
@@ -372,7 +484,9 @@ struct CleanScanView: View {
     // MARK: - 结果汇总
 
     private var findingsPage: some View {
-        ZStack(alignment: .bottom) {
+        // 汇总行、每个类别卡片、已选字节都从这一份派生结果取值（一次遍历）
+        let summary = findingsSummary
+        return ZStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
                 if scanner.findings.isEmpty {
                     Spacer()
@@ -394,9 +508,9 @@ struct CleanScanView: View {
                         Text("扫描完成")
                             .font(.system(size: 30, weight: .bold))
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(ByteCountFormatter.string(fromByteCount: scanner.findings.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))
+                            Text(ByteCountFormatter.string(fromByteCount: summary.totalBytes, countStyle: .file))
                                 .font(.system(size: 24, weight: .bold, design: .rounded))
-                            Text("可回收 · \(scanner.findings.count) 项，已勾选 \(ByteCountFormatter.string(fromByteCount: selectedBytes, countStyle: .file))")
+                            Text("可回收 · \(scanner.findings.count) 项，已勾选 \(ByteCountFormatter.string(fromByteCount: summary.selectedBytes, countStyle: .file))")
                                 .font(.system(size: 13))
                                 .foregroundStyle(CM.textSub)
                         }
@@ -406,7 +520,7 @@ struct CleanScanView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 10) {
                             ForEach(CleanCategory.allCases, id: \.self) { category in
-                                let items = scanner.findings.filter { $0.category == category }
+                                let items = summary.grouped[category] ?? []
                                 if !items.isEmpty {
                                     resultCategoryCard(category, items: items)
                                 }
@@ -428,10 +542,6 @@ struct CleanScanView: View {
                 }
             }
         }
-    }
-
-    private var selectedBytes: Int64 {
-        scanner.findings.filter { selectedIDs.contains($0.id) }.reduce(0) { $0 + $1.sizeBytes }
     }
 
     private var selectedAll: Bool {
@@ -464,11 +574,17 @@ struct CleanScanView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(CM.textSub)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
                 }
                 .padding(12)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // 展开箭头是装饰；折叠状态不能只靠箭头方向，走 accessibilityValue
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(category.rawValue)，\(items.count) 项，\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+            .accessibilityValue(expanded ? "已展开" : "已折叠")
+            .accessibilityAddTraits(.isButton)
 
             if expanded {
                 VStack(spacing: 0) {
@@ -504,6 +620,9 @@ struct CleanScanView: View {
             ))
             .labelsHidden()
             .tint(CM.buttonTop)
+            // labelsHidden 去掉了可见标题，VoiceOver 会读到一个无名开关，这里补回语义
+            .accessibilityLabel("勾选 \(finding.title)")
+            .accessibilityHint("所在路径：\(finding.path)")
             VStack(alignment: .leading, spacing: 1) {
                 Text(finding.title)
                     .font(.system(size: 13))
@@ -535,6 +654,7 @@ struct CleanScanView: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 38, weight: .bold))
                     .foregroundStyle(Color.green)
+                    .accessibilityHidden(true)
             }
             .frame(width: 100, height: 100)
             .shadow(color: .green.opacity(0.4), radius: 20)
@@ -549,6 +669,7 @@ struct CleanScanView: View {
             Button {
                 cleanResult = nil
                 selectedIDs.removeAll()
+                scanner.reset()
             } label: {
                 Text("继续扫描")
                     .font(.system(size: 13, weight: .semibold))

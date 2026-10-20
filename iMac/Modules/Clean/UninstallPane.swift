@@ -122,6 +122,7 @@ struct UninstallPane: View {
                             .fill(LinearGradient(colors: [accentTop, accentBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
                     )
                     .shadow(color: accentTop.opacity(0.5), radius: 12, y: 3)
+                    .accessibilityHidden(true)
                 Text(mode == .uninstall ? "应用卸载" : "残留清理")
                     .font(.system(size: 34, weight: .bold))
             }
@@ -131,7 +132,7 @@ struct UninstallPane: View {
                 .font(.system(size: 14))
                 .foregroundStyle(textSub)
         }
-        .animation(.easeInOut(duration: 0.2), value: mode)
+        .dsAnimate(.easeInOut(duration: 0.2), value: mode)
     }
 
     private var modePicker: some View {
@@ -156,6 +157,7 @@ struct UninstallPane: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
             }
             Spacer()
         }
@@ -208,6 +210,7 @@ struct UninstallPane: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
                     .foregroundStyle(textSub)
+                    .accessibilityHidden(true)
                 TextField("搜索应用…", text: $search)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
@@ -225,7 +228,7 @@ struct UninstallPane: View {
                 }
                 .padding(.vertical, 6)
             }
-            .animation(.easeOut(duration: 0.2), value: filtered)
+            .dsAnimate(.easeOut(duration: 0.2), value: filtered)
             .overlay {
                 if filtered.isEmpty {
                     Text(search.isEmpty ? "没有找到应用程序" : "没有匹配的应用")
@@ -267,6 +270,9 @@ struct UninstallPane: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("选择应用 \(app.name)")
+            .accessibilityValue(isSelected ? "已勾选" : "未勾选")
+            .accessibilityHint("勾选后加入待卸载列表")
 
             // 行身：仅详情定位
             Button {
@@ -280,6 +286,7 @@ struct UninstallPane: View {
                         .resizable()
                         .scaledToFit()
                         .frame(width: 30, height: 30)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(app.name)
                             .font(.system(size: 13, weight: .medium))
@@ -293,6 +300,7 @@ struct UninstallPane: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityHint("查看详情与深度关联文件")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -313,6 +321,7 @@ struct UninstallPane: View {
                             .scaledToFit()
                             .frame(width: 64, height: 64)
                             .shadow(radius: 4, y: 2)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(app.name).font(.system(size: 19, weight: .bold))
                             Text(app.bundleID)
@@ -404,14 +413,15 @@ struct UninstallPane: View {
                 .padding(.bottom, 120)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.22), value: scanningRelated)
-            .animation(.easeInOut(duration: 0.22), value: isUninstalling)
+            .dsAnimate(.easeInOut(duration: 0.22), value: scanningRelated)
+            .dsAnimate(.easeInOut(duration: 0.22), value: isUninstalling)
         } else {
             VStack(spacing: 12) {
                 Spacer()
                 Image(systemName: "square.and.arrow.down.on.square")
                     .font(.system(size: 40))
                     .foregroundStyle(.white.opacity(0.3))
+                    .accessibilityHidden(true)
                 Text("选择要卸载的应用")
                     .font(.system(size: 17, weight: .semibold))
                 Text("点击应用勾选，可多选批量卸载；点击行身查看它的深度关联文件")
@@ -441,6 +451,9 @@ struct UninstallPane: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("清除关联文件 \(file.kind)")
+            .accessibilityValue(isSelected ? "已勾选" : "未勾选")
+            .accessibilityHint("取消勾选可保留该文件")
             Text(file.kind)
                 .font(.system(size: 10, weight: .medium))
                 .padding(.horizontal, 7)
@@ -484,6 +497,7 @@ struct UninstallPane: View {
                     Image(systemName: "sparkle.magnifyingglass")
                         .font(.system(size: 40))
                         .foregroundStyle(.white.opacity(0.3))
+                        .accessibilityHidden(true)
                     Text("扫描已卸载应用的残留")
                         .font(.system(size: 17, weight: .semibold))
                     Text("找出不属于任何已安装应用的孤儿数据（缓存、容器、支持文件、启动项）")
@@ -510,6 +524,7 @@ struct UninstallPane: View {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 40))
                         .foregroundStyle(Color.green.opacity(0.85))
+                        .accessibilityHidden(true)
                     Text("没有发现残留，很干净")
                         .font(.system(size: 17, weight: .semibold))
                     Button("重新扫描") { scanLeftovers() }
@@ -586,6 +601,8 @@ struct UninstallPane: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("清除残留文件 \(file.kind)")
+            .accessibilityValue(isSelected ? "已勾选" : "未勾选")
             Text(file.kind)
                 .font(.system(size: 10, weight: .medium))
                 .padding(.horizontal, 7)
@@ -673,7 +690,11 @@ struct UninstallPane: View {
         .buttonStyle(.plain)
         .disabled(!canAct)
         .opacity(canAct ? 1 : 0.5)
-        .animation(.easeInOut(duration: 0.2), value: canAct)
+        .dsAnimate(.easeInOut(duration: 0.2), value: canAct)
+        .accessibilityLabel(mode == .uninstall
+                            ? (selectedIDs.count > 1 ? "卸载所选 \(selectedIDs.count) 个应用" : "卸载所选应用")
+                            : "清理勾选的 \(leftoversSelected.count) 项残留")
+        .accessibilityHint("应用与勾选文件将移入废纸篓，可随时找回")
         .padding(.bottom, 26)
     }
 
