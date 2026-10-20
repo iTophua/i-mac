@@ -1,6 +1,39 @@
 import AppKit
 import SwiftUI
 
+// MARK: - 格式化（Formatter 复用）
+
+/// DateFormatter / ByteCountFormatter 构造成本不低，且都不是 Sendable：
+/// 原实现在 body / computed property 里每次求值时重建，这里改成文件内的
+/// static 常量 + 两个 helper 复用。只在主线程（SwiftUI 渲染）使用
+private enum ConsoleFormat {
+    static let fileBytes: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    static let memoryBytes: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .memory
+        return formatter
+    }()
+}
+
+private func formatBytes(_ bytes: Int64) -> String {
+    ConsoleFormat.fileBytes.string(fromByteCount: bytes)
+}
+
+private func formatMemoryBytes(_ bytes: Int64) -> String {
+    ConsoleFormat.memoryBytes.string(fromByteCount: bytes)
+}
+
+private func formatRate(_ bytesPerSec: Double) -> String {
+    bytesPerSec > 1_000_000
+        ? String(format: "%.1fMB/s", bytesPerSec / 1_000_000)
+        : String(format: "%.0fKB/s", bytesPerSec / 1000)
+}
+
 /// 主控制台：侧栏导航（仪表盘/智能扫描/卸载器/磁盘可视化），CleanMyMac 式骨架。
 struct ConsoleView: View {
     enum Page: String, Hashable {
@@ -44,12 +77,25 @@ struct ConsoleView: View {
 // MARK: - 仪表盘
 
 struct DashboardView: View {
+    /// 仪表盘卡片最小列宽：网格用 adaptive 列，宽窗口多列、窄窗口自动减列，
+    /// 始终保证同一批卡片等宽
+    private static let cardMinWidth: CGFloat = 190
+    /// 迷你曲线区固定高度：没有历史序列的卡（磁盘）用等高占位补上，
+    /// 否则同行卡片高度参差
+    private static let sparklineHeight: CGFloat = 34
+
     @ObservedObject private var collector = MetricsCollector.shared
 
     var body: some View {
         ScrollView {
             VStack(spacing: DS.Space.s3) {
-                HStack(spacing: DS.Space.s3) {
+                // 5 张卡走同一个网格：原来上下两行各是一个 HStack +
+                // .frame(maxWidth: .infinity)，两行列宽互不相干（3 张 vs 2 张），
+                // 同一张卡在两行里宽度完全不同。网格列宽统一后上下行对齐
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: Self.cardMinWidth), spacing: DS.Space.s3)],
+                    spacing: DS.Space.s3
+                ) {
                     dashboardCard(
                         title: "CPU", gradient: GradientTile.cpu, symbol: "cpu",
                         value: "\(Int(collector.latest.cpuUsage * 100))%",
@@ -57,17 +103,14 @@ struct DashboardView: View {
                     )
                     dashboardCard(
                         title: "内存", gradient: GradientTile.memory, symbol: "brain",
-                        value: ByteCountFormatter.string(fromByteCount: collector.latest.memoryUsed, countStyle: .memory),
+                        value: formatMemoryBytes(collector.latest.memoryUsed),
                         spark: collector.history.suffix(40).map { Double($0.memoryUsed) / Double(max(1, $0.memoryTotal)) }
                     )
                     dashboardCard(
                         title: "磁盘", gradient: GradientTile.storage, symbol: "internaldrive",
-                        value: "\(ByteCountFormatter.string(fromByteCount: collector.latest.diskFree, countStyle: .file)) 可用",
+                        value: "\(formatBytes(collector.latest.diskFree)) 可用",
                         spark: []
                     )
-                }
-
-                HStack(spacing: DS.Space.s3) {
                     dashboardCard(
                         title: "网络", gradient: GradientTile.network, symbol: "network",
                         value: "↓\(formatRate(collector.latest.networkDownBytesPerSec))",
@@ -115,20 +158,20 @@ struct DashboardView: View {
             Text(value)
                 .font(.system(.title2, design: .rounded).weight(.semibold))
                 .contentTransition(.numericText())
-                .animation(.default, value: value)
-            if !spark.isEmpty {
-                Sparkline(values: Array(spark)).frame(height: 34)
+                .dsAnimate(.default, value: value)
+            // 没有序列的卡（磁盘）用等高空白占位，同行高度才不会被拉齐失败
+            Group {
+                if spark.isEmpty {
+                    Color.clear
+                } else {
+                    Sparkline(values: Array(spark))
+                }
             }
+            .frame(height: Self.sparklineHeight)
         }
         .padding(DS.Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardChrome()
-    }
-
-    private func formatRate(_ bytesPerSec: Double) -> String {
-        bytesPerSec > 1_000_000
-            ? String(format: "%.1fMB/s", bytesPerSec / 1_000_000)
-            : String(format: "%.0fKB/s", bytesPerSec / 1000)
     }
 }
 
@@ -157,7 +200,9 @@ struct UninstallerView: View {
             // 应用列表
             VStack(spacing: 0) {
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                     TextField("搜索应用…", text: $search)
                         .textFieldStyle(.plain)
                 }
@@ -199,9 +244,10 @@ struct UninstallerView: View {
         HStack(spacing: DS.Space.s2) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
                 .resizable().scaledToFit().frame(width: 28, height: 28)
+                .accessibilityLabel("\(app.name) 应用图标")
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.name).lineLimit(1)
-                Text(app.isAppleSystem ? "系统应用 · 不可卸载" : ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                Text(app.isAppleSystem ? "系统应用 · 不可卸载" : formatBytes(app.sizeBytes))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -219,6 +265,7 @@ struct UninstallerView: View {
                         HStack(spacing: DS.Space.s3) {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
                                 .resizable().scaledToFit().frame(width: 56, height: 56)
+                                .accessibilityLabel("\(app.name) 应用图标")
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(app.name).font(.title3.bold())
                                 Text(app.bundleID)
@@ -248,7 +295,7 @@ struct UninstallerView: View {
                                 Text("关联文件（\(related.count)）")
                                     .font(.headline)
                                 Spacer()
-                                Text(related.isEmpty ? "" : "共 \(ByteCountFormatter.string(fromByteCount: related.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))")
+                                Text(related.isEmpty ? "" : "共 \(formatBytes(related.reduce(0) { $0 + $1.sizeBytes }))")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -269,7 +316,7 @@ struct UninstallerView: View {
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                     Spacer()
-                                    Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
+                                    Text(formatBytes(file.sizeBytes))
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
@@ -354,6 +401,9 @@ struct UninstallerView: View {
 // MARK: - 磁盘可视化
 
 struct SpaceLensView: View {
+    /// 树图命中检测的具名坐标空间（见 body 内 coordinateSpace 注释）
+    private static let treemapSpace = "spaceLens.treemap"
+
     @StateObject private var viewModel = LensViewModel()
     @State private var selectedNode: LensViewModel.Node?
     @State private var treemapLayout: [(node: LensViewModel.Node, rect: CGRect)] = []
@@ -373,8 +423,11 @@ struct SpaceLensView: View {
                         viewModel.goBack()
                     } label: {
                         Image(systemName: "chevron.left")
+                            .accessibilityHidden(true)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("返回上一级目录")
+                    .accessibilityHint("回到 \(viewModel.breadcrumbs.dropLast().last?.name ?? "根目录")")
                     Text(viewModel.current?.name ?? "")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -383,7 +436,7 @@ struct SpaceLensView: View {
                 Spacer()
 
                 if let selected = selectedNode {
-                    Text("\(selected.name) · \(ByteCountFormatter.string(fromByteCount: selected.sizeBytes, countStyle: .file))")
+                    Text("\(selected.name) · \(formatBytes(selected.sizeBytes))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button(role: .destructive) {
@@ -409,7 +462,8 @@ struct SpaceLensView: View {
                 case .scanning(let name):
                     VStack(spacing: DS.Space.s2) {
                         ProgressView()
-                        Text("正在扫描 \(name)…（最多 20 秒）")
+                        // 秒数直接引用扫描侧的时间预算常量，避免文案与实际兜底各写一份
+                        Text("正在扫描 \(name)…（最多 \(Int(LensViewModel.scanTimeBudget)) 秒）")
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -419,9 +473,14 @@ struct SpaceLensView: View {
                             node: node,
                             onLayoutChange: { treemapLayout = $0 }
                         )
+                        // 命中检测必须落在树图自身坐标系：layout 的 rect 基于内部
+                        // GeometryReader（原点 .zero），而外层 padding 会把 .local
+                        // 坐标整体平移 DS.Space.s2(8pt)，点中间会命中左上相邻方块。
+                        // coordinateSpace 要加在 padding 之前，才能锁定同一原点
+                        .coordinateSpace(.named(Self.treemapSpace))
                         .padding(DS.Space.s2)
                         .contentShape(Rectangle())
-                        .onTapGesture { location in
+                        .onTapGesture(coordinateSpace: .named(Self.treemapSpace)) { location in
                             if let hit = hitTest(location) {
                                 selectedNode = hit
                                 if hit.isDirectory, !hit.children.isEmpty {
