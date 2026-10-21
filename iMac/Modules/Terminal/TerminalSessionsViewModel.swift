@@ -230,8 +230,7 @@ final class TerminalSessionsViewModel: ObservableObject {
     static func applyAppearance() {
         let font = Self.resolvedFont()
         let meta = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
-        for box in viewModels {
-            guard let viewModel = box.viewModel else { continue }
+        for viewModel in TerminalKeysMonitor.liveViewModels {
             for session in viewModel.sessions {
                 for pane in session.panes {
                     pane.view.font = font
@@ -441,6 +440,12 @@ final class TerminalKeysMonitor {
         guard viewModels.isEmpty, let monitor else { return }
         NSEvent.removeMonitor(monitor)
         self.monitor = nil
+    }
+
+    /// 当前挂载的全部终端容器 VM（设置页热更新外观用；注册表就在本类，
+    /// 每个容器 onAppear 注册 / onDisappear 注销，天然等于存活清单）
+    static var liveViewModels: [TerminalSessionsViewModel] {
+        viewModels.compactMap(\.viewModel)
     }
 
     private static func handle(_ event: NSEvent) -> NSEvent? {

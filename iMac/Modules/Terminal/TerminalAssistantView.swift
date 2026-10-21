@@ -94,7 +94,7 @@ struct TerminalAssistantView: View {
     private static let bottomAnchorID = "assistant.bottom"
 
     private func ask() {
-        guard !text.isEmpty, !running else { return }
+        guard !input.trimmingCharacters(in: .whitespaces).isEmpty, !running else { return }
         running = true
         answer = ""
         extractedCommand = nil
@@ -108,7 +108,7 @@ struct TerminalAssistantView: View {
             do {
                 var result = ""
                 let stream = LLMClient().streamChat(
-                    messages: [.init(role: "user", content: text)],
+                    messages: [.init(role: "user", content: input)],
                     system: system
                 )
                 for try await chunk in stream {
