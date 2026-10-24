@@ -124,7 +124,12 @@ enum SpeedTestService {
         return mbps
     }
 
-    /// 一个完整下行窗口。返回 nil = 该源不可用（应切源重测）
+    /// 一个完整下行窗口。返回 nil = 该源不可用（应切源重测）。
+    ///
+    /// 计时口径：从**首个数据字节到达**起算窗口——DNS/TCP/TLS 握手在
+    /// 国内线路上要 0.5–1 秒，若从发请求起算，这段空转会被摊进平均速率，
+    /// 把真实带宽系统性拉低一两成。快线路的精度优化：流读完由 delegate
+    /// 回调即时补发（不等 200ms 轮询），消除分块间隙
     private static func runDownloadWindow(
         useMirror: Bool,
         progress: @escaping @MainActor (Phase, Double) -> Void,
@@ -132,7 +137,8 @@ enum SpeedTestService {
     ) async throws -> Double? {
         let counter = DownloadCounter()
         let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
-        let start = DispatchTime.now().uptimeNanoseconds
+        let launchedAt = DispatchTime.now().uptimeNanoseconds
+        var firstByteAt: UInt64? = nil
 
         func launchStream() {
             let remaining = downloadByteBudget - counter.total
@@ -148,40 +154,49 @@ enum SpeedTestService {
             } else {
                 request = URLRequest(url: URL(string: "\(cloudflareDown.absoluteString)?bytes=\(length)")!)
             }
-            request.timeoutInterval = TimeInterval(downloadWindow) + 10
+            request.timeoutInterval = TimeInterval(downloadWindow) + 12
             session.dataTask(with: request).resume()
+        }
+        // 流读完即时补发（delegate 线程直接调，URLSession 线程安全）。
+        // 已收到过数据才补：源不可用时的错误完成不补，防错误风暴
+        counter.onFinish = { [counter] in
+            guard counter.total > 0, counter.total < downloadByteBudget else { return }
+            launchStream()
         }
         (0..<downloadStreams).forEach { _ in launchStream() }
 
         while true {
-            let seconds = elapsedSeconds(since: start)
-            // 源不可用的判据：2 秒仍零字节（DNS/被拦/404 都表现为收不到数据）
-            if allowFallback, counter.total == 0, seconds > 2.0 {
+            let sinceLaunch = elapsedSeconds(since: launchedAt)
+            // 源不可用的判据：4 秒仍零字节（DNS/被拦/404 都表现为收不到数据）
+            if allowFallback, counter.total == 0, sinceLaunch > 4.0 {
                 session.invalidateAndCancel()
                 return nil
             }
-            if seconds >= Double(downloadWindow) { break }
-            if counter.total >= downloadByteBudget { break }
-            let bytes = counter.total
-            let live = Double(bytes) * 8 / max(0.2, seconds) / 1_000_000
-            let frac = max(seconds / Double(downloadWindow), Double(bytes) / Double(downloadByteBudget))
-            await progress(.download(liveMbps: live),
-                           downloadSpan.0 + (downloadSpan.1 - downloadSpan.0) * min(1, frac))
-            try await Task.sleep(for: .milliseconds(200))
-            if seconds < Double(downloadWindow), counter.total < downloadByteBudget {
-                let finishedCount = counter.drainFinished().count
-                for _ in 0..<finishedCount { launchStream() }
+            if firstByteAt == nil, counter.total > 0 {
+                firstByteAt = DispatchTime.now().uptimeNanoseconds
             }
+            // 窗口从首字节起算；首字节前只等待（不推进进度）
+            let seconds = firstByteAt.map { elapsedSeconds(since: $0) } ?? 0
+            if firstByteAt != nil, seconds >= Double(downloadWindow) { break }
+            if counter.total >= downloadByteBudget { break }
+            if firstByteAt != nil {
+                let bytes = counter.total
+                let live = Double(bytes) * 8 / max(0.2, seconds) / 1_000_000
+                let frac = max(seconds / Double(downloadWindow), Double(bytes) / Double(downloadByteBudget))
+                await progress(.download(liveMbps: live),
+                               downloadSpan.0 + (downloadSpan.1 - downloadSpan.0) * min(1, frac))
+            }
+            try await Task.sleep(for: .milliseconds(200))
         }
         let bytes = counter.total
-        let seconds = elapsedSeconds(since: start)
+        let seconds = firstByteAt.map { max(0.2, elapsedSeconds(since: $0)) } ?? 0.2
         session.invalidateAndCancel()
         guard bytes > 0 else {
             // 兜底源也拿不到任何字节才是真失败；否则 throw 交给调用方报错
             if allowFallback { return nil }
             throw URLError(.cannotConnectToHost)
         }
-        return Double(bytes) * 8 / max(0.2, seconds) / 1_000_000
+        return Double(bytes) * 8 / seconds / 1_000_000
     }
 
     private static func elapsedSeconds(since start: UInt64) -> Double {
@@ -254,10 +269,13 @@ enum SpeedTestService {
 /// 计数开销与吞吐量无关。
 private final class DownloadCounter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock(initialState: (total: Int64(0), finished: [Int]()))
+    /// 流读完的即时回调（delegate 线程调用；外层用来立刻补发新流，
+    /// 消除等轮询造成的分块空隙）
+    var onFinish: (() -> Void)?
 
     var total: Int64 { lock.withLock { $0.total } }
 
-    /// 取走已完成（成功或失败）的 task 数，供外层补发新流
+    /// 取走已完成（成功或失败）的 task 数，供轮询兜底补流
     func drainFinished() -> [Int] {
         lock.withLock { state in
             let finished = state.finished
@@ -272,6 +290,7 @@ private final class DownloadCounter: NSObject, URLSessionDataDelegate, @unchecke
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.withLock { $0.finished.append(Int(task.taskIdentifier)) }
+        onFinish?()
     }
 }
 
