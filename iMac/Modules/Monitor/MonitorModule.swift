@@ -272,10 +272,11 @@ final class MonitorModule: NSObject, AppModule {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovable = false
-        // 无窗口阴影：阴影改由各卡片自绘。窗口高度与卡片高度不再要求逐帧
-        // 同步（变高瞬时补足、变矮延迟回落），窗口阴影会把这些"透明差值"
-        // 描出来（卡片下方悬空的阴影边），卡片自绘则完全看不出
-        panel.hasShadow = false
+        // 系统窗口阴影：卡高已严格=窗高（cards 的 fixedSize/锚定顺序修正后），
+        // 窗口阴影精确贴合卡片轮廓，且由窗口服务器在窗口外合成、永不被裁切。
+        // 此前临时改的卡片自绘阴影在贴窗底的卡上会被边缘拦腰截断，
+        // 在底边留下一条贴边的灰线——阴影需要空间，窗口没给它留
+        panel.hasShadow = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

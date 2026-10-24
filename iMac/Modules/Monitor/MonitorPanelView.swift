@@ -129,9 +129,6 @@ struct MonitorPanelView: View {
                     .frame(width: MonitorPanelState.detailWidth)
                     .background(CMM.backgroundGradient)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    // 阴影由卡片自绘：窗口阴影会背叛窗口 frame（高度回落
-                    // 延迟期间窗框比卡片高，窗口阴影在卡片下方悬空一条）
-                    .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
                     .transition(
                         .offset(x: MonitorPanelState.detailWidth + MonitorPanelState.gap, y: 0)
                             .combined(with: .opacity)
@@ -144,7 +141,6 @@ struct MonitorPanelView: View {
                 .frame(width: MonitorPanelState.mainWidth)
                 .background(CMM.backgroundGradient)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
         // 顺序很关键（曾因此出直角底边 bug）：
