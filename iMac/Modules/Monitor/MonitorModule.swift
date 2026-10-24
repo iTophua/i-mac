@@ -277,48 +277,46 @@ final class MonitorModule: NSObject, AppModule {
         // 变高必须立刻跟（否则底边被裁掉），变矮才走死区过滤——
         // 内容一点点回落时窗口跟着抽动是最刺眼的抖动来源
         guard widthChanged || heightDelta > 0 || -heightDelta > Self.shrinkDeadzone else { return }
-        // 诊断日志：换卡若仍有抖动，用 `log show --predicate 'eventMessage
-        // contains "[MonitorDebug]"' --last 2m` 看究竟是哪次 resize 在动
-        NSLog("[MonitorDebug] resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
-              panel.frame.width, target.width, panel.frame.height, target.height,
-              panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight)
-        if widthChanged {
-            slideAnimation?.stop()
-            // 变高先瞬时补足、再动画宽度：窗口透明、卡片顶对齐，瞬时变高
-            // 多出的是卡片下方透明区，肉眼不可见；走 0.28s 动画的话新内容
-            // 底部会被窗框逐帧"揭幕"，是一次突兀的坠落感
-            var from = panel.frame
-            if heightDelta > 0 {
-                from.origin.y = target.origin.y
-                from.size.height = target.height
-                panel.setFrame(from, display: false)
-                updateSubRegions()
-            }
-            // easeInOut 与内容侧 0.28s easeInOut 补间对齐：窗口扫出与详情
-            // 高度过渡同一节奏收尾
-            (slideAnimation, _) = startSlide(panel: panel, from: from, to: target,
-                                                         curve: .easeInOut, duration: 0.28) { [weak self] in
-                self?.updateSubRegions()
-            }
+        let widthDelta = target.width - panel.frame.width
+        slideAnimation?.stop()
+        if widthDelta > 0.5 {
+            // 展宽（展开详情）瞬时到位：窗口透明、无窗口阴影，左侧多出的
+            // 透明区完全不可见；"从主卡底下滑出"的滑动感由 SwiftUI 侧
+            // .move(.trailing) 过渡承担（显示同步渲染）。窗口尺寸从此不做
+            // 任何 AppKit 动画——NSViewAnimation 定时器逐帧 resize 会逼
+            // SwiftUI 每帧全树重排，两套系统踩踏正是滑出过程抖动的来源
+            heightSettleTask?.cancel()
+            panel.setFrame(target, display: false)
+            updateSubRegions()
+        } else if widthDelta < -0.5 {
+            // 收宽（收起详情）：等详情卡滑回主卡底下（0.28s）后再一次收窗，
+            // 此刻收窗会把动画中的卡片切出生硬边缘；等待期偏宽的窗口不可见
+            scheduleFrameSettle()
         } else if heightDelta > 0 {
-            // 纯变高（无宽度变化）：瞬时到位，同上不可见
-            slideAnimation?.stop()
+            // 纯变高：瞬时到位（透明区不可见）
+            heightSettleTask?.cancel()
             panel.setFrame(target, display: false)
             updateSubRegions()
         } else {
-            // 纯变矮：等卡片高度动画（0.28s）静止后再一次回落。此刻若立即
-            // 收窗，会把动画中的卡片底部切出生硬直线边缘；等一拍收窗则窗口
-            // 暂时比卡片高——透明窗 + 无窗口阴影，差值完全不可见
-            heightSettleTask?.cancel()
-            heightSettleTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 420_000_000)
-                guard !Task.isCancelled else { return }
-                self?.settleWindowHeight()
-            }
+            // 纯变矮：等卡片高度动画静止后一次回落
+            scheduleFrameSettle()
         }
     }
 
-    /// 高度静止后的窗口回落（settle）：按当刻状态重算目标一次到位，不动画
+    /// 延后一拍把窗口收到当前状态的目标尺寸：等内容侧动画（收起滑回/
+    /// 高度补间，均 0.28s）静止后再落位，避免中途收窗切出生硬边缘；
+    /// settle 前窗口偏大部分是透明区，不可见
+    private func scheduleFrameSettle() {
+        heightSettleTask?.cancel()
+        heightSettleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 420_000_000)
+            guard !Task.isCancelled else { return }
+            self?.settleWindowHeight()
+        }
+    }
+
+    /// 内容动画静止后的窗口落位（settle）：按当刻状态重算目标一次到位，
+    /// 不动画（宽高都收）
     private func settleWindowHeight() {
         guard let panel, panel.isVisible, !isClosing, !isPresenting,
               let screen = panel.screen ?? hostScreen,
