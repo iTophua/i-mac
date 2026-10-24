@@ -216,14 +216,17 @@ private struct GeneralSettingsPage: View {
             Section {
                 Picker("托盘图标显示", selection: $trayDisplayMode) {
                     Text("仅图标").tag("icon")
-                    Text("图标 + CPU").tag("cpu")
-                    Text("图标 + 网速").tag("net")
+                    Text("CPU").tag("cpu")
+                    Text("内存").tag("mem")
+                    Text("网速").tag("net")
+                    Text("温度").tag("temp")
+                    Text("电池").tag("battery")
                 }
                 .pickerStyle(.segmented)
             } header: {
                 Text("菜单栏")
             } footer: {
-                Text("左键点托盘图标打开监控面板，右键打开功能菜单。")
+                Text("左键点托盘图标打开监控面板，右键打开功能菜单。温度取自 SMC 传感器、电池仅笔记本有，读不到时这两项都会自动回退为 CPU 占用。")
             }
 
             Section("界面") {

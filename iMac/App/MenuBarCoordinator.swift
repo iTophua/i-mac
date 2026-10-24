@@ -67,29 +67,77 @@ final class MenuBarCoordinator: NSObject {
         button.action = #selector(statusItemClicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        // 托盘标题按显示模式（设置 Hub 可选：仅图标/CPU/网速），监控模块启用时生效
+        // 托盘标题按显示模式（设置 → 通用：仅图标/CPU/内存/网速/温度/电池），
+        // 监控模块启用时生效
         let titleSink = MetricsCollector.shared.$latest
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] snapshot in
-                guard let self, let button = self.statusItem?.button else { return }
-                guard ModuleRegistry.shared.isEnabled("systemcare") else {
-                    button.title = ""
-                    return
-                }
-                let mode = UserDefaults.standard.string(forKey: "tray.displayMode") ?? "cpu"
-                switch mode {
-                case "icon":
-                    button.title = ""
-                case "net":
-                    button.title = Self.formatNet(snapshot.networkDownBytesPerSec)
-                default:
-                    button.title = "\(Int(snapshot.cpuUsage * 100))%"
-                }
+            .sink { [weak self] _ in self?.refreshTrayTitle() }
+        titleSink.store(in: &cancellables)
+
+        // 模式切换即时生效：不等下一拍指标推送。面板没打开时后台采样是 15s
+        // 一次，光靠指标推送的话改完设置最多要等 15 秒才看到变化，像是没生效。
+        // didChangeNotification 通发（任何 key 写入都响），所以先比对模式串，
+        // 只有真变了才重算，避免托盘被无关写入反复刷新
+        let modeSink = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let mode = Self.currentTrayMode()
+                guard mode != self.lastTrayMode else { return }
+                self.lastTrayMode = mode
+                self.refreshTrayTitle()
             }
-            titleSink.store(in: &cancellables)
+        modeSink.store(in: &cancellables)
+        lastTrayMode = Self.currentTrayMode()
+    }
 
+    /// 上一次生效的显示模式（配合上面的通发通知做去重）
+    private var lastTrayMode: String?
 
-        // 显示模式切换无需专门监听：指标周期推送时按当前模式重算标题
+    private static func currentTrayMode() -> String {
+        UserDefaults.standard.string(forKey: "tray.displayMode") ?? "cpu"
+    }
+
+    private func refreshTrayTitle() {
+        guard let button = statusItem?.button else { return }
+        guard ModuleRegistry.shared.isEnabled("systemcare") else {
+            button.title = ""
+            return
+        }
+        button.title = Self.trayTitle(mode: Self.currentTrayMode(), snapshot: MetricsCollector.shared.latest)
+    }
+
+    private static func trayTitle(mode: String, snapshot: MetricsSnapshot) -> String {
+        switch mode {
+        case "icon":
+            return ""
+        case "mem":
+            return formatMemory(snapshot.memoryUsed)
+        case "net":
+            return formatNet(snapshot.networkDownBytesPerSec)
+        case "temp":
+            // 读不到 SMC 温度（部分机型/虚拟机）时回退 CPU，否则托盘会一直显示 0°
+            return snapshot.cpuTemperature > 0
+                ? "\(Int(snapshot.cpuTemperature.rounded()))°"
+                : cpuTitle(snapshot)
+        case "battery":
+            // 台式机没有电池：回退 CPU，避免托盘钉着一个 -1%
+            return snapshot.batteryPercent >= 0
+                ? "\(Int(snapshot.batteryPercent))%" + (snapshot.batteryCharging ? "⚡︎" : "")
+                : cpuTitle(snapshot)
+        default:
+            return cpuTitle(snapshot)
+        }
+    }
+
+    private static func cpuTitle(_ snapshot: MetricsSnapshot) -> String {
+        "\(Int((snapshot.cpuUsage * 100).rounded()))%"
+    }
+
+    private static func formatMemory(_ bytes: Int64) -> String {
+        let gb = Double(bytes) / 1_073_741_824
+        // 10G 以下留一位小数（日常波动看得见），以上取整——托盘宽度寸土寸金
+        return gb >= 10 ? String(format: "%.0fG", gb) : String(format: "%.1fG", gb)
     }
 
     /// 菜单栏按钮（监控面板定位弹窗用）
