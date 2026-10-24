@@ -18,9 +18,11 @@ final class MonitorModule: NSObject, AppModule {
     private let panelState = MonitorPanelState.shared
     private var panel: NSPanel?
     private var slideAnimation: NSViewAnimation?
-    /// 全部滑入/滑出动画的 delegate 终身持有（NSAnimation.delegate 是弱语义，
-    /// 提前释放会丢 didEnd/didStop 回调 → isClosing/isPresenting 卡死、
-    /// 关闭动画的 orderOut 落到重开后的新会话上）
+    /// 全部滑入/滑出动画的 delegate 持有到动画结束（NSAnimation.delegate
+    /// 是弱语义，提前释放会丢 didEnd/didStop 回调 → isClosing/isPresenting
+    /// 卡死、关闭动画的 orderOut 落到重开后的新会话上）。
+    /// 只持有仍在进行中的：结束后由 startSlide 在下次开动画前回收，
+    /// 否则这个数组会随开关次数无限增长
     private var slideDelegates: [SlideAnimationDelegate] = []
     private var stateObservation: AnyCancellable?
     private var heightObservation: AnyCancellable?
@@ -91,8 +93,6 @@ final class MonitorModule: NSObject, AppModule {
                 MonitorPanelState.shared.selectedCard = card
             }
         )
-
-
     }
 
     func deactivate() {
@@ -466,6 +466,9 @@ final class MonitorModule: NSObject, AppModule {
         duration: TimeInterval,
         completion: (() -> Void)? = nil
     ) -> (NSViewAnimation, SlideAnimationDelegate) {
+        // 回收上一批已结束的：NSViewAnimation 一停（正常结束或被 stop）
+        // 就再也不会回调 delegate，此时持有它已无意义
+        slideDelegates.removeAll { $0.isFinished }
         let animation = NSViewAnimation(viewAnimations: [[
             .target: panel,
             .startFrame: NSValue(rect: start),
@@ -490,6 +493,9 @@ private final class SlideAnimationDelegate: NSObject, NSAnimationDelegate {
     init(_ completion: (() -> Void)?) {
         self.completion = completion
     }
+
+    /// 回调是否已经发生过。动画一停就再也不会被调用，持有者据此回收
+    var isFinished: Bool { fired.withLock { $0 } }
 
     func animationDidEnd(_ animation: NSAnimation) {
         fireOnce()
