@@ -183,6 +183,45 @@ struct MiniTrend: View {
     }
 }
 
+/// 图表下方的时间范围标注：左端=起点、右端=终点。
+///
+/// 跨天时起点必须补上日期：24 小时窗口里昨天 14:30 和今天 14:30 都渲染成
+/// "14:30"，没有日期就分不出这两端其实是相差一天的两个时刻，看上去像是
+/// 同一时间被画了两遍。终点不补——它总是"现在"，补了是纯噪音。
+///
+/// 做成共享组件而不是各页自己拼：主面板与三个详情页的图表都需要它，
+/// 各拼一份迟早出现"这一页跨天了、那一页没跨"的不一致。
+struct TrendRangeLabels: View {
+    let dates: [Date]
+
+    /// 与 MonitorFormat 的 formatter 同理：Calendar.current 每次访问都要
+    /// 走一遍 Locale 解析，而这里随采样每 2 秒求值一次
+    private static let calendar = Calendar.current
+
+    var body: some View {
+        if let first = dates.first, let last = dates.last {
+            let spansDays = !Self.calendar.isDate(first, inSameDayAs: last)
+            HStack {
+                Text(Self.text(first, withDay: spansDays))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(CMM.textDim)
+                Spacer(minLength: 0)
+                Text(Self.text(last, withDay: false))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(CMM.textDim)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("时间范围")
+            .accessibilityValue("\(Self.text(first, withDay: spansDays)) 至 \(Self.text(last, withDay: true))")
+        }
+    }
+
+    private static func text(_ date: Date, withDay: Bool) -> String {
+        let time = MonitorFormat.chartTime.string(from: date)
+        return withDay ? "\(MonitorFormat.chartDay.string(from: date)) \(time)" : time
+    }
+}
+
 /// 严重度色点（待处理清单的行首标记）
 struct SeverityDot: View {
     enum Level { case low, medium, high }

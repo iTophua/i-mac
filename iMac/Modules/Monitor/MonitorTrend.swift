@@ -64,7 +64,9 @@ enum MonitorTrend {
     /// 返回的下标可直接用于与其平行的时间轴数组；用于其它等长数组前请先
     /// 越界校验（history / historyDates 理论上等长，但残缺数据下不敢假设）。
     static func thinnedIndices(dates: [Date], range: MonitorTrendRange, now: Date = Date()) -> [Int] {
-        thinned(windowIndices(dates: dates, range: range, now: now), maxPoints: range.maxPoints)
+        thinned(windowIndices(dates: dates, range: range, now: now),
+                maxPoints: range.maxPoints,
+                dates: dates)
     }
 
     // MARK: - 内部实现
@@ -76,22 +78,55 @@ enum MonitorTrend {
         return dates.indices.filter { dates[$0] >= cutoff }
     }
 
-    /// 等距抽稀：步长 = ceil(count / maxPoints)，且强制包含最后一个下标。
-    /// 为什么必须补尾点：单纯 stride 会丢掉末尾不足一步的那截，曲线右端
-    /// 比实际时间早几分钟到一个采样间隔，看起来像"数据停了"。
+    /// 抽稀：在窗口的**时间跨度**上取等距时刻，每个时刻取离它最近的采样点。
+    ///
+    /// 为什么按时间而不是按索引等距：history 里混着两种采样率——磁盘恢复
+    /// 的点是 2 分钟一个，实时采样是 15s（后台）/2s（前台）一个。等距取
+    /// 索引等于按"第几个点"均分横向空间，于是点数密集的那段（总是最近
+    /// 这段）会占据远超其真实时长的宽度：24 小时窗口里最后十几分钟的实时
+    /// 点能占掉好几个百分点，前面十几个小时被压成窄窄一条。这样横向位置
+    /// 就不再对应时间，峰值标注的时刻也跟着对不上它在图上的位置。
+    ///
+    /// 为什么要补尾点：等距时刻未必正好落在最后一个采样点上，不补的话
+    /// 曲线右端会比实际时间早一个间隔，看起来像"数据停了"。
     /// 不足 2 点时原样返回窗口内的点（此时无稀可抽）——注意这里返回的是
     /// **窗口内**的点而非整个输入数组，否则 5 分钟窗口只有 1 个采样时
     /// 会把 24 小时的数据全画出来。
-    private static func thinned(_ indices: [Int], maxPoints: Int) -> [Int] {
+    private static func thinned(_ indices: [Int], maxPoints: Int, dates: [Date]) -> [Int] {
         guard indices.count >= 2 else { return indices }
-        let step = max(1, Int(ceil(Double(indices.count) / Double(maxPoints))))
+        let target = min(maxPoints, indices.count)
+        let first = dates[indices[0]].timeIntervalSince1970
+        let last = dates[indices[indices.count - 1]].timeIntervalSince1970
+        let span = last - first
+
         var result: [Int] = []
-        var offset = 0
-        while offset < indices.count {
-            result.append(indices[offset])
-            offset += step
+        result.reserveCapacity(target + 1)
+
+        if span <= 0 {
+            // 时间戳没有跨度（数据异常）：退化成按索引等距，至少不出 NaN
+            let step = max(1, indices.count / target)
+            var offset = 0
+            while offset < indices.count {
+                result.append(indices[offset])
+                offset += step
+            }
+        } else {
+            var cursor = 0
+            for k in 0..<target {
+                let wanted = first + span * Double(k) / Double(target - 1)
+                // cursor 只前进不回退：wanted 单调递增，整体仍是 O(n)
+                while cursor + 1 < indices.count {
+                    let current = abs(dates[indices[cursor]].timeIntervalSince1970 - wanted)
+                    let next = abs(dates[indices[cursor + 1]].timeIntervalSince1970 - wanted)
+                    guard next < current else { break }
+                    cursor += 1
+                }
+                // 点稀疏时相邻时刻会落在同一个采样点上，重复画没有意义
+                if result.last != indices[cursor] { result.append(indices[cursor]) }
+            }
         }
-        if result.last != indices.last, let last = indices.last { result.append(last) }
+
+        if result.last != indices.last { result.append(indices[indices.count - 1]) }
         return result
     }
 }
