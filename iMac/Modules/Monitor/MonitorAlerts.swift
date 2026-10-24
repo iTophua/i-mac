@@ -131,18 +131,13 @@ final class MonitorAlerts: ObservableObject {
 
     // MARK: - 静音
 
-    /// 静音一段时间（默认 1 小时）。为什么把时长留给调用方：面板里以后若
-    /// 要提供「静音到明天」，不必为此再加一个方法。
-    func mute(hours: TimeInterval = 1) {
-        mutedUntil = Date().addingTimeInterval(hours * 3600)
-    }
-
-    func unmute() {
-        mutedUntil = .distantPast
-    }
+    /// 静音时长：对外只暴露 toggleMute 一个动作，时长固定 1 小时——
+    /// 面板按钮的文案就是"静音 1 小时"。将来若要"静音到明天"再加参数，
+    /// 现在不预留用不上的口子
+    private static let muteDuration: TimeInterval = 3600
 
     func toggleMute() {
-        isMuted ? unmute() : mute()
+        mutedUntil = isMuted ? .distantPast : Date().addingTimeInterval(Self.muteDuration)
     }
 
     /// 清空「最近告警」列表（用户手动处理完所有条目后复位用）

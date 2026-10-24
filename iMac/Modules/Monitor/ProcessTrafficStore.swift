@@ -15,8 +15,9 @@ final class ProcessTrafficStore: ObservableObject {
     @Published private(set) var entries: [Entry] = []
 
     private var lastCumulative: [String: (inBytes: Int64, outBytes: Int64, time: Date)] = [:]
-    private var lastSampled: [String: (inBytes: Int64, outBytes: Int64)] = [:]
     private var timer: Timer?
+    /// 上一轮 nettop 是否还没回来
+    private var isSampling = false
 
     func startSampling() {
         guard timer == nil else { return }
@@ -34,10 +35,18 @@ final class ProcessTrafficStore: ObservableObject {
     }
 
     private func sample() {
+        // 上一轮还没回来就跳过这一拍：nettop -L 1 固定要 1–2 秒，若某次
+        // 卡住不返回，10 秒的定时器会每 10 秒再堆一个卡死的 Task，
+        // 几个回合就能把 cooperative 线程池占满、拖累其它并发工作。
+        // 这里不解决"卡住"本身，只保证最坏情况下也只有一个卡着的
+        guard !isSampling else { return }
+        isSampling = true
         Task.detached(priority: .utility) {
             let parsed = Self.parseNettop()
             await MainActor.run { [weak self] in
-                self?.apply(cumulative: parsed)
+                guard let self else { return }
+                self.isSampling = false
+                self.apply(cumulative: parsed)
             }
         }
     }

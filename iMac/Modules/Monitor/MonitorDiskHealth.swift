@@ -1,10 +1,12 @@
 import Foundation
 
-/// 磁盘健康（SMART / 介质类型 / 卷容量）+ 容量分类聚合。
+/// 磁盘健康（SMART 状态 / 介质类型 / 卷容量）。
 ///
 /// 为什么单独抽一层：以前磁盘页只有「目录占用」，用户看不到这盘本身的
 /// 状态 —— CleanMyMac 那类工具首屏就有 SMART 健康与 SSD/硬盘区分，
 /// 这是我们补齐这块的数据层，纯静态、无状态、不碰 UI。
+/// 目录占用到展示分组的归类仍由存储页自己持有（它的扫描目标本身就是
+/// 按分类组织的），这里不再另存一套平行规则。
 enum MonitorDiskHealth {
 
     /// SMART / 介质健康状态
@@ -17,9 +19,6 @@ enum MonitorDiskHealth {
         case failing = "Failing"
         case unsupported = "不支持"
         case unknown = "未知"
-        /// 供 UI 选色：true = 需要注意（红/橙），false = 正常或未知（用中性色）
-        var needsAttention: Bool { self == .failing }
-        var isAvailable: Bool { self == .verified || self == .failing }
     }
 
     struct Report {
@@ -168,69 +167,5 @@ enum MonitorDiskHealth {
             return (important, total)
         }
         return (values.volumeAvailableCapacity.map { Int64($0) } ?? 0, total)
-    }
-}
-
-/// 容量分类中的一个展示分组。
-///
-/// 为什么要存 paths：UI 的详情/下钻（点「开发」看具体是哪些目录）需要它，
-/// 而 already scanned 的结果在展示时通常已经丢了上下文。
-struct DiskCategory: Identifiable, Hashable {
-    var id: String { name }
-    let name: String        // 应用 / 文稿与桌面 / 下载 / 媒体 / 开发 / 缓存 / 废纸篓 / 系统与其他
-    let bytes: Int64
-    let paths: [String]
-}
-
-extension MonitorDiskHealth {
-    /// 把「路径 → 字节」的扫描结果归类成展示分组。
-    ///
-    /// unknownBytes 用来兜底「系统与其他」= 已用空间 − 已扫描之和（可为 0）：
-    /// 没有它的话，扫描不到的系统目录（/System、受权限保护的目录）会被漏掉，
-    /// 各组加起来对不上「已用」，条形图看着像丢了几百 GB。
-    ///
-    /// 返回按字节降序；bytes == 0 的组不返回（空组占位只会让图变啰嗦）。
-    static func categories(sizes: [String: Int64], home: String, unknownBytes: Int64) -> [DiskCategory] {
-        // 规则顺序即优先级：命中第一条就不再往下比。home 用绝对路径拼，
-        // 保证跟调用方传进来的 NSHomeDirectory() 口径完全一致
-        let prefix = home.hasSuffix("/") ? home : home + "/"
-        let rules: [(name: String, prefixes: [String])] = [
-            ("应用", ["/Applications", "\(prefix)Applications"]),
-            ("文稿与桌面", ["\(prefix)Documents", "\(prefix)Desktop"]),
-            ("下载", ["\(prefix)Downloads"]),
-            ("媒体", ["\(prefix)Movies", "\(prefix)Pictures", "\(prefix)Music"]),
-            ("开发", ["\(prefix)Library/Developer"]),
-            ("缓存", ["\(prefix)Library/Caches"]),
-            ("废纸篓", ["\(prefix).Trash"]),
-        ]
-
-        var buckets: [String: (bytes: Int64, paths: [String])] = [:]
-        for rule in rules { buckets[rule.name] = (0, []) }
-
-        for (path, bytes) in sizes {
-            guard let name = rules.first(where: { rule in
-                rule.prefixes.contains { isPath(path, under: $0) }
-            })?.name else { continue }
-            var bucket = buckets[name] ?? (0, [])
-            bucket.bytes += bytes
-            bucket.paths.append(path)
-            buckets[name] = bucket
-        }
-
-        // 字典迭代顺序不稳定 → 组内路径排个序，保证同一份输入的输出稳定
-        var result: [DiskCategory] = rules.compactMap { rule in
-            guard let bucket = buckets[rule.name], bucket.bytes > 0 else { return nil }
-            return DiskCategory(name: rule.name, bytes: bucket.bytes, paths: bucket.paths.sorted())
-        }
-        if unknownBytes > 0 {
-            result.append(DiskCategory(name: "系统与其他", bytes: unknownBytes, paths: []))
-        }
-        return result.sorted { $0.bytes > $1.bytes }
-    }
-
-    /// 前缀匹配：必须命中完整的一段路径分量，避免 "/Applications" 误吃掉
-    /// "/ApplicationsBackup" 这类名字挨着的目录
-    private static func isPath(_ path: String, under prefix: String) -> Bool {
-        path == prefix || path.hasPrefix(prefix.hasSuffix("/") ? prefix : prefix + "/")
     }
 }

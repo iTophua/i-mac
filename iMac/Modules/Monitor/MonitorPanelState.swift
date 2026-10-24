@@ -57,6 +57,49 @@ final class MonitorPanelState: ObservableObject {
         availableHeight > 0 && contentHeight > availableHeight
     }
 
+    /// 内存直清状态
+    enum PurgeState {
+        case idle
+        case running
+        case done(Int64)
+
+        var isRunning: Bool {
+            if case .running = self { return true }
+            return false
+        }
+    }
+
+    /// 直清状态：三个释放入口（主面板内存卡 / 待处理清单 / 内存详情页）
+    /// 共用同一份。
+    ///
+    /// 为什么必须共享而不是各自 @State：各处自己持有的话，用户在待处理清单
+    /// 点了释放、再切到内存详情页，那边的按钮还是"释放内存"的原状，会以为
+    /// 刚才那一下没生效；反过来也一样。释放是全局动作，状态就不该是局部的
+    @Published var purgeState = PurgeState.idle
+
+    /// 释放量在按钮上停留的时长（纳秒）
+    private static let purgeResetDelay: UInt64 = 2_500_000_000
+
+    /// 一键直清（压缩式释放）。三个入口共用这一个动作调用，
+    /// 避免各写一遍 purge 与复位时序
+    func releaseMemory() {
+        guard !purgeState.isRunning else { return }
+        purgeState = .running
+        Task { [self] in
+            let freed = await MemoryReleaser.purge()
+            finishPurge(freed)
+        }
+    }
+
+    private func finishPurge(_ freed: Int64) {
+        purgeState = .done(freed)
+        Task { [self] in
+            try? await Task.sleep(nanoseconds: Self.purgeResetDelay)
+            // 期间用户若又点了一次（此刻是 .running），别把新状态复位掉
+            if case .done = purgeState { purgeState = .idle }
+        }
+    }
+
     /// 根视图的四周内边距（固定 16，视图与这里都得知道）
     static let outerPadding: CGFloat = 16
 

@@ -70,13 +70,6 @@ final class MonitorHistoryBridge {
         store.saveSync(cached)
     }
 
-    /// 清空镜像（将来要在设置里提供「清除监控历史」时用）
-    func reset() {
-        cached = []
-        didLoad = false
-        lastWriteAt = .distantPast
-    }
-
     // MARK: - 转换
 
     /// 内存镜像不必比 store 保留得多：里面能装下的上限也就是 maxCount，
