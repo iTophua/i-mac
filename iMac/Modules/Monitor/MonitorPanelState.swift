@@ -22,7 +22,9 @@ final class MonitorPanelState: ObservableObject {
 
     /// 根视图排版后的实际高度（视图内 GeometryReader 上报，
     /// 模块据此设定窗口高度——不依赖 NSHostingView.fittingSize 的时机）
-    @Published var contentHeight: CGFloat = 0
+    @Published var contentHeight: CGFloat = 0 {
+        didSet { relatchScrolling() }
+    }
 
     /// 主面板「测速」按钮置位 → 网络详情挂载时自动开始测速（一次性）
     @Published var autoStartSpeedTest = false
@@ -33,14 +35,11 @@ final class MonitorPanelState: ObservableObject {
     @Published var mainCardFrame: CGRect?
     @Published var detailCardFrame: CGRect?
 
-    /// 各详情页的自然高度（页面自报，数据变化后更新为新值）。详情卡内容
-    /// 高度固定取「已见页面的最大值」：换卡时卡片高度完全不动、窗口不重排
-    /// ——高度落差是换卡抖动屡治不绝的根源，这里从根上消灭它。代价是较矮
-    /// 的页底部留白（CleanMyMac 式固定高度详情栏）。floor 单调不减：窗口
-    /// 变高瞬时补足（透明区不可见），因此不存在任何需要动画对齐的高度突变
+    /// 各详情页的自然高度（每页 GeometryReader 自报，数据变化后更新）。
+    /// 用途：详情内容的高度显式化——SwiftUI 无法对「自然内容高度」做补间
+    /// （换卡高度只能硬跳，这是换卡抖动的根源），改为把测量值喂给显式
+    /// .frame(height:) 并配 .animation，卡片高度即可平滑过渡
     var detailPageHeights: [Card: CGFloat] = [:]
-
-    var detailFloorHeight: CGFloat? { detailPageHeights.values.max() }
 
     func noteDetailPageHeight(_ height: CGFloat, for card: Card) {
         guard height > 0 else { return }
@@ -57,19 +56,32 @@ final class MonitorPanelState: ObservableObject {
     /// 为什么需要它：窗口高度是按内容自然高度撑出来的，但内容再高也不能
     /// 越过 Dock/菜单栏——到达上限后各面板要让自己的 ScrollView 接手滚动，
     /// 而不是把内容裁掉，所以必须让视图知道「天花板在哪」。
-    @Published var availableHeight: CGFloat = 0
+    @Published var availableHeight: CGFloat = 0 {
+        didSet { relatchScrolling() }
+    }
 
-    /// 内容是否已经高到必须滚动。
+    /// 内容是否已经高到必须滚动（带 8pt 滞回）。
     ///
     /// 为什么只在「真的放不下」时才启用 ScrollView：ScrollView 是贪婪容器，
-    /// 一旦给它设置 `maxHeight`，它就会按上限吃满高度，卡片的紫色背板会随之
-    /// 拉伸到整屏，而这套面板的设计恰恰是「每张卡贴合自己的内容高度、留出
-    /// 独立小窗的观感」。所以这里按需切换而不是常开。
+    /// 一旦给它设置 `maxHeight`，它就会按上限吃满高度，卡片的紫色背板会随
+    /// 之拉伸到整屏，与「每张卡贴合自己内容高度」的设计相冲突。
     ///
-    /// 判据用**内容自然高度**（由视图内部上报，不受是否正在滚动影响），
-    /// 因此不会出现「滚动后测得的高度变小 → 又不滚动」的来回抖动。
-    var needsScrolling: Bool {
-        availableHeight > 0 && contentHeight > availableHeight
+    /// 为什么加滞回：详情高度动画期间上报的是逐帧中间值，若判据是裸的
+    /// contentHeight > availableHeight，中间值扫过阈值会让 ScrollView 容器
+    /// 在动画中途整树翻转（结构性硬换布局，肉眼可见的跳动）。卡在 ±8pt
+    /// 带内维持原状即可避免。
+    private(set) var needsScrolling: Bool = false
+
+    private func relatchScrolling() {
+        guard availableHeight > 0 else {
+            needsScrolling = false
+            return
+        }
+        if contentHeight > availableHeight + 8 {
+            needsScrolling = true
+        } else if contentHeight < availableHeight - 8 {
+            needsScrolling = false
+        }
     }
 
     /// 内存直清状态

@@ -35,6 +35,8 @@ final class MonitorModule: NSObject, AppModule {
     private var isClosing = false
     /// 滑入动画进行中：期间挂起详情扩宽（完成后再对齐尺寸，避免动画互相打断）
     private var isPresenting = false
+    /// 高度回落的 settle 计时（卡片高度动画静止后窗口再一次到位）
+    private var heightSettleTask: Task<Void, Never>?
 
     private override init() {
         super.init()
@@ -214,7 +216,10 @@ final class MonitorModule: NSObject, AppModule {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovable = false
-        panel.hasShadow = true
+        // 无窗口阴影：阴影改由各卡片自绘。窗口高度与卡片高度不再要求逐帧
+        // 同步（变高瞬时补足、变矮延迟回落），窗口阴影会把这些"透明差值"
+        // 描出来（卡片下方悬空的阴影边），卡片自绘则完全看不出
+        panel.hasShadow = false
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -272,26 +277,62 @@ final class MonitorModule: NSObject, AppModule {
         // 变高必须立刻跟（否则底边被裁掉），变矮才走死区过滤——
         // 内容一点点回落时窗口跟着抽动是最刺眼的抖动来源
         guard widthChanged || heightDelta > 0 || -heightDelta > Self.shrinkDeadzone else { return }
-        slideAnimation?.stop()
-        // 变高先瞬时补足、变矮才动画：窗口是透明的、卡片顶对齐，瞬时变高
-        // 多出来的是卡片下方的透明区，肉眼不可见；若走 0.28s 动画，新内容
-        // 底部会被窗框逐帧"揭幕"，换卡/展开瞬间就是一次突兀的坠落感。
-        // 变矮保持动画（窗口比内容高期间的空隙同样不可见），宽度的扫出
-        // 动画不受影响（在同一条 startSlide 里走 from → target）
-        var from = panel.frame
-        if target.height > from.height + 0.5 {
-            from.origin.y = target.origin.y
-            from.size.height = target.height
-            panel.setFrame(from, display: false)
+        // 诊断日志：换卡若仍有抖动，用 `log show --predicate 'eventMessage
+        // contains "[MonitorDebug]"' --last 2m` 看究竟是哪次 resize 在动
+        NSLog("[MonitorDebug] resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
+              panel.frame.width, target.width, panel.frame.height, target.height,
+              panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight)
+        if widthChanged {
+            slideAnimation?.stop()
+            // 变高先瞬时补足、再动画宽度：窗口透明、卡片顶对齐，瞬时变高
+            // 多出的是卡片下方透明区，肉眼不可见；走 0.28s 动画的话新内容
+            // 底部会被窗框逐帧"揭幕"，是一次突兀的坠落感
+            var from = panel.frame
+            if heightDelta > 0 {
+                from.origin.y = target.origin.y
+                from.size.height = target.height
+                panel.setFrame(from, display: false)
+                updateSubRegions()
+            }
+            // easeInOut 与内容侧 0.28s easeInOut 补间对齐：窗口扫出与详情
+            // 高度过渡同一节奏收尾
+            (slideAnimation, _) = startSlide(panel: panel, from: from, to: target,
+                                                         curve: .easeInOut, duration: 0.28) { [weak self] in
+                self?.updateSubRegions()
+            }
+        } else if heightDelta > 0 {
+            // 纯变高（无宽度变化）：瞬时到位，同上不可见
+            slideAnimation?.stop()
+            panel.setFrame(target, display: false)
             updateSubRegions()
+        } else {
+            // 纯变矮：等卡片高度动画（0.28s）静止后再一次回落。此刻若立即
+            // 收窗，会把动画中的卡片底部切出生硬直线边缘；等一拍收窗则窗口
+            // 暂时比卡片高——透明窗 + 无窗口阴影，差值完全不可见
+            heightSettleTask?.cancel()
+            heightSettleTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 420_000_000)
+                guard !Task.isCancelled else { return }
+                self?.settleWindowHeight()
+            }
         }
-        // easeInOut 与内容侧 0.28s easeInOut 淡入对齐：窗口扫出与详情淡入
-        // 同一节奏收尾，避免两套曲线在动画首尾互相追赶
-        (slideAnimation, _) = startSlide(panel: panel, from: from, to: target,
-                                                     curve: .easeInOut, duration: 0.28) { [weak self] in
-            // 尺寸落定后刷新子区域注册（窗口 frame 变了，卡片屏幕坐标跟着变）
-            self?.updateSubRegions()
-        }
+    }
+
+    /// 高度静止后的窗口回落（settle）：按当刻状态重算目标一次到位，不动画
+    private func settleWindowHeight() {
+        guard let panel, panel.isVisible, !isClosing, !isPresenting,
+              let screen = panel.screen ?? hostScreen,
+              panelState.contentHeight > 100 else { return }
+        let target = desiredFrame(
+            height: panelState.contentHeight,
+            expanded: panelState.selectedCard != nil,
+            in: screen
+        )
+        guard abs(target.height - panel.frame.height) > 0.5
+                || abs(target.width - panel.frame.width) > 0.5 else { return }
+        slideAnimation?.stop()
+        panel.setFrame(target, display: true)
+        updateSubRegions()
     }
 
     // MARK: - 屏幕变化后重新贴合
@@ -446,6 +487,7 @@ final class MonitorModule: NSObject, AppModule {
     private func closePanel(animated: Bool = true) {
         guard !isClosing else { return }
         isClosing = true
+        heightSettleTask?.cancel()
         removeKeyHandling()
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()

@@ -126,6 +126,9 @@ struct MonitorPanelView: View {
                     .frame(width: MonitorPanelState.detailWidth)
                     .background(CMM.backgroundGradient)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // 阴影由卡片自绘：窗口阴影会背叛窗口 frame（高度回落
+                    // 延迟期间窗框比卡片高，窗口阴影在卡片下方悬空一条）
+                    .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
                     .transition(.opacity)
                     // 卡片全局 frame 上报（截图子区域检测用）
                     .background(cardFrameReporter { state.detailCardFrame = $0 })
@@ -135,6 +138,7 @@ struct MonitorPanelView: View {
                 .frame(width: MonitorPanelState.mainWidth)
                 .background(CMM.backgroundGradient)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
         // 锚定右缘：窗口 frame 动画期间逐帧变宽，内容若居中对齐，两张卡会
@@ -939,7 +943,13 @@ private struct DetailPanel: View {
             case .bluetooth: DevicesDetail(collector: collector).transition(Self.pageTransition).background(pageHeightReporter(.bluetooth))
             }
         }
-        .frame(minHeight: state.detailFloorHeight, alignment: .top)
+        .frame(height: state.detailPageHeights[card], alignment: .top)
+        .clipped()
+        // 高度补间：SwiftUI 对「自然内容高度」无法补间（换卡只能硬跳），
+        // 这里把每页自报的测量值喂给显式 frame 并配动画——卡片高度平滑
+        // 过渡，长高揭示、变矮收拢（clipped 裁掉过渡期超出部分）。窗口侧
+        // 配套：变高瞬时补足、变矮等动画静止后回落（MonitorModule）
+        .animation(.easeInOut(duration: 0.28), value: state.detailPageHeights[card])
     }
 }
 
