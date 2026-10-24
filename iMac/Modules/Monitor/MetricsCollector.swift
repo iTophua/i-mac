@@ -98,6 +98,13 @@ final class MetricsCollector: ObservableObject {
     private var visibleConsumerCount = 0
     private var timer: Timer?
     private var backgroundTimer: Timer?
+    /// 低电量模式通知的观察者句柄：保存它是为了反注册（NotificationCenter
+    /// 对 block 型观察者是强持有，不移除就永久泄漏一个 self 引用周期）
+    private var powerStateObserver: Any?
+    /// 进程退出通知的观察者句柄（同 powerStateObserver，需显式反注册）
+    private var terminationObserver: Any?
+    /// 是否已完成跨会话历史恢复（只做一次）
+    private var didRestoreHistory = false
 
     // 采样基线（差分计算）
     private var lastTotalTicks: UInt64 = 0
@@ -116,9 +123,20 @@ final class MetricsCollector: ObservableObject {
     private var lastProcCPU: [Int32: Double] = [:]
     private var lastProcTime: Date?
 
-    private init() {}
+    private init() {
+        installPowerStateObserver()
+        installTerminationObserver()
+    }
 
     // MARK: - 调度
+
+    /// 后台低速采样间隔：低电量模式下放宽到 60s。
+    ///
+    /// 为什么是计算属性而非构造期快照：用户可以在运行时随时开关低电量模式
+    /// （控制中心/菜单栏），缓存成实例值会一直沿用启动时的旧档位。
+    private static var backgroundInterval: TimeInterval {
+        ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 15
+    }
 
     func addConsumer() {
         let becameVisible = visibleConsumerCount == 0
@@ -151,7 +169,7 @@ final class MetricsCollector: ObservableObject {
         timer = nil
         // 后台低速采集（保历史曲线连续）
         guard backgroundTimer == nil else { return }
-        let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: Self.backgroundInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -166,16 +184,136 @@ final class MetricsCollector: ObservableObject {
     func shutdown() {
         timer?.invalidate(); timer = nil
         backgroundTimer?.invalidate(); backgroundTimer = nil
+        removePowerStateObserver()
+        removeTerminationObserver()
+        // 同步写：派发到后台队列的落盘任务，在进程/模块走完之后就没机会跑了
+        MonitorHistoryBridge.shared.flushSync()
+    }
+
+    // MARK: - 进程退出
+
+    /// Cmd+Q / 关机前的最后一次落盘。
+    ///
+    /// 为什么必须单独挂这个通知：`shutdown()` 只在用户在设置里关掉监控模块
+    /// 时才会被调用，平时退出压根走不到它——而节流窗口是 2 分钟，等于每次
+    /// 退出都白白丢掉最后一段采样。willTerminateNotification 是同步投递的
+    /// （系统会等通知处理完再真正结束进程），所以这里可以放心用同步写盘
+    private func installTerminationObserver() {
+        guard terminationObserver == nil else { return }
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushHistorySync() }
+        }
+    }
+
+    private func removeTerminationObserver() {
+        if let terminationObserver {
+            NotificationCenter.default.removeObserver(terminationObserver)
+            self.terminationObserver = nil
+        }
+    }
+
+    /// 立即把节流窗口内尚未落盘的点补上（同步，见 MonitorHistoryStore.saveSync）
+    private func flushHistorySync() {
+        MonitorHistoryBridge.shared.flushSync()
     }
 
     /// 模块启动即进入后台低速采集（保历史曲线与告警监控连续）
     func startBackground() {
+        // 历史恢复要异步读盘，越早发起越可能赶在首轮后台采样之前完成；
+        // 即便落在首轮采样之后也不会错——restorePersistedHistory 会按时间
+        // 戳去重并始终把恢复点插到最前面
+        Task { await self.restorePersistedHistory() }
         guard backgroundTimer == nil, timer == nil else { return }
-        let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: Self.backgroundInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
         }
         RunLoop.main.add(t, forMode: .common)
         backgroundTimer = t
+    }
+
+    // MARK: - 低电量模式
+
+    /// 监听低电量模式开关：开着时把后台采样从 15s 放宽到 60s。
+    ///
+    /// 为什么只改后台档：前台 2s 是给「正打开面板看数据」的用户用的，
+    /// 降频会让曲线肉眼可见地卡住；而后台采样的唯一目的是让跨会话曲线
+    /// 不断线，60s 一点对 7 天窗口的图形几乎无损，却能省下 3/4 的唤醒。
+    private func installPowerStateObserver() {
+        removePowerStateObserver()
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // 通知回调在主队列，但闭包本身是非隔离的 @Sendable，
+            // 本类又是 @MainActor —— 用 assumeIsolated 接回主 actor
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // 只有「当前确实在后台低速采集」才需要立刻换挡；前台采样
+                // 不动（前台结束时 stopForegroundSampling 会用新间隔重建）
+                guard self.timer == nil, self.backgroundTimer != nil else { return }
+                self.backgroundTimer?.invalidate()
+                self.backgroundTimer = nil
+                self.startBackground()
+            }
+        }
+    }
+
+    private func removePowerStateObserver() {
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+            self.powerStateObserver = nil
+        }
+    }
+
+    // MARK: - 跨会话历史恢复
+
+    /// 冷启动恢复：把磁盘上保留的历史点补进环形缓冲，让趋势曲线跨会话连续。
+    /// 必须在首轮 sample() 之前调用一次。
+    ///
+    /// 为什么是「补在最前面」而不是替换：history 同时服务于实时曲线和
+    /// 恢复曲线，恢复点一定比内存里的点更老，前置插入既保持升序，也保证
+    /// 两个平行数组下标不错位。
+    func restorePersistedHistory() async {
+        guard !didRestoreHistory else { return }
+        didRestoreHistory = true
+
+        let samples = await MonitorHistoryBridge.shared.loadIfNeeded()
+        guard !samples.isEmpty else { return }
+
+        // 防御性去重：本方法预期先于任何采样调用，但调用时序由外部决定；
+        // 一旦内存里已经有更新的点，与它们重叠的那段恢复点会在折线图上
+        // 画出一段自交，必须整段丢掉
+        let cutoff = historyDates.first?.timeIntervalSince1970
+
+        var restored: [MetricsSnapshot] = []
+        var restoredDates: [Date] = []
+        restored.reserveCapacity(samples.count)
+        restoredDates.reserveCapacity(samples.count)
+        for sample in samples {
+            if let cutoff, sample.t >= cutoff { continue }
+            // 换算交给桥接层：Sample ⇄ MetricsSnapshot 的字段映射只应有
+            // 一处定义，否则加字段时容易只改落盘、忘了恢复
+            let snapshot = MonitorHistoryBridge.snapshot(from: sample)
+            restored.append(snapshot)
+            restoredDates.append(snapshot.timestamp)
+        }
+        guard !restored.isEmpty else { return }
+
+        history.insert(contentsOf: restored, at: 0)
+        historyDates.insert(contentsOf: restoredDates, at: 0)
+
+        // 超上限时从头部丢（留更新的）：老尾巴信息量最低，而尾部正是用户
+        // 打开面板第一眼看到的区间
+        if history.count > maxHistory {
+            let excess = history.count - maxHistory
+            history.removeFirst(excess)
+            historyDates.removeFirst(excess)
+        }
     }
 
     // MARK: - 采样（重活放后台线程）
@@ -228,11 +366,18 @@ final class MetricsCollector: ObservableObject {
                 self.history.append(result.snapshot)
                 self.historyDates.append(Date())
                 if self.history.count > self.maxHistory {
-                    self.history.removeFirst(self.history.count - self.maxHistory)
-                    self.historyDates.removeFirst(self.historyDates.count - self.maxHistory)
+                    let excess = self.history.count - self.maxHistory
+                    self.history.removeFirst(excess)
+                    // 平行数组按**同一个** excess 裁剪，且对 dates 再夹一层
+                    // 上限：万一两数组长度因任何原因不齐，各自算各自的差额会把
+                    // 偏差逐轮放大，最终某个 removeFirst 收到负数直接崩。
+                    // 这里宁可让曲线短暂退化（切片函数有等长守卫），也不崩
+                    self.historyDates.removeFirst(min(excess, self.historyDates.count))
                 }
                 // 告警评估（含节流）
                 MonitorAlerts.shared.evaluate(snapshot: result.snapshot)
+                // 低频落盘（桥接层内部按 ~2 分钟节流，这里无条件调）
+                MonitorHistoryBridge.shared.record(result.snapshot)
             }
         }
     }
