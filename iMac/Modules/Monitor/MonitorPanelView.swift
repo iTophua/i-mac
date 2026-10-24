@@ -1883,6 +1883,11 @@ private struct NetworkDetail: View {
             connectedSince = Date()
             startAccumulating()
             traffic.startSampling()
+            // 上次测速结果从历史恢复：speedTestResult 是 @State，换详情页/
+            // 重开面板视图重建就清零——刚测完的数字一下消失体验很差
+            if speedTestResult == nil {
+                speedTestResult = SpeedTestStore.shared.recent(limit: 1).first
+            }
             // 主面板「测速」按钮直达：挂载即开测
             if state.autoStartSpeedTest {
                 state.autoStartSpeedTest = false
@@ -1898,6 +1903,10 @@ private struct NetworkDetail: View {
     /// 占用带宽排行（CleanMyMac / Little Snitch 那类"谁在吃网速"的入口）。
     /// `ProcessTrafficStore` 以前只拿来给电池页做能耗折算，事实上它本身就是
     /// 用户最常问的那件事的直接答案：网速被谁占了。
+    ///
+    /// 行槽恒定为 6：没数据时渲染等高的透明占位行（首行放提示文案），
+    /// 区域高度永远不变——首个采样到达时整块列表"弹出来撑开卡片"、
+    /// 行数随采样波动把面板顶得一跳一跳的，这两种都不丝滑
     private var trafficTopCard: some View {
         CMCard {
             VStack(alignment: .leading, spacing: 8) {
@@ -1907,30 +1916,45 @@ private struct NetworkDetail: View {
                     Spacer()
                     Text("10 秒采样").font(.system(size: 10)).foregroundStyle(CMM.textDim)
                 }
-                if traffic.entries.isEmpty {
-                    Text("暂无可见的网络活动。")
-                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
-                        .padding(.vertical, 4)
-                } else {
-                    ForEach(Array(traffic.entries.prefix(6))) { entry in
-                        HStack(spacing: 6) {
-                            Text(entry.name).font(.system(size: 12)).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("↓ \(formatRate(entry.downBytesPerSec))")
-                                .font(.system(size: 11).monospacedDigit())
-                            Text("↑ \(formatRate(entry.upBytesPerSec))")
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(CMM.textSub)
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(entry.name)
-                        .accessibilityValue("下载 \(formatRate(entry.downBytesPerSec))，上传 \(formatRate(entry.upBytesPerSec))")
+                let top = Array(traffic.entries.prefix(6))
+                VStack(spacing: 8) {
+                    ForEach(0..<6, id: \.self) { slot in
+                        trafficRow(slot < top.count ? top[slot] : nil,
+                                   hint: slot == 0 && top.isEmpty ? "暂无可见的网络活动。" : "")
                     }
                 }
                 Text("累计 \(formatBytes(traffic.entries.reduce(Int64(0)) { $0 + $1.cumulativeBytes })) · nettop 口径")
                     .font(.system(size: 10)).foregroundStyle(CMM.textDim)
             }
         }
+    }
+
+    /// 单行应用流量。entry 为 nil 时渲染同结构的透明占位（等高，撑住行槽）
+    private func trafficRow(_ entry: ProcessTrafficStore.Entry?, hint: String) -> some View {
+        HStack(spacing: 6) {
+            if let entry {
+                Text(entry.name).font(.system(size: 12)).lineLimit(1)
+            } else if !hint.isEmpty {
+                Text(hint).font(.system(size: 11)).foregroundStyle(CMM.textSub)
+            } else {
+                Text(" ").font(.system(size: 12))
+            }
+            Spacer(minLength: 4)
+            if let entry {
+                Text("↓ \(formatRate(entry.downBytesPerSec))")
+                    .font(.system(size: 11).monospacedDigit())
+                Text("↑ \(formatRate(entry.upBytesPerSec))")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(CMM.textSub)
+            } else {
+                Text("↓ 0KB/秒").font(.system(size: 11).monospacedDigit()).hidden()
+                Text("↑ 0KB/秒").font(.system(size: 11).monospacedDigit()).hidden()
+            }
+        }
+        .opacity(entry == nil && hint.isEmpty ? 0 : 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry?.name ?? hint)
+        .accessibilityValue(entry.map { "下载 \(formatRate($0.downBytesPerSec))，上传 \(formatRate($0.upBytesPerSec))" } ?? "")
     }
 
     // MARK: 测速区（CleanMyMac：点状刻度环仪表 + 运作方式说明）
