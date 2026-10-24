@@ -20,7 +20,7 @@ private enum ConsoleFormat {
     }()
 }
 
-private func formatBytes(_ bytes: Int64) -> String {
+private func formatConsoleBytes(_ bytes: Int64) -> String {
     ConsoleFormat.fileBytes.string(fromByteCount: bytes)
 }
 
@@ -28,7 +28,7 @@ private func formatMemoryBytes(_ bytes: Int64) -> String {
     ConsoleFormat.memoryBytes.string(fromByteCount: bytes)
 }
 
-private func formatRate(_ bytesPerSec: Double) -> String {
+private func formatConsoleRate(_ bytesPerSec: Double) -> String {
     bytesPerSec > 1_000_000
         ? String(format: "%.1fMB/s", bytesPerSec / 1_000_000)
         : String(format: "%.0fKB/s", bytesPerSec / 1000)
@@ -108,12 +108,12 @@ struct DashboardView: View {
                     )
                     dashboardCard(
                         title: "磁盘", gradient: GradientTile.storage, symbol: "internaldrive",
-                        value: "\(formatBytes(collector.latest.diskFree)) 可用",
+                        value: "\(formatConsoleBytes(collector.latest.diskFree)) 可用",
                         spark: []
                     )
                     dashboardCard(
                         title: "网络", gradient: GradientTile.network, symbol: "network",
-                        value: "↓\(formatRate(collector.latest.networkDownBytesPerSec))",
+                        value: "↓\(formatConsoleRate(collector.latest.networkDownBytesPerSec))",
                         spark: collector.history.suffix(40).map { min(1, $0.networkDownBytesPerSec / 10_000_000) }
                     )
                     dashboardCard(
@@ -247,7 +247,7 @@ struct UninstallerView: View {
                 .accessibilityLabel("\(app.name) 应用图标")
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.name).lineLimit(1)
-                Text(app.isAppleSystem ? "系统应用 · 不可卸载" : formatBytes(app.sizeBytes))
+                Text(app.isAppleSystem ? "系统应用 · 不可卸载" : formatConsoleBytes(app.sizeBytes))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -295,7 +295,7 @@ struct UninstallerView: View {
                                 Text("关联文件（\(related.count)）")
                                     .font(.headline)
                                 Spacer()
-                                Text(related.isEmpty ? "" : "共 \(formatBytes(related.reduce(0) { $0 + $1.sizeBytes }))")
+                                Text(related.isEmpty ? "" : "共 \(formatConsoleBytes(related.reduce(0) { $0 + $1.sizeBytes }))")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -316,7 +316,7 @@ struct UninstallerView: View {
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                     Spacer()
-                                    Text(formatBytes(file.sizeBytes))
+                                    Text(formatConsoleBytes(file.sizeBytes))
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
@@ -436,7 +436,7 @@ struct SpaceLensView: View {
                 Spacer()
 
                 if let selected = selectedNode {
-                    Text("\(selected.name) · \(formatBytes(selected.sizeBytes))")
+                    Text("\(selected.name) · \(formatConsoleBytes(selected.sizeBytes))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button(role: .destructive) {

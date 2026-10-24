@@ -14,7 +14,7 @@ private enum LensFormat {
     }()
 }
 
-private func formatBytes(_ bytes: Int64) -> String {
+private func formatLensBytes(_ bytes: Int64) -> String {
     LensFormat.fileBytes.string(fromByteCount: bytes)
 }
 
@@ -329,7 +329,7 @@ struct TreemapView: View {
             // 相对亮度能差好几倍
             let textColor = Self.labelColor(hue: hue, saturation: saturation, brightness: brightness)
             let label = child.name
-            let sizeLabel = formatBytes(child.sizeBytes)
+            let sizeLabel = formatLensBytes(child.sizeBytes)
             context.draw(
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
