@@ -268,8 +268,10 @@ final class MonitorModule: NSObject, AppModule {
         // 内容一点点回落时窗口跟着抽动是最刺眼的抖动来源
         guard widthChanged || heightDelta > 0 || -heightDelta > Self.shrinkDeadzone else { return }
         slideAnimation?.stop()
+        // easeInOut 与内容侧 0.28s easeInOut 淡入对齐：窗口扫出与详情淡入
+        // 同一节奏收尾，避免两套曲线在动画首尾互相追赶
         (slideAnimation, _) = startSlide(panel: panel, from: panel.frame, to: target,
-                                                     curve: .easeIn, duration: 0.28) { [weak self] in
+                                                     curve: .easeInOut, duration: 0.28) { [weak self] in
             // 尺寸落定后刷新子区域注册（窗口 frame 变了，卡片屏幕坐标跟着变）
             self?.updateSubRegions()
         }

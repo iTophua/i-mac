@@ -119,12 +119,14 @@ struct MonitorPanelView: View {
         // 窗口高度由 contentHeight 上报（= 两卡较高者），不再把矮卡拉伸留空底
         HStack(alignment: .top, spacing: MonitorPanelState.gap) {
             if let card = state.selectedCard {
-                // 详情作为左侧并排卡片，从窗口左缘滑入（一级面板左侧滑出）
+                // 详情作为左侧并排卡片，由窗口左缘扫出逐帧"揭开"（见下方
+                // topTrailing 锚定说明）；过渡只留淡入——若再叠 .move 滑入，
+                // 会与窗口扫出形成两套相对运动，两卡都在漂，就是抖动的来源
                 DetailPanel(card: card, collector: collector)
                     .frame(width: MonitorPanelState.detailWidth)
                     .background(CMM.backgroundGradient)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(.opacity)
                     // 卡片全局 frame 上报（截图子区域检测用）
                     .background(cardFrameReporter { state.detailCardFrame = $0 })
                     .onDisappear { state.detailCardFrame = nil }
@@ -135,7 +137,12 @@ struct MonitorPanelView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        // 锚定右缘：窗口 frame 动画期间逐帧变宽，内容若居中对齐，两张卡会
+        // 围绕移动中的窗口中心被反复重排（一级卡漂移半张详情宽 + 详情自身
+        // 过渡滑动，两套运动叠加 = 抖动）。锚右后一级卡在有/无详情两种布局
+        // 下屏幕位置完全不动，详情只是被窗口左缘逐帧揭开，排版与窗口宽度无关。
+        // 溢出部分（窗口还窄时的详情）被窗口边界自然裁掉
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .dsAnimate(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
         .environment(\.colorScheme, .dark)
