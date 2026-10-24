@@ -21,12 +21,16 @@ enum SpeedTestService {
         case upload(liveMbps: Double)
     }
 
-    private static let downEndpoint = URL(string: "https://speed.cloudflare.com/__down?bytes=100000000")!
     private static let upEndpoint = URL(string: "https://speed.cloudflare.com/__up")!
 
     /// 下行窗口：6 路并行 × 6 秒
     private static let downloadStreams = 6
     private static let downloadWindow: Int64 = 6
+    /// 下行单请求块大小（25MB）：实测 2026-10 起 Cloudflare 对
+    /// bytes=100000000 的单请求直接回 403（原实现每路固定 100MB，六路
+    /// 全灭、零字节收场 →"测速不可用"）。25MB 实测放行；快线路把单块
+    /// 读完就补发新块（见 measureDownload），管道保持满载
+    private static let downloadChunk: Int64 = 25_000_000
     /// 一次测速的下行总字节预算（250MB）。
     ///
     /// 为什么要有上限：窗口是按时间定的，6 路 × 6 秒在千兆线路上要吞掉
@@ -93,11 +97,18 @@ enum SpeedTestService {
         // ephemeral 避免这次测速的几百 MB 数据进 URLCache
         let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
         let start = DispatchTime.now().uptimeNanoseconds
-        // 单路请求 100MB：足够大，6 秒内不会被"读完了没事干"的间隙打断
-        var request = URLRequest(url: downEndpoint)
-        request.timeoutInterval = TimeInterval(downloadWindow) + 10
-        let tasks = (0..<downloadStreams).map { _ in session.dataTask(with: request) }
-        tasks.forEach { $0.resume() }
+
+        /// 发一路下载请求：块大小取 min(单块, 剩余预算)
+        func launchStream() {
+            let remaining = downloadByteBudget - counter.total
+            guard remaining > 1_000_000 else { return }
+            var request = URLRequest(url: URL(
+                string: "https://speed.cloudflare.com/__down?bytes=\(min(downloadChunk, remaining))"
+            )!)
+            request.timeoutInterval = TimeInterval(downloadWindow) + 10
+            session.dataTask(with: request).resume()
+        }
+        (0..<downloadStreams).forEach { _ in launchStream() }
 
         // 200ms 一跳：既能把进度推平，又能在预算耗尽时及时止损。
         // 预算最多会让这段时间缩到 1 秒出头（千兆），流量就止在 250MB
@@ -111,13 +122,19 @@ enum SpeedTestService {
             await progress(.download(liveMbps: live),
                            downloadSpan.0 + (downloadSpan.1 - downloadSpan.0) * min(1, frac))
             try await Task.sleep(for: .milliseconds(200))
+            // 补流：单块从 100MB 降到 25MB 后，快线路会在窗口内把单块读空，
+            // 读完的流立即补发新块，保持 6 路满载
+            if seconds < Double(downloadWindow), counter.total < downloadByteBudget {
+                let finishedCount = counter.drainFinished().count
+                for _ in 0..<finishedCount { launchStream() }
+            }
         }
         let bytes = counter.total
         let seconds = elapsedSeconds(since: start)
         // 窗口结束/预算打满后统一作废：剩下的流不必再收，也不必再占带宽
         session.invalidateAndCancel()
-        // 一个字节都没收到 = 这 6 秒里网络根本没通（DNS/连接级失败），
-        // 说"网速 0"是误导，交给调用方报失败
+        // 一个字节都没收到 = 这 6 秒里网络根本没通（DNS/连接级失败，
+        // 或测速端点把请求全拒了）
         guard bytes > 0 else { throw URLError(.cannotConnectToHost) }
         return Double(bytes) * 8 / max(0.2, seconds) / 1_000_000
     }
@@ -178,12 +195,25 @@ enum SpeedTestService {
 /// URLSession 主动把数据块回调给 delegate，一次几十 KB 才动一次锁，
 /// 计数开销与吞吐量无关。
 private final class DownloadCounter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock(initialState: Int64(0))
+    private let lock = OSAllocatedUnfairLock(initialState: (total: Int64(0), finished: [Int]()))
 
-    var total: Int64 { lock.withLock { $0 } }
+    var total: Int64 { lock.withLock { $0.total } }
+
+    /// 取走已完成（成功或失败）的 task 数，供外层补发新流
+    func drainFinished() -> [Int] {
+        lock.withLock { state in
+            let finished = state.finished
+            state.finished = []
+            return finished
+        }
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        lock.withLock { $0 += Int64(data.count) }
+        lock.withLock { $0.total += Int64(data.count) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.withLock { $0.finished.append(Int(task.taskIdentifier)) }
     }
 }
 

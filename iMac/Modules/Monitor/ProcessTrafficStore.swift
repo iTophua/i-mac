@@ -14,7 +14,7 @@ final class ProcessTrafficStore: ObservableObject {
 
     @Published private(set) var entries: [Entry] = []
 
-    private var lastCumulative: [String: (inBytes: Int64, outBytes: Int64, time: Date)] = [:]
+    private var lastCumulative: [String: (inBytes: Int64, outBytes: Int64, time: Date, listed: Bool)] = [:]
     private var timer: Timer?
     /// 上一轮 nettop 是否还没回来
     private var isSampling = false
@@ -57,33 +57,26 @@ final class ProcessTrafficStore: ObservableObject {
 
         for item in cumulative {
             let total = item.inBytes + item.outBytes
-            if let previous = lastCumulative[item.name] {
-                let elapsed = max(1, now.timeIntervalSince(previous.time))
-                let downDelta = max(0, item.inBytes - previous.inBytes)
-                let upDelta = max(0, item.outBytes - previous.outBytes)
-                // 有速率活动或累计可观才展示
-                if downDelta + upDelta > 0 || total > 1_000_000 {
-                    results.append(
-                        Entry(
-                            name: item.name,
-                            downBytesPerSec: Double(downDelta) / elapsed,
-                            upBytesPerSec: Double(upDelta) / elapsed,
-                            cumulativeBytes: total
-                        )
-                    )
-                }
-            } else {
-                // 首次采样：只有累计值
+            let previous = lastCumulative[item.name]
+            let elapsed = previous.map { max(1, now.timeIntervalSince($0.time)) } ?? 10
+            let downDelta = previous.map { max(0, item.inBytes - $0.inBytes) } ?? 0
+            let upDelta = previous.map { max(0, item.outBytes - $0.outBytes) } ?? 0
+            // 上榜门槛：累计超 1MB，或本拍有任何增量。**一旦上榜就留榜**
+            // （速率可归零），直到进程从 nettop 输出里消失——按拍重新过滤
+            // 会让进程在空闲拍闪出、活跃拍闪回，列表一跳一跳
+            var listed = previous?.listed ?? false
+            if total > 1_000_000 || downDelta + upDelta > 0 { listed = true }
+            if listed {
                 results.append(
                     Entry(
                         name: item.name,
-                        downBytesPerSec: 0,
-                        upBytesPerSec: 0,
+                        downBytesPerSec: Double(downDelta) / elapsed,
+                        upBytesPerSec: Double(upDelta) / elapsed,
                         cumulativeBytes: total
                     )
                 )
             }
-            lastCumulative[item.name] = (item.inBytes, item.outBytes, now)
+            lastCumulative[item.name] = (item.inBytes, item.outBytes, now, listed)
         }
 
         // 清理已退出进程

@@ -2228,26 +2228,31 @@ private struct DevicesDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("已连接的设备").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-            let batteries = DevicesInfo.mergedBatteries(collector: collector, bluetoothDevices: bluetoothDevices, bleExtra: bleExtra)
-            if batteries.isEmpty {
+            let batteries = DevicesInfo.mergedBatteries(collector: collector, bleExtra: bleExtra)
+            let items = DevicesInfo.connectedItems(devices: bluetoothDevices, batteries: batteries)
+            if items.isEmpty {
                 CMCard {
                     Text("没有已连接的蓝牙设备。").font(.system(size: 13)).foregroundStyle(CMM.textSub)
                         .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 20)
                 }
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(batteries.sorted(by: { $0.key < $1.key }), id: \.key) { name, percent in
+                    ForEach(items) { item in
                         CMCard {
                             VStack(spacing: 6) {
                                 HStack {
-                                    DeviceGauge(percent: percent, symbol: symbolFor(name))
+                                    DeviceGauge(percent: item.gaugePercent ?? 0, symbol: symbolFor(item.name), known: item.gaugePercent != nil)
                                     Spacer()
-                                    Text("\(percent)%").font(.system(size: 20, weight: .bold))
+                                    if let percent = item.gaugePercent {
+                                        Text("\(percent)%").font(.system(size: 20, weight: .bold))
+                                    } else {
+                                        Text("已连接").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.accent)
+                                    }
                                 }
-                                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                                 HStack(spacing: 4) {
                                     BluetoothGlyph(size: 11, color: CMM.textSub)
-                                    Text("蓝牙").font(.system(size: 12))
+                                    Text(item.batteryDetail ?? "蓝牙").font(.system(size: 11)).monospacedDigit()
                                     Spacer()
                                 }
                                 .foregroundStyle(CMM.textSub)
@@ -2289,6 +2294,15 @@ private struct DevicesDetail: View {
             }.value
             if !prefs.isEmpty { bleExtra = prefs }
             volumes = await Task.detached(priority: .utility) { Self.loadExternalVolumes() }.value
+        }
+        // 设备随 collector 心跳（2s）重枚举：页面开着时新连上的耳机也要
+        // 立刻出现——只在挂载时枚举一次的话，"连接后没显示"就复现了
+        .onReceive(collector.$latest) { _ in
+            Task {
+                bluetoothDevices = await Task.detached(priority: .utility) {
+                    (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).map { BluetoothDeviceInfo(device: $0) }
+                }.value
+            }
         }
     }
 
@@ -2575,18 +2589,22 @@ struct ChartView: View {
     }
 }
 
-/// 蓝牙设备小环形电量
+/// 蓝牙设备小环形电量。known=false（电量未知，如蓝牙音频耳机读不到
+/// 电量）时只画底环和图标，不画误导性的 0% 进度弧
 struct DeviceGauge: View {
     let percent: Int
     let symbol: String
+    var known: Bool = true
 
     var body: some View {
         ZStack {
             Circle().strokeBorder(Color.white.opacity(0.15), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: max(0, min(1, Double(percent) / 100)))
-                .stroke(percent <= 20 ? Color.orange : CMM.green, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+            if known {
+                Circle()
+                    .trim(from: 0, to: max(0, min(1, Double(percent) / 100)))
+                    .stroke(percent <= 20 ? Color.orange : CMM.green, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
             Image(systemName: symbol)
                 .font(.system(size: 12))
                 .accessibilityHidden(true)
@@ -2669,10 +2687,9 @@ enum WiFiInfo {
 
 @MainActor
 enum DevicesInfo {
-    /// HID/plist 电量合并（主面板预览与详情页共用）
+    /// HID/BLE/plist 电量合并（主面板预览与详情页共用）
     static func mergedBatteries(
         collector: MetricsCollector,
-        bluetoothDevices: [BluetoothDeviceInfo] = [],
         bleExtra: [String: Int]? = nil
     ) -> [String: Int] {
         var result = collector.latest.bluetoothBatteries
@@ -2680,6 +2697,57 @@ enum DevicesInfo {
             result[name] = percent
         }
         return result
+    }
+
+    /// 已连接设备展示条目：电量可未知（读得到就显示，读不到也不能
+    /// 让设备从列表里消失——"耳机连上了却看不到"比"电量未知"糟糕得多）
+    struct ConnectedDeviceItem: Identifiable {
+        var id: String { name }
+        let name: String
+        /// 仪表盘百分比（左右耳取较低值）；nil = 电量未知
+        let gaugePercent: Int?
+        /// 电量明细（AirPods 的"左 80 · 右 75 · 仓 100"）；nil = 未知
+        let batteryDetail: String?
+    }
+
+    /// 以 IOBluetooth 连接态为准合并展示条目：电量按设备名在 HID/BLE/
+    /// plist 合并结果里找；AirPods 风格的「名 左/右/仓」三键折叠成一张卡
+    static func connectedItems(
+        devices: [BluetoothDeviceInfo],
+        batteries: [String: Int]
+    ) -> [ConnectedDeviceItem] {
+        var items: [ConnectedDeviceItem] = []
+        var consumed = Set<String>()
+
+        for device in devices where device.isConnected {
+            let name = device.displayName
+            var gauge: Int?
+            var detail: String?
+            if let single = batteries[name] {
+                gauge = single
+            } else {
+                let left = batteries["\(name) 左"]
+                let right = batteries["\(name) 右"]
+                let casing = batteries["\(name) 仓"]
+                if let l = left, let r = right {
+                    gauge = min(l, r)
+                    var text = "左 \(l) · 右 \(r)"
+                    if let c = casing, c > 0 { text += " · 仓 \(c)" }
+                    detail = text
+                }
+                ["左", "右", "仓"].forEach { consumed.insert("\(name) \($0)") }
+            }
+            consumed.insert(name)
+            items.append(ConnectedDeviceItem(name: name, gaugePercent: gauge, batteryDetail: detail))
+        }
+
+        // 读到了电量但 IOBluetooth 没列为已连接的（HID 缓存残留等少见
+        // 情况）：照旧展示，不丢信息
+        for (name, percent) in batteries
+        where !consumed.contains(name) && !consumed.contains(where: { name.hasPrefix($0 + " ") }) {
+            items.append(ConnectedDeviceItem(name: name, gaugePercent: percent, batteryDetail: nil))
+        }
+        return items.sorted { $0.name < $1.name }
     }
 }
 
