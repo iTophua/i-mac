@@ -33,6 +33,21 @@ final class MonitorPanelState: ObservableObject {
     @Published var mainCardFrame: CGRect?
     @Published var detailCardFrame: CGRect?
 
+    /// 各详情页的自然高度（页面自报，数据变化后更新为新值）。详情卡内容
+    /// 高度固定取「已见页面的最大值」：换卡时卡片高度完全不动、窗口不重排
+    /// ——高度落差是换卡抖动屡治不绝的根源，这里从根上消灭它。代价是较矮
+    /// 的页底部留白（CleanMyMac 式固定高度详情栏）。floor 单调不减：窗口
+    /// 变高瞬时补足（透明区不可见），因此不存在任何需要动画对齐的高度突变
+    var detailPageHeights: [Card: CGFloat] = [:]
+
+    var detailFloorHeight: CGFloat? { detailPageHeights.values.max() }
+
+    func noteDetailPageHeight(_ height: CGFloat, for card: Card) {
+        guard height > 0 else { return }
+        let old = detailPageHeights[card] ?? 0
+        if abs(old - height) > 0.5 { detailPageHeights[card] = height }
+    }
+
     /// 趋势图时间范围：主面板与各详情页共用同一选择。
     /// 放在这里而不是各视图的 @State：用户在 CPU 详情里切到 6 小时后，
     /// 主面板或换到内存详情时应该看到同一个范围，而不是每处各记一份。

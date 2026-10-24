@@ -261,6 +261,11 @@ final class MonitorModule: NSObject, AppModule {
               panelState.contentHeight > 100 else { return }
         let expanded = panelState.selectedCard != nil
         let target = desiredFrame(height: panelState.contentHeight, expanded: expanded, in: screen)
+        // 诊断日志：换卡若仍有抖动，用 `log show --predicate 'eventMessage
+        // contains "[MonitorDebug]"' --last 2m` 看究竟是哪次 resize 在动
+        NSLog("[MonitorDebug] resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
+              panel.frame.width, target.width, panel.frame.height, target.height,
+              panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight)
 
         let widthChanged = abs(target.width - panel.frame.width) > 0.5
         let heightDelta = target.height - panel.frame.height
