@@ -1807,6 +1807,9 @@ private struct NetworkDetail: View {
     @State private var connectedSince = Date()
     @State private var speedTestRunning = false
     @State private var speedTestProgress: Double = 0
+    /// 测速阶段文案与实时速率（服务层 @MainActor 回调直接写入，天然有序）
+    @State private var speedTestPhaseLabel = ""
+    @State private var speedTestLiveMbps: Double = 0
     @State private var speedTestResult: SpeedTestService.Result?
     @State private var speedTestFailed = false
     /// 按进程网络流量（可见期间 10s 采样；与电池详情各持一份——两个详情页
@@ -1940,6 +1943,8 @@ private struct NetworkDetail: View {
                     SpeedtestGauge(
                         running: speedTestRunning,
                         progress: speedTestProgress,
+                        phaseLabel: speedTestPhaseLabel,
+                        liveMbps: speedTestLiveMbps,
                         result: speedTestResult
                     ) {
                         startSpeedTest()
@@ -1965,7 +1970,7 @@ private struct NetworkDetail: View {
                                 .font(.system(size: 11)).foregroundStyle(Color.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if speedTestRunning {
-                            Text("\(speedTestPhase)… \(Int(speedTestProgress * 100))%")
+                            Text("\(speedTestPhaseLabel)… \(Int(speedTestProgress * 100))%")
                                 .font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
                         }
                     }
@@ -1973,10 +1978,6 @@ private struct NetworkDetail: View {
                 }
             }
         }
-    }
-
-    private var speedTestPhase: String {
-        speedTestProgress < 0.5 ? "正在测下载" : "正在测上传"
     }
 
     /// 测速完成后的适用性清单（CleanMyMac：按下载速率判断各用途）
@@ -2050,12 +2051,27 @@ private struct NetworkDetail: View {
         guard !speedTestRunning else { return }
         speedTestRunning = true
         speedTestProgress = 0
+        speedTestPhaseLabel = "正在测延迟"
+        speedTestLiveMbps = 0
         speedTestResult = nil
         speedTestFailed = false
         Task {
             do {
-                let result = try await SpeedTestService.run { p in
-                    Task { @MainActor in speedTestProgress = p }
+                // 回调本身就是 @MainActor：直接写 @State，逐次有序，
+                // 也不再有非结构化 Task 把上一场的 1.0 落到这一场的竞态
+                let result = try await SpeedTestService.run { phase, p in
+                    speedTestProgress = p
+                    switch phase {
+                    case .ping:
+                        speedTestPhaseLabel = "正在测延迟"
+                        speedTestLiveMbps = 0
+                    case .download(let live):
+                        speedTestPhaseLabel = "正在测下载"
+                        speedTestLiveMbps = live
+                    case .upload(let live):
+                        speedTestPhaseLabel = "正在测上传"
+                        speedTestLiveMbps = live
+                    }
                 }
                 speedTestResult = result
             } catch {
@@ -2074,6 +2090,11 @@ private struct NetworkDetail: View {
 private struct SpeedtestGauge: View {
     let running: Bool
     let progress: Double
+    /// 测速阶段文案（正在测延迟/下载/上传），由服务层阶段驱动
+    let phaseLabel: String
+    /// 当前阶段实时速率（Mbps）。>0 时中心显示实时速率而非百分比——
+    /// 数字随吞吐跳动才是测速该有的样子，纯百分比在快线路上闪一下就完
+    let liveMbps: Double
     let result: SpeedTestService.Result?
     let action: () -> Void
 
@@ -2115,7 +2136,8 @@ private struct SpeedtestGauge: View {
     /// 仪表按钮的朗读文案（随阶段变化）
     private var spokenLabel: String {
         if running {
-            return "正在测速，已完成 \(Int(progress * 100))%"
+            let rate = liveMbps > 0.5 ? "，当前 \(Int(liveMbps.rounded())) Mbps" : ""
+            return "\(phaseLabel.isEmpty ? "正在测速" : phaseLabel)\(rate)，已完成 \(Int(progress * 100))%"
         }
         if let r = result, r.downloadMbps > 0 {
             return "重新测速，上次下载 \(Int(r.downloadMbps.rounded())) Mbps"
@@ -2127,9 +2149,18 @@ private struct SpeedtestGauge: View {
     private var centerContent: some View {
         if running {
             VStack(spacing: 2) {
-                Text("\(Int(progress * 100))%")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text(progress < 0.5 ? "正在测下载" : "正在测上传")
+                if liveMbps > 0.5 {
+                    // 实时速率为主角（延迟阶段还没有速率，退回百分比）
+                    Text("\(Int(liveMbps.rounded()))")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("Mbps").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                } else {
+                    Text("\(Int(progress * 100))%")
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                Text(phaseLabel.isEmpty ? "测速中" : phaseLabel)
                     .font(.system(size: 11)).foregroundStyle(CMM.textSub)
             }
         } else if let r = result, r.downloadMbps > 0 {

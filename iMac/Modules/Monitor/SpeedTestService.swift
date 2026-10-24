@@ -14,6 +14,13 @@ enum SpeedTestService {
         var testedAt: Date
     }
 
+    /// 测速阶段（实时速率随阶段携带，供 UI 展示当前速率）
+    enum Phase: Equatable {
+        case ping
+        case download(liveMbps: Double)
+        case upload(liveMbps: Double)
+    }
+
     private static let downEndpoint = URL(string: "https://speed.cloudflare.com/__down?bytes=100000000")!
     private static let upEndpoint = URL(string: "https://speed.cloudflare.com/__up")!
 
@@ -32,11 +39,19 @@ enum SpeedTestService {
     private static let uploadStreams = 4
     private static let uploadBodySize = 8_000_000
 
-    /// 执行完整测速；progress 回调 0–1
-    static func run(progress: @escaping (Double) -> Void) async throws -> Result {
+    /// 整体进度分段：延迟 0–8%、下行 8–62%、上行 62–98%，收尾 100%
+    private static let pingSpan = (0.0, 0.08)
+    private static let downloadSpan = (0.08, 0.62)
+    private static let uploadSpan = (0.62, 0.98)
+
+    /// 执行完整测速；progress 在主线程回调（阶段 + 整体进度 0–1）。
+    /// @MainActor 闭包由调用方直接写 @State——逐次回调天然有序，
+    /// 不再需要每跳包一层非结构化 Task（上一次运行末尾的 1.0 可能
+    /// 落在下一次运行的 0 之后，把整场进度顶到 100% 的竞态就出在那）
+    static func run(progress: @escaping @MainActor (Phase, Double) -> Void) async throws -> Result {
         // 1. 延迟：两次小请求取均值
         var pings: [Double] = []
-        for _ in 0..<2 {
+        for i in 0..<2 {
             let start = Date()
             var request = URLRequest(url: URL(string: "https://speed.cloudflare.com/__down?bytes=1")!)
             request.timeoutInterval = 5
@@ -44,17 +59,17 @@ enum SpeedTestService {
             if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
                 pings.append(Date().timeIntervalSince(start) * 1000)
             }
-            progress(0.05 * Double(pings.count))
+            await progress(.ping, pingSpan.0 + (pingSpan.1 - pingSpan.0) * Double(i + 1) / 2)
         }
         let ping = pings.isEmpty ? -1 : pings.average()
 
         // 2. 下行：并行流式读取，固定窗口聚合
         let downloadMbps = try await measureDownload(progress: progress)
-        progress(0.7)
 
         // 3. 上行：并行 POST
-        let uploadMbps = try await measureUpload()
-        progress(1.0)
+        let uploadMbps = try await measureUpload(progress: progress)
+
+        await progress(.upload(liveMbps: uploadMbps), 1.0)
 
         let result = Result(
             pingMillis: ping,
@@ -69,7 +84,10 @@ enum SpeedTestService {
     /// 并行下载测速：6 路同时开流，到窗口结束或字节预算耗尽即整体收手。
     ///
     /// 计数交给 `DownloadCounter` 而不是自己逐字节读，理由见那里。
-    private static func measureDownload(progress: @escaping (Double) -> Void) async throws -> Double {
+    /// 进度取「时间占比」与「字节预算占比」的较大者：快线路按预算走满
+    /// （时间窗口还没到就收工，纯按时间进度会卡在两成直接跳 70%），
+    /// 慢线路按时间走满，两边都能平滑到段尾
+    private static func measureDownload(progress: @escaping @MainActor (Phase, Double) -> Void) async throws -> Double {
         let counter = DownloadCounter()
         // 独立 session：必须自己持有 delegate 才能按数据块计数；
         // ephemeral 避免这次测速的几百 MB 数据进 URLCache
@@ -87,12 +105,15 @@ enum SpeedTestService {
             let seconds = elapsedSeconds(since: start)
             if seconds >= Double(downloadWindow) { break }
             if counter.total >= downloadByteBudget { break }
-            progress(0.1 + min(1, seconds / Double(downloadWindow)) * 0.6)
+            let bytes = counter.total
+            let live = Double(bytes) * 8 / max(0.2, seconds) / 1_000_000
+            let frac = max(seconds / Double(downloadWindow), Double(bytes) / Double(downloadByteBudget))
+            await progress(.download(liveMbps: live),
+                           downloadSpan.0 + (downloadSpan.1 - downloadSpan.0) * min(1, frac))
             try await Task.sleep(for: .milliseconds(200))
         }
         let bytes = counter.total
         let seconds = elapsedSeconds(since: start)
-        progress(0.7)
         // 窗口结束/预算打满后统一作废：剩下的流不必再收，也不必再占带宽
         session.invalidateAndCancel()
         // 一个字节都没收到 = 这 6 秒里网络根本没通（DNS/连接级失败），
@@ -105,10 +126,29 @@ enum SpeedTestService {
         Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
     }
 
-    /// 并行上传：每路 8MB，取聚合速率
-    private static func measureUpload() async throws -> Double {
+    /// 并行上传：每路 8MB，取聚合速率。已发字节经 delegate 累计，
+    /// 进度与实时速率由 ticker 按 200ms 汇报（原先上传全程无进度回调，
+    /// 慢上行时界面死停在上一段末尾直到瞬跳 100%）
+    private static func measureUpload(progress: @escaping @MainActor (Phase, Double) -> Void) async throws -> Double {
+        let counter = UploadCounter()
+        let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
         let body = Data(repeating: 0x61, count: uploadBodySize)
-        let start = Date()
+        let totalBytes = Int64(uploadBodySize * uploadStreams)
+        let start = DispatchTime.now().uptimeNanoseconds
+
+        let ticker = Task {
+            while !Task.isCancelled {
+                let sent = counter.sent
+                let seconds = elapsedSeconds(since: start)
+                let live = Double(sent) * 8 / max(0.2, seconds) / 1_000_000
+                let frac = min(1, Double(sent) / Double(totalBytes))
+                await progress(.upload(liveMbps: live),
+                               uploadSpan.0 + (uploadSpan.1 - uploadSpan.0) * frac)
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        defer { ticker.cancel() }
+
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 0..<uploadStreams {
                 group.addTask {
@@ -116,7 +156,7 @@ enum SpeedTestService {
                     request.httpMethod = "POST"
                     request.httpBody = body
                     request.timeoutInterval = 60
-                    let (_, response) = try await URLSession.shared.data(for: request)
+                    let (_, response) = try await session.data(for: request)
                     guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                         throw URLError(.badServerResponse)
                     }
@@ -124,8 +164,9 @@ enum SpeedTestService {
             }
             try await group.waitForAll()
         }
-        let seconds = max(0.05, Date().timeIntervalSince(start))
-        return Double(uploadBodySize * uploadStreams) * 8 / seconds / 1_000_000
+        session.finishTasksAndInvalidate()
+        let seconds = max(0.05, elapsedSeconds(since: start))
+        return Double(totalBytes) * 8 / seconds / 1_000_000
     }
 }
 
@@ -143,6 +184,18 @@ private final class DownloadCounter: NSObject, URLSessionDataDelegate, @unchecke
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.withLock { $0 += Int64(data.count) }
+    }
+}
+
+/// 上行测速的已发字节累加器（与 DownloadCounter 同理：delegate 聚合，
+/// 计数开销与吞吐量无关）
+private final class UploadCounter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock(initialState: Int64(0))
+
+    var sent: Int64 { lock.withLock { $0 } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        lock.withLock { $0 += bytesSent }
     }
 }
 
