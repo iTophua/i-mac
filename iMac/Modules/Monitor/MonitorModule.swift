@@ -26,9 +26,23 @@ final class MonitorModule: NSObject, AppModule {
     private var slideDelegates: [SlideAnimationDelegate] = []
     private var stateObservation: AnyCancellable?
     private var heightObservation: AnyCancellable?
+    /// 可用高度变化（换屏/分辨率）→ 画布高度跟随重锚
+    private var canvasObservation: AnyCancellable?
     private var outsideClickMonitors: [Any] = []
     /// 键盘导航监听（Esc 收起 / ↑↓ 切卡）
     private var keyMonitors: [Any] = []
+
+    /// 临时诊断：动画链路事件落盘（复现面板动画问题用，稳定后移除）
+    static func dbg(_ msg: String) {
+        let ts = Date().timeIntervalSince1970
+        let line = String(format: "%.3f %@\n", ts, msg)
+        if let h = FileHandle(forWritingAtPath: "/tmp/imac_monitor_dbg.log") {
+            h.seekToEndOfFile()
+            h.write(Data(line.utf8))
+        } else {
+            try? line.write(toFile: "/tmp/imac_monitor_dbg.log", atomically: true, encoding: .utf8)
+        }
+    }
     /// 屏幕参数变化监听（分辨率调整、外接屏拔插、菜单栏换屏）
     private var screenObserver: Any?
     /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发
@@ -51,7 +65,8 @@ final class MonitorModule: NSObject, AppModule {
         stateObservation = panelState.$selectedCard
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
+            .sink { [weak self] card in
+                Self.dbg("sink selectedCard → \(String(describing: card))")
                 // 延后一拍：等 SwiftUI 提交新选中态并上报新高度，宽高尽量一次动画到位
                 DispatchQueue.main.async { self?.resizePanelForDetail() }
             }
@@ -61,6 +76,12 @@ final class MonitorModule: NSObject, AppModule {
             .sink { [weak self] height in
                 guard height > 100 else { return }
                 self?.resizePanelForDetail()
+            }
+        canvasObservation = panelState.$availableHeight
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.layoutCanvas()
             }
 
         CommandRegistry.shared.register(
@@ -75,9 +96,11 @@ final class MonitorModule: NSObject, AppModule {
             }
         )
         // 深链 monitor.panel.card: imac://monitor.panel-card?card=storage
+        // （URL 路由把 host 的 "-" 全替换成 "."，命令 ID 必须用点号才能对上；
+        // 原来注册成 "monitor.panel-card" 导致深链静默空转）
         CommandRegistry.shared.register(
             CommandRegistry.Command(
-                id: "monitor.panel-card",
+                id: "monitor.panel.card",
                 title: "监控面板·直达详情",
                 subtitle: "监控模块 · 打开面板并选中卡片",
                 symbolName: "square.grid.2x2",
@@ -88,6 +111,7 @@ final class MonitorModule: NSObject, AppModule {
                     ?? MonitorPanelState.Card.allCases.first(where: { $0.rawValue.contains(raw) })
                     ?? .storage
                 UserDefaults.standard.removeObject(forKey: "monitor.pendingCard")
+                Self.dbg("cmd panel-card raw=\(raw) visible=\(self?.panel?.isVisible ?? false)")
                 // 面板关着才弹出（开着时仅切换选中卡片，不触发 toggle 关闭）
                 if self?.panel?.isVisible != true {
                     self?.presentPanel(from: nil)
@@ -101,6 +125,7 @@ final class MonitorModule: NSObject, AppModule {
         panelState.selectedCard = nil
         stateObservation?.cancel()
         heightObservation?.cancel()
+        canvasObservation?.cancel()
         removeKeyHandling()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
@@ -124,6 +149,7 @@ final class MonitorModule: NSObject, AppModule {
     }
 
     func presentPanel(from button: NSStatusBarButton?) {
+        Self.dbg("presentPanel visible=\(panel?.isVisible ?? false) isClosing=\(isClosing) presenting=\(isPresenting)")
         // 自愈：关闭流程被中断导致 isClosing 卡死而面板实际已隐藏时，直接复位
         if isClosing, panel?.isVisible != true {
             isClosing = false
@@ -181,15 +207,24 @@ final class MonitorModule: NSObject, AppModule {
             : MonitorPanelState.mainWidth
     }
 
+    /// 固定画布宽度（永远按展开态取最大值）。画布锚在窗口右上角、尺寸恒定：
+    /// 窗口 frame 的任何变化只裁切画布可见范围，不改变 SwiftUI 的布局尺寸。
+    /// 这是动画正确性的根基——宿主视图一旦 resize（哪怕瞬时），进行中的
+    /// SwiftUI 过渡会被直接拍到终点（实测：展开时窗口 430→870 的瞬时展宽
+    /// 在过渡开始 20ms 后把它打成了跳现）
+    private static var canvasWidth: CGFloat {
+        MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
+    }
+
     private func makeMainPanel() -> NSPanel {
         let screen = hostScreen ?? NSScreen.main ?? NSScreen.screens.first!
         // 先把「天花板」告诉视图再排版：首帧就要知道可用高度，否则第一帧按无限高
         // 排版、拿到真正窗口高度后再被拉回，会看到一次明显的高度跳动
         panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
         let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
-        host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))
-        // 高度自适应：宽度固定，取内容理想高度作为首帧兜底，
-        // 真正生效的是随后 contentHeight 的上报（视图 GeometryReader）
+        // 画布固定为展开态最大尺寸（宽度恒定 canvasWidth，高度=可用高度上限），
+        // 首帧只用来量内容高度；窗口尺寸走 desiredFrame，与画布无关
+        host.setFrameSize(NSSize(width: Self.canvasWidth, height: panelState.availableHeight))
         let height = max(Self.minHeight, host.fittingSize.height)
         panelState.contentHeight = height
         let frame = desiredFrame(height: height, expanded: false, in: screen)
@@ -203,11 +238,32 @@ final class MonitorModule: NSObject, AppModule {
         if #available(macOS 15.0, *) {
             host.sizingOptions = []
         }
-        host.frame = NSRect(origin: .zero, size: frame.size)
-        host.autoresizingMask = [.width, .height]
-        panel.contentView = host
+        // 画布装进容器、锚窗口右上角（AppKit 坐标原点在左下：x 右对齐、y 顶对齐
+        // 都意味着起始坐标取负值）。容器随窗口伸缩，画布尺寸恒定——窗口任何
+        // resize 都只移动画布原点（纯平移，不打断 SwiftUI 动画），不改布局尺寸
+        let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        container.autoresizingMask = [.width, .height]
+        host.autoresizingMask = [.minXMargin, .minYMargin] // 左/下边距弹性 = 尺寸恒定锚右上
+        container.addSubview(host)
+        panel.contentView = container
+        layoutCanvas()
         installScreenChangeObservation()
         return panel
+    }
+
+    /// 按当前窗口与可用高度把画布重新锚到右上角（画布尺寸恒定，只挪原点）
+    private func layoutCanvas() {
+        guard let panel,
+              let container = panel.contentView,
+              let host = container.subviews.first else { return }
+        let canvasH = max(panelState.availableHeight, Self.minHeight)
+        let b = container.bounds
+        host.frame = NSRect(
+            x: b.width - Self.canvasWidth,
+            y: b.height - canvasH,
+            width: Self.canvasWidth,
+            height: canvasH
+        )
     }
 
     private func configure(_ panel: NSPanel) {
@@ -271,6 +327,9 @@ final class MonitorModule: NSObject, AppModule {
         NSLog("[MonitorDebug] resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
               panel.frame.width, target.width, panel.frame.height, target.height,
               panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight)
+        Self.dbg(String(format: "resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
+                        panel.frame.width, target.width, panel.frame.height, target.height,
+                        panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight))
 
         let widthChanged = abs(target.width - panel.frame.width) > 0.5
         let heightDelta = target.height - panel.frame.height
@@ -306,8 +365,7 @@ final class MonitorModule: NSObject, AppModule {
     /// 延后一拍把窗口收到当前状态的目标尺寸：等内容侧动画（收起滑回/
     /// 高度补间，均 0.28s）静止后再落位，避免中途收窗切出生硬边缘；
     /// settle 前窗口偏大部分是透明区，不可见
-    private func scheduleFrameSettle() {
-        heightSettleTask?.cancel()
+    private func scheduleFrameSettle() {        heightSettleTask?.cancel()
         heightSettleTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 420_000_000)
             guard !Task.isCancelled else { return }
@@ -484,6 +542,7 @@ final class MonitorModule: NSObject, AppModule {
 
     private func closePanel(animated: Bool = true) {
         guard !isClosing else { return }
+        Self.dbg("closePanel animated=\(animated) visible=\(panel?.isVisible ?? false)")
         isClosing = true
         heightSettleTask?.cancel()
         removeKeyHandling()
