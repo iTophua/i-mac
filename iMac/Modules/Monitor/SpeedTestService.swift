@@ -14,13 +14,25 @@ enum SpeedTestService {
         var testedAt: Date
     }
 
-    /// 测速阶段（实时速率随阶段携带，供 UI 展示当前速率）
+    /// 测速阶段（实时速率/延迟随阶段携带，供 UI 展示当前数值；
+    /// 中心展示从不用百分比——数字必须是速率或延迟本身）
     enum Phase: Equatable {
-        case ping
+        case ping(latestMillis: Double?)
         case download(liveMbps: Double)
         case upload(liveMbps: Double)
     }
 
+    /// 下行数据源：国内镜像优先。Cloudflare 在国内线路上经常只有几
+    /// Mbps——那是国际链路的瓶颈，不是用户带宽（本机实测同一时刻：
+    /// 清华镜像 60Mbps vs Cloudflare 10Mbps）。镜像站走 HTTP Range
+    /// 分块拉取 ubuntu ISO 的片段，不会下载整个文件。
+    /// 镜像文件被移除（404）或被网络拦截时自动落到 Cloudflare
+    private static let mirrorFile = URL(
+        string: "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/22.04/ubuntu-22.04.5-desktop-amd64.iso"
+    )!
+    /// 镜像文件大致大小（Range 偏移随机采样用，不要求精确）
+    private static let mirrorFileLength: Int64 = 4_600_000_000
+    private static let cloudflareDown = URL(string: "https://speed.cloudflare.com/__down")!
     private static let upEndpoint = URL(string: "https://speed.cloudflare.com/__up")!
 
     /// 下行窗口：6 路并行 × 6 秒
@@ -39,9 +51,8 @@ enum SpeedTestService {
     /// 里 TCP 还在慢启动，所以这条预算会在万兆线路上让测值偏低一两成，
     /// 这是"少耗流量"换来的误差，方向上是保守的
     private static let downloadByteBudget: Int64 = 250_000_000
-    /// 上行：4 路并行 × 8MB
+    /// 上行：4 路并行，单路数据量按探测速率自适应（见 measureUpload）
     private static let uploadStreams = 4
-    private static let uploadBodySize = 8_000_000
 
     /// 整体进度分段：延迟 0–8%、下行 8–62%、上行 62–98%，收尾 100%
     private static let pingSpan = (0.0, 0.08)
@@ -59,11 +70,15 @@ enum SpeedTestService {
             let start = Date()
             var request = URLRequest(url: URL(string: "https://speed.cloudflare.com/__down?bytes=1")!)
             request.timeoutInterval = 5
+            var latest: Double? = nil
             let (_, response) = try await URLSession.shared.data(for: request)
             if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
-                pings.append(Date().timeIntervalSince(start) * 1000)
+                let ms = Date().timeIntervalSince(start) * 1000
+                pings.append(ms)
+                latest = ms
             }
-            await progress(.ping, pingSpan.0 + (pingSpan.1 - pingSpan.0) * Double(i + 1) / 2)
+            await progress(.ping(latestMillis: latest),
+                           pingSpan.0 + (pingSpan.1 - pingSpan.0) * Double(i + 1) / 2)
         }
         let ping = pings.isEmpty ? -1 : pings.average()
 
@@ -92,28 +107,53 @@ enum SpeedTestService {
     /// （时间窗口还没到就收工，纯按时间进度会卡在两成直接跳 70%），
     /// 慢线路按时间走满，两边都能平滑到段尾
     private static func measureDownload(progress: @escaping @MainActor (Phase, Double) -> Void) async throws -> Double {
+        // 镜像源先行；2 秒零字节（被拦/404）自动整体切到 Cloudflare 重测，
+        // 窗口重新计时
+        if let mbps = try await runDownloadWindow(useMirror: true, progress: progress) {
+            return mbps
+        }
+        guard let mbps = try await runDownloadWindow(useMirror: false, progress: progress, allowFallback: false) else {
+            throw URLError(.cannotConnectToHost)
+        }
+        return mbps
+    }
+
+    /// 一个完整下行窗口。返回 nil = 该源不可用（应切源重测）
+    private static func runDownloadWindow(
+        useMirror: Bool,
+        progress: @escaping @MainActor (Phase, Double) -> Void,
+        allowFallback: Bool = true
+    ) async throws -> Double? {
         let counter = DownloadCounter()
-        // 独立 session：必须自己持有 delegate 才能按数据块计数；
-        // ephemeral 避免这次测速的几百 MB 数据进 URLCache
         let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
         let start = DispatchTime.now().uptimeNanoseconds
 
-        /// 发一路下载请求：块大小取 min(单块, 剩余预算)
         func launchStream() {
             let remaining = downloadByteBudget - counter.total
             guard remaining > 1_000_000 else { return }
-            var request = URLRequest(url: URL(
-                string: "https://speed.cloudflare.com/__down?bytes=\(min(downloadChunk, remaining))"
-            )!)
+            let length = min(downloadChunk, remaining)
+            var request: URLRequest
+            if useMirror {
+                // 随机偏移采样镜像文件片段：避开 CDN 边缘的缓存热点，
+                // 也让多路流各自拉不同片段
+                let offset = Int64.random(in: 0..<(mirrorFileLength - length))
+                request = URLRequest(url: mirrorFile)
+                request.setValue("bytes=\(offset)-\(offset + length - 1)", forHTTPHeaderField: "Range")
+            } else {
+                request = URLRequest(url: URL(string: "\(cloudflareDown.absoluteString)?bytes=\(length)")!)
+            }
             request.timeoutInterval = TimeInterval(downloadWindow) + 10
             session.dataTask(with: request).resume()
         }
         (0..<downloadStreams).forEach { _ in launchStream() }
 
-        // 200ms 一跳：既能把进度推平，又能在预算耗尽时及时止损。
-        // 预算最多会让这段时间缩到 1 秒出头（千兆），流量就止在 250MB
         while true {
             let seconds = elapsedSeconds(since: start)
+            // 源不可用的判据：2 秒仍零字节（DNS/被拦/404 都表现为收不到数据）
+            if allowFallback, counter.total == 0, seconds > 2.0 {
+                session.invalidateAndCancel()
+                return nil
+            }
             if seconds >= Double(downloadWindow) { break }
             if counter.total >= downloadByteBudget { break }
             let bytes = counter.total
@@ -122,8 +162,6 @@ enum SpeedTestService {
             await progress(.download(liveMbps: live),
                            downloadSpan.0 + (downloadSpan.1 - downloadSpan.0) * min(1, frac))
             try await Task.sleep(for: .milliseconds(200))
-            // 补流：单块从 100MB 降到 25MB 后，快线路会在窗口内把单块读空，
-            // 读完的流立即补发新块，保持 6 路满载
             if seconds < Double(downloadWindow), counter.total < downloadByteBudget {
                 let finishedCount = counter.drainFinished().count
                 for _ in 0..<finishedCount { launchStream() }
@@ -131,11 +169,12 @@ enum SpeedTestService {
         }
         let bytes = counter.total
         let seconds = elapsedSeconds(since: start)
-        // 窗口结束/预算打满后统一作废：剩下的流不必再收，也不必再占带宽
         session.invalidateAndCancel()
-        // 一个字节都没收到 = 这 6 秒里网络根本没通（DNS/连接级失败，
-        // 或测速端点把请求全拒了）
-        guard bytes > 0 else { throw URLError(.cannotConnectToHost) }
+        guard bytes > 0 else {
+            // 兜底源也拿不到任何字节才是真失败；否则 throw 交给调用方报错
+            if allowFallback { return nil }
+            throw URLError(.cannotConnectToHost)
+        }
         return Double(bytes) * 8 / max(0.2, seconds) / 1_000_000
     }
 
@@ -143,14 +182,27 @@ enum SpeedTestService {
         Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
     }
 
-    /// 并行上传：每路 8MB，取聚合速率。已发字节经 delegate 累计，
-    /// 进度与实时速率由 ticker 按 200ms 汇报（原先上传全程无进度回调，
-    /// 慢上行时界面死停在上一段末尾直到瞬跳 100%）
+    /// 上行：先 1MB 探测速率，再按速率定总量（目标 6 秒左右发完，
+    /// 4–32MB 之间）——固定 32MB 在慢上行（如 3Mbps）上要跑一分多钟，
+    /// 超时收场就是"测到一半没了"。已发字节经 delegate 累计，
+    /// ticker 200ms 汇报进度与实时速率
     private static func measureUpload(progress: @escaping @MainActor (Phase, Double) -> Void) async throws -> Double {
+        // 探测：单路 1MB 的耗时 → 估总量
+        let probeStart = Date()
+        var probe = URLRequest(url: upEndpoint)
+        probe.httpMethod = "POST"
+        probe.httpBody = Data(repeating: 0x61, count: 1_000_000)
+        probe.timeoutInterval = 30
+        _ = try await URLSession.shared.data(for: probe)
+        let probeSeconds = max(0.2, Date().timeIntervalSince(probeStart))
+        let probeMbps = Double(1_000_000) * 8 / probeSeconds / 1_000_000
+        let totalBytes = min(Int64(32_000_000),
+                             max(Int64(4_000_000), Int64(probeMbps * 6.0) * 1_000_000 / 8))
+        let perStream = Int(max(1_000_000, totalBytes / Int64(uploadStreams)))
+
         let counter = UploadCounter()
         let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
-        let body = Data(repeating: 0x61, count: uploadBodySize)
-        let totalBytes = Int64(uploadBodySize * uploadStreams)
+        let body = Data(repeating: 0x61, count: Int(perStream))
         let start = DispatchTime.now().uptimeNanoseconds
 
         let ticker = Task {
@@ -158,7 +210,7 @@ enum SpeedTestService {
                 let sent = counter.sent
                 let seconds = elapsedSeconds(since: start)
                 let live = Double(sent) * 8 / max(0.2, seconds) / 1_000_000
-                let frac = min(1, Double(sent) / Double(totalBytes))
+                let frac = min(1, Double(sent) / Double(perStream * uploadStreams))
                 await progress(.upload(liveMbps: live),
                                uploadSpan.0 + (uploadSpan.1 - uploadSpan.0) * frac)
                 try? await Task.sleep(for: .milliseconds(200))
@@ -183,7 +235,7 @@ enum SpeedTestService {
         }
         session.finishTasksAndInvalidate()
         let seconds = max(0.05, elapsedSeconds(since: start))
-        return Double(totalBytes) * 8 / seconds / 1_000_000
+        return Double(perStream * uploadStreams) * 8 / seconds / 1_000_000
     }
 }
 

@@ -1845,9 +1845,11 @@ private struct NetworkDetail: View {
     @State private var connectedSince = Date()
     @State private var speedTestRunning = false
     @State private var speedTestProgress: Double = 0
-    /// 测速阶段文案与实时速率（服务层 @MainActor 回调直接写入，天然有序）
+    /// 测速阶段文案与实时数值（服务层 @MainActor 回调直接写入，天然有序）。
+    /// 仪表中心只显示速率/延迟本身，从不显示百分比
     @State private var speedTestPhaseLabel = ""
     @State private var speedTestLiveMbps: Double = 0
+    @State private var speedTestPingMillis: Double?
     @State private var speedTestResult: SpeedTestService.Result?
     @State private var speedTestFailed = false
     /// 按进程网络流量（可见期间 10s 采样；与电池详情各持一份——两个详情页
@@ -2007,6 +2009,7 @@ private struct NetworkDetail: View {
                         progress: speedTestProgress,
                         phaseLabel: speedTestPhaseLabel,
                         liveMbps: speedTestLiveMbps,
+                        pingMillis: speedTestPingMillis,
                         result: speedTestResult
                     ) {
                         startSpeedTest()
@@ -2032,7 +2035,7 @@ private struct NetworkDetail: View {
                                 .font(.system(size: 11)).foregroundStyle(Color.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if speedTestRunning {
-                            Text("\(speedTestPhaseLabel)… \(Int(speedTestProgress * 100))%")
+                            Text("\(speedTestPhaseLabel)…")
                                 .font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
                         }
                     }
@@ -2124,9 +2127,10 @@ private struct NetworkDetail: View {
                 let result = try await SpeedTestService.run { phase, p in
                     speedTestProgress = p
                     switch phase {
-                    case .ping:
+                    case .ping(let ms):
                         speedTestPhaseLabel = "正在测延迟"
                         speedTestLiveMbps = 0
+                        if let ms { speedTestPingMillis = ms }
                     case .download(let live):
                         speedTestPhaseLabel = "正在测下载"
                         speedTestLiveMbps = live
@@ -2151,12 +2155,14 @@ private struct NetworkDetail: View {
 
 private struct SpeedtestGauge: View {
     let running: Bool
+    /// 点阵环的点亮进度（仅作环内部使用，中心不显示百分比）
     let progress: Double
     /// 测速阶段文案（正在测延迟/下载/上传），由服务层阶段驱动
     let phaseLabel: String
-    /// 当前阶段实时速率（Mbps）。>0 时中心显示实时速率而非百分比——
-    /// 数字随吞吐跳动才是测速该有的样子，纯百分比在快线路上闪一下就完
+    /// 当前阶段实时速率（Mbps）
     let liveMbps: Double
+    /// 延迟阶段的最新 ping（第一次返回前为 nil）
+    let pingMillis: Double?
     let result: SpeedTestService.Result?
     let action: () -> Void
 
@@ -2198,8 +2204,9 @@ private struct SpeedtestGauge: View {
     /// 仪表按钮的朗读文案（随阶段变化）
     private var spokenLabel: String {
         if running {
-            let rate = liveMbps > 0.5 ? "，当前 \(Int(liveMbps.rounded())) Mbps" : ""
-            return "\(phaseLabel.isEmpty ? "正在测速" : phaseLabel)\(rate)，已完成 \(Int(progress * 100))%"
+            if liveMbps > 0.5 { return "\(phaseLabel)，当前 \(Int(liveMbps.rounded())) Mbps" }
+            if let ms = pingMillis { return "正在测延迟，\(Int(ms)) 毫秒" }
+            return "正在测延迟"
         }
         if let r = result, r.downloadMbps > 0 {
             return "重新测速，上次下载 \(Int(r.downloadMbps.rounded())) Mbps"
@@ -2212,15 +2219,21 @@ private struct SpeedtestGauge: View {
         if running {
             VStack(spacing: 2) {
                 if liveMbps > 0.5 {
-                    // 实时速率为主角（延迟阶段还没有速率，退回百分比）
                     Text("\(Int(liveMbps.rounded()))")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
                     Text("Mbps").font(.system(size: 11)).foregroundStyle(CMM.textSub)
-                } else {
-                    Text("\(Int(progress * 100))%")
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                } else if let ms = pingMillis {
+                    // 延迟阶段显示 ping 值；中心从不用百分比——用户要的
+                    // 是"现在多快"，不是"进行到哪一步"
+                    Text("\(Int(ms))")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                    Text("ms").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                } else {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(CMM.accent)
                 }
                 Text(phaseLabel.isEmpty ? "测速中" : phaseLabel)
                     .font(.system(size: 11)).foregroundStyle(CMM.textSub)
