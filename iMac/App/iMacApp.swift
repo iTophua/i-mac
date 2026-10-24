@@ -1,4 +1,6 @@
 import AppKit
+import Defaults
+import KeyboardShortcuts
 import SwiftUI
 
 /// iMac 主入口。
@@ -27,6 +29,17 @@ final class iMacAppDelegate: AppDelegate {
     override func applicationDidFinishLaunching(_ notification: Notification) {
         // Atoll 完整启动：刘海窗口创建、LockScreen/Music/Shelf 等管理器初始化
         super.applicationDidFinishLaunching(notification)
+
+        // 关停 Atoll 的第二套全局热键。它用 KeyboardShortcuts 库注册，与 iMac
+        // 自研 HotkeyCenter 并行存在且互不知情，键位（⌘⇧P 取色器 / ⌘⇧A 屏幕助手 /
+        // ⌘⇧T 计时器 / ⌘⇧I 展开岛 / ⌘⇧H 速览 / ⌘F1·F2 背光）从不出现在 iMac
+        // 快捷键设置页，只能进 Atoll 原生设置页深层改——实际是幽灵键位：按下去
+        // 不知道是谁响应，还会抢 iMac 截图默认键 ⌘⇧A。全局键位统一交还
+        // HotkeyCenter 一套管理。
+        // 两个开关都要落：Defaults 让 Atoll 设置页的"启用快捷键"同步显示为关
+        // （否则用户随手打开即复活整套键位），isEnabled 是库的全局总闸。
+        Defaults[.enableShortcuts] = false
+        KeyboardShortcuts.isEnabled = false
 
         // 显式装配应用图标：绕过 iconservices 缓存。开发期固定签名路径下系统缓存
         // 不随 icns 更新失效，设置窗口/关于面板/Dock 会一直显示旧图。

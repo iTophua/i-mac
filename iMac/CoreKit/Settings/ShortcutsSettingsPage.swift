@@ -47,6 +47,7 @@ struct ShortcutsSettingsPage: View {
             HotkeyEntry(key: "clipboard.openPanel", title: "剪贴板面板", defaultCombo: KeyCombo(keyCode: VK.v, modifiers: [.command, .shift])),
             HotkeyEntry(key: "screenshot.start", title: "截图", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift])),
             HotkeyEntry(key: "screenshot.quickSave", title: "快速截图保存", defaultCombo: KeyCombo(keyCode: VK.s, modifiers: [.command, .shift])),
+            HotkeyEntry(key: "screenshot.history", title: "截图历史", defaultCombo: KeyCombo(keyCode: VK.l, modifiers: [.command, .shift])),
             HotkeyEntry(key: "translate.selection", title: "划词翻译", defaultCombo: KeyCombo(keyCode: VK.d, modifiers: [.option])),
             HotkeyEntry(key: "translate.screenshot", title: "截图翻译", defaultCombo: KeyCombo(keyCode: VK.s, modifiers: [.option])),
             HotkeyEntry(key: "translate.input", title: "输入翻译", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.option])),
