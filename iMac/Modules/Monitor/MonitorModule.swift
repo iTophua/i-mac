@@ -25,6 +25,10 @@ final class MonitorModule: NSObject, AppModule {
     private var stateObservation: AnyCancellable?
     private var heightObservation: AnyCancellable?
     private var outsideClickMonitors: [Any] = []
+    /// 键盘导航监听（Esc 收起 / ↑↓ 切卡）
+    private var keyMonitors: [Any] = []
+    /// 屏幕参数变化监听（分辨率调整、外接屏拔插、菜单栏换屏）
+    private var screenObserver: Any?
     /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发
     private var isClosing = false
     /// 滑入动画进行中：期间挂起详情扩宽（完成后再对齐尺寸，避免动画互相打断）
@@ -95,6 +99,11 @@ final class MonitorModule: NSObject, AppModule {
         panelState.selectedCard = nil
         stateObservation?.cancel()
         heightObservation?.cancel()
+        removeKeyHandling()
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
         closePanel(animated: false)
         collector.shutdown()
         SubRegionRegistry.set("monitor", [])
@@ -129,25 +138,61 @@ final class MonitorModule: NSObject, AppModule {
     /// 面板卡顶与状态栏的视觉间隔（窗口定位偏移承载，非窗口内边距：
     /// 保证窗口框与可视卡片重合，截图检测/成品不带透明带）
     private static let topGap: CGFloat = 10
+    /// 面板底边与屏幕可视区底边（Dock 上沿）的最小留白
+    private static let bottomMargin: CGFloat = 16
+    /// 面板右缘离屏边的留白
+    private static let rightMargin: CGFloat = 8
+    /// 窗口最小高度：原来写死 480，内容矮时把整块面板硬撑成长条、底部一大片
+    /// 留白。320 只是「概览 + 六张卡」在任何数据下都不至于被压扁的安全下限
+    private static let minHeight: CGFloat = 320
+    /// 高度收缩死区（pt）：存储扫描的 du 结果是渐进回来的，每落地一个目录
+    /// 内容高度都会掉一点，跟着重算窗口会让整块面板连续抖动 1–2pt。
+    /// 收缩才需要死区——变高必须立刻跟上，否则底边会被裁掉，见 resizePanelForDetail
+    private static let shrinkDeadzone: CGFloat = 8
+
+    /// 承载面板的屏幕：**鼠标所在那块**优先。
+    /// 为什么不用 NSScreen.main（键鼠焦点屏）：用户在副屏工作时从托盘或命令面板
+    /// 唤起监控，弹出到主屏要横跨整个桌面；screenWithMouse 才是「用户此刻在看哪块」
+    private var hostScreen: NSScreen? {
+        NSScreen.screenWithMouse ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    /// 按当前状态算出窗口目标 frame（纯函数，滑入与重算共用同一口径，
+    /// 避免两处各自写公式导致「滑到一半高度不对」）
+    private func desiredFrame(height: CGFloat, expanded: Bool, in screen: NSScreen) -> NSRect {
+        let visible = screen.visibleFrame
+        let availableHeight = max(Self.minHeight, visible.height - Self.topGap - Self.bottomMargin)
+        let width = contentWidth(expanded: expanded)
+        let height = max(Self.minHeight, min(height, availableHeight))
+        return NSRect(
+            x: visible.maxX - width - Self.rightMargin,
+            y: visible.maxY - height - Self.topGap,
+            width: width,
+            height: height
+        )
+    }
+
+    /// 当前内容宽度：展开详情时并排两张卡（CleanMyMac 式：主卡常驻，详情从左侧滑出）
+    private func contentWidth(expanded: Bool) -> CGFloat {
+        expanded
+            ? MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
+            : MonitorPanelState.mainWidth
+    }
 
     private func makeMainPanel() -> NSPanel {
-        // screenWithActiveMenuBar 原是 ThawCore 扩展（vendor 已随 2.x 退役）：
-        // NSScreen.main（键鼠焦点屏）语义足够
-        let screen = NSScreen.main ?? NSScreen.screens.first!
+        let screen = hostScreen ?? NSScreen.main ?? NSScreen.screens.first!
+        // 先把「天花板」告诉视图再排版：首帧就要知道可用高度，否则第一帧按无限高
+        // 排版、拿到真正窗口高度后再被拉回，会看到一次明显的高度跳动
+        panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
         let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
-        // 高度自适应：宽度固定，取内容理想高度（视图内已无窗口级边距）
         host.setFrameSize(NSSize(width: MonitorPanelState.mainWidth, height: 600))
-        let height = max(480, host.fittingSize.height)
-        // 视图首帧布局前先以此值兜底，首帧上报后由 contentHeight 接管
+        // 高度自适应：宽度固定，取内容理想高度作为首帧兜底，
+        // 真正生效的是随后 contentHeight 的上报（视图 GeometryReader）
+        let height = max(Self.minHeight, host.fittingSize.height)
         panelState.contentHeight = height
+        let frame = desiredFrame(height: height, expanded: false, in: screen)
         let panel = NSPanel(
-            contentRect: NSRect(
-                origin: NSPoint(
-                    x: screen.visibleFrame.maxX - MonitorPanelState.mainWidth,
-                    y: screen.visibleFrame.maxY - height - Self.topGap
-                ),
-                size: CGSize(width: MonitorPanelState.mainWidth, height: height)
-            ),
+            contentRect: frame,
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
@@ -156,9 +201,10 @@ final class MonitorModule: NSObject, AppModule {
         if #available(macOS 15.0, *) {
             host.sizingOptions = []
         }
-        host.frame = NSRect(origin: .zero, size: CGSize(width: MonitorPanelState.mainWidth, height: height))
+        host.frame = NSRect(origin: .zero, size: frame.size)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
+        installScreenChangeObservation()
         return panel
     }
 
@@ -182,17 +228,10 @@ final class MonitorModule: NSObject, AppModule {
         // 每次打开都回到一级面板（不保留上次会话展开的详情）
         panelState.selectedCard = nil
 
-        guard let screen = panel.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let width = MonitorPanelState.mainWidth
-        let height = max(480, min(panelState.contentHeight > 100 ? panelState.contentHeight : panel.frame.height,
-                                  visible.height - 16))
-        let finalFrame = NSRect(
-            x: visible.maxX - width - 8,
-            y: visible.maxY - height - Self.topGap,
-            width: width,
-            height: height
-        )
+        guard let screen = panel.screen ?? hostScreen else { return }
+        panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
+        let height = panelState.contentHeight > 100 ? panelState.contentHeight : panel.frame.height
+        let finalFrame = desiredFrame(height: height, expanded: false, in: screen)
         let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
 
         isClosing = false // 先失效旧关闭动画的 orderOut 门闸，再停它
@@ -209,6 +248,7 @@ final class MonitorModule: NSObject, AppModule {
         }
 
         installOutsideClickDismissal()
+        installKeyHandling()
     }
 
     /// 详情栏扩宽/收回：右缘与顶边固定，宽度和高度随内容动画。
@@ -217,27 +257,112 @@ final class MonitorModule: NSObject, AppModule {
     /// 曾导致窗口偶发偏矮、内容被压扁的绘制劣化）
     private func resizePanelForDetail() {
         guard let panel, panel.isVisible, !isClosing, !isPresenting,
-              let screen = panel.screen ?? NSScreen.main,
+              let screen = panel.screen ?? hostScreen,
               panelState.contentHeight > 100 else { return }
-        let visible = screen.visibleFrame
-        let width = panelState.selectedCard == nil
-            ? MonitorPanelState.mainWidth
-            : MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
-        let height = max(480, min(panelState.contentHeight, visible.height - 16))
-        let target = NSRect(
-            x: visible.maxX - width - 8,
-            y: visible.maxY - height - Self.topGap,
-            width: width,
-            height: height
-        )
-        guard abs(target.width - panel.frame.width) > 0.5
-            || abs(target.height - panel.frame.height) > 0.5 else { return }
+        let expanded = panelState.selectedCard != nil
+        let target = desiredFrame(height: panelState.contentHeight, expanded: expanded, in: screen)
+
+        let widthChanged = abs(target.width - panel.frame.width) > 0.5
+        let heightDelta = target.height - panel.frame.height
+        // 变高必须立刻跟（否则底边被裁掉），变矮才走死区过滤——
+        // 内容一点点回落时窗口跟着抽动是最刺眼的抖动来源
+        guard widthChanged || heightDelta > 0 || -heightDelta > Self.shrinkDeadzone else { return }
         slideAnimation?.stop()
         (slideAnimation, _) = startSlide(panel: panel, from: panel.frame, to: target,
                                                      curve: .easeIn, duration: 0.28) { [weak self] in
             // 尺寸落定后刷新子区域注册（窗口 frame 变了，卡片屏幕坐标跟着变）
             self?.updateSubRegions()
         }
+    }
+
+    // MARK: - 屏幕变化后重新贴合
+
+    /// 分辨率调整、外接屏拔插、菜单栏换屏之后，面板若还留在旧坐标就可能
+    /// 一截跑到屏幕外。这里重新贴合一遍（不动画：屏幕变了谈平滑没有意义）
+    private func installScreenChangeObservation() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reanchor() }
+        }
+    }
+
+    private func reanchor() {
+        guard let panel, panel.isVisible, !isClosing, !isPresenting,
+              let screen = panel.screen ?? hostScreen,
+              panelState.contentHeight > 100 else { return }
+        panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
+        let target = desiredFrame(
+            height: panelState.contentHeight,
+            expanded: panelState.selectedCard != nil,
+            in: screen
+        )
+        guard !NSEqualRects(target, panel.frame) else { return }
+        slideAnimation?.stop()
+        panel.setFrame(target, display: true)
+        updateSubRegions()
+    }
+
+    // MARK: - 键盘导航
+
+    /// Esc 逐层收起（先收详情、再关面板），↑↓ 在六张卡之间切换。
+    ///
+    /// 为什么只能装 local 而不是 global 监听：面板是 nonactivating 的浮动窗，
+    /// 按键事件的归属始终是当时激活的那个 app——装 global 会让用户在别的
+    /// app 里按 Esc 或方向键也被我们吃掉，那是明确的越界。这里只在 iMac
+    /// 自己是活跃 app 时生效，属于尽力而为的补充，鼠标操作不受影响
+    private func installKeyHandling() {
+        removeKeyHandling()
+        let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // 别把别的窗口的按键吃掉：设置/终端这类窗口此刻若是 key window，
+            // 用户按 Esc（关 sheet、退编辑）应该由它们自己处理。
+            // 面板是 nonactivating 的，平时不会成为 keyWindow，所以这里
+            // 「没有 keyWindow」正是"现在只有监控面板在前面"的判据
+            if let key = NSApp.keyWindow, key !== self?.panel { return event }
+            switch event.keyCode {
+            case 53: // Esc
+                Task { @MainActor in self?.handleEscape() }
+                return nil
+            case 125, 126: // ↓ / ↑
+                let downward = event.keyCode == 125
+                Task { @MainActor in self?.stepCardSelection(downward: downward) }
+                return nil
+            default:
+                return event
+            }
+        }
+        keyMonitors = [local].compactMap { $0 }
+    }
+
+    private func removeKeyHandling() {
+        keyMonitors.forEach { NSEvent.removeMonitor($0) }
+        keyMonitors.removeAll()
+    }
+
+    private func handleEscape() {
+        if panelState.selectedCard != nil {
+            panelState.selectedCard = nil
+        } else {
+            closePanel()
+        }
+    }
+
+    /// 在一级面板的六张卡之间循环切换。
+    /// 没有展开详情时，↑↓ 替用户选出第一张/最后一张卡，等于「键盘也能进二级」；
+    /// 已经展开的话就是顺序换下一个详情——把上下键当成卡片视图的游标，
+    /// 不用再为「焦点在哪」单独维护一套状态
+    private func stepCardSelection(downward: Bool) {
+        let cards = MonitorPanelState.Card.allCases
+        guard let currentIndex = cards.firstIndex(where: { $0 == panelState.selectedCard }) else {
+            panelState.selectedCard = downward ? cards.first : cards.last
+            return
+        }
+        let delta = downward ? 1 : -1
+        let next = (currentIndex + delta + cards.count) % cards.count
+        panelState.selectedCard = cards[next]
     }
 
     /// 两张卡片的全局 frame 注册给截图检测（SwiftUI .global 左上原点 →
@@ -302,6 +427,7 @@ final class MonitorModule: NSObject, AppModule {
     private func closePanel(animated: Bool = true) {
         guard !isClosing else { return }
         isClosing = true
+        removeKeyHandling()
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()
         MetricsCollector.shared.removeConsumer()
