@@ -268,9 +268,21 @@ final class MonitorModule: NSObject, AppModule {
         // 内容一点点回落时窗口跟着抽动是最刺眼的抖动来源
         guard widthChanged || heightDelta > 0 || -heightDelta > Self.shrinkDeadzone else { return }
         slideAnimation?.stop()
+        // 变高先瞬时补足、变矮才动画：窗口是透明的、卡片顶对齐，瞬时变高
+        // 多出来的是卡片下方的透明区，肉眼不可见；若走 0.28s 动画，新内容
+        // 底部会被窗框逐帧"揭幕"，换卡/展开瞬间就是一次突兀的坠落感。
+        // 变矮保持动画（窗口比内容高期间的空隙同样不可见），宽度的扫出
+        // 动画不受影响（在同一条 startSlide 里走 from → target）
+        var from = panel.frame
+        if target.height > from.height + 0.5 {
+            from.origin.y = target.origin.y
+            from.size.height = target.height
+            panel.setFrame(from, display: false)
+            updateSubRegions()
+        }
         // easeInOut 与内容侧 0.28s easeInOut 淡入对齐：窗口扫出与详情淡入
         // 同一节奏收尾，避免两套曲线在动画首尾互相追赶
-        (slideAnimation, _) = startSlide(panel: panel, from: panel.frame, to: target,
+        (slideAnimation, _) = startSlide(panel: panel, from: from, to: target,
                                                      curve: .easeInOut, duration: 0.28) { [weak self] in
             // 尺寸落定后刷新子区域注册（窗口 frame 变了，卡片屏幕坐标跟着变）
             self?.updateSubRegions()

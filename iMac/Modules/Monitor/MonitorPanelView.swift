@@ -907,15 +907,28 @@ private struct DetailPanel: View {
         .background(CMM.backgroundGradient)
     }
 
+    /// 换卡过渡：新页淡入走容器级 0.28s easeInOut；旧页淡出显式压到
+    /// 0.12s 抢先退出布局——ZStack 的高度取新旧较高者，旧页拖得越久，
+    /// 半透明期间卡片底部边缘悬在旧高度的窗口就越久，落定时跳变越明显
+    private static let pageTransition: AnyTransition = .asymmetric(
+        insertion: .opacity,
+        removal: .opacity.animation(.easeIn(duration: 0.12))
+    )
+
     @ViewBuilder
     private var content: some View {
-        switch card {
-        case .storage: StorageDetail(collector: collector)
-        case .memory: MemoryDetail(collector: collector)
-        case .battery: BatteryDetail(collector: collector)
-        case .cpu: CPUDetail(collector: collector)
-        case .network: NetworkDetail(collector: collector)
-        case .bluetooth: DevicesDetail(collector: collector)
+        // 换卡交叉淡入淡出：ZStack 让新旧两页过渡期叠放同位。若在 VStack
+        // 槽位里直接换视图，新旧两页会被上下排开（过渡期纵向跳一下），且
+        // 无过渡的硬切换视觉上就是一次闪跳
+        ZStack(alignment: .top) {
+            switch card {
+            case .storage: StorageDetail(collector: collector).transition(Self.pageTransition)
+            case .memory: MemoryDetail(collector: collector).transition(Self.pageTransition)
+            case .battery: BatteryDetail(collector: collector).transition(Self.pageTransition)
+            case .cpu: CPUDetail(collector: collector).transition(Self.pageTransition)
+            case .network: NetworkDetail(collector: collector).transition(Self.pageTransition)
+            case .bluetooth: DevicesDetail(collector: collector).transition(Self.pageTransition)
+            }
         }
     }
 }
