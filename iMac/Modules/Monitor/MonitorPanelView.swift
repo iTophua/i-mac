@@ -119,11 +119,12 @@ struct MonitorPanelView: View {
         // 窗口高度由 contentHeight 上报（= 两卡较高者），不再把矮卡拉伸留空底
         HStack(alignment: .top, spacing: MonitorPanelState.gap) {
             if let card = state.selectedCard {
-                // 详情从主卡底下向左滑出（.move(.trailing)：从容器右缘滑入左
-                // 槽位，HStack 中详情在前、主卡在后——重叠期详情画在主卡之下，
-                // 正是"从主面板底下滑出"的原始设计）。滑动必须由 SwiftUI 驱动：
-                // 窗口 frame 动画是 AppKit 定时器逐帧 resize + SwiftUI 全树
-                // 重排互相踩踏，那才是滑出过程两卡抖动的来源
+                // 抽屉式滑出：详情起始位置 = 自然槽位右移（卡宽+间隙），
+                // 恰好整张藏在主卡正下方（z 序在主卡之下，主卡不透明遮住它），
+                // 插入时向左滑出、从主卡左缘逐渐抽出；收起时原路滑回藏到主卡
+                // 底下。不能用 .move(.trailing)——那是从容器右缘横穿整张主卡
+                // 飞过来，起始点悬在主卡右外侧，观感突兀。淡入只是压掉起始
+                // 时从主卡边缘渗出的卡片阴影
                 DetailPanel(card: card, collector: collector)
                     .frame(width: MonitorPanelState.detailWidth)
                     .background(CMM.backgroundGradient)
@@ -131,7 +132,10 @@ struct MonitorPanelView: View {
                     // 阴影由卡片自绘：窗口阴影会背叛窗口 frame（高度回落
                     // 延迟期间窗框比卡片高，窗口阴影在卡片下方悬空一条）
                     .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(
+                        .offset(x: MonitorPanelState.detailWidth + MonitorPanelState.gap, y: 0)
+                            .combined(with: .opacity)
+                    )
                     // 卡片全局 frame 上报（截图子区域检测用）
                     .background(cardFrameReporter { state.detailCardFrame = $0 })
                     .onDisappear { state.detailCardFrame = nil }
