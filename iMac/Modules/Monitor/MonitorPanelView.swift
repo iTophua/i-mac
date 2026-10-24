@@ -1914,10 +1914,6 @@ private struct NetworkDetail: View {
             trafficTopCard
 
             speedTestSection
-
-            if let r = speedTestResult, r.downloadMbps > 0 {
-                suitabilityList(r)
-            }
         }
         .onAppear {
             connectedSince = Date()
@@ -2040,34 +2036,6 @@ private struct NetworkDetail: View {
                         }
                     }
                     Spacer()
-                }
-            }
-        }
-    }
-
-    /// 测速完成后的适用性清单（CleanMyMac：按下载速率判断各用途）
-    private func suitabilityList(_ r: SpeedTestService.Result) -> some View {
-        let items: [(String, Double)] = [
-            ("网络游戏", 50), ("观看网络视频", 25), ("视频通话", 10),
-            ("听网络音乐", 2), ("语音通话", 1), ("通信", 1),
-        ]
-        return CMCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("适用性清单").font(.system(size: 13, weight: .semibold))
-                ForEach(items, id: \.0) { item in
-                    let ok = r.downloadMbps >= item.1
-                    HStack(spacing: 8) {
-                        // 勾选/叉号是状态图标，右侧已有「适用 / 不适用」文字，
-                        // 这里隐藏避免 VoiceOver 重复朗读
-                        Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(ok ? CMM.green : Color.red.opacity(0.8))
-                            .accessibilityHidden(true)
-                        Text(item.0).font(.system(size: 12))
-                        Spacer()
-                        Text(ok ? "适用" : "不适用")
-                            .font(.system(size: 11)).foregroundStyle(ok ? CMM.green : Color.red.opacity(0.8))
-                    }
                 }
             }
         }
