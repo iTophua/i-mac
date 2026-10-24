@@ -497,23 +497,56 @@ private struct MainPanel: View {
         CMCard(selected: state.selectedCard == .bluetooth, tap: { select(.bluetooth) }) {
             VStack(alignment: .leading, spacing: 8) {
                 cardBody(icon: "", title: "已连接的设备", bluetoothIcon: true) {
-                    if devicesPreview.isEmpty {
+                    let preview = devicesPreview
+                    if preview.items.isEmpty {
                         Text("暂无连接设备").font(.system(size: 11)).foregroundStyle(CMM.textSub)
                     } else {
-                        ForEach(devicesPreview, id: \.name) { item in
+                        ForEach(preview.items) { item in
                             HStack(spacing: 5) {
                                 BluetoothGlyph(size: 10, color: CMM.textSub)
                                 Text(item.name).font(.system(size: 11)).lineLimit(1)
                                 Spacer()
-                                Text(item.percent.map { "\($0)%" } ?? "—")
-                                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(CMM.textSub)
+                                if let percent = item.gaugePercent {
+                                    Text("\(percent)%")
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(percent <= 20 ? Color.orange : CMM.textSub)
+                                } else {
+                                    Text(item.batteryDetail ?? "已连接")
+                                        .font(.system(size: 10).monospacedDigit())
+                                        .foregroundStyle(CMM.textSub)
+                                }
                             }
+                        }
+                        if preview.overflow > 0 {
+                            Text("还有 \(preview.overflow) 台…")
+                                .font(.system(size: 10)).foregroundStyle(CMM.textDim)
                         }
                     }
                 }
                 actionPill("管理设备") { select(.bluetooth) }
             }
         }
+        // 主面板常驻，随 collector 心跳重枚举已连接设备（IOBluetooth 内存
+        // 查询，后台线程零压力）——只靠挂载时枚举一次会漏掉后连上的设备
+        .onReceive(collector.$latest) { _ in refreshConnectedDevices() }
+        .task { refreshConnectedDevices() }
+    }
+
+    /// 已连接设备预览（至多 4 行 + 溢出行数），电量来自设备自带读数
+    private var devicesPreview: (items: [DevicesInfo.ConnectedDeviceItem], overflow: Int) {
+        let batteries = DevicesInfo.mergedBatteries(collector: collector)
+        let connected = connectedDevices
+            .filter(\.isConnected)
+            .compactMap { d in
+                let display = DevicesInfo.batteryDisplay(for: d, batteries: batteries)
+                return DevicesInfo.ConnectedDeviceItem(
+                    name: d.displayName,
+                    gaugePercent: display.gauge,
+                    batteryDetail: display.detail
+                )
+            }
+            .sorted { $0.name < $1.name }
+        return (Array(connected.prefix(4)), max(0, connected.count - 4))
     }
 
     // MARK: - 待处理 / 建议
@@ -871,10 +904,15 @@ private struct MainPanel: View {
         collector.latest.cpuTemperature > 0 ? String(format: "%.0f°C", collector.latest.cpuTemperature) : "—"
     }
 
-    private var devicesPreview: [(name: String, percent: Int?)] {
-        DevicesInfo.mergedBatteries(collector: collector)
-            .sorted(by: { $0.key < $1.key }).prefix(2)
-            .map { (name: $0.key, percent: $0.value) }
+    /// IOBluetooth 已配对设备快照（含连接态与电量，随心跳刷新）
+    @State private var connectedDevices: [BluetoothDeviceInfo] = []
+
+    private func refreshConnectedDevices() {
+        Task {
+            connectedDevices = await Task.detached(priority: .utility) {
+                (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).map { BluetoothDeviceInfo(device: $0) }
+            }.value
+        }
     }
 
 }
@@ -2710,6 +2748,34 @@ enum DevicesInfo {
         let batteryDetail: String?
     }
 
+    /// 单设备电量展示：设备自带读数（IOBluetooth 私有属性，免权限）优先，
+    /// HID/BLE/plist 合并结果兜底。返回 (仪表百分比, 明细文本)，均 nil = 未知
+    static func batteryDisplay(
+        for device: BluetoothDeviceInfo,
+        batteries: [String: Int]
+    ) -> (gauge: Int?, detail: String?) {
+        if device.batteryLeft > 0 && device.batteryRight > 0 {
+            var text = "左 \(device.batteryLeft) · 右 \(device.batteryRight)"
+            if device.batteryCase > 0 { text += " · 仓 \(device.batteryCase)" }
+            return (min(device.batteryLeft, device.batteryRight), text)
+        }
+        if device.batterySingle > 0 {
+            return (device.batterySingle, nil)
+        }
+        let name = device.displayName
+        if let single = batteries[name] {
+            return (single, nil)
+        }
+        let left = batteries["\(name) 左"]
+        let right = batteries["\(name) 右"]
+        if let l = left, let r = right {
+            var text = "左 \(l) · 右 \(r)"
+            if let c = batteries["\(name) 仓"], c > 0 { text += " · 仓 \(c)" }
+            return (min(l, r), text)
+        }
+        return (nil, nil)
+    }
+
     /// 以 IOBluetooth 连接态为准合并展示条目：电量按设备名在 HID/BLE/
     /// plist 合并结果里找；AirPods 风格的「名 左/右/仓」三键折叠成一张卡
     static func connectedItems(
@@ -2721,24 +2787,10 @@ enum DevicesInfo {
 
         for device in devices where device.isConnected {
             let name = device.displayName
-            var gauge: Int?
-            var detail: String?
-            if let single = batteries[name] {
-                gauge = single
-            } else {
-                let left = batteries["\(name) 左"]
-                let right = batteries["\(name) 右"]
-                let casing = batteries["\(name) 仓"]
-                if let l = left, let r = right {
-                    gauge = min(l, r)
-                    var text = "左 \(l) · 右 \(r)"
-                    if let c = casing, c > 0 { text += " · 仓 \(c)" }
-                    detail = text
-                }
-                ["左", "右", "仓"].forEach { consumed.insert("\(name) \($0)") }
-            }
+            let display = batteryDisplay(for: device, batteries: batteries)
+            ["左", "右", "仓"].forEach { consumed.insert("\(name) \($0)") }
             consumed.insert(name)
-            items.append(ConnectedDeviceItem(name: name, gaugePercent: gauge, batteryDetail: detail))
+            items.append(ConnectedDeviceItem(name: name, gaugePercent: display.gauge, batteryDetail: display.detail))
         }
 
         // 读到了电量但 IOBluetooth 没列为已连接的（HID 缓存残留等少见
@@ -2752,7 +2804,7 @@ enum DevicesInfo {
 }
 
 /// 蓝牙设备包装（IOBluetoothDevice 不可 Hashable 的桥接）。
-/// 只做只读读取（名称/地址/连接态）供列表展示：下面的 disconnect/connect
+/// 只做只读读取（名称/地址/连接态/电量）供列表展示：下面的 disconnect/connect
 /// 是对 IOBluetooth 的一层封装，目前详情页并未暴露任何入口，也不构成
 /// "管理设备"——主面板的「管理设备」按钮只是跳到设备详情页
 struct BluetoothDeviceInfo: Identifiable {
@@ -2760,6 +2812,13 @@ struct BluetoothDeviceInfo: Identifiable {
     let addressString: String
     let displayName: String
     let isConnected: Bool
+    /// IOBluetoothDevice 私有电量属性（KVC 读取，无需任何权限——控制中心
+    /// 显示的耳机电量就是同一数据源）：单值覆盖 classic 耳机/Magic 键鼠，
+    /// 左/右/仓覆盖 AirPods 类。0 = 未知或不适用
+    let batterySingle: Int
+    let batteryLeft: Int
+    let batteryRight: Int
+    let batteryCase: Int
     private let device: IOBluetoothDevice
 
     init(device: IOBluetoothDevice) {
@@ -2767,6 +2826,14 @@ struct BluetoothDeviceInfo: Identifiable {
         addressString = device.addressString ?? UUID().uuidString
         displayName = device.nameOrAddress ?? "未知设备"
         isConnected = device.isConnected()
+        batterySingle = Self.readInt(device, "batteryPercentSingle")
+        batteryLeft = Self.readInt(device, "batteryPercentLeft")
+        batteryRight = Self.readInt(device, "batteryPercentRight")
+        batteryCase = Self.readInt(device, "batteryPercentCase")
+    }
+
+    private static func readInt(_ device: IOBluetoothDevice, _ key: String) -> Int {
+        (device.value(forKey: key) as? NSNumber)?.intValue ?? 0
     }
 
     func disconnect() { device.closeConnection() }
