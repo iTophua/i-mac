@@ -147,11 +147,20 @@ struct MonitorPanelView: View {
                 .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
-        // 锚定右缘：窗口 frame 动画期间逐帧变宽，内容若居中对齐，两张卡会
-        // 围绕移动中的窗口中心被反复重排（一级卡漂移半张详情宽 + 详情自身
-        // 过渡滑动，两套运动叠加 = 抖动）。锚右后一级卡在有/无详情两种布局
-        // 下屏幕位置完全不动，详情只是被窗口左缘逐帧揭开，排版与窗口宽度无关。
-        // 溢出部分（窗口还窄时的详情）被窗口边界自然裁掉
+        // 顺序很关键（曾因此出直角底边 bug）：
+        // 1) fixedSize 先把高度定为内容自然值，测高 reporter 挂在这层——
+        //    挂到外层会量到被 maxHeight 撑满的画布高；
+        // 2) 对齐 frame 在外层扩满画布后 topTrailing 锚定。若反过来
+        //    （frame 先扩满、fixedSize 再缩回），缩回后的视图在画布里默认
+        //    垂直居中：顶部留透明条、底部圆角伸出窗口被切平成直角
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { state.contentHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, h in state.contentHeight = h }
+            }
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .dsAnimate(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
@@ -162,16 +171,6 @@ struct MonitorPanelView: View {
         // （MonitorModule 的 y = visible.maxY - height - topGap），窗口框
         // 与卡片完全重合
         // 内容保持理想高度不压缩：窗口偶发偏矮时只裁切不挤压变形
-        .fixedSize(horizontal: false, vertical: true)
-        // 高度上报：排版后的**内容**高度（不是外层容器高度）驱动窗口高度，
-        // 这样无论当前有没有在滚动，上报值都稳定，窗口尺寸不会来回抖
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { state.contentHeight = geo.size.height }
-                    .onChange(of: geo.size.height) { _, h in state.contentHeight = h }
-            }
-        )
     }
 
     var body: some View {
