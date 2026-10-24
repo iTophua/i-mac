@@ -79,16 +79,21 @@ private func monitorTrendWindow(collector: MetricsCollector, range: MonitorTrend
     )
 }
 
-/// 内存直清按钮状态
-enum PurgeState {
-    case idle
-    case running
-    case done(Int64)
-
-    var isRunning: Bool {
-        if case .running = self { return true }
-        return false
+/// 已用内存比例序列（0–1，按所选时间范围切片）。
+///
+/// 提到文件级是为了让主面板内存卡与内存详情页共用同一份口径：
+/// 两处若各写一遍 map，改一处口径（比如把 wired 算进分母）就会漏掉另一处，
+/// 同一个指标在两个页面画出两条不同的线。
+private func memoryUsageHistory(_ window: TrendWindow) -> [Double] {
+    window.snapshots.map { snapshot in
+        let total = Double(max(1, snapshot.memoryTotal))
+        return Double(snapshot.memoryUsed) / total
     }
+}
+
+/// 交换分区使用序列（字节，按所选时间范围切片）
+private func swapUsedHistory(_ window: TrendWindow) -> [Double] {
+    window.snapshots.map { Double(max(0, $0.swapUsed)) }
 }
 
 // MARK: - 主面板窗口根
@@ -178,8 +183,6 @@ private struct MainPanel: View {
     @ObservedObject private var alerts = MonitorAlerts.shared
     /// 最近告警是否展开：默认收起——绝大多数时候这里没内容，不该长期占版面
     @State private var showAlerts = false
-    /// 内存直清状态：nil 空闲；true 释放中；数值=已释放字节
-    @State private var purgeState: PurgeState = .idle
 
     var body: some View {
         let window = trendWindow
@@ -255,13 +258,7 @@ private struct MainPanel: View {
                     PressureAreaChart(values: memoryUsageHistory(window))
                         .frame(height: 58)
                     peakRow(window)
-                    if let range = chartRangeText(window) {
-                        HStack {
-                            Text(range.0).font(.system(size: 10)).foregroundStyle(CMM.textDim)
-                            Spacer()
-                            Text(range.1).font(.system(size: 10)).foregroundStyle(CMM.textDim)
-                        }
-                    }
+                    TrendRangeLabels(dates: window.dates)
                 }
             }
             .padding(.vertical, 8)
@@ -301,21 +298,6 @@ private struct MainPanel: View {
             .accessibilityLabel("所选范围内存占用峰值")
             .accessibilityValue("\(Int(peak.value * 100))%，发生于 \(MonitorFormat.chartTime.string(from: peak.date))")
         )
-    }
-
-    /// 已用内存比例序列（按所选时间范围切片）
-    private func memoryUsageHistory(_ window: TrendWindow) -> [Double] {
-        window.snapshots.map { snapshot in
-            let total = Double(max(1, snapshot.memoryTotal))
-            return Double(snapshot.memoryUsed) / total
-        }
-    }
-
-    private func chartRangeText(_ window: TrendWindow) -> (String, String)? {
-        guard let first = window.dates.first, let last = window.dates.last else { return nil }
-        // 复用常量：这个 computed property 随采样每秒求值多次，原来每次都新建
-        // DateFormatter 并设 dateFormat
-        return (MonitorFormat.chartTime.string(from: first), MonitorFormat.chartTime.string(from: last))
     }
 
     // MARK: - 趋势切片
@@ -378,26 +360,13 @@ private struct MainPanel: View {
         .disabled(showProgress)
     }
 
-    /// 释放胶囊标题：空闲/释放中/完成反馈（完成后 2.5s 复位）
+    /// 释放胶囊标题：空闲/释放中/完成反馈。
+    /// 状态本身与 2.5s 复位时序都交给共享状态，这里只管文案
     private var releasePillTitle: String {
-        switch purgeState {
+        switch state.purgeState {
         case .idle: return "释放"
         case .running: return "清理中…"
         case .done(let freed): return "已释放 \(formatBytes(freed))"
-        }
-    }
-
-    private func startMemoryPurge() {
-        guard !purgeState.isRunning else { return }
-        purgeState = .running
-        Task {
-            let freed = await MemoryReleaser.purge()
-            await MainActor.run {
-                purgeState = .done(freed)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                    if case .done = purgeState { purgeState = .idle }
-                }
-            }
         }
     }
 
@@ -450,8 +419,8 @@ private struct MainPanel: View {
                         .frame(height: 16)
                         .padding(.top, 2)
                 }
-                actionPill(releasePillTitle, showProgress: purgeState.isRunning) {
-                    startMemoryPurge()
+                actionPill(releasePillTitle, showProgress: state.purgeState.isRunning) {
+                    state.releaseMemory()
                 }
             }
         }
@@ -563,6 +532,13 @@ private struct MainPanel: View {
                                     if let card = relatedCard(issue) { select(card) }
                                 }
                         }
+                        // 标题报的是全部问题数，列表只摆最严重的几条（清单区
+                        // 空间有限）。与告警列表同一条规矩：被折叠掉的那部分
+                        // 要明说，否则用户会以为机器只有眼前这几个毛病
+                        if issues.count > MonitorHealth.issueDisplayLimit {
+                            Text("仅显示最严重的 \(MonitorHealth.issueDisplayLimit) 项（共 \(issues.count) 项）")
+                                .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                        }
                     }
                 }
             }
@@ -612,15 +588,16 @@ private struct MainPanel: View {
     private func todoActionButton(_ action: MonitorHealth.Action) -> some View {
         switch action {
         case .purgeMemory:
-            // 释放动作复用主面板那套唯一状态机：清单里的「释放」和内存卡上的
-            // 是同一件事，两个入口若各自开跑，按钮文案会对不上实际执行情况
+            // 释放是全局动作：与内存卡、内存详情页共用同一份状态，三处按钮
+            // 的文案与禁用态因此始终一致——不然在清单点完、切到详情页看到的
+            // 还是原状，会以为刚才那一下没生效
             Button {
-                startMemoryPurge()
+                state.releaseMemory()
             } label: {
-                actionChip(releasePillTitle, enabled: !purgeState.isRunning)
+                actionChip(releasePillTitle, enabled: !state.purgeState.isRunning)
             }
             .buttonStyle(.plain)
-            .disabled(purgeState.isRunning)
+            .disabled(state.purgeState.isRunning)
         case .junkClean:
             Button {
                 CleanModule.shared.openScanWindowPublic(page: .junkClean)
@@ -807,7 +784,10 @@ private struct MainPanel: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("防护状态")
                 .accessibilityValue("已开启")
-                Spacer()
+                // 下面那颗「打开 iMac 设置」是 ZStack 里被这层盖住的底图：
+                // 中间的 Spacer 若不显式放行，落在标题上的点击会被它吃掉，
+                // 那颗按钮就成了看得见按不到的摆设
+                Spacer().allowsHitTesting(false)
                 Button {
                     CleanModule.shared.openScanWindowPublic(page: .smartScan)
                     MonitorModule.shared.dismissPanel()
@@ -883,12 +863,6 @@ private struct MainPanel: View {
         DevicesInfo.mergedBatteries(collector: collector)
             .sorted(by: { $0.key < $1.key }).prefix(2)
             .map { (name: $0.key, percent: $0.value) }
-    }
-
-    private var suggestionTitle: String {
-        if usedRatio > 0.9 { return "建议清理存储空间" }
-        if collector.latest.memoryPressureLevel > 1 { return "建议释放内存" }
-        return "建议进行智能扫描"
     }
 
 }
@@ -983,8 +957,12 @@ private final class StorageScanStore: ObservableObject {
     }
 
     private func scan(_ paths: [String]) {
+        let queued = paths.filter { states[$0] == nil }
+        // 没有待扫目录时不要置位：置了也不会有对应的 finish 回调来复位，
+        // 刷新按钮会一直转圈转下去
+        guard !queued.isEmpty else { return }
         scanning = true
-        for path in paths where states[path] == nil {
+        for path in queued {
             states[path] = .pending
             Task.detached(priority: .utility) { [weak self] in
                 let size = Self.duSize(path)
@@ -1278,15 +1256,15 @@ private struct StorageDetail: View {
 
 private struct MemoryDetail: View {
     @ObservedObject var collector: MetricsCollector
-    @State private var isReleasing = false
-    @State private var releasedBytes: Int64 = 0
+    @ObservedObject private var state = MonitorPanelState.shared
 
     private var total: Int64 { max(1, collector.latest.memoryTotal) }
     private var active: Int64 { max(0, collector.latest.memoryUsed - collector.latest.memoryWired - collector.latest.memoryCompressed) }
     private var free: Int64 { max(0, total - collector.latest.memoryUsed) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        return VStack(alignment: .leading, spacing: 12) {
             CMCard {
                 // CleanMyMac 式：左 270° 粗环 + 右两行式图例
                 HStack(spacing: 24) {
@@ -1316,14 +1294,16 @@ private struct MemoryDetail: View {
                          collector.latest.swapUsed == 0 ? "无交换发生" : "存在交换活动")
             }
 
+            trendCard(window)
+
             CMCard {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("使用率排行").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
                         Spacer()
-                        Button(releaseTitle) { startRelease() }
+                        Button(releaseTitle) { state.releaseMemory() }
                             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
-                            .disabled(isReleasing)
+                            .disabled(state.purgeState.isRunning)
                     }
                     ForEach(Array(collector.topProcesses.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(12))) { p in
                         processRow(p, value: formatBytes(p.memoryBytes))
@@ -1333,24 +1313,14 @@ private struct MemoryDetail: View {
         }
     }
 
-    /// CleanMyMac 式一键直清：压缩式释放，完成后短暂显示释放量
+    /// CleanMyMac 式一键直清：压缩式释放，完成后短暂显示释放量。
+    /// 状态与复位时序都在 MonitorPanelState 里，与主面板内存卡、待处理
+    /// 清单共用同一份——这里只负责按自己这处的宽度决定文案长短
     private var releaseTitle: String {
-        if isReleasing { return "清理中…" }
-        if releasedBytes > 0 { return "已释放 \(formatBytes(releasedBytes))" }
-        return "释放内存"
-    }
-
-    private func startRelease() {
-        guard !isReleasing else { return }
-        isReleasing = true
-        releasedBytes = 0
-        Task {
-            let freed = await MemoryReleaser.purge()
-            await MainActor.run {
-                isReleasing = false
-                releasedBytes = freed
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { releasedBytes = 0 }
-            }
+        switch state.purgeState {
+        case .idle: return "释放内存"
+        case .running: return "清理中…"
+        case .done(let freed): return "已释放 \(formatBytes(freed))"
         }
     }
 
@@ -1372,6 +1342,62 @@ private struct MemoryDetail: View {
 
     private var pressureText: String {
         switch collector.latest.memoryPressureLevel { case 4: return "内存压力临界"; case 2: return "内存压力偏高"; default: return "内存状态良好" }
+    }
+
+    /// 占用曲线 + 所选范围峰值 + 交换活动。
+    ///
+    /// 为什么内存详情页也要有趋势图：主面板那张小图只够给形状，而内存
+    /// 真正要回答的是「什么时候开始涨上来的」——配合下面的进程排行就能
+    /// 对上是谁干的，这也是四个指标里内存最该有图、却一直缺着的那张。
+    ///
+    /// swap 线只在所选范围内真的换出过时才出现：内存紧张到开始换页是
+    /// 真正的危险信号，平时恒为 0，常驻一条贴底直线只是噪音。
+    private func trendCard(_ window: TrendWindow) -> some View {
+        let usage = memoryUsageHistory(window)
+        let swap = swapUsedHistory(window)
+        let peak = MonitorTrend.peak(values: usage, dates: window.dates)
+        let swapped = swap.contains { $0 > 0 }
+        return CMCard {
+            VStack(alignment: .leading, spacing: 6) {
+                TrendRangePicker()
+                PressureAreaChart(values: usage)
+                    .frame(height: 72)
+                if swapped {
+                    // 交换量按段内峰值归一：绝对量级因机器差异极大（几 MB
+                    // 到几十 GB），写死量程会让小幅交换完全看不见
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.swap")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(CMM.textDim)
+                            .accessibilityHidden(true)
+                        Text("交换").font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                        ChartView(values: normalizedRate(swap), lineColor: .orange)
+                            .frame(height: 24)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("交换分区使用量趋势")
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.to.line")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(CMM.textDim)
+                        .accessibilityHidden(true)
+                    if let peak {
+                        Text("峰值 \(Int(peak.value * 100))% · \(MonitorFormat.chartTime.string(from: peak.date))")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(CMM.textDim)
+                    } else {
+                        Text("暂无历史采样")
+                            .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("所选范围内内存占用峰值")
+                .accessibilityValue(peak.map { "\(Int($0.value * 100))%" } ?? "暂无历史采样")
+                TrendRangeLabels(dates: window.dates)
+            }
+        }
     }
 }
 
@@ -1455,6 +1481,7 @@ private struct BatteryDetail: View {
                     }
                     Spacer(minLength: 0)
                 }
+                TrendRangeLabels(dates: window.dates)
             }
         }
     }
@@ -1575,6 +1602,7 @@ private struct CPUDetail: View {
                                 .accessibilityValue("\(Int(peak.value * 100))%")
                         }
                     }
+                    TrendRangeLabels(dates: window.dates)
                     HStack(spacing: 16) {
                         bigStat("\(Int((1 - collector.latest.cpuUsage) * 100))%", "可用", CMM.green)
                         bigStat(String(format: "%.1f%%", collector.latest.cpuUserUsage * 100), "用户", CMM.accent)
@@ -1732,11 +1760,14 @@ private struct NetworkDetail: View {
     @ObservedObject private var state = MonitorPanelState.shared
     @State private var downTotal: Double = 0
     @State private var upTotal: Double = 0
+    /// 上次收到快照的时刻（累计流量按「速率 × 间隔」积分，见 startAccumulating）
+    @State private var lastTickAt: Date?
     @State private var rateCancellable: AnyCancellable?
     @State private var connectedSince = Date()
     @State private var speedTestRunning = false
     @State private var speedTestProgress: Double = 0
     @State private var speedTestResult: SpeedTestService.Result?
+    @State private var speedTestFailed = false
     /// 按进程网络流量（可见期间 10s 采样；与电池详情各持一份——两个详情页
     /// 互斥显示，不会同时跑两个 nettop）
     @StateObject private var traffic = ProcessTrafficStore()
@@ -1794,6 +1825,7 @@ private struct NetworkDetail: View {
                             history: normalizedRate(window.snapshots.map(\.networkUpBytesPerSec)),
                             color: Color.orange)
             }
+            TrendRangeLabels(dates: window.dates)
 
             trafficTopCard
 
@@ -1875,7 +1907,10 @@ private struct NetworkDetail: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("运作方式").font(.system(size: 13, weight: .semibold))
-                        Text("iMac 会下载一个小型测试文件来分析您的网速。")
+                        // 把流量上限明说出来：原文只讲"一个小型测试文件"，
+                        // 而多路并行 6 秒在千兆线路上会吞掉几个 GB——
+                        // 上限本身就该是让用户安心的那句话
+                        Text("iMac 会从测速节点并行下载一段数据来分析您的网速（单次上限约 250MB）。")
                             .font(.system(size: 12)).foregroundStyle(CMM.textSub)
                             .fixedSize(horizontal: false, vertical: true)
                         if let r = speedTestResult, r.pingMillis >= 0 {
@@ -1884,6 +1919,10 @@ private struct NetworkDetail: View {
                                 Text(String(format: "↓ %.1f Mbps", r.downloadMbps)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(CMM.accent)
                                 Text(String(format: "↑ %.1f Mbps", r.uploadMbps)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.orange)
                             }
+                        } else if speedTestFailed {
+                            Text("测速失败：这 6 秒里没能从测速节点收到任何数据，请检查网络连接后重试。")
+                                .font(.system(size: 11)).foregroundStyle(Color.orange)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else if speedTestRunning {
                             Text("\(speedTestPhase)… \(Int(speedTestProgress * 100))%")
                                 .font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
@@ -1945,14 +1984,24 @@ private struct NetworkDetail: View {
         }
     }
 
+    /// 速率 × 间隔 = 字节。
+    ///
+    /// 原来直接把 `networkDownBytesPerSec` 往累加器上加——那是**速率**，
+    /// 累加出来的东西单位既不是字节也不是速率；更要命的是面板在前台 2 秒
+    /// 一轮、切到后台 15 秒一轮，同一个网速下"累计下载"会随采样率差 7.5
+    /// 倍。这里按本次到上次发布的真实间隔做矩形积分
     private func startAccumulating() {
         rateCancellable?.cancel()
         connectedSince = Date()
+        lastTickAt = nil
         rateCancellable = collector.$latest
             .receive(on: RunLoop.main)
             .sink { sample in
-                downTotal += sample.networkDownBytesPerSec
-                upTotal += sample.networkUpBytesPerSec
+                let now = Date()
+                let elapsed = lastTickAt.map { now.timeIntervalSince($0) } ?? 0
+                downTotal += sample.networkDownBytesPerSec * elapsed
+                upTotal += sample.networkUpBytesPerSec * elapsed
+                lastTickAt = now
             }
     }
 
@@ -1961,6 +2010,7 @@ private struct NetworkDetail: View {
         speedTestRunning = true
         speedTestProgress = 0
         speedTestResult = nil
+        speedTestFailed = false
         Task {
             do {
                 let result = try await SpeedTestService.run { p in
@@ -1969,6 +2019,9 @@ private struct NetworkDetail: View {
                 speedTestResult = result
             } catch {
                 speedTestResult = nil
+                // 失败要留下痕迹：否则仪表默默回到"测速"两个字，
+                // 用户只知道自己没等到结果，不知道是网络不通还是没点着
+                speedTestFailed = true
             }
             speedTestRunning = false
         }
@@ -2066,9 +2119,15 @@ private struct SpeedtestGauge: View {
 // MARK: - 已连接的设备详情
 
 private struct DevicesDetail: View {
+    /// 外置卷快照（path, 显示名, 可用字节）
+    typealias Volume = (path: String, name: String, free: Int64)
+
     @ObservedObject var collector: MetricsCollector
     @State private var bluetoothDevices: [BluetoothDeviceInfo] = []
     @State private var bleExtra: [String: Int]?
+    /// 挂在 @State 上而不是在 body 里现算：面板每 2 秒刷新一次，body 每次
+    /// 求值都去枚举一遍卷并读资源属性等于把 I/O 绑到刷新频率上
+    @State private var volumes: [Volume] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2103,10 +2162,9 @@ private struct DevicesDetail: View {
             }
 
             Text("外置驱动器").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-            let volumes = externalVolumes
             if volumes.isEmpty {
                 CMCard {
-                    Text("连接后，外部存储设备会在这里显示。").font(.system(size: 13)).foregroundStyle(CMM.textDim)
+                    Text("连接后，外部存储设备会在这里显示。").font(.system(size: 13)).foregroundStyle(CMM.textSub)
                         .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 20)
                 }
             } else {
@@ -2134,7 +2192,29 @@ private struct DevicesDetail: View {
                 BluetoothPrefsBatteryReader.batteries()
             }.value
             if !prefs.isEmpty { bleExtra = prefs }
+            volumes = await Task.detached(priority: .utility) { Self.loadExternalVolumes() }.value
         }
+    }
+
+    /// 枚举外置卷（可能枚举到虚拟卷，走后台线程避免占住刷新帧）
+    ///
+    /// 为什么不能用路径前缀判断外置：macOS 10.15+ 的内置卷同时挂在 `/`
+    /// 和 `/System/Volumes/Data` 两处，只挡 `/System/Volumes` 会把根卷 `/`
+    /// 漏进来，于是"外置驱动器"里凭空多出一块内置盘。直接问系统的
+    /// `volumeIsInternalKey` 才是准的；少数虚拟卷上这个键会缺失，那时才
+    /// 退回"挂在 /Volumes/ 下"这条路径规则。
+    private static func loadExternalVolumes() -> [Volume] {
+        let keys: Set<URLResourceKey> = [.volumeIsInternalKey,
+                                         .volumeAvailableCapacityForImportantUsageKey]
+        return (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys)) ?? [])
+            .compactMap { url -> Volume? in
+                let values = try? url.resourceValues(forKeys: keys)
+                let external = values?.volumeIsInternal.map { !$0 } ?? url.path.hasPrefix("/Volumes/")
+                guard external else { return nil }
+                let free = Int64(values?.volumeAvailableCapacityForImportantUsage ?? 0)
+                return (url.path, url.lastPathComponent, free)
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private func symbolFor(_ name: String) -> String {
@@ -2145,14 +2225,6 @@ private struct DevicesDetail: View {
         return "personalhotspot"
     }
 
-    private var externalVolumes: [(path: String, name: String, free: Int64)] {
-        (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeAvailableCapacityForImportantUsageKey]) ?? [])
-            .compactMap { url in
-                guard !url.path.hasPrefix("/System/Volumes") else { return nil }
-                let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                return (url.path, url.lastPathComponent, Int64(values?.volumeAvailableCapacityForImportantUsage ?? 0))
-            }
-    }
 }
 
 // MARK: - 蓝牙图标（SF Symbols 无蓝牙符号，Canvas 自绘 rune：竖线+右锯齿）
