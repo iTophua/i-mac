@@ -2027,8 +2027,8 @@ private struct NetworkDetail: View {
                         if let r = speedTestResult, r.pingMillis >= 0 {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(String(format: "%.0f ms", r.pingMillis)).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
-                                Text(String(format: "↓ %.1f Mbps", r.downloadMbps)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(CMM.accent)
-                                Text(String(format: "↑ %.1f Mbps", r.uploadMbps)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.orange)
+                                Text("↓ \(SpeedTestService.mbpsToMBText(r.downloadMbps)) MB/s").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(CMM.accent)
+                                Text("↑ \(SpeedTestService.mbpsToMBText(r.uploadMbps)) MB/s").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.orange)
                             }
                         } else if speedTestFailed {
                             Text("测速失败：这 6 秒里没能从测速节点收到任何数据，请检查网络连接后重试。")
@@ -2204,12 +2204,12 @@ private struct SpeedtestGauge: View {
     /// 仪表按钮的朗读文案（随阶段变化）
     private var spokenLabel: String {
         if running {
-            if liveMbps > 0.5 { return "\(phaseLabel)，当前 \(Int(liveMbps.rounded())) Mbps" }
+            if liveMbps > 0.5 { return "\(phaseLabel)，当前 \(SpeedTestService.mbpsToMBText(liveMbps)) MB/s" }
             if let ms = pingMillis { return "正在测延迟，\(Int(ms)) 毫秒" }
             return "正在测延迟"
         }
         if let r = result, r.downloadMbps > 0 {
-            return "重新测速，上次下载 \(Int(r.downloadMbps.rounded())) Mbps"
+            return "重新测速，上次下载 \(SpeedTestService.mbpsToMBText(r.downloadMbps)) MB/s"
         }
         return "开始测速"
     }
@@ -2219,10 +2219,10 @@ private struct SpeedtestGauge: View {
         if running {
             VStack(spacing: 2) {
                 if liveMbps > 0.5 {
-                    Text("\(Int(liveMbps.rounded()))")
+                    Text(SpeedTestService.mbpsToMBText(liveMbps))
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                    Text("Mbps").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    Text("MB/s").font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 } else if let ms = pingMillis {
                     // 延迟阶段显示 ping 值；中心从不用百分比——用户要的
                     // 是"现在多快"，不是"进行到哪一步"
@@ -2240,9 +2240,10 @@ private struct SpeedtestGauge: View {
             }
         } else if let r = result, r.downloadMbps > 0 {
             VStack(spacing: 2) {
-                Text("\(Int(r.downloadMbps.rounded()))")
+                Text(SpeedTestService.mbpsToMBText(r.downloadMbps))
                     .font(.system(size: 32, weight: .bold, design: .rounded))
-                Text("Mbps")
+                    .monospacedDigit()
+                Text("MB/s")
                     .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 Text("再测一次")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(CMM.accent)

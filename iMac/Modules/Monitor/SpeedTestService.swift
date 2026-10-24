@@ -14,6 +14,12 @@ enum SpeedTestService {
         var testedAt: Date
     }
 
+    /// 展示口径换算：内部计算一律 Mbps（网络数学口径），用户界面统一
+    /// 显示 MB/s（下载软件通用口径，1 MB/s = 8 Mbps）
+    static func mbpsToMBText(_ mbps: Double) -> String {
+        String(format: "%.1f", mbps / 8)
+    }
+
     /// 测速阶段（实时速率/延迟随阶段携带，供 UI 展示当前数值；
     /// 中心展示从不用百分比——数字必须是速率或延迟本身）
     enum Phase: Equatable {
