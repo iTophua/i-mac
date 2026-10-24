@@ -2,12 +2,38 @@ import Foundation
 import UserNotifications
 
 /// 监控告警：阈值触发系统通知，同类型 10 分钟内不重复。
+///
+/// 为什么要自己记录一份 `recent`：系统通知发完就和本 app 无关了，而
+/// 「最近触发过什么」是判断机器是否稳定的直接依据。面板从这里读列表，
+/// 通知只负责打扰用户那一半。
 @MainActor
-final class MonitorAlerts {
+final class MonitorAlerts: ObservableObject {
     static let shared = MonitorAlerts()
 
     private var lastFired: [AlertType: Date] = [:]
     private let throttle: TimeInterval = 600
+
+    /// 面板内「最近告警」列表的数据源。
+    ///
+    /// 为什么需要在进程内再留一份：系统通知发出去就跟本 app 无关了（用户
+    /// 可以在通知中心清掉，也可能压根没授权通知），而「刚才触发过什么」是
+    /// 复盘机器状态最有用的信息之一。这里只留最近 20 条。
+    struct Record: Identifiable {
+        let id = UUID()
+        let type: AlertType
+        let date: Date
+        let body: String
+    }
+
+    @Published private(set) var recent: [Record] = []
+
+    /// 静音截止时间（默认 .distantPast = 未静音）
+    private var mutedUntil: Date = .distantPast
+
+    /// 是否处于静音窗口内
+    var isMuted: Bool { Date() < mutedUntil }
+
+    static let recentLimit = 20
 
     /// 容量格式化器复用：ByteCountFormatter 不是 Sendable，本类整体
     /// @MainActor，静态常量只在主线程访问
@@ -84,6 +110,13 @@ final class MonitorAlerts {
         }
         lastFired[type] = Date()
 
+        // 记录日志与是否推送解耦：静音只是「别打扰我」，不代表用户不想知道
+        // 发生过什么。二者分开，静音后列表依然能回答「这段时间出过事吗」
+        recent.insert(Record(type: type, date: Date(), body: body), at: 0)
+        if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
+
+        guard !isMuted else { return }
+
         let content = UNMutableNotificationContent()
         content.title = type.title
         content.body = body
@@ -94,5 +127,26 @@ final class MonitorAlerts {
             trigger: nil
         )
         UNUserNotificationCenter.current().add(request)
+    }
+
+    // MARK: - 静音
+
+    /// 静音一段时间（默认 1 小时）。为什么把时长留给调用方：面板里以后若
+    /// 要提供「静音到明天」，不必为此再加一个方法。
+    func mute(hours: TimeInterval = 1) {
+        mutedUntil = Date().addingTimeInterval(hours * 3600)
+    }
+
+    func unmute() {
+        mutedUntil = .distantPast
+    }
+
+    func toggleMute() {
+        isMuted ? unmute() : mute()
+    }
+
+    /// 清空「最近告警」列表（用户手动处理完所有条目后复位用）
+    func clearRecent() {
+        recent = []
     }
 }

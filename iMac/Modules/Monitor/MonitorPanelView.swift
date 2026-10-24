@@ -5,20 +5,78 @@ import IOBluetooth
 import IOKit.ps
 import SwiftUI
 
-// MARK: - 主题（CleanMyMac 式深紫）
+// MARK: - 基础模型
 
-private enum CMM {
-    static let bgTop = Color(red: 0.20, green: 0.08, blue: 0.48)
-    static let bgMid = Color(red: 0.19, green: 0.06, blue: 0.35)
-    static let bgBottom = Color(red: 0.06, green: 0.02, blue: 0.17)
-    static let card = Color.white.opacity(0.07)
-    static let cardHover = Color.white.opacity(0.13)
-    static let cardBorder = Color.white.opacity(0.09)
-    static let accent = Color(red: 0.42, green: 0.66, blue: 1.0)
-    static let green = Color(red: 0.25, green: 0.85, blue: 0.65)
-    /// 文字一律白色系（CleanMyMac：主文字纯白，次要文字白 55%）
-    static let textSub = Color.white.opacity(0.55)
-    static let textDim = Color.white.opacity(0.40)
+/// 一次趋势切片的结果：`snapshots` 与 `dates` 平行等长，缺一不可——
+/// 图表的时间刻度靠 dates，数值靠 snapshots，两者错位会让整条曲线左右偏移
+private struct TrendWindow {
+    let snapshots: [MetricsSnapshot]
+    let dates: [Date]
+
+    static let empty = TrendWindow(snapshots: [], dates: [])
+}
+
+/// 趋势图时间范围切换（主面板与各详情页共用同一份选择）。
+///
+/// 直接持有 shared state 而不是接 Binding：范围本来就是全局唯一的偏好，
+/// 让每个调用方都去买一层 Binding 只会平添样板，也更容易出现「这个页面
+/// 改了、那个页面没跟上」的不一致。
+private struct TrendRangePicker: View {
+    @ObservedObject private var state = MonitorPanelState.shared
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(MonitorTrendRange.allCases) { range in
+                    Button {
+                        state.trendRange = range
+                    } label: {
+                        Text(range.rawValue)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(range == state.trendRange ? .white : CMM.textSub)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule().fill(range == state.trendRange ? CMM.accent.opacity(0.30) : Color.white.opacity(0.06))
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("把趋势图的时间范围切换到 \(range.rawValue)")
+                    .accessibilityLabel("时间范围 \(range.rawValue)")
+                    .accessibilityValue(range == state.trendRange ? "已选中" : "未选中")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("趋势图时间范围")
+    }
+}
+
+/// 把速率序列拉伸到 0–1（图表只接受归一化输入）。
+///
+/// 为什么要按本段最大值而不是写死 1MB/s：家宽千兆与手机热点相差两个数量级，
+/// 固定量程下日常流量几乎贴着底线走，看不出形状；按段内峰值归一，曲线的
+/// 意义回归到"什么时候有尖峰"而不是绝对值。
+private func normalizedRate(_ values: [Double]) -> [Double] {
+    guard let max = values.max(), max > 0 else { return Array(repeating: 0, count: values.count) }
+    return values.map { $0 / max }
+}
+
+/// 按所选时间范围取一次切片，主面板与各详情页共用同一份口径。
+///
+/// 为什么把「全量 → 切片」压在这一处：history 环形缓冲上限 8640 点，如果每个
+/// 图表各自 map 一遍全量历史再截尾，一次界面刷新就要把同一份缓冲翻好几遍。
+/// `MonitorTrend.thinnedIndices` 先算出抽稀后的下标，这里只按下标取一次值。
+@MainActor
+private func monitorTrendWindow(collector: MetricsCollector, range: MonitorTrendRange) -> TrendWindow {
+    let dates = collector.historyDates
+    guard !dates.isEmpty, dates.count == collector.history.count else { return .empty }
+    let indices = MonitorTrend.thinnedIndices(dates: dates, range: range)
+    return TrendWindow(
+        snapshots: indices.map { collector.history[$0] },
+        dates: indices.map { dates[$0] }
+    )
 }
 
 /// 内存直清按钮状态
@@ -49,7 +107,9 @@ struct MonitorPanelView: View {
         }
     }
 
-    var body: some View {
+    /// 双卡横排（主卡 + 详情卡）。两个分支共用同一份，保证「滚 / 不滚」
+    /// 只是容器差别，卡片本身高度口径完全一致
+    private var cards: some View {
         // 顶对齐 + 各卡自然高度：矮卡圆角收在自己内容底部（独立小窗观感），
         // 窗口高度由 contentHeight 上报（= 两卡较高者），不再把矮卡拉伸留空底
         HStack(alignment: .top, spacing: MonitorPanelState.gap) {
@@ -57,9 +117,7 @@ struct MonitorPanelView: View {
                 // 详情作为左侧并排卡片，从窗口左缘滑入（一级面板左侧滑出）
                 DetailPanel(card: card, collector: collector)
                     .frame(width: MonitorPanelState.detailWidth)
-                    .background(
-                        LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
-                    )
+                    .background(CMM.backgroundGradient)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .transition(.move(edge: .leading).combined(with: .opacity))
                     // 卡片全局 frame 上报（截图子区域检测用）
@@ -68,12 +126,11 @@ struct MonitorPanelView: View {
             }
             MainPanel(collector: collector)
                 .frame(width: MonitorPanelState.mainWidth)
-                .background(
-                    LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
-                )
+                .background(CMM.backgroundGradient)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .dsAnimate(.easeInOut(duration: 0.28), value: state.selectedCard)
         // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
         .environment(\.colorScheme, .dark)
@@ -84,7 +141,8 @@ struct MonitorPanelView: View {
         // 与卡片完全重合
         // 内容保持理想高度不压缩：窗口偶发偏矮时只裁切不挤压变形
         .fixedSize(horizontal: false, vertical: true)
-        // 高度上报：排版后的真实高度驱动窗口高度（事件式，替代 fittingSize 轮询）
+        // 高度上报：排版后的**内容**高度（不是外层容器高度）驱动窗口高度，
+        // 这样无论当前有没有在滚动，上报值都稳定，窗口尺寸不会来回抖
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -93,6 +151,22 @@ struct MonitorPanelView: View {
             }
         )
     }
+
+    var body: some View {
+        // 放得下就用原样（卡片贴合内容）；放不下才包一层 ScrollView。
+        // 常开 ScrollView 会把卡片拉伸到整屏高度，破坏这套面板的独立小窗观感
+        Group {
+            if state.needsScrolling {
+                ScrollView(.vertical, showsIndicators: false) {
+                    cards
+                }
+                // 顶到屏幕可用上限即可：再高的话窗口本身会被 Dock/菜单栏压住
+                .frame(maxHeight: state.availableHeight)
+            } else {
+                cards
+            }
+        }
+    }
 }
 
 // MARK: - 主面板
@@ -100,25 +174,29 @@ struct MonitorPanelView: View {
 private struct MainPanel: View {
     @ObservedObject var collector: MetricsCollector
     @ObservedObject private var state = MonitorPanelState.shared
+    /// 告警中心（「最近告警」列表与静音开关的数据源）
+    @ObservedObject private var alerts = MonitorAlerts.shared
+    /// 最近告警是否展开：默认收起——绝大多数时候这里没内容，不该长期占版面
+    @State private var showAlerts = false
     /// 内存直清状态：nil 空闲；true 释放中；数值=已释放字节
     @State private var purgeState: PurgeState = .idle
 
     var body: some View {
+        let window = trendWindow
+        // 这里刻意不自带 ScrollView：滚动统一由根视图「放不下才包一层」负责。
+        // 若各自带一层，就形成嵌套纵向滚动容器——两层抢同一方向的手势，
+        // 且内层一旦被 maxHeight 封顶，ScrollView 的贪婪性会把卡片背板吃到
+        // 整屏高，与「每张卡贴合自己内容高度」的设计相冲突
         VStack(spacing: 12) {
             header
-            memoryOverview
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                storageCard
-                memoryCard
-                batteryCard
-                cpuCard
-                networkCard
-                devicesCard
-            }
-            suggestionSection
+            memoryOverview(window)
+            TrendRangePicker()
+            cardGrid(window)
+            todoSection
+            alertsSection
             footer
         }
-        .padding(16)
+        .padding(MonitorPanelState.outerPadding)
         // 点击空白处（非卡片/按钮）收起二级面板；卡片手势优先，不受影响
         .contentShape(Rectangle())
         .onTapGesture {
@@ -152,7 +230,7 @@ private struct MainPanel: View {
     }
 
     // 内存总览：左 270° 绿环（已用）+ 右压力面积图带时间刻度（CleanMyMac 主页样式）
-    private var memoryOverview: some View {
+    private func memoryOverview(_ window: TrendWindow) -> some View {
         CMCard {
             HStack(spacing: 18) {
                 MemoryRingGauge(
@@ -174,9 +252,10 @@ private struct MainPanel: View {
                             .font(.system(size: 13, weight: .bold).monospacedDigit())
                             .foregroundStyle(pressureTint)
                     }
-                    PressureAreaChart(values: memoryUsageHistory)
+                    PressureAreaChart(values: memoryUsageHistory(window))
                         .frame(height: 58)
-                    if let range = chartRangeText {
+                    peakRow(window)
+                    if let range = chartRangeText(window) {
                         HStack {
                             Text(range.0).font(.system(size: 10)).foregroundStyle(CMM.textDim)
                             Spacer()
@@ -198,18 +277,56 @@ private struct MainPanel: View {
         }
     }
 
-    /// 已用内存比例历史（图表取近 48 个采样点）
-    private var memoryUsageHistory: [Double] {
-        let total = Double(max(1, collector.latest.memoryTotal))
-        return collector.history.suffix(48).map { Double($0.memoryUsed) / total }
+    /// 所选时间范围内的峰值 + 发生时刻。
+    ///
+    /// 为什么峰值要标出来：曲线只给形状，用户真正想知道的是「刚才最糟到多少、
+    /// 什么时候」——比如内存峰值出现在 10 分钟前，配合进程排行就能对上是谁干的。
+    private func peakRow(_ window: TrendWindow) -> some View {
+        let usage = memoryUsageHistory(window)
+        guard let peak = MonitorTrend.peak(values: usage, dates: window.dates) else {
+            return AnyView(EmptyView())
+        }
+        return AnyView(
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.to.line")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(CMM.textDim)
+                    .accessibilityHidden(true)
+                Text("峰值 \(Int(peak.value * 100))% · \(MonitorFormat.chartTime.string(from: peak.date))")
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(CMM.textDim)
+                Spacer()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("所选范围内存占用峰值")
+            .accessibilityValue("\(Int(peak.value * 100))%，发生于 \(MonitorFormat.chartTime.string(from: peak.date))")
+        )
     }
 
-    private var chartRangeText: (String, String)? {
-        let dates = collector.historyDates.suffix(48)
-        guard let first = dates.first, let last = dates.last else { return nil }
+    /// 已用内存比例序列（按所选时间范围切片）
+    private func memoryUsageHistory(_ window: TrendWindow) -> [Double] {
+        window.snapshots.map { snapshot in
+            let total = Double(max(1, snapshot.memoryTotal))
+            return Double(snapshot.memoryUsed) / total
+        }
+    }
+
+    private func chartRangeText(_ window: TrendWindow) -> (String, String)? {
+        guard let first = window.dates.first, let last = window.dates.last else { return nil }
         // 复用常量：这个 computed property 随采样每秒求值多次，原来每次都新建
         // DateFormatter 并设 dateFormat
         return (MonitorFormat.chartTime.string(from: first), MonitorFormat.chartTime.string(from: last))
+    }
+
+    // MARK: - 趋势切片
+
+    /// 当前所选范围内的采样点与平行时间轴。
+    ///
+    /// 为什么一次算好整体再分发：面板一次刷新要画内存/CPU/网络好几条线，
+    /// 若每条线各自 map 一遍全量历史（上限 8640 点）就是重复翻同一份缓冲。
+    /// `MonitorTrend.thinnedIndices` 先算出抽稀下标，这里只按下标取一次值。
+    private var trendWindow: TrendWindow {
+        monitorTrendWindow(collector: collector, range: state.trendRange)
     }
 
     // 左右布局卡内容：左侧图标列，右侧标题（放大）+ 信息（缩小更清晰）
@@ -284,6 +401,22 @@ private struct MainPanel: View {
         }
     }
 
+    /// 六张指标卡。
+    ///
+    /// 为什么改用 adaptive 而不是写死两列：主面板宽度将来可能随详情展开策略
+    /// 变化（或窗口做自适应），写死列数会在宽度一变就出现「半张卡」的挤压。
+    /// minimum 190 是卡片里两行数值 + 迷你曲线不再折行的下限。
+    private func cardGrid(_ window: TrendWindow) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
+            storageCard
+            memoryCard(window)
+            batteryCard(window)
+            cpuCard(window)
+            networkCard(window)
+            devicesCard
+        }
+    }
+
     private var storageCard: some View {
         CMCard(selected: state.selectedCard == .storage, tap: { select(.storage) }) {
             VStack(alignment: .leading, spacing: 8) {
@@ -296,12 +429,15 @@ private struct MainPanel: View {
                 }
                 actionPill("清理") {
                     CleanModule.shared.openScanWindowPublic(page: .junkClean)
+                    // 与待处理清单里同一个动作保持一致：清理是另一个独立窗口，
+                    // 不收起监控面板就会两块浮窗叠在一起互相遮挡
+                    MonitorModule.shared.dismissPanel()
                 }
             }
         }
     }
 
-    private var memoryCard: some View {
+    private func memoryCard(_ window: TrendWindow) -> some View {
         CMCard(selected: state.selectedCard == .memory, tap: { select(.memory) }) {
             VStack(alignment: .leading, spacing: 8) {
                 cardBody(icon: "memorychip", title: "内存") {
@@ -310,6 +446,9 @@ private struct MainPanel: View {
                         .foregroundStyle(pressureTint)
                     Text("已用 \(formatBytes(collector.latest.memoryUsed))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    MiniTrend(values: window.snapshots.map { Double($0.memoryUsed) }, color: CMM.green)
+                        .frame(height: 16)
+                        .padding(.top, 2)
                 }
                 actionPill(releasePillTitle, showProgress: purgeState.isRunning) {
                     startMemoryPurge()
@@ -318,28 +457,38 @@ private struct MainPanel: View {
         }
     }
 
-    private var batteryCard: some View {
+    private func batteryCard(_ window: TrendWindow) -> some View {
         CMCard(selected: state.selectedCard == .battery, tap: { select(.battery) }) {
             cardBody(icon: "battery.100", title: "电池") {
                 Text(batteryPercentText)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 Text(batteryStatusText).font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                // 无电池（台式机/台灯模式）不画曲线：整段 -1 会渲染成一条
+                // 贴底的假线，看起来像「电量为零」而非「没有电池」
+                if collector.latest.batteryPercent >= 0 {
+                    MiniTrend(values: window.snapshots.map { max(0, $0.batteryPercent) }, color: batteryTrendTint)
+                        .frame(height: 18)
+                        .padding(.top, 2)
+                }
             }
         }
     }
 
-    private var cpuCard: some View {
+    private func cpuCard(_ window: TrendWindow) -> some View {
         CMCard(selected: state.selectedCard == .cpu, tap: { select(.cpu) }) {
             cardBody(icon: "cpu", title: "CPU") {
                 Text("\(Int(collector.latest.cpuUsage * 100))%")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 Text(cpuTempText == "—" ? "温度未知" : "温度 \(cpuTempText)")
                     .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                MiniTrend(values: window.snapshots.map(\.cpuUsage), color: CMM.accent)
+                    .frame(height: 18)
+                    .padding(.top, 2)
             }
         }
     }
 
-    private var networkCard: some View {
+    private func networkCard(_ window: TrendWindow) -> some View {
         CMCard(selected: state.selectedCard == .network, tap: { select(.network) }) {
             VStack(alignment: .leading, spacing: 8) {
                 cardBody(icon: "wifi", title: WiFiInfo.ssid ?? "Wi-Fi") {
@@ -347,6 +496,9 @@ private struct MainPanel: View {
                         .font(.system(size: 12).monospacedDigit())
                     Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    MiniTrend(values: window.snapshots.map(\.networkDownBytesPerSec), color: Color.orange)
+                        .frame(height: 16)
+                        .padding(.top, 2)
                 }
                 actionPill("测速") {
                     state.autoStartSpeedTest = true
@@ -354,6 +506,10 @@ private struct MainPanel: View {
                 }
             }
         }
+    }
+
+    private var batteryTrendTint: Color {
+        collector.latest.batteryPercent < 20 ? Color.orange : CMM.green
     }
 
     private var devicesCard: some View {
@@ -379,45 +535,257 @@ private struct MainPanel: View {
         }
     }
 
-    // 今日建议
-    private var suggestionSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("今日建议").font(.system(size: 15, weight: .bold))
+    // MARK: - 待处理 / 建议
+
+    /// 「待处理」清单：有问题是清单，没问题给一条兜底建议。
+    ///
+    /// 为什么把「今日建议」改写成「待处理清单」：原实现是一条 if/else 算出
+    /// 的唯一 карточка——标题永远只有一句话，用户既看不到「还有别的什么事」，
+    /// 也不能从中挑一件去做。改成清单后，数量来自 `MonitorHealth.issues` 的
+    /// 真实判定（而不是写死的三种情况），且每条都带可执行动作，
+    /// 语义与 CleanMyMac 的 "N items to review" 一致。
+    private var todoSection: some View {
+        let issues = MonitorHealth.issues(from: collector.latest)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(todoTitle(issues)).font(.system(size: 15, weight: .bold))
             CMCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .frame(width: 30, height: 30)
-                            .background(Circle().fill(LinearGradient(colors: [Color.pink, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(suggestionTitle).font(.system(size: 13, weight: .semibold))
-                            Text(suggestionDesc).font(.system(size: 12)).foregroundStyle(CMM.textSub).lineLimit(3)
+                VStack(alignment: .leading, spacing: 10) {
+                    if issues.isEmpty {
+                        // 唯一一条兜底条目由数据层提供，视图不再另抄一份：
+                        // 两处文案只要有一处改了，另一处就会悄悄过期
+                        let only = MonitorHealth.defaultSuggestion
+                        todoRow(title: only.title, detail: only.detail, action: only.action, level: nil)
+                    } else {
+                        ForEach(Array(issues.prefix(MonitorHealth.issueDisplayLimit))) { issue in
+                            todoRow(title: issue.title, detail: issue.detail, action: issue.action, level: level(issue.severity))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if let card = relatedCard(issue) { select(card) }
+                                }
                         }
-                    }
-                    HStack {
-                        Spacer()
-                        Button {
-                            CleanModule.shared.openScanWindowPublic()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "sparkles").font(.system(size: 12))
-                                Text("运行智能扫描").font(.system(size: 13, weight: .semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18).padding(.vertical, 8)
-                            .background(
-                                Capsule().fill(LinearGradient(
-                                    colors: [Color(red: 0.52, green: 0.36, blue: 0.98), Color(red: 0.36, green: 0.24, blue: 0.9)],
-                                    startPoint: .leading, endPoint: .trailing
-                                ))
-                            )
-                        }
-                        .buttonStyle(.plain)
                     }
                 }
             }
         }
+    }
+
+    /// 告警列表最多摆几条（记录本身保留上限是 MonitorAlerts.recentLimit=20）
+    private static let alertsListLimit = 8
+
+    private func todoTitle(_ issues: [MonitorHealth.Issue]) -> String {
+        issues.isEmpty ? "今日建议" : "待处理（\(issues.count) 项）"
+    }
+
+    /// `level` 为 nil 表示这条不是「问题」而是兜底建议，于是用星点图标而不是严重度色点
+    private func todoRow(
+        title: String,
+        detail: String,
+        action: MonitorHealth.Action,
+        level: SeverityDot.Level?
+    ) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Group {
+                if let level {
+                    SeverityDot(level: level)
+                        .padding(.top, 5)
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11))
+                        .foregroundStyle(CMM.accent)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(CMM.accent.opacity(0.18)))
+                }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 11)).foregroundStyle(CMM.textSub).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            todoActionButton(action)
+        }
+    }
+
+    @ViewBuilder
+    private func todoActionButton(_ action: MonitorHealth.Action) -> some View {
+        switch action {
+        case .purgeMemory:
+            // 释放动作复用主面板那套唯一状态机：清单里的「释放」和内存卡上的
+            // 是同一件事，两个入口若各自开跑，按钮文案会对不上实际执行情况
+            Button {
+                startMemoryPurge()
+            } label: {
+                actionChip(releasePillTitle, enabled: !purgeState.isRunning)
+            }
+            .buttonStyle(.plain)
+            .disabled(purgeState.isRunning)
+        case .junkClean:
+            Button {
+                CleanModule.shared.openScanWindowPublic(page: .junkClean)
+                MonitorModule.shared.dismissPanel()
+            } label: { actionChip("清理") }
+            .buttonStyle(.plain)
+        case .smartScan:
+            Button {
+                CleanModule.shared.openScanWindowPublic(page: .smartScan)
+                MonitorModule.shared.dismissPanel()
+            } label: { actionChip("扫描") }
+            .buttonStyle(.plain)
+        case .openBattery:
+            Button { select(.battery) } label: { actionChip("查看") }
+            .buttonStyle(.plain)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private func actionChip(_ title: String, enabled: Bool = true) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(enabled ? CMM.accent : CMM.textDim)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(CMM.accent.opacity(0.15)))
+            .contentShape(Capsule())
+    }
+
+    /// 问题 → 对应详情卡：让用户能从「是什么问题」一步跳到「看细节」。
+    /// 按 kind 而不是 action 映射——有些问题（高温、电量偏低）没有可执行
+    /// 动作，但一定有值得看一眼的详情页。
+    private func relatedCard(_ issue: MonitorHealth.Issue) -> MonitorPanelState.Card? {
+        switch issue.kind {
+        case "diskLow": return .storage
+        case "memoryPressure", "swapHeavy": return .memory
+        case "batteryHealth", "batteryLow": return .battery
+        case "cpuHot", "thermal": return .cpu
+        default: return nil
+        }
+    }
+
+    // MARK: - 最近告警
+
+    /// 告警回放 + 静音入口。
+    ///
+    /// 为什么要在面板里留这个口子：系统通知是"推完即走"的——用户可能没授权、
+    /// 也可能顺手清掉通知中心；而"这段时间到底触发过什么"恰恰是判断机器是否
+    /// 稳定的关键线索。列表直接读 `MonitorAlerts.recent`，不额外记一份。
+    private var alertsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    showAlerts.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: showAlerts ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .accessibilityHidden(true)
+                        Text("最近告警").font(.system(size: 12, weight: .semibold))
+                        if !alerts.recent.isEmpty {
+                            Text("\(alerts.recent.count)")
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.red.opacity(0.6)))
+                        }
+                    }
+                    .foregroundStyle(CMM.textSub)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("最近告警")
+                .accessibilityValue(alerts.recent.isEmpty ? "无记录" : "\(alerts.recent.count) 条")
+                .accessibilityHint(showAlerts ? "收起列表" : "展开列表")
+                Spacer(minLength: 4)
+                Button {
+                    alerts.toggleMute()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: alerts.isMuted ? "bell.slash.fill" : "bell")
+                            .font(.system(size: 11))
+                            .accessibilityHidden(true)
+                        Text(alerts.isMuted ? "已静音" : "静音 1 小时")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(alerts.isMuted ? Color.orange : CMM.textSub)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(alerts.isMuted ? "恢复告警通知" : "接下来 1 小时不再推送告警通知")
+                .accessibilityLabel(alerts.isMuted ? "取消静音" : "静音 1 小时")
+                // 清空只发生在用户展开列表并主动点击之后：它是「确认我看过了」
+                // 的显式动作，不该藏进折叠状态里让人误触
+                if showAlerts && !alerts.recent.isEmpty {
+                    Button {
+                        alerts.clearRecent()
+                    } label: {
+                        Text("清空")
+                            .font(.system(size: 11))
+                            .foregroundStyle(CMM.textSub)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空告警记录")
+                    .accessibilityLabel("清空告警记录")
+                }
+            }
+            if showAlerts {
+                alertsList
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .dsAnimate(.easeOut(duration: 0.16), value: showAlerts)
+    }
+
+    private var alertsList: some View {
+        CMCard {
+            VStack(alignment: .leading, spacing: 8) {
+                if alerts.recent.isEmpty {
+                    Text("本次运行期间还没有触发过告警。")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                } else {
+                    ForEach(Array(alerts.recent.prefix(Self.alertsListLimit))) { record in
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Circle().fill(Color.orange).frame(width: 6, height: 6)
+                                    .accessibilityHidden(true)
+                                Text(record.type.title).font(.system(size: 11, weight: .semibold))
+                                Spacer(minLength: 4)
+                                Text(alertTimeText(record.date))
+                                    .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                            }
+                            Text(record.body)
+                                .font(.system(size: 10)).foregroundStyle(CMM.textSub)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    // 角标计的是全部条数、列表只摆最近几条——与其让两处数字对
+                    // 不上，不如把「还有更早的没显示」直接写出来
+                    if alerts.recent.count > Self.alertsListLimit {
+                        Text("仅显示最近 \(Self.alertsListLimit) 条（共 \(alerts.recent.count) 条）")
+                            .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                    }
+                }
+                // 静音只是「别打扰我」，不等于「没发生过」——把这一点写明，
+                // 免得用户以为静音后连触发记录也一起关掉了
+                if alerts.isMuted {
+                    Text("通知已静音，但触发记录仍会继续累积。")
+                        .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                }
+            }
+        }
+    }
+
+    private func alertTimeText(_ date: Date) -> String {
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 60 { return "刚刚" }
+        let minutes = seconds / 60
+        if minutes < 60 { return "\(minutes) 分钟前" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours) 小时前" }
+        return "\(hours / 24) 天前"
     }
 
     private var footer: some View {
@@ -463,23 +831,24 @@ private struct MainPanel: View {
         Host.current().localizedName ?? "Mac"
     }
 
+    private func level(_ severity: MonitorHealth.Severity) -> SeverityDot.Level {
+        switch severity {
+        case .low: return .low
+        case .medium: return .medium
+        case .high: return .high
+        }
+    }
+
     private var gradeText: String { healthGrade.0 }
     private var gradeColor: Color { healthGrade.1 }
 
+    /// 健康度：由待处理问题的**最高档**决定。
+    ///
+    /// 为什么不用原来的四分加权：加权会把两条低危（各 +1）折抵掉一条高危，
+    /// 出现「磁盘告急却显示良好」这种掩盖矛盾的评级。风险不是可以互相
+    /// 抵消的分数，最严重的那一档就是这台机器当前的真实状态。
     private var healthGrade: (String, Color) {
-        var score = 0
-        if collector.latest.memoryPressureLevel <= 1 { score += 1 }
-        if usedRatio < 0.9 { score += 1 }
-        if collector.latest.cpuUsage < 0.5 { score += 1 }
-        let s = collector.latest
-        if s.batteryPercent < 0 || s.batteryDesignCapacity == 0
-            || (Double(s.batteryMaxCapacity) / Double(s.batteryDesignCapacity)) > 0.8 { score += 1 }
-        switch score {
-        case 4: return ("出色", CMM.green)
-        case 3: return ("良好", Color.cyan)
-        case 2: return ("一般", Color.orange)
-        default: return ("较差", Color.red)
-        }
+        MonitorHealth.grade(for: MonitorHealth.issues(from: collector.latest))
     }
 
     private var usedRatio: Double {
@@ -522,11 +891,6 @@ private struct MainPanel: View {
         return "建议进行智能扫描"
     }
 
-    private var suggestionDesc: String {
-        if usedRatio > 0.9 { return "启动盘可用空间不足 10%，清理垃圾与大文件可恢复空间。" }
-        if collector.latest.memoryPressureLevel > 1 { return "内存压力偏高，退出高占用后台应用可立即缓解。" }
-        return "对系统运行一次智能扫描，清理垃圾、排查大文件，保持系统最佳状态。"
-    }
 }
 
 // MARK: - 详情面板
@@ -536,30 +900,30 @@ private struct DetailPanel: View {
     @ObservedObject var collector: MetricsCollector
 
     @ObservedObject private var state = MonitorPanelState.shared
-    /// 详情内容自然高度（滚动内容实测）：内容矮于窗口时卡贴内容收边，
-    /// 高于窗口时 ScrollView 占满可用高度滚动
-    @State private var contentNaturalHeight: CGFloat = 0
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(card.rawValue).font(.system(size: 19, weight: .bold))
-            ScrollView(showsIndicators: false) {
-                content.padding(.bottom, 6)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear
-                                .onAppear { contentNaturalHeight = geo.size.height }
-                                .onChange(of: geo.size.height) { _, h in contentNaturalHeight = h }
-                        }
-                    )
+            HStack(alignment: .firstTextBaseline) {
+                Text(card.rawValue).font(.system(size: 19, weight: .bold))
+                Spacer(minLength: 8)
+                Button {
+                    state.selectedCard = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(CMM.textDim)
+                }
+                .buttonStyle(.plain)
+                .help("收起详情（Esc）")
+                .accessibilityLabel("收起详情")
+                .accessibilityHint("关闭 \(card.rawValue) 详情页")
             }
-            // maxHeight 语义 = min(提议高度, 此值)：内容矮→贴内容，内容高→吃满窗口滚动
-            .frame(maxHeight: contentNaturalHeight > 0 ? contentNaturalHeight + 12 : nil)
+            // 与主面板同理：详情内容也不自带滚动层，与根视图共用唯一一层
+            // ScrollView。标题行留在滚动之外（它属于卡片自身结构），内容整体
+            // 参与高度，根视图按需接手
+            content.padding(.bottom, 6)
         }
-        .padding(16)
-        .background(
-            LinearGradient(colors: [CMM.bgTop, CMM.bgMid, CMM.bgBottom], startPoint: .top, endPoint: .bottom)
-        )
+        .padding(MonitorPanelState.outerPadding)
+        .background(CMM.backgroundGradient)
     }
 
     @ViewBuilder
@@ -661,6 +1025,8 @@ private final class StorageScanStore: ObservableObject {
 private struct StorageDetail: View {
     @ObservedObject var collector: MetricsCollector
     @StateObject private var store = StorageScanStore()
+    /// SMART / 介质信息（`MonitorDiskHealth.report()` 的结果；nil = 尚未读取）
+    @State private var diskHealth: MonitorDiskHealth.Report?
 
     private struct CatDef {
         let name: String
@@ -800,11 +1166,62 @@ private struct StorageDetail: View {
             }
 
             HStack(spacing: 12) {
-                infoCard("heart.fill", "运行状况", "良好", "磁盘状态正常。")
-                infoCard("thermometer.medium", "温度", tempText, "当前温度在理想工作温度范围内。")
+                infoCard("heart.fill", "运行状况", healthValue, healthDescription)
+                // 原来这一格放的是 CPU 温度——磁盘页谈 CPU 温度会让人误读成
+                // "硬盘温度"。换成介质类型（SSD/硬盘 + 内置/外置），
+                // 正是 CleanMyMac 磁盘页首屏给出的那条硬件结论
+                infoCard("internaldrive.fill", "介质", mediumValue, mediumDescription)
+            }
+            if case .failing = diskHealth?.status {
+                Text("SMART 报告存在故障迹象，请尽快备份重要数据。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .task { store.startIfNeeded() }
+        .task {
+            store.startIfNeeded()
+            // diskutil 要 spawn 进程并扫一遍 IORegistry，放到 Task 里等，
+            // 不阻塞面板的首帧渲染
+            if diskHealth == nil { diskHealth = await MonitorDiskHealth.report() }
+        }
+    }
+
+    // MARK: 磁盘健康（SMART）
+
+    private var healthValue: String {
+        guard let diskHealth else { return "检测中…" }
+        switch diskHealth.status {
+        case .verified: return "良好"
+        case .failing: return "需要留意"
+        case .unsupported: return "不支持"
+        case .unknown: return "未知"
+        }
+    }
+
+    private var healthDescription: String {
+        guard let diskHealth else { return "正在读取磁盘健康信息…" }
+        switch diskHealth.status {
+        case .verified:
+            return (diskHealth.medium.map { "SMART 自检通过，介质：\($0)。" } ?? "SMART 自检通过。")
+        case .failing:
+            return "SMART 报告此设备存在故障迹象。"
+        case .unsupported:
+            // 必须说清是"读不到"而不是"没问题"：很多机器（虚拟机、
+            // 部分 USB 桥接盘）根本不提供 SMART，压成绿色会让用户误判
+            return "此卷不提供 SMART 信息，无法判定健康状态。"
+        case .unknown:
+            return "未能读取到状态（多为权限限制）。"
+        }
+    }
+
+    private var mediumValue: String {
+        diskHealth?.medium ?? "—"
+    }
+
+    private var mediumDescription: String {
+        guard let diskHealth, diskHealth.volumeTotal > 0 else { return "读取不到介质信息。" }
+        return "卷容量 \(formatBytes(diskHealth.volumeTotal))，可用 \(formatBytes(diskHealth.volumeFree))。"
     }
 
     private var chartSegments: [(value: Double, color: Color)] {
@@ -854,10 +1271,6 @@ private struct StorageDetail: View {
         case .pending: return "…"
         case .failed: return "无法访问"
         }
-    }
-
-    private var tempText: String {
-        collector.latest.cpuTemperature > 0 ? String(format: "%.0f°C", collector.latest.cpuTemperature) : "—"
     }
 }
 
@@ -966,11 +1379,13 @@ private struct MemoryDetail: View {
 
 private struct BatteryDetail: View {
     @ObservedObject var collector: MetricsCollector
+    @ObservedObject private var state = MonitorPanelState.shared
     /// 按进程网络流量（能耗估算的网络折算用；面板可见期间 10s 采样）
     @StateObject private var traffic = ProcessTrafficStore()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        return VStack(alignment: .leading, spacing: 12) {
             if collector.latest.batteryPercent < 0 {
                 CMCard {
                     Text("此 Mac 未安装电池。").font(.system(size: 13)).foregroundStyle(CMM.textSub)
@@ -989,11 +1404,12 @@ private struct BatteryDetail: View {
                         Spacer()
                     }
                 }
+                batteryTrendCard(window)
             }
 
             HStack(spacing: 12) {
                 infoCard("stethoscope", "状态", conditionText, conditionDesc)
-                infoCard("thermometer.medium", "温度", tempText, "当前温度在理想工作温度范围内。")
+                infoCard("thermometer.medium", "温度", tempText, batteryTemperatureDescription)
             }
 
             CMCard {
@@ -1013,6 +1429,34 @@ private struct BatteryDetail: View {
         }
         .onAppear { traffic.startSampling() }
         .onDisappear { traffic.stopSampling() }
+    }
+
+    /// 电量曲线（跨会话落盘后，这条线能一直追到昨天这个时候）。
+    /// 为什么标最低点而不是最高点：充电到满是预期行为，掉到低位才是要复盘的事
+    private func batteryTrendCard(_ window: TrendWindow) -> some View {
+        CMCard {
+            VStack(alignment: .leading, spacing: 6) {
+                TrendRangePicker()
+                let series = window.snapshots.map { max(0, $0.batteryPercent) }
+                ChartView(values: series.map { $0 / 100 }, lineColor: CMM.green)
+                    .frame(height: 52)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(CMM.textDim)
+                        .accessibilityHidden(true)
+                    if let low = MonitorTrend.peak(values: series.map { -$0 }, dates: window.dates) {
+                        Text("最低 \(Int(-low.value))% · \(MonitorFormat.chartTime.string(from: low.date))")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(CMM.textDim)
+                    } else {
+                        Text("暂无历史采样")
+                            .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
     }
 
     /// 供电状态行：充电中带充满估算；放电中带系统剩余时间估算
@@ -1073,12 +1517,24 @@ private struct BatteryDetail: View {
     private var tempText: String {
         collector.latest.batteryTemperature > 0 ? String(format: "%.0f°C", collector.latest.batteryTemperature) : "—"
     }
+
+    /// 副标题随读数分档（原来写死"当前温度在理想工作温度范围内"——
+    /// 电池 50°C 也照样说理想，读不到传感器时更是对着"—"下结论）
+    private var batteryTemperatureDescription: String {
+        let value = collector.latest.batteryTemperature
+        guard value > 0 else { return "电池未提供温度读数。" }
+        if value < 10 { return "温度偏低：低温下充电效率与续航都会下降。" }
+        if value <= 35 { return "处于正常工作温度范围（35°C 以下）。" }
+        if value <= 45 { return "温度偏高：高温会加速电池老化，建议暂停充电、改善通风。" }
+        return "温度过高：请立即暂停充电并检查散热。"
+    }
 }
 
 // MARK: - CPU 详情
 
 private struct CPUDetail: View {
     @ObservedObject var collector: MetricsCollector
+    @ObservedObject private var state = MonitorPanelState.shared
     /// 使用率排行是否包含系统守护进程（WindowServer/coreaudiod 等
     /// 非 .app 进程）；默认关——只列应用，同 CleanMyMac 口径
     @AppStorage("monitor.showSystemProcesses") private var showSystemProcesses = false
@@ -1092,22 +1548,32 @@ private struct CPUDetail: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        let userSeries = window.snapshots.map(\.cpuUserUsage)
+        let systemSeries = window.snapshots.map(\.cpuSystemUsage)
+        return VStack(alignment: .leading, spacing: 12) {
+            thermalBanner
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
+                    TrendRangePicker()
                     // 双线曲线：用户态 + 系统态（差分真实值；历史旧样本
                     // 无该字段时系统线缺省为 0，两个采样周期后即正常）
-                    ChartView(
-                        values: collector.history.suffix(60).map(\.cpuUserUsage),
-                        secondaryValues: collector.history.suffix(60).map(\.cpuSystemUsage)
-                    )
-                    .frame(height: 110)
+                    ChartView(values: userSeries, secondaryValues: systemSeries)
+                        .frame(height: 110)
                     HStack(spacing: 14) {
                         Circle().fill(CMM.accent).frame(width: 7, height: 7)
                         Text("用户").font(.system(size: 11)).foregroundStyle(CMM.textSub)
                         Circle().fill(Color.red).frame(width: 7, height: 7)
                         Text("系统").font(.system(size: 11)).foregroundStyle(CMM.textSub)
                         Spacer()
+                        // 峰值按所选范围算：跨 6 小时看历史峰值才有意义，
+                        // 用全时代最高会把上周一次编译峰值一直挂在上面
+                        if let peak = peak(in: window) {
+                            Text("峰值 \(Int(peak.value * 100))% · \(MonitorFormat.chartTime.string(from: peak.date))")
+                                .font(.system(size: 10).monospacedDigit()).foregroundStyle(CMM.textDim)
+                                .accessibilityLabel("所选范围内 CPU 占用峰值")
+                                .accessibilityValue("\(Int(peak.value * 100))%")
+                        }
                     }
                     HStack(spacing: 16) {
                         bigStat("\(Int((1 - collector.latest.cpuUsage) * 100))%", "可用", CMM.green)
@@ -1119,8 +1585,10 @@ private struct CPUDetail: View {
 
             HStack(spacing: 12) {
                 infoCard("clock", "正常运行时间", uptimeText, uptimeDescription)
-                infoCard("thermometer.medium", "温度", tempText, "CPU 当前温度与散热状态。")
+                infoCard("thermometer.medium", "温度", tempText, cpuTemperatureDescription)
             }
+
+            fanCard
 
             CMCard {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1153,6 +1621,12 @@ private struct CPUDetail: View {
         }
     }
 
+    /// 所选范围内的占用峰值（用户态 + 系统态）
+    private func peak(in window: TrendWindow) -> (value: Double, date: Date)? {
+        let totals = window.snapshots.map { min(1, $0.cpuUserUsage + $0.cpuSystemUsage) }
+        return MonitorTrend.peak(values: totals, dates: window.dates)
+    }
+
     private var uptimeText: String {
         let boot = ProcessInfo.processInfo.systemUptime
         let days = Int(boot / 86400)
@@ -1170,6 +1644,85 @@ private struct CPUDetail: View {
     private var tempText: String {
         collector.latest.cpuTemperature > 0 ? String(format: "%.0f°C", collector.latest.cpuTemperature) : "—"
     }
+
+    /// 副标题随读数变化（原来写死的"CPU 当前温度与散热状态。"没有信息量，
+    /// 读不到传感器时甚至会误导成"这就是当前温度状态"）
+    private var cpuTemperatureDescription: String {
+        let temperature = collector.latest.cpuTemperature
+        guard temperature > 0 else { return "读不到温度传感器读数。" }
+        if temperature < 60 { return "处于正常工作温度区间。" }
+        if temperature < Self.thermalWarning { return "负载下偏高，仍在安全范围。" }
+        return "已接近降频阈值，注意散热与风道。"
+    }
+
+    /// 降频预警线（°C）：Apple Silicon 在 100°C 附近开始降频，留 5°C 余量
+    private static let thermalWarning = 95.0
+
+    /// 高温横幅：只在真的逼近阈值时出现。
+    /// 为什么做成一条横幅而不是只把数字染红：这句话要回答"为什么现在卡"，
+    /// 一个被动观望的数值不足以让人联想到降频
+    @ViewBuilder
+    private var thermalBanner: some View {
+        if collector.latest.cpuTemperature >= Self.thermalWarning {
+            HStack(spacing: 6) {
+                Image(systemName: "thermometer.sun.fill")
+                    .foregroundStyle(Color.red)
+                    .accessibilityHidden(true)
+                Text("CPU 温度 \(Int(collector.latest.cpuTemperature))°C，接近降频阈值")
+                    .font(.system(size: 11, weight: .medium))
+                Spacer()
+                Text("检查散热")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(CMM.accent)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.red.opacity(0.20)))
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("建议检查散热风道与高负载进程")
+        }
+    }
+
+    /// 风扇转速（`fanSpeeds` 早就在采集却一直没上 UI：多少次"机器为什么这么烫"
+    /// 的疑问，答案其实是风扇压根没转起来）
+    private var fanCard: some View {
+        CMCard {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "fan.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(CMM.accent)
+                        .accessibilityHidden(true)
+                    Text("风扇").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text(collector.latest.fanSpeeds.isEmpty ? "无读数" : "\(collector.latest.fanSpeeds.count) 个")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                }
+                if collector.latest.fanSpeeds.isEmpty {
+                    // 无风扇与读不到 SMC key 看起来一样：这里必须说清楚是
+                    // "没有数据"而不是"风扇没转"，否则用户会以为硬件有问题
+                    Text("此机型未提供风扇转速读数（Apple Silicon 笔记本多为被动散热）。")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Array(collector.latest.fanSpeeds.enumerated()), id: \.offset) { index, rpm in
+                        HStack(spacing: 6) {
+                            Circle().fill(CMM.accent).frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                            Text("风扇 \(index + 1)").font(.system(size: 12))
+                            Spacer()
+                            Text("\(rpm) rpm")
+                                .font(.system(size: 12).monospacedDigit())
+                                .foregroundStyle(CMM.textSub)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("风扇 \(index + 1)")
+                        .accessibilityValue("\(rpm) 转每分钟")
+                    }
+                }
+            }
+        }
+    }
 }
 
 // MARK: - 网络详情
@@ -1184,9 +1737,13 @@ private struct NetworkDetail: View {
     @State private var speedTestRunning = false
     @State private var speedTestProgress: Double = 0
     @State private var speedTestResult: SpeedTestService.Result?
+    /// 按进程网络流量（可见期间 10s 采样；与电池详情各持一份——两个详情页
+    /// 互斥显示，不会同时跑两个 nettop）
+    @StateObject private var traffic = ProcessTrafficStore()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        return VStack(alignment: .leading, spacing: 12) {
             // Wi-Fi 连接状态（CleanMyMac 式：图标 + 网络 + 类型 + 连接时长）
             CMCard {
                 HStack(spacing: 10) {
@@ -1210,23 +1767,35 @@ private struct NetworkDetail: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("网络安全")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("您的网络安全设置使用的是 \(WiFiInfo.securityText)，其被评估为良好。您可以继续使用此网络。")
-                        .font(.system(size: 12)).foregroundStyle(CMM.textSub)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack { Spacer(); Text("了解更多 ↗").font(.system(size: 11)).foregroundStyle(CMM.accent) }
+                    if let security = WiFiInfo.security {
+                        Text("当前网络使用 \(security.text) 加密。")
+                            .font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(security.level.text)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(security.level.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("未连接 Wi-Fi，或无法读取当前网络的加密方式。")
+                            .font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
+            TrendRangePicker()
             HStack(spacing: 12) {
                 trafficCard("下载", total: downTotal,
                             rate: collector.latest.networkDownBytesPerSec,
-                            history: collector.history.suffix(40).map { min(1, $0.networkDownBytesPerSec / 1_000_000) },
+                            history: normalizedRate(window.snapshots.map(\.networkDownBytesPerSec)),
                             color: CMM.accent)
                 trafficCard("上传", total: upTotal,
                             rate: collector.latest.networkUpBytesPerSec,
-                            history: collector.history.suffix(40).map { min(1, $0.networkUpBytesPerSec / 1_000_000) },
+                            history: normalizedRate(window.snapshots.map(\.networkUpBytesPerSec)),
                             color: Color.orange)
             }
+
+            trafficTopCard
 
             speedTestSection
 
@@ -1237,13 +1806,55 @@ private struct NetworkDetail: View {
         .onAppear {
             connectedSince = Date()
             startAccumulating()
+            traffic.startSampling()
             // 主面板「测速」按钮直达：挂载即开测
             if state.autoStartSpeedTest {
                 state.autoStartSpeedTest = false
                 startSpeedTest()
             }
         }
-        .onDisappear { rateCancellable?.cancel() }
+        .onDisappear {
+            rateCancellable?.cancel()
+            traffic.stopSampling()
+        }
+    }
+
+    /// 占用带宽排行（CleanMyMac / Little Snitch 那类"谁在吃网速"的入口）。
+    /// `ProcessTrafficStore` 以前只拿来给电池页做能耗折算，事实上它本身就是
+    /// 用户最常问的那件事的直接答案：网速被谁占了。
+    private var trafficTopCard: some View {
+        CMCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("占用带宽的应用").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(CMM.textSub)
+                    Spacer()
+                    Text("10 秒采样").font(.system(size: 10)).foregroundStyle(CMM.textDim)
+                }
+                if traffic.entries.isEmpty {
+                    Text("暂无可见的网络活动。")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                        .padding(.vertical, 4)
+                } else {
+                    ForEach(Array(traffic.entries.prefix(6))) { entry in
+                        HStack(spacing: 6) {
+                            Text(entry.name).font(.system(size: 12)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("↓ \(formatRate(entry.downBytesPerSec))")
+                                .font(.system(size: 11).monospacedDigit())
+                            Text("↑ \(formatRate(entry.upBytesPerSec))")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(CMM.textSub)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(entry.name)
+                        .accessibilityValue("下载 \(formatRate(entry.downBytesPerSec))，上传 \(formatRate(entry.upBytesPerSec))")
+                    }
+                }
+                Text("累计 \(formatBytes(traffic.entries.reduce(Int64(0)) { $0 + $1.cumulativeBytes })) · nettop 口径")
+                    .font(.system(size: 10)).foregroundStyle(CMM.textDim)
+            }
+        }
     }
 
     // MARK: 测速区（CleanMyMac：点状刻度环仪表 + 运作方式说明）
@@ -1544,145 +2155,6 @@ private struct DevicesDetail: View {
     }
 }
 
-// MARK: - 通用组件
-
-/// 卡片容器：整卡可点击（padding 在按钮内部，无死区）+ 悬停高亮 + 选中描边
-private struct CMCard<Content: View>: View {
-    var selected = false
-    var tap: (() -> Void)?
-    @ViewBuilder let content: Content
-    @State private var hover = false
-
-    var body: some View {
-        Group {
-            if let tap {
-                label
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .onTapGesture(perform: tap)
-                    .onHover { hover = $0 }
-            } else {
-                label
-            }
-        }
-    }
-
-    private var label: some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(selected ? CMM.cardHover : (hover ? CMM.cardHover : CMM.card))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? CMM.accent : CMM.cardBorder, lineWidth: selected ? 1.5 : 1)
-            )
-    }
-}
-
-/// 细进度条（4pt 胶囊）
-private struct ThinBar: View {
-    let value: Double
-    let color: Color
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.18))
-                Capsule().fill(color)
-                    .frame(width: geo.size.width * CGFloat(max(0, min(1, value))))
-            }
-        }
-        .frame(height: 4)
-    }
-}
-
-private func infoCard(_ symbol: String, _ title: String, _ value: String, _ desc: String) -> some View {
-    CMCard {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13))
-                    .foregroundStyle(CMM.accent)
-                    .accessibilityHidden(true)
-                Text(title).font(.system(size: 13, weight: .semibold))
-            }
-            Text(value).font(.system(size: 20, weight: .bold))
-            Text(desc).font(.system(size: 11)).foregroundStyle(CMM.textSub).fixedSize(horizontal: false, vertical: true)
-            HStack { Spacer(); Text("了解更多 ↗").font(.system(size: 11)).foregroundStyle(CMM.accent) }
-        }
-    }
-}
-
-/// 程序图标缓存（按 appKey）：.app 组**直接取 bundle 图标**——主进程
-/// 匹配可能失败（Electron 主进程 comm 是裸名，组里只剩 Helper，
-/// fallback 到 Helper 的图标近空白），bundle 路径取图标是确定性的；
-/// 非 app 组用 NSRunningApplication 图标，回退可执行文件图标
-@MainActor
-private enum ProcessIconCache {
-    private static var icons: [String: NSImage] = [:]
-
-    static func icon(for entry: ProcessEntry) -> NSImage {
-        if let cached = icons[entry.appKey] { return cached }
-        let image: NSImage
-        if let bundlePath = entry.bundlePath {
-            image = NSWorkspace.shared.icon(forFile: bundlePath)
-        } else {
-            image = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
-                ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
-        }
-        if icons.count > 128 { icons.removeAll(keepingCapacity: true) }
-        icons[entry.appKey] = image
-        return image
-    }
-}
-
-@MainActor
-private func processRow(_ entry: ProcessEntry, value: String) -> some View {
-    HStack(spacing: 8) {
-        Image(nsImage: ProcessIconCache.icon(for: entry))
-            .resizable()
-            .scaledToFit()
-            .frame(width: 18, height: 18)
-            .accessibilityHidden(true)
-        Text(entry.name).font(.system(size: 13)).lineLimit(1)
-        if entry.processCount > 1 {
-            // 合并组：×N 提示同程序多进程（CPU/内存是组内求和值）
-            Text("×\(entry.processCount)")
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(CMM.textSub.opacity(0.7))
-        }
-        Spacer()
-        Text(value).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
-        // 关闭仅对用户应用提供：系统进程（WindowServer/kernel_task 等）
-        // TERM 会导致注销/系统异常——行业工具同样不允许直接杀系统进程
-        if entry.isApp {
-            Button("关闭") {
-                // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
-                for pid in entry.pids {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/bin/kill")
-                    process.arguments = ["-TERM", "\(pid)"]
-                    try? process.run()
-                }
-            }
-            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
-        }
-    }
-    .padding(.vertical, 2)
-}
-
-private func bigStat(_ value: String, _ label: String, _ color: Color) -> some View {
-    HStack(spacing: 6) {
-        RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 26)
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.system(size: 15, weight: .bold)).monospacedDigit()
-            Text(label).font(.system(size: 12)).foregroundStyle(CMM.textSub)
-        }
-    }
-}
-
 // MARK: - 蓝牙图标（SF Symbols 无蓝牙符号，Canvas 自绘 rune：竖线+右锯齿）
 
 struct BluetoothGlyph: View {
@@ -1955,35 +2427,7 @@ struct DeviceGauge: View {
     }
 }
 
-// MARK: - 数据辅助
-
-/// 复用常量：DateFormatter / ByteCountFormatter 构造成本不低，原实现在
-/// computed property（chartRangeText）与每次格式化时重建。两者都不是
-/// Sendable，只在主线程（SwiftUI 渲染）使用
-private enum MonitorFormat {
-    /// 图表时间刻度（时:分）
-    static let chartTime: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    static let fileBytes: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
-}
-
-private func formatBytes(_ bytes: Int64) -> String {
-    MonitorFormat.fileBytes.string(fromByteCount: bytes)
-}
-
-private func formatRate(_ bytesPerSec: Double) -> String {
-    if bytesPerSec > 1_000_000 { return String(format: "%.1fMB/秒", bytesPerSec / 1_000_000) }
-    if bytesPerSec > 1000 { return String(format: "%.0fKB/秒", bytesPerSec / 1000) }
-    return String(format: "%.0fB/秒", bytesPerSec)
-}
+// MARK: - 电池时间估算
 
 @MainActor
 enum CMMonitorBattery {
@@ -2014,18 +2458,43 @@ enum WiFiInfo {
         CWWiFiClient.shared().interface()?.ssid()
     }
 
-    static var securityText: String {
-        guard let security = CWWiFiClient.shared().interface()?.security() else { return "WPA2 Personal" }
-        switch security {
-        case .dynamicWEP: return "WEP"
-        case .wpaPersonal: return "WPA Personal"
-        case .wpaEnterprise: return "WPA Enterprise"
-        case .wpa2Personal: return "WPA2 Personal"
-        case .wpa2Enterprise: return "WPA2 Enterprise"
-        case .wpa3Personal: return "WPA3 Personal"
-        case .wpa3Enterprise: return "WPA3 Enterprise"
-        case .wpa3Transition: return "WPA2/WPA3"
-        default: return "Open"
+    /// 加密强度档位：卡片按它给结论与配色
+    enum SecurityLevel {
+        case strong, good, weak, risky
+
+        var text: String {
+            switch self {
+            case .strong: return "强度良好，可继续使用。"
+            case .good: return "强度可接受，如路由器支持建议改到 WPA3。"
+            case .weak: return "WPA 已被攻破，建议改用 WPA2/WPA3。"
+            case .risky: return "该加密方式已不安全，请改用 WPA2/WPA3 网络。"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .strong, .good: return CMM.green
+            case .weak: return Color.orange
+            case .risky: return Color.red
+            }
+        }
+    }
+
+    /// 当前 Wi-Fi 的加密方式与档位。**读不到就返回 nil**，不再拿
+    /// "WPA2 Personal" 当兜底：连没连上都说成 WPA2 等于在编数据，
+    /// 而这一行是用户判断要不要换网络用的
+    static var security: (text: String, level: SecurityLevel)? {
+        guard let mode = CWWiFiClient.shared().interface()?.security() else { return nil }
+        switch mode {
+        case .dynamicWEP: return ("WEP", .risky)
+        case .wpaPersonal: return ("WPA Personal", .weak)
+        case .wpaEnterprise: return ("WPA Enterprise", .weak)
+        case .wpa2Personal: return ("WPA2 Personal", .good)
+        case .wpa2Enterprise: return ("WPA2 Enterprise", .good)
+        case .wpa3Personal: return ("WPA3 Personal", .strong)
+        case .wpa3Enterprise: return ("WPA3 Enterprise", .strong)
+        case .wpa3Transition: return ("WPA2/WPA3", .strong)
+        default: return ("Open（无加密）", .risky)
         }
     }
 }

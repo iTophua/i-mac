@@ -1,0 +1,266 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 主题（CleanMyMac 式深紫）
+
+/// 监控模块的视觉常量。
+///
+/// 为什么从 MonitorPanelView.swift 里搬到这里：详情面板的增补视图（磁盘健康、
+/// 风扇、告警、Top 流量）落在各自的文件里，而 palette 原先是 `private enum`，
+/// 跨文件不可见——每个新文件各抄一份颜色常量必然漂移。这里作为模块内的统一出口。
+enum CMM {
+    static let bgTop = Color(red: 0.20, green: 0.08, blue: 0.48)
+    static let bgMid = Color(red: 0.19, green: 0.06, blue: 0.35)
+    static let bgBottom = Color(red: 0.06, green: 0.02, blue: 0.17)
+    static let card = Color.white.opacity(0.07)
+    static let cardHover = Color.white.opacity(0.13)
+    static let cardBorder = Color.white.opacity(0.09)
+    static let accent = Color(red: 0.42, green: 0.66, blue: 1.0)
+    static let green = Color(red: 0.25, green: 0.85, blue: 0.65)
+    /// 文字一律白色系（CleanMyMac：主文字纯白，次要文字白 55%）
+    static let textSub = Color.white.opacity(0.55)
+    static let textDim = Color.white.opacity(0.40)
+
+    /// 卡片背景渐变（主/详两卡共用，保证两窗拼接时看不出接缝）
+    static let backgroundGradient = LinearGradient(
+        colors: [bgTop, bgMid, bgBottom], startPoint: .top, endPoint: .bottom
+    )
+}
+
+// MARK: - 格式化
+
+/// 复用常量：DateFormatter / ByteCountFormatter 构造成本不低，原先散落在
+/// computed property（chartRangeText）与每次格式化时重建。两者都不是
+/// Sendable，只在主线程（SwiftUI 渲染）使用
+enum MonitorFormat {
+    /// 图表时间刻度（时:分）
+    static let chartTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    /// 日期刻度：跨天的长跨度（6/24 小时）需要显示到日期
+    static let chartDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d"
+        return formatter
+    }()
+
+    static let fileBytes: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+}
+
+func formatBytes(_ bytes: Int64) -> String {
+    MonitorFormat.fileBytes.string(fromByteCount: bytes)
+}
+
+func formatRate(_ bytesPerSec: Double) -> String {
+    if bytesPerSec > 1_000_000 { return String(format: "%.1fMB/秒", bytesPerSec / 1_000_000) }
+    if bytesPerSec > 1000 { return String(format: "%.0fKB/秒", bytesPerSec / 1000) }
+    return String(format: "%.0fB/秒", bytesPerSec)
+}
+
+// MARK: - 共用片段
+
+/// 卡片容器：整卡可点击（padding 在按钮内部，无死区）+ 悬停高亮 + 选中描边
+struct CMCard<Content: View>: View {
+    var selected = false
+    var tap: (() -> Void)?
+    @ViewBuilder let content: Content
+    @State private var hover = false
+
+    var body: some View {
+        Group {
+            if let tap {
+                label
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .onTapGesture(perform: tap)
+                    .onHover { hover = $0 }
+            } else {
+                label
+            }
+        }
+    }
+
+    private var label: some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? CMM.cardHover : (hover ? CMM.cardHover : CMM.card))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(selected ? CMM.accent : CMM.cardBorder, lineWidth: selected ? 1.5 : 1)
+            )
+    }
+}
+
+/// 细进度条（4pt 胶囊）
+struct ThinBar: View {
+    let value: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.18))
+                Capsule().fill(color)
+                    .frame(width: geo.size.width * CGFloat(max(0, min(1, value))))
+            }
+        }
+        .frame(height: 4)
+    }
+}
+
+func infoCard(_ symbol: String, _ title: String, _ value: String, _ desc: String) -> some View {
+    CMCard {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(CMM.accent)
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 13, weight: .semibold))
+            }
+            Text(value).font(.system(size: 20, weight: .bold))
+            Text(desc).font(.system(size: 11)).foregroundStyle(CMM.textSub).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+func bigStat(_ value: String, _ label: String, _ color: Color) -> some View {
+    HStack(spacing: 6) {
+        RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4, height: 26)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value).font(.system(size: 15, weight: .bold)).monospacedDigit()
+            Text(label).font(.system(size: 12)).foregroundStyle(CMM.textSub)
+        }
+    }
+}
+
+/// 卡片内的迷你趋势线：18pt 高的一条 0–1 归一化曲线。
+///
+/// 为什么不用 `MonitorComponents.Sparkline` 那个自带 accentColor 渐变的实现：
+/// 卡片每条曲线都要跟它所属指标同色（CPU 蓝、内存绿、下行橙、电池按电量变色），
+/// 固定写死 `Color.accentColor` 在那个渐变色阶下会糊成一片紫，且 `Sparkline`
+/// 还被 Console 模块复用，改它的默认值会影响那边。
+struct MiniTrend: View {
+    let values: [Double]
+    var color: Color = CMM.accent
+
+    var body: some View {
+        Canvas { context, size in
+            guard values.count > 1 else { return }
+            // 自归一化到本段数据的极值：环形缓冲里的原始量纲差异太大
+            // （内存几十 GB、CPU 0–1、网速每秒几 MB），统一拉伸到 0–1 才能
+            // 看出「形状」——迷你曲线要看的是走势，不是绝对值
+            let max = Swift.max(values.max() ?? 1, 0.000001)
+            func point(_ index: Int) -> CGPoint {
+                CGPoint(
+                    x: size.width * CGFloat(index) / CGFloat(values.count - 1),
+                    y: size.height * (1 - CGFloat(Swift.min(1, Swift.max(0.02, values[index] / max))))
+                )
+            }
+            var line = Path()
+            for index in values.indices {
+                if index == 0 { line.move(to: point(index)) } else { line.addLine(to: point(index)) }
+            }
+            var area = line
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: 0, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .linearGradient(
+                Gradient(colors: [color.opacity(0.30), color.opacity(0.02)]),
+                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+        }
+    }
+}
+
+/// 严重度色点（待处理清单的行首标记）
+struct SeverityDot: View {
+    enum Level { case low, medium, high }
+
+    let level: Level
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+    }
+
+    private var color: Color {
+        switch level {
+        case .low: return Color.cyan
+        case .medium: return Color.orange
+        case .high: return Color.red
+        }
+    }
+}
+
+// MARK: - 进程行
+
+/// 程序图标缓存（按 appKey）：.app 组**直接取 bundle 图标**——主进程
+/// 匹配可能失败（Electron 主进程 comm 是裸名，组里只剩 Helper，
+/// fallback 到 Helper 的图标近空白），bundle 路径取图标是确定性的；
+/// 非 app 组用 NSRunningApplication 图标，回退可执行文件图标
+@MainActor
+enum ProcessIconCache {
+    private static var icons: [String: NSImage] = [:]
+
+    static func icon(for entry: ProcessEntry) -> NSImage {
+        if let cached = icons[entry.appKey] { return cached }
+        let image: NSImage
+        if let bundlePath = entry.bundlePath {
+            image = NSWorkspace.shared.icon(forFile: bundlePath)
+        } else {
+            image = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
+                ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
+        }
+        if icons.count > 128 { icons.removeAll(keepingCapacity: true) }
+        icons[entry.appKey] = image
+        return image
+    }
+}
+
+@MainActor
+func processRow(_ entry: ProcessEntry, value: String) -> some View {
+    HStack(spacing: 8) {
+        Image(nsImage: ProcessIconCache.icon(for: entry))
+            .resizable()
+            .scaledToFit()
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+        Text(entry.name).font(.system(size: 13)).lineLimit(1)
+        if entry.processCount > 1 {
+            // 合并组：×N 提示同程序多进程（CPU/内存是组内求和值）
+            Text("×\(entry.processCount)")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(CMM.textSub.opacity(0.7))
+        }
+        Spacer()
+        Text(value).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
+        // 关闭仅对用户应用提供：系统进程（WindowServer/kernel_task 等）
+        // TERM 会导致注销/系统异常——行业工具同样不允许直接杀系统进程
+        if entry.isApp {
+            Button("关闭") {
+                // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
+                for pid in entry.pids {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/bin/kill")
+                    process.arguments = ["-TERM", "\(pid)"]
+                    try? process.run()
+                }
+            }
+            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
+        }
+    }
+    .padding(.vertical, 2)
+}

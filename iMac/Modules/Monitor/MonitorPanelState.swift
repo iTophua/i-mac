@@ -33,6 +33,33 @@ final class MonitorPanelState: ObservableObject {
     @Published var mainCardFrame: CGRect?
     @Published var detailCardFrame: CGRect?
 
+    /// 趋势图时间范围：主面板与各详情页共用同一选择。
+    /// 放在这里而不是各视图的 @State：用户在 CPU 详情里切到 6 小时后，
+    /// 主面板或换到内存详情时应该看到同一个范围，而不是每处各记一份。
+    @Published var trendRange: MonitorTrendRange = .fiveMinutes
+
+    /// 窗口可用内容高度（模块按当前屏幕可视区算好写入；0 = 尚未测量）。
+    /// 为什么需要它：窗口高度是按内容自然高度撑出来的，但内容再高也不能
+    /// 越过 Dock/菜单栏——到达上限后各面板要让自己的 ScrollView 接手滚动，
+    /// 而不是把内容裁掉，所以必须让视图知道「天花板在哪」。
+    @Published var availableHeight: CGFloat = 0
+
+    /// 内容是否已经高到必须滚动。
+    ///
+    /// 为什么只在「真的放不下」时才启用 ScrollView：ScrollView 是贪婪容器，
+    /// 一旦给它设置 `maxHeight`，它就会按上限吃满高度，卡片的紫色背板会随之
+    /// 拉伸到整屏，而这套面板的设计恰恰是「每张卡贴合自己的内容高度、留出
+    /// 独立小窗的观感」。所以这里按需切换而不是常开。
+    ///
+    /// 判据用**内容自然高度**（由视图内部上报，不受是否正在滚动影响），
+    /// 因此不会出现「滚动后测得的高度变小 → 又不滚动」的来回抖动。
+    var needsScrolling: Bool {
+        availableHeight > 0 && contentHeight > availableHeight
+    }
+
+    /// 根视图的四周内边距（固定 16，视图与这里都得知道）
+    static let outerPadding: CGFloat = 16
+
     /// 主面板宽度（高度随内容自适应）
     static let mainWidth: CGFloat = 430
     /// 详情窗口宽度
