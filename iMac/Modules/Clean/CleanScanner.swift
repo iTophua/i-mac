@@ -65,8 +65,45 @@ final class CleanScanner: ObservableObject {
     @Published private(set) var findings: [CleanFinding] = []
     /// 扫描进行中累计发现的可回收字节（进度页实时跳动）
     @Published private(set) var foundBytes: Int64 = 0
+    /// 本次结果的扫描时间（缓存恢复时为缓存时间）
+    @Published private(set) var scannedAt: Date?
+    /// 超时只扫出部分结果的类别（大文件 30s 预算）
+    @Published private(set) var truncatedCategories: Set<CleanCategory> = []
 
     private var scanTask: Task<Void, Never>?
+
+    /// 缓存 key：按类别集合区分（智能扫描 = 全部；垃圾清理 = 固定四类）
+    private static func cacheKey(categories: [CleanCategory]) -> String {
+        categories == CleanCategory.allCases.map { $0 } ? "scan.smart" : "scan.junk.\(categories.count)"
+    }
+
+    private struct CachedResults: Codable {
+        var findings: [CleanFinding]
+        var truncated: [String]
+    }
+
+    /// 有效缓存恢复：成功则 findings 就绪、phase = .done，返回 true。
+    /// 打开窗口/切换页面时调用——没有有效缓存才走扫描起始页。
+    @discardableResult
+    func restoreIfAvailable(categories: [CleanCategory]) -> Bool {
+        guard case .idle = phase,
+              let cached = ScanResultCache.shared.load(
+                  CachedResults.self,
+                  key: Self.cacheKey(categories: categories)
+              )
+        else { return false }
+        findings = cached.payload.findings
+        truncatedCategories = Set(cached.payload.truncated.compactMap(CleanCategory.init(rawValue:)))
+        scannedAt = cached.savedAt
+        foundBytes = cached.payload.findings.reduce(0) { $0 + $1.sizeBytes }
+        phase = .done
+        return true
+    }
+
+    /// 缓存里的上次扫描时间（可过期，供起始页"上次扫描 X 前"提示）
+    func lastScanTime(categories: [CleanCategory]) -> Date? {
+        ScanResultCache.shared.lastSavedAt(key: Self.cacheKey(categories: categories))
+    }
 
     /// 回到起始态：清理完成后要让 mainArea 的 .idle 分支渲染结果页
     ///（phase / findings 都是 private(set)，视图侧无法自行复位）
@@ -76,6 +113,8 @@ final class CleanScanner: ObservableObject {
         phase = .idle
         findings = []
         foundBytes = 0
+        scannedAt = nil
+        truncatedCategories = []
     }
 
     /// 扫描范围（nil = 全部类别）
@@ -83,6 +122,7 @@ final class CleanScanner: ObservableObject {
         scanTask?.cancel()
         findings = []
         foundBytes = 0
+        truncatedCategories = []
         let ordered = categories.flatMap { selected in
             CleanCategory.allCases.filter { selected.contains($0) }
         } ?? CleanCategory.allCases
@@ -95,15 +135,17 @@ final class CleanScanner: ObservableObject {
         scanTask = Task { [weak self] in
             guard let self else { return }
             var results: [CleanFinding] = []
+            var truncated: Set<CleanCategory> = []
 
             for category in ordered {
                 await MainActor.run { self.phase = .scanning(category.rawValue) }
-                let items = await Task.detached(priority: .userInitiated) {
+                let outcome = await Task.detached(priority: .userInitiated) {
                     await Self.scanCategory(category, runningTokens: running, exclusions: exclusions)
                 }.value
-                results.append(contentsOf: items)
+                results.append(contentsOf: outcome.items)
+                if outcome.timedOut { truncated.insert(category) }
                 if Task.isCancelled { return }
-                let categoryBytes = items.reduce(0) { $0 + $1.sizeBytes }
+                let categoryBytes = outcome.items.reduce(0) { $0 + $1.sizeBytes }
                 await MainActor.run { self.foundBytes += categoryBytes }
             }
 
@@ -111,11 +153,26 @@ final class CleanScanner: ObservableObject {
             let order: [CleanCategory: Int] = Dictionary(
                 uniqueKeysWithValues: CleanCategory.allCases.enumerated().map { ($1, $0) }
             )
-            findings = results.sorted {
+            let sorted = results.sorted {
                 let (ca, cb) = (order[$0.category] ?? 0, order[$1.category] ?? 0)
                 return ca == cb ? $0.sizeBytes > $1.sizeBytes : ca < cb
             }
-            phase = .done
+            let finishedAt = Date()
+            let cached = CachedResults(
+                findings: sorted,
+                truncated: truncated.map(\.rawValue)
+            )
+            let key = Self.cacheKey(categories: ordered)
+            await MainActor.run {
+                self.findings = sorted
+                self.truncatedCategories = truncated
+                self.scannedAt = finishedAt
+                self.phase = .done
+            }
+            // 结果落盘：12h 内打开窗口直接显示，不自动重扫（序列化放后台，不卡主线程）
+            Task.detached(priority: .utility) {
+                ScanResultCache.shared.save(cached, key: key)
+            }
         }
     }
 
@@ -137,7 +194,7 @@ final class CleanScanner: ObservableObject {
         for category in categories {
             results += await Task.detached(priority: .utility) {
                 await Self.scanCategory(category, runningTokens: running, exclusions: exclusions)
-            }.value
+            }.value.items
         }
         return results
     }
@@ -148,15 +205,22 @@ final class CleanScanner: ObservableObject {
         _ category: CleanCategory,
         runningTokens: Set<String>,
         exclusions: [String]
-    ) async -> [CleanFinding] {
+    ) async -> (items: [CleanFinding], timedOut: Bool) {
         switch category {
-        case .systemJunk: return await scanSystemJunk(runningTokens: runningTokens, exclusions: exclusions)
-        case .sandboxCaches: return await scanSandboxCaches(runningTokens: runningTokens, exclusions: exclusions)
-        case .devJunk: return await scanDevJunk(exclusions: exclusions)
-        case .trash: return scanTrash(exclusions: exclusions)
-        case .largeFiles: return await scanLargeFiles(exclusions: exclusions)
-        case .leftovers: return await scanLeftoverData(exclusions: exclusions)
-        case .unusedApps: return await scanUnusedApps()
+        case .systemJunk:
+            return (await scanSystemJunk(runningTokens: runningTokens, exclusions: exclusions), false)
+        case .sandboxCaches:
+            return (await scanSandboxCaches(runningTokens: runningTokens, exclusions: exclusions), false)
+        case .devJunk:
+            return (await scanDevJunk(exclusions: exclusions), false)
+        case .trash:
+            return (scanTrash(exclusions: exclusions), false)
+        case .largeFiles:
+            return await scanLargeFiles(exclusions: exclusions)
+        case .leftovers:
+            return (await scanLeftoverData(exclusions: exclusions), false)
+        case .unusedApps:
+            return (await scanUnusedApps(), false)
         }
     }
 
@@ -424,14 +488,16 @@ final class CleanScanner: ObservableObject {
         }
     }
 
-    // 大文件：用户常用目录 >100MB 的文件（限时保护），带修改时间
-    nonisolated private static func scanLargeFiles(exclusions: [String]) async -> [CleanFinding] {
+    // 大文件：用户常用目录 >100MB 的文件（限时保护），带修改时间。
+    // 超时返回已扫部分 + timedOut 标记（结果页注明"仅部分结果"）。
+    nonisolated private static func scanLargeFiles(exclusions: [String]) async -> (items: [CleanFinding], timedOut: Bool) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let scanRoots = ["Downloads", "Documents", "Desktop", "Movies"]
         let deadline = Date().addingTimeInterval(CleanScanConfig.largeFileScanTimeout)
         var findings: [CleanFinding] = []
+        var timedOut = false
 
-        await withTaskGroup(of: [CleanFinding]?.self) { group in
+        await withTaskGroup(of: (items: [CleanFinding], timedOut: Bool)?.self) { group in
             for root in scanRoots {
                 guard !isExcluded(root, path: root, exclusions: exclusions) else { continue }
                 let url = home.appendingPathComponent(root)
@@ -441,21 +507,27 @@ final class CleanScanner: ObservableObject {
                 }
             }
             for await result in group {
-                findings.append(contentsOf: result ?? [])
+                guard let result else { continue }
+                findings.append(contentsOf: result.items)
+                timedOut = timedOut || result.timedOut
             }
         }
-        return findings.sorted { $0.sizeBytes > $1.sizeBytes }
+        return (findings.sorted { $0.sizeBytes > $1.sizeBytes }, timedOut)
     }
 
-    nonisolated private static func scanLargeFiles(in root: URL, deadline: Date) -> [CleanFinding]? {
+    nonisolated private static func scanLargeFiles(in root: URL, deadline: Date) -> (items: [CleanFinding], timedOut: Bool)? {
         var findings: [CleanFinding] = []
+        var timedOut = false
         let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         )
         while let url = enumerator?.nextObject() as? URL {
-            if Date() > deadline { return findings } // 超时保护：返回已扫描部分
+            if Date() > deadline { // 超时保护：返回已扫描部分
+                timedOut = true
+                break
+            }
             guard let values = try? url.resourceValues(
                 forKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]
             ),
@@ -474,13 +546,13 @@ final class CleanScanner: ObservableObject {
                 )
             )
         }
-        return findings
+        return (findings, timedOut)
     }
 
     // 应用残留：已卸载应用留在 ~/Library 与家目录的孤儿数据（复用深度卸载服务）
     nonisolated private static func scanLeftoverData(exclusions: [String]) async -> [CleanFinding] {
         let installed = await Task.detached(priority: .userInitiated) {
-            UninstallerService.scanApps(includeSizes: false)
+            scanAppsLightMemoized()
         }.value
         let leftovers = await Task.detached(priority: .userInitiated) {
             UninstallerService.scanLeftovers(installedApps: installed)
@@ -504,7 +576,7 @@ final class CleanScanner: ObservableObject {
     // 未用应用：非系统应用中 Spotlight 记录的最近使用时间超 90 天（跳转卸载页处理，不可直接清理）
     nonisolated private static func scanUnusedApps() async -> [CleanFinding] {
         let apps = await Task.detached(priority: .userInitiated) {
-            UninstallerService.scanApps(includeSizes: false)
+            scanAppsLightMemoized()
         }.value
         let threshold = Date().addingTimeInterval(-Double(CleanScanConfig.unusedAppDays) * 86_400)
         let candidates = apps.filter { !$0.isAppleSystem }.compactMap { app -> (app: UninstallerService.AppRecord, lastUsed: Date)? in
@@ -529,6 +601,37 @@ final class CleanScanner: ObservableObject {
 
     nonisolated private static func bundleModifiedDate(_ url: URL) -> Date? {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    // MARK: - 应用列表短时备忘（一次智能扫描里残留+未用共用，避免扫两遍 /Applications）
+
+    /// 线程安全的 60s 备忘盒（@MainActor 类里的可变静态属性不能 nonisolated，用盒子封装）
+    private final class AppsMemoBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cache: (at: Date, apps: [UninstallerService.AppRecord])?
+
+        func get() -> [UninstallerService.AppRecord]? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let cache, Date().timeIntervalSince(cache.at) < 60 else { return nil }
+            return cache.apps
+        }
+
+        func set(_ apps: [UninstallerService.AppRecord]) {
+            lock.lock()
+            defer { lock.unlock() }
+            cache = (Date(), apps)
+        }
+    }
+
+    nonisolated private static let appsMemo = AppsMemoBox()
+
+    /// 轻量应用扫描（不含体积）+ 60s 备忘
+    nonisolated private static func scanAppsLightMemoized() -> [UninstallerService.AppRecord] {
+        if let memo = appsMemo.get() { return memo }
+        let apps = UninstallerService.scanApps(includeSizes: false)
+        appsMemo.set(apps)
+        return apps
     }
 
     // MARK: - 尺寸计算

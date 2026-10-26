@@ -252,39 +252,73 @@ struct CleanScanView: View {
 
     // MARK: - 主区
 
+    /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定四类）
+    private var categoriesForCurrentPage: [CleanCategory] {
+        selectedPage == .junkClean
+            ? [.systemJunk, .sandboxCaches, .devJunk, .trash]
+            : CleanCategory.allCases
+    }
+
+    /// 主区常驻（ZStack + 透明度切换）：页面切换不销毁面板，
+    /// 重复文件/卸载/快照的结果与滚动位置得以保留。
     @ViewBuilder
     private var mainArea: some View {
-        if selectedPage == .appUninstall {
+        ZStack {
+            let cleanActive = selectedPage == .smartScan || selectedPage == .junkClean
+            cleanFlowPane
+                .opacity(cleanActive ? 1 : 0)
+                .allowsHitTesting(cleanActive)
+                .accessibilityHidden(!cleanActive)
             UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
-        } else if selectedPage == .duplicates {
+                .opacity(selectedPage == .appUninstall ? 1 : 0)
+                .allowsHitTesting(selectedPage == .appUninstall)
+                .accessibilityHidden(selectedPage != .appUninstall)
             DuplicatesPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
-        } else if selectedPage == .snapshots {
+                .opacity(selectedPage == .duplicates ? 1 : 0)
+                .allowsHitTesting(selectedPage == .duplicates)
+                .accessibilityHidden(selectedPage != .duplicates)
             SnapshotPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
-        } else {
-            VStack(spacing: 0) {
-                if !fullDiskAccess {
-                    fullDiskAccessBanner
-                }
-                switch phase {
-                case .idle:
-                    if let cleanResult {
-                        cleanedPage(cleanResult)
-                    } else {
-                        introPage
-                    }
-                case .scanning:
-                    scanningPage
-                case .done:
-                    findingsPage
-                }
+                .opacity(selectedPage == .snapshots ? 1 : 0)
+                .allowsHitTesting(selectedPage == .snapshots)
+                .accessibilityHidden(selectedPage != .snapshots)
+        }
+    }
+
+    /// 智能扫描/垃圾清理流程（起始 → 扫描中 → 结果）
+    private var cleanFlowPane: some View {
+        VStack(spacing: 0) {
+            if !fullDiskAccess {
+                fullDiskAccessBanner
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.leading, 16)
-            .padding(.trailing, 36)
-            .task { fullDiskAccess = PermissionManager.checkFullDiskAccess() }
+            switch phase {
+            case .idle:
+                if let cleanResult {
+                    cleanedPage(cleanResult)
+                } else {
+                    introPage
+                }
+            case .scanning:
+                scanningPage
+            case .done:
+                findingsPage
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.leading, 16)
+        .padding(.trailing, 36)
+        .task {
+            fullDiskAccess = PermissionManager.checkFullDiskAccess()
+            // 打开窗口：有效缓存直接显示上次结果（不自动重扫）
+            scanner.restoreIfAvailable(categories: categoriesForCurrentPage)
+        }
+        .onChange(of: selectedPage) { _, _ in
+            // smart ↔ junk 两页缓存 key 不同：空闲时尝试恢复对应缓存
+            if case .idle = phase {
+                scanner.restoreIfAvailable(categories: categoriesForCurrentPage)
+            }
         }
     }
 
@@ -352,6 +386,11 @@ struct CleanScanView: View {
                         Text("上次清理：\(Self.shortDate(last.date)) · 释放 \(ByteCountFormatter.string(fromByteCount: last.freedBytes, countStyle: .file))\(last.isAuto ? "（自动）" : "") · 累计 \(history.totalCount) 次共 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
                             .font(.system(size: 12))
                             .foregroundStyle(Color.white.opacity(0.45))
+                    }
+                    if let stale = scanner.lastScanTime(categories: categoriesForCurrentPage) {
+                        Text("上次扫描 \(ScanAgeText.since(stale)) · 结果已超过 12 小时失效")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.orange.opacity(0.75))
                     }
                 }
                 .padding(.bottom, 30)
@@ -464,17 +503,19 @@ struct CleanScanView: View {
     private func handleScanButton() {
         switch phase {
         case .idle:
-            cleanResult = nil
-            selectedIDs = []
-            let categories = selectedPage == .junkClean
-                ? [CleanCategory.systemJunk, .sandboxCaches, .devJunk, .trash]
-                : CleanCategory.allCases
-            scanner.startScan(categories: categories)
+            startNewScan()
         case .scanning:
             scanner.reset() // 取消
         case .done:
             showConfirm = true
         }
+    }
+
+    /// 发起新扫描（起始页圆钮 = 首扫；结果页"重新扫描"按钮同源）
+    private func startNewScan() {
+        cleanResult = nil
+        selectedIDs = []
+        scanner.startScan(categories: categoriesForCurrentPage)
     }
 
     // MARK: - 扫描中
@@ -590,8 +631,27 @@ struct CleanScanView: View {
                     Spacer()
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("扫描完成")
-                            .font(.system(size: 30, weight: .bold))
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("扫描完成")
+                                .font(.system(size: 30, weight: .bold))
+                            if let scannedAt = scanner.scannedAt {
+                                Text("上次扫描 \(ScanAgeText.since(scannedAt))")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.white.opacity(0.45))
+                            }
+                            Spacer()
+                            Button {
+                                startNewScan()
+                            } label: {
+                                Label("重新扫描", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("重新执行本次扫描")
+                        }
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(ByteCountFormatter.string(fromByteCount: summary.totalBytes, countStyle: .file))
                                 .font(.system(size: 24, weight: .bold, design: .rounded))
@@ -689,6 +749,13 @@ struct CleanScanView: View {
                     ForEach(items) { finding in
                         findingRow(finding)
                     }
+                    if scanner.truncatedCategories.contains(category) {
+                        Label("目录较大，此类别未在时限内扫完——以上为部分结果", systemImage: "clock.badge.exclamationmark")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.orange.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.bottom, 6)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
@@ -713,10 +780,10 @@ struct CleanScanView: View {
         }
     }
 
-    /// 未用应用：不可清理（卸载须在应用卸载页确认关联文件），整行点击跳转
+    /// 未用应用：不可清理（卸载须在应用卸载页确认关联文件），整行点击跳转并预填搜索
     private func unusedAppRow(_ finding: CleanFinding) -> some View {
         Button {
-            CleanModule.shared.openScanWindowPublic(page: .appUninstall)
+            CleanModule.shared.openUninstallSearching(finding.title)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.app.fill")
@@ -810,6 +877,16 @@ struct CleanScanView: View {
                 .buttonStyle(.plain)
                 .help("在 Finder 中显示")
                 .accessibilityLabel("在 Finder 中显示 \(finding.title)")
+                Button {
+                    openInSpaceLens(finding)
+                } label: {
+                    Image(systemName: "chart.pie.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(CM.textSub)
+                }
+                .buttonStyle(.plain)
+                .help("用磁盘可视化查看所在目录")
+                .accessibilityLabel("用磁盘可视化查看 \(finding.title) 所在目录")
             }
         }
         .padding(.horizontal, 6)
@@ -822,6 +899,16 @@ struct CleanScanView: View {
             ? home.path + String(finding.path.dropFirst())
             : finding.path
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    /// 大文件 → 磁盘可视化：打开控制台的空间透镜并定位到文件所在目录
+    private func openInSpaceLens(_ finding: CleanFinding) {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let filePath = finding.path.hasPrefix("~")
+            ? home.path + String(finding.path.dropFirst())
+            : finding.path
+        let directory = URL(fileURLWithPath: filePath).deletingLastPathComponent()
+        ConsoleModule.shared.openConsole(page: .spaceLens, lensRoot: directory)
     }
 
     static func shortDate(_ date: Date) -> String {

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 清洁类别
-enum CleanCategory: String, CaseIterable, Identifiable {
+enum CleanCategory: String, CaseIterable, Identifiable, Codable {
     case systemJunk = "系统垃圾"
     case sandboxCaches = "沙盒缓存"
     case devJunk = "开发垃圾"
@@ -42,7 +42,7 @@ enum CleanCategory: String, CaseIterable, Identifiable {
 
 /// 清理风险分级：safe = 可自动重建的缓存/日志，默认勾选；
 /// caution = 涉及用户数据或不可自动重建，默认不勾选
-enum CleanRisk: Int, Comparable {
+enum CleanRisk: Int, Comparable, Codable {
     case safe = 0
     case caution = 1
 
@@ -54,7 +54,7 @@ enum CleanRisk: Int, Comparable {
 }
 
 /// 单条扫描结果
-struct CleanFinding: Identifiable, Hashable {
+struct CleanFinding: Identifiable, Hashable, Codable {
     let id = UUID()
     let category: CleanCategory
     /// 显示名称（目录/文件名）
@@ -70,6 +70,11 @@ struct CleanFinding: Identifiable, Hashable {
     var extraPaths: [String] = []
 
     var isTrashItem: Bool { category == .trash }
+
+    /// id 运行时生成，不参与序列化（缓存恢复时新生成）
+    private enum CodingKeys: String, CodingKey {
+        case category, title, path, sizeBytes, risk, isRunningApp, modifiedAt, extraPaths
+    }
 }
 
 /// 清理执行结果

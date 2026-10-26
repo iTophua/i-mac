@@ -12,6 +12,8 @@ final class ConsoleModule: NSObject, AppModule {
     let symbolName = "square.layout.3x3"
 
     private var window: NSWindow?
+    /// 空间透镜待扫描目录（SpaceLensView 出现时消费）
+    var pendingLensRoot: URL?
 
     private override init() {
         super.init()
@@ -53,6 +55,12 @@ final class ConsoleModule: NSObject, AppModule {
     }
 
     func openConsole() {
+        openConsole(page: .dashboard, lensRoot: nil)
+    }
+
+    /// 定位打开：page 指定侧栏页；lensRoot 指定空间透镜要扫描的目录
+    ///（清理中心大文件"用磁盘可视化查看"入口用）
+    func openConsole(page: ConsoleView.Page, lensRoot: URL?) {
         if window == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 980, height: 640),
@@ -66,6 +74,11 @@ final class ConsoleModule: NSObject, AppModule {
             window.delegate = self
             window.isReleasedWhenClosed = false
             self.window = window
+        }
+        // 定位需求：切换侧栏页并携带透镜目录（重建根视图最直接）
+        if page != .dashboard || lensRoot != nil {
+            pendingLensRoot = lensRoot
+            window?.contentView = NSHostingView(rootView: ConsoleView(initialPage: page))
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)

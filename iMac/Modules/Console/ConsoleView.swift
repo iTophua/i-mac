@@ -43,7 +43,12 @@ struct ConsoleView: View {
         case spaceLens = "磁盘可视化"
     }
 
-    @State private var selection: Page = .dashboard
+    @State private var selection: Page
+
+    /// 定位打开（清理中心"用磁盘可视化查看"跳转用）；默认仪表盘
+    init(initialPage: Page = .dashboard) {
+        _selection = State(initialValue: initialPage)
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -496,7 +501,12 @@ struct SpaceLensView: View {
         }
         .navigationTitle("磁盘可视化")
         .onAppear {
-            if case .idle = viewModel.phase {
+            guard case .idle = viewModel.phase else { return }
+            // 清理中心跳转携带的定位目录优先，否则默认扫家目录
+            if let pending = ConsoleModule.shared.pendingLensRoot {
+                ConsoleModule.shared.pendingLensRoot = nil
+                viewModel.scan(directory: pending)
+            } else {
                 viewModel.scan(directory: FileManager.default.homeDirectoryForCurrentUser)
             }
         }

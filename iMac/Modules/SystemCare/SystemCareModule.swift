@@ -203,6 +203,8 @@ private struct CleanAutomationSettings: View {
                     if newValue {
                         // 打开开关立即做一次到期检查（不满 7 天不会执行，只补首跑）
                         CleanModule.shared.checkAutoCleanNow()
+                        // 清理完成会发系统通知，需要先拿通知授权
+                        CleanModule.shared.requestAutoCleanNotificationAuth()
                     }
                 }
             Text("仅清理「安全」级（应用缓存/日志/开发缓存/废纸篓）且所属应用未运行的项目，运行中应用的缓存一律跳过，全部进废纸篓。默认关闭。")

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// 系统清理模块：菜单入口（智能扫描/重复文件/清空废纸篓）+ 清理中心窗口管理
 /// + 每周自动清理（仅安全级缓存，设置页开关）。
@@ -21,14 +22,20 @@ final class CleanModule: AppModule {
     private var trashSizeRefreshedAt: Date?
     /// 每日检查一次自动清理是否到期（应用常驻菜单栏）
     private var autoCleanTimer: Timer?
+    /// 前台时也显示通知横幅（无 delegate 时前台通知默认不弹）
+    private let notificationDelegate = AutoCleanNotificationCenter()
 
     private static let autoCleanEnabledKey = "clean.autoClean.enabled"
     private static let autoCleanLastKey = "clean.autoClean.last"
+
+    /// "未用应用"跳转应用卸载页的搜索预填通知（object = 应用名）
+    static let prefillUninstallSearch = Notification.Name("clean.uninstall.prefillSearch")
 
     private init() {}
 
     func activate() {
         refreshTrashSize(force: true)
+        UNUserNotificationCenter.current().delegate = notificationDelegate
         // 启动台命令面板注册
         CommandRegistry.shared.register(
             CommandRegistry.Command(
@@ -141,11 +148,44 @@ final class CleanModule: AppModule {
             refreshTrashSize(force: true)
             return
         }
-        _ = await CleanExecutor.clean(targets, source: .auto)
+        let result = await CleanExecutor.clean(targets, source: .auto)
         refreshTrashSize(force: true)
+        postAutoCleanNotification(result)
+    }
+
+    // MARK: - 自动清理通知
+
+    /// 授权（设置页打开开关时请求一次）
+    func requestAutoCleanNotificationAuth() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// 自动清理完成后发系统通知——静默删东西必须有可感知的记录
+    private func postAutoCleanNotification(_ result: CleanResult) {
+        let content = UNMutableNotificationContent()
+        content.title = "自动清理完成"
+        content.body = "已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))"
+            + "（\(result.deletedCount) 项已移入废纸篓，可在清理中心查看明细）"
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "clean.autoClean",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request)
     }
 
     // MARK: - 清理中心窗口
+
+    /// 打开应用卸载页并预填搜索词（智能扫描"未用应用"行跳转）
+    func openUninstallSearching(_ appName: String) {
+        openCenterWindow(page: .appUninstall)
+        // 窗口重建时 UninstallPane 会重新订阅，稍晚发送确保收到
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            NotificationCenter.default.post(name: Self.prefillUninstallSearch, object: appName)
+        }
+    }
 
     /// 公开入口（监控面板等模块调用）：可指定定位的菜单页
     func openScanWindowPublic(page: CleanScanView.Page = .smartScan) {
@@ -254,5 +294,15 @@ private final class CleanWindowDelegateBox: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         onClose()
+    }
+}
+
+/// 自动清理通知的前台展示（app 在前台时也要弹横幅）
+private final class AutoCleanNotificationCenter: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 }

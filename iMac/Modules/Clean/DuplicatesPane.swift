@@ -13,6 +13,19 @@ struct DuplicatesPane: View {
     @State private var isCleaning = false
     @State private var showConfirm = false
     @State private var feedback: String?
+    /// 扫描配置（目录 + 最小大小），持久化；变更后缓存自动失效
+    @State private var config: DuplicateScanConfig
+
+    init(accentTop: Color, accentBottom: Color) {
+        self.accentTop = accentTop
+        self.accentBottom = accentBottom
+        if let data = UserDefaults.standard.data(forKey: "clean.duplicates.config"),
+           let saved = try? JSONDecoder().decode(DuplicateScanConfig.self, from: data) {
+            _config = State(initialValue: saved)
+        } else {
+            _config = State(initialValue: DuplicateScanConfig.default)
+        }
+    }
 
     private let textSub = Color.white.opacity(0.6)
 
@@ -53,6 +66,90 @@ struct DuplicatesPane: View {
             selectedPaths = Set(finder.groups.flatMap { $0.files.dropFirst().map(\.path) })
             expandedGroups = Set(finder.groups.prefix(3).map(\.id))
         }
+        .onChange(of: config) { _, _ in
+            // 配置变更：持久化并让缓存结果失效（恢复 idle 由用户重新扫描）
+            if let data = try? JSONEncoder().encode(config) {
+                UserDefaults.standard.set(data, forKey: "clean.duplicates.config")
+            }
+            selectedPaths = []
+            expandedGroups = []
+            feedback = nil
+            if finder.phase != .idle, !finder.restoreIfAvailable(config: config) {
+                finder.reset()
+            }
+        }
+        .task {
+            // 打开页面：有效缓存直接显示上次结果（不自动重扫）
+            finder.restoreIfAvailable(config: config)
+        }
+    }
+
+    /// 扫描范围与最小文件大小配置（扫描起始页）
+    private static let minSizeOptions: [Int64] = [
+        1_048_576, 10_485_760, 104_857_600, // 1MB / 10MB / 100MB
+    ]
+
+    private var scanConfigControls: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Text("目录")
+                    .font(.system(size: 12))
+                    .foregroundStyle(textSub)
+                ForEach(DuplicateScanConfig.availableRoots, id: \.self) { root in
+                    let display = Self.rootDisplayName(root)
+                    let isActive = config.roots.contains(root)
+                    Button {
+                        config.roots = isActive
+                            ? config.roots.filter { $0 != root }
+                            : (DuplicateScanConfig.availableRoots.filter { config.roots.contains($0) || $0 == root })
+                    } label: {
+                        Text(display)
+                            .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(isActive ? accentTop.opacity(0.65) : Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
+                }
+                Spacer()
+            }
+            HStack(spacing: 6) {
+                Text("大于")
+                    .font(.system(size: 12))
+                    .foregroundStyle(textSub)
+                ForEach(Self.minSizeOptions, id: \.self) { size in
+                    let isActive = config.minSize == size
+                    Button {
+                        config.minSize = size
+                    } label: {
+                        Text(Self.minSizeLabel(size))
+                            .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(isActive ? accentTop.opacity(0.65) : Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    static func rootDisplayName(_ root: String) -> String {
+        switch root {
+        case "Downloads": return "下载"
+        case "Documents": return "文稿"
+        case "Desktop": return "桌面"
+        case "Movies": return "影片"
+        case "Pictures": return "图片"
+        default: return root
+        }
+    }
+
+    static func minSizeLabel(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private var header: some View {
@@ -71,7 +168,7 @@ struct DuplicatesPane: View {
                 Text("重复文件")
                     .font(.system(size: 34, weight: .bold))
             }
-            Text("在下载、文稿、桌面与影片目录中查找内容完全相同的文件（逐字节校验），每组默认保留最新一份，其余可回收。")
+            Text("在下载、文稿、桌面、影片等目录中查找内容完全相同的文件（逐字节校验），每组默认保留最新一份，其余可回收。")
                 .font(.system(size: 14))
                 .foregroundStyle(textSub)
         }
@@ -92,6 +189,7 @@ struct DuplicatesPane: View {
                 Text("大文件散落多份是磁盘空间的隐形杀手——安装包、视频、备份")
                     .font(.system(size: 13))
                     .foregroundStyle(textSub)
+                scanConfigControls
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,7 +223,7 @@ struct DuplicatesPane: View {
                         : "内容完全相同的文件才会被认定，误报率为零")
                         .font(.system(size: 13))
                         .foregroundStyle(textSub)
-                    Button("重新扫描") { finder.reset() }
+                    Button("重新扫描") { finder.startScan(config: config) }
                         .font(.system(size: 13))
                         .buttonStyle(.link)
                     Spacer()
@@ -137,8 +235,13 @@ struct DuplicatesPane: View {
                         HStack {
                             Text("\(finder.groups.count) 组重复 · 可释放 \(ByteCountFormatter.string(fromByteCount: finder.wastedBytes, countStyle: .file))")
                                 .font(.system(size: 13, weight: .semibold))
+                            if let scannedAt = finder.scannedAt {
+                                Text("· 上次扫描 \(ScanAgeText.since(scannedAt))")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(textSub)
+                            }
                             Spacer()
-                            Button("重新扫描") { finder.reset() }
+                            Button("重新扫描") { finder.startScan(config: config) }
                                 .font(.system(size: 12))
                                 .buttonStyle(.link)
                         }
@@ -285,11 +388,11 @@ struct DuplicatesPane: View {
     private var bottomButton: some View {
         Button {
             switch finder.phase {
-            case .idle: finder.startScan()
+            case .idle: finder.startScan(config: config)
             case .scanning: finder.reset()
             case .done:
                 if selectedPaths.isEmpty {
-                    finder.reset()
+                    finder.startScan(config: config)
                 } else {
                     showConfirm = true
                 }

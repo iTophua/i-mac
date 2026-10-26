@@ -464,6 +464,7 @@
 		F8CDFE2FAD956DE18CD1D03C /* icon.icns in Resources */ = {isa = PBXBuildFile; fileRef = D6E2FB714D495C83B6696081 /* icon.icns */; };
 		F8D9802C4F8098C2AD60ADDB /* AssociatedObject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EF0B2B6CEC47E45D21B611 /* AssociatedObject.swift */; };
 		F9CCA5B301D7A2B05CE3AE9F /* ShelfSelectionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0833CB9F95EA68F7EB4511 /* ShelfSelectionModel.swift */; };
+		FB6CA55C037955EDABFAD9CF /* ScanResultCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95B7BEEEDC65D0BD08F846CF /* ScanResultCache.swift */; };
 		FBF1813757671C4F4D0B5E22 /* ExtensionRPCService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6E40A7B5219D36598169980 /* ExtensionRPCService.swift */; };
 		FD77AD5B9C15DB5976E20B09 /* SystemDisplayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D284CD1A5A6580824847067 /* SystemDisplayManager.swift */; };
 		FE18282C2801239643B9083F /* LockScreenWeatherPanelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A358977354DA3FB64F32130D /* LockScreenWeatherPanelManager.swift */; };
@@ -730,6 +731,7 @@
 		9468F52A0EB9E67D2971CB55 /* generic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = generic.swift; sourceTree = "<group>"; };
 		9498CB9A11E15716D57FCA1C /* AnnotationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationModels.swift; sourceTree = "<group>"; };
 		9556DF1A46F882A6D53021A6 /* MenuBarCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarCoordinator.swift; sourceTree = "<group>"; };
+		95B7BEEEDC65D0BD08F846CF /* ScanResultCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanResultCache.swift; sourceTree = "<group>"; };
 		96971C68DBCB3573E990096E /* SystemKeyboardBacklightController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemKeyboardBacklightController.swift; sourceTree = "<group>"; };
 		97340E5EA08EB48377F3AE85 /* EditorToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorToolbar.swift; sourceTree = "<group>"; };
 		97BDE81291B823B432FCD770 /* BetterDisplayManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterDisplayManager.swift; sourceTree = "<group>"; };
@@ -1004,6 +1006,7 @@
 				03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */,
 				4E0F7E7C70207CC77896E04D /* DuplicateFinder.swift */,
 				C383173617883F42BE98CED4 /* DuplicatesPane.swift */,
+				95B7BEEEDC65D0BD08F846CF /* ScanResultCache.swift */,
 				B3BB1F7C7D38C209253E2C93 /* SnapshotPane.swift */,
 				435ED80D41A08B2F50E77796 /* SnapshotStore.swift */,
 				E2769771AC5573FF2AE784B9 /* UninstallPane.swift */,
@@ -2576,6 +2579,7 @@
 				143D70D3A1506E65E2FCBF3E /* SMCSensors.swift in Sources */,
 				B0A4C6C8B5C9028FBF8F875B /* SQLiteDatabase.swift in Sources */,
 				79A7B7996636ADC361D45AA4 /* SSHStore.swift in Sources */,
+				FB6CA55C037955EDABFAD9CF /* ScanResultCache.swift in Sources */,
 				D4CE8EE23D56194BF00C6EF8 /* ScreenAssistantManager.swift in Sources */,
 				00FD90DA7DCEE410A56A93EE /* ScreenAssistantPanel.swift in Sources */,
 				0B79AD67BAF3D6C73258C2C1 /* ScreenAssistantPanelManager.swift in Sources */,

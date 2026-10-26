@@ -4,7 +4,7 @@ import Foundation
 /// （删除需要管理员权限，经 osascript 提权执行）。
 @MainActor
 final class SnapshotStore: ObservableObject {
-    struct Snapshot: Identifiable, Equatable {
+    struct Snapshot: Identifiable, Equatable, Codable {
         var id: String { name }
         /// 完整快照名（com.apple.TimeMachine.2026-10-20-123456.local）
         let name: String
@@ -15,12 +15,23 @@ final class SnapshotStore: ObservableObject {
     @Published private(set) var snapshots: [Snapshot] = []
     @Published private(set) var isLoading = false
     @Published private(set) var isDeleting = false
+    /// 当前列表的读取时间（缓存恢复时为缓存时间）
+    @Published private(set) var loadedAt: Date?
     /// tmutil 不可用（极端精简系统）时为 false，页面显示不可用提示
     @Published private(set) var supported = true
     @Published var lastError: String?
 
-    func load() {
+    private static let cacheKey = "scan.snapshots"
+
+    /// 有缓存（含已过期）直接显示，绝不自动重扫；force = true 跳过缓存走 tmutil（手动刷新）
+    func load(force: Bool = false) {
         guard !isLoading else { return }
+        if !force,
+           let cached = ScanResultCache.shared.loadIgnoringTTL([Snapshot].self, key: Self.cacheKey) {
+            snapshots = cached.payload
+            loadedAt = cached.savedAt
+            return
+        }
         isLoading = true
         lastError = nil
         Task {
@@ -30,7 +41,11 @@ final class SnapshotStore: ObservableObject {
             self.supported = error != "unsupported"
             self.lastError = error == "unsupported" ? nil : error
             self.snapshots = names
+            self.loadedAt = Date()
             self.isLoading = false
+            if error != "unsupported", error == nil {
+                ScanResultCache.shared.save(names, key: Self.cacheKey)
+            }
         }
     }
 
@@ -47,11 +62,13 @@ final class SnapshotStore: ObservableObject {
             Self.deleteSnapshots(stamps: stamps)
         }.value
         lastError = error
-        // 重新拉取剩余快照
+        // 重新拉取剩余快照（删除后必走 tmutil，不用缓存）并更新缓存
         let (names, _) = await Task.detached(priority: .userInitiated) {
             Self.listLocalSnapshots()
         }.value
         snapshots = names
+        loadedAt = Date()
+        ScanResultCache.shared.save(names, key: Self.cacheKey)
         // 删除期间系统可能新建快照导致计数倒挂，钳到 0
         return max(deletedCount, 0)
     }

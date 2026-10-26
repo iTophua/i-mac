@@ -26,6 +26,7 @@ struct UninstallPane: View {
     /// 全量扫描结果（含 Apple 应用，残留排除判定用）
     @State private var allScannedApps: [UninstallerService.AppRecord] = []
     @State private var isLoadingApps = true
+    @State private var appsLoadedAt: Date?
     @State private var search = ""
     /// 列表排序：名称 / 大小 / 最近使用
     @State private var sortMode: SortMode = .name
@@ -50,6 +51,7 @@ struct UninstallPane: View {
     @State private var leftovers: [UninstallerService.RelatedFile] = []
     @State private var leftoversSelected: Set<String> = []
     @State private var hasScannedLeftovers = false
+    @State private var leftoversLoadedAt: Date?
     @State private var scanningLeftovers = false
     @State private var showLeftoverConfirm = false
     @State private var isCleaningLeftovers = false
@@ -138,6 +140,12 @@ struct UninstallPane: View {
             bottomButton
         }
         .task { await loadApps() }
+        .onReceive(NotificationCenter.default.publisher(for: CleanModule.prefillUninstallSearch)) { note in
+            // 智能扫描"未用应用"跳转：定位到应用卸载模式并预填搜索词
+            guard let name = note.object as? String else { return }
+            mode = .uninstall
+            search = name
+        }
         .confirmationDialog("确认卸载", isPresented: $showConfirm, presenting: selectedApps) { apps in
             Button(apps.count == 1
                 ? "卸载「\(apps[0].name)」（进废纸篓）"
@@ -194,9 +202,10 @@ struct UninstallPane: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         mode = item
-                        if item == .leftovers && !hasScannedLeftovers && !scanningLeftovers {
-                            scanLeftovers()
-                        }
+                    }
+                    // 切到残留模式：只恢复缓存，不自动重扫（重新扫描须点按钮）
+                    if item == .leftovers, !hasScannedLeftovers, !scanningLeftovers {
+                        restoreLeftoversFromCache()
                     }
                 } label: {
                     Text(item.rawValue)
@@ -266,10 +275,36 @@ struct UninstallPane: View {
                 TextField("搜索应用…", text: $search)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                Button {
+                    Task { await loadApps(force: true) }
+                } label: {
+                    Image(systemName: isLoadingApps ? "arrow.trianglehead.2.clockwise.rotate.90" : "arrow.clockwise")
+                        .font(.system(size: 12))
+                        .foregroundStyle(textSub)
+                        .rotationEffect(.degrees(isLoadingApps ? 360 : 0))
+                        .animation(
+                            isLoadingApps
+                                ? .linear(duration: 0.8).repeatForever(autoreverses: false)
+                                : .default,
+                            value: isLoadingApps
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isLoadingApps)
+                .help("重新扫描应用列表")
+                .accessibilityLabel("重新扫描应用列表")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Capsule().fill(Color.white.opacity(0.10)))
+
+            if let loadedAt = appsLoadedAt, !isLoadingApps {
+                Text("列表更新于 \(ScanAgeText.since(loadedAt)) · \(apps.count) 个应用")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.4))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 2)
+            }
 
             // 排序 + 使用时长筛选
             HStack(spacing: 6) {
@@ -684,6 +719,18 @@ struct UninstallPane: View {
                         HStack {
                             Text("发现 \(leftovers.count) 项残留")
                                 .font(.system(size: 13, weight: .semibold))
+                            if let loadedAt = leftoversLoadedAt {
+                                Text("· 上次扫描 \(ScanAgeText.since(loadedAt))")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(textSub)
+                            }
+                            Button {
+                                scanLeftovers()
+                            } label: {
+                                Label("重新扫描", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.link)
                             Button {
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     if leftoversSelected.count == leftovers.count {
@@ -845,6 +892,11 @@ struct UninstallPane: View {
 
     // MARK: 数据
 
+    /// 应用列表缓存 key（12h 内打开页面直接用缓存，不重扫）
+    private static let appsCacheKey = "scan.apps"
+    /// 残留扫描缓存 key
+    private static let leftoversCacheKey = "scan.leftovers"
+
     /// 保留偏好预设覆盖的关联文件类别
     private static let preferenceKinds: Set<String> = ["偏好设置", "窗口状态"]
 
@@ -861,8 +913,23 @@ struct UninstallPane: View {
         }
     }
 
-    private func loadApps() async {
-        isLoadingApps = true
+    /// 应用列表：有缓存（含已过期）立即显示，绝不自动重扫；
+    /// 从未扫过才做首次扫描，force = true 一律重扫（刷新按钮/卸载完成后）。
+    private func loadApps(force: Bool = false) async {
+        if !force,
+           let cached = ScanResultCache.shared.loadIgnoringTTL(
+               [UninstallerService.AppRecord].self,
+               key: Self.appsCacheKey
+           ) {
+            withAnimation(.easeOut(duration: 0.25)) {
+                allScannedApps = cached.payload
+                apps = cached.payload.filter { !$0.isAppleSystem }
+                appsLoadedAt = cached.savedAt
+                isLoadingApps = false
+            }
+            return
+        }
+        isLoadingApps = force ? isLoadingApps : true
         let result = await Task.detached(priority: .userInitiated) {
             UninstallerService.scanApps()
         }.value
@@ -870,8 +937,10 @@ struct UninstallPane: View {
             allScannedApps = result
             // 系统应用不可卸载，列表不显示（残留排除仍用它）
             apps = result.filter { !$0.isAppleSystem }
+            appsLoadedAt = Date()
             isLoadingApps = false
         }
+        ScanResultCache.shared.save(result, key: Self.appsCacheKey)
     }
 
     private func loadRelated(_ app: UninstallerService.AppRecord) {
@@ -892,6 +961,22 @@ struct UninstallPane: View {
         }
     }
 
+    /// 有效缓存直接显示上次残留结果
+    private func restoreLeftoversFromCache() {
+        guard let cached = ScanResultCache.shared.load(
+            [UninstallerService.RelatedFile].self,
+            key: Self.leftoversCacheKey
+        ) else { return }
+        withAnimation(.easeOut(duration: 0.25)) {
+            leftovers = cached.payload
+            // 残留是启发式结果：默认不勾选，用户逐项确认
+            leftoversSelected = []
+            leftoversLoadedAt = cached.savedAt
+            hasScannedLeftovers = true
+            scanningLeftovers = false
+        }
+    }
+
     private func scanLeftovers() {
         scanningLeftovers = true
         let installed = allScannedApps
@@ -903,9 +988,11 @@ struct UninstallPane: View {
                 leftovers = result
                 // 残留是启发式结果：默认不勾选，用户逐项确认
                 leftoversSelected = []
+                leftoversLoadedAt = Date()
                 hasScannedLeftovers = true
                 scanningLeftovers = false
             }
+            ScanResultCache.shared.save(result, key: Self.leftoversCacheKey)
         }
     }
 
@@ -921,6 +1008,8 @@ struct UninstallPane: View {
                 leftoversSelected.subtract(cleaned)
                 uninstallResult = result
             }
+            // 同步缓存：剔除已清理项
+            ScanResultCache.shared.save(leftovers, key: Self.leftoversCacheKey)
         }
     }
 
@@ -988,13 +1077,18 @@ struct UninstallPane: View {
                 )
                 allScannedApps = refreshed
                 apps = refreshed.filter { !$0.isAppleSystem }
+                appsLoadedAt = Date()
                 selectedIDs.removeAll()
                 detailApp = nil
                 related = []
                 relatedSelected = []
                 hasScannedLeftovers = false // 应用集变了，残留结果作废
+                leftoversLoadedAt = nil
                 leftovers = []
             }
+            // 卸载改变了应用集：两个缓存都要更新（残留作废清掉）
+            ScanResultCache.shared.save(refreshed, key: Self.appsCacheKey)
+            ScanResultCache.shared.clear(key: Self.leftoversCacheKey)
         }
     }
 }

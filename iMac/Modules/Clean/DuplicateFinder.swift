@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// 重复文件：一组内容完全相同的文件（全量哈希确认）
-struct DuplicateFile: Identifiable, Hashable {
+struct DuplicateFile: Identifiable, Hashable, Codable {
     var id: String { path }
     /// home 相对路径（CleanExecutor.recyclePaths 的口径）
     let path: String
@@ -10,7 +10,7 @@ struct DuplicateFile: Identifiable, Hashable {
     let modifiedAt: Date
 }
 
-struct DuplicateGroup: Identifiable {
+struct DuplicateGroup: Identifiable, Codable {
     let id = UUID()
     /// 按修改时间新 → 旧排序（最旧的排在后面，默认保留第一个）
     let files: [DuplicateFile]
@@ -18,10 +18,29 @@ struct DuplicateGroup: Identifiable {
     var sizeBytes: Int64 { files.first?.sizeBytes ?? 0 }
     /// 可释放量 = 单份大小 × 重复份数
     var wastedBytes: Int64 { sizeBytes * Int64(max(files.count - 1, 0)) }
+
+    private enum CodingKeys: String, CodingKey { case files } // id 不参与序列化，解码时新生成
+}
+
+/// 重复文件扫描配置（目录 + 最小文件大小），持久化并在缓存校验时比对
+struct DuplicateScanConfig: Codable, Equatable {
+    /// home 相对扫描目录（用户可勾选）
+    var roots: [String]
+    /// 最小文件字节（过滤小文件噪声）
+    var minSize: Int64
+
+    static let `default` = DuplicateScanConfig(
+        roots: ["Downloads", "Documents", "Desktop", "Movies"],
+        minSize: 1024 * 1024
+    )
+
+    /// 可选目录全集（UI 勾选用）
+    static let availableRoots = ["Downloads", "Documents", "Desktop", "Movies", "Pictures"]
 }
 
 /// 重复文件查找引擎：三级过滤（大小分组 → 头部哈希 → 全量 SHA256），
 /// 只有全量哈希相同才认定为重复，绝不误删。
+/// 结果缓存 12h：打开页面直接显示上次结果，重新扫描由用户点按钮。
 @MainActor
 final class DuplicateFinder: ObservableObject {
     enum Phase: Equatable {
@@ -35,8 +54,19 @@ final class DuplicateFinder: ObservableObject {
     @Published private(set) var wastedBytes: Int64 = 0
     /// 超时/未扫完：结果是部分的，视图须提示"可能不全"而不是"没有重复"
     @Published private(set) var timedOut = false
+    /// 当前结果的扫描时间（缓存恢复时为缓存时间）
+    @Published private(set) var scannedAt: Date?
 
     private var scanTask: Task<Void, Never>?
+    private static let cacheKey = "scan.duplicates"
+    /// 当前结果对应的扫描配置（清理后回写缓存时校验用）
+    private var currentConfig: DuplicateScanConfig?
+
+    private struct CachedResult: Codable {
+        var config: DuplicateScanConfig
+        var groups: [DuplicateGroup]
+        var timedOut: Bool
+    }
 
     func reset() {
         scanTask?.cancel()
@@ -45,17 +75,37 @@ final class DuplicateFinder: ObservableObject {
         groups = []
         wastedBytes = 0
         timedOut = false
+        scannedAt = nil
+        currentConfig = nil
     }
 
-    func startScan() {
+    /// 有效缓存恢复（配置一致才算命中；配置变了自动失效）
+    @discardableResult
+    func restoreIfAvailable(config: DuplicateScanConfig) -> Bool {
+        guard case .idle = phase,
+              let cached = ScanResultCache.shared.load(CachedResult.self, key: Self.cacheKey),
+              cached.payload.config == config
+        else { return false }
+        groups = cached.payload.groups
+        wastedBytes = cached.payload.groups.reduce(0) { $0 + $1.wastedBytes }
+        timedOut = cached.payload.timedOut
+        scannedAt = cached.savedAt
+        currentConfig = cached.payload.config
+        phase = .done
+        return true
+    }
+
+    func startScan(config: DuplicateScanConfig) {
         scanTask?.cancel()
         groups = []
         wastedBytes = 0
         timedOut = false
         phase = .scanning("正在枚举文件")
+        let effectiveConfig = normalized(config)
+        currentConfig = effectiveConfig
         scanTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                await Self.scan { step, wasted in
+                await Self.scan(config: effectiveConfig) { step, wasted in
                     Task { @MainActor in
                         self?.phase = .scanning(step)
                         self?.wastedBytes = wasted
@@ -66,11 +116,18 @@ final class DuplicateFinder: ObservableObject {
             self?.groups = result.groups
             self?.wastedBytes = result.groups.reduce(0) { $0 + $1.wastedBytes }
             self?.timedOut = result.timedOut
+            self?.scannedAt = Date()
             self?.phase = .done
+            let cachePayload = CachedResult(
+                config: effectiveConfig, groups: result.groups, timedOut: result.timedOut
+            )
+            Task.detached(priority: .utility) {
+                ScanResultCache.shared.save(cachePayload, key: Self.cacheKey)
+            }
         }
     }
 
-    /// 清理后剔除已删文件；不足两份的组整体移除
+    /// 清理后剔除已删文件；不足两份的组整体移除（并同步缓存）
     func applyCleanup(removedPaths: Set<String>) {
         var newGroups: [DuplicateGroup] = []
         for group in groups {
@@ -80,21 +137,36 @@ final class DuplicateFinder: ObservableObject {
         }
         groups = newGroups
         wastedBytes = newGroups.reduce(0) { $0 + $1.wastedBytes }
+        if let config = currentConfig {
+            ScanResultCache.shared.save(
+                CachedResult(config: config, groups: newGroups, timedOut: timedOut),
+                key: Self.cacheKey
+            )
+        }
+    }
+
+    /// 空目录剔除 + 排序（稳定缓存 key）
+    private func normalized(_ config: DuplicateScanConfig) -> DuplicateScanConfig {
+        var copy = config
+        copy.roots = DuplicateScanConfig.availableRoots.filter { config.roots.contains($0) }
+        if copy.roots.isEmpty { copy.roots = DuplicateScanConfig.default.roots }
+        return copy
     }
 
     // MARK: - 扫描管线（后台执行）
 
     private enum Config {
-        static let minSize: Int64 = 1024 * 1024 // 1MB 以下不查
         static let deadline: TimeInterval = 120
-        static let scanRoots = ["Downloads", "Documents", "Desktop", "Movies"]
         /// 包管理器自管的目录：里面的"重复"不该由用户清理
         static let skippedComponents: Set<String> = ["node_modules", ".git", ".venv", "venv", "__pycache__"]
         static let headBytes = 64 * 1024
         static let chunkBytes = 4 * 1024 * 1024
     }
 
-    nonisolated private static func scan(progress: (String, Int64) -> Void) async -> (groups: [DuplicateGroup], timedOut: Bool) {
+    nonisolated private static func scan(
+        config: DuplicateScanConfig,
+        progress: (String, Int64) -> Void
+    ) async -> (groups: [DuplicateGroup], timedOut: Bool) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let deadline = Date().addingTimeInterval(Config.deadline)
         var timedOut = false
@@ -103,7 +175,7 @@ final class DuplicateFinder: ObservableObject {
         progress("正在枚举文件", 0)
         var bySize: [Int64: [URL]] = [:]
         var totalFiles = 0
-        for root in Config.scanRoots {
+        for root in config.roots {
             let rootURL = home.appendingPathComponent(root)
             guard let enumerator = FileManager.default.enumerator(
                 at: rootURL,
@@ -122,7 +194,7 @@ final class DuplicateFinder: ObservableObject {
                     values.isRegularFile == true,
                     values.isPackage != true,
                     let size = values.fileSize,
-                    Int64(size) >= Config.minSize
+                    Int64(size) >= config.minSize
                 else { continue }
                 // 跳过包管理器目录（组件级排除，路径任何一段命中即跳过）
                 let components = url.pathComponents

@@ -12,7 +12,7 @@ import Foundation
 /// 顽固应用卸载顺序（实战教训，来自手工卸载 CleanMyMac 类应用）：
 /// 先注销 launchd 服务（防重生）→ 退出应用与帮手进程 → 删文件 → 再杀残留。
 enum UninstallerService {
-    struct AppRecord: Identifiable, Hashable {
+    struct AppRecord: Identifiable, Hashable, Codable {
         var id: String { bundleID }
         let name: String
         let bundleID: String
@@ -23,7 +23,7 @@ enum UninstallerService {
         var lastUsedAt: Date? = nil
     }
 
-    struct RelatedFile: Identifiable, Hashable {
+    struct RelatedFile: Identifiable, Hashable, Codable {
         var id: String { path }
         let path: String
         let kind: String

@@ -74,7 +74,7 @@ struct SnapshotPane: View {
                     .foregroundStyle(Color.green.opacity(0.85))
                     .accessibilityHidden(true)
                 Text("没有本地快照").font(.system(size: 17, weight: .semibold))
-                Button("刷新") { store.load() }
+                Button("重新检测") { store.load(force: true) }
                     .font(.system(size: 13))
                     .buttonStyle(.link)
                 Spacer()
@@ -86,8 +86,13 @@ struct SnapshotPane: View {
                     HStack {
                         Text("\(store.snapshots.count) 个本地快照（最新在前）")
                             .font(.system(size: 13, weight: .semibold))
+                        if let loadedAt = store.loadedAt {
+                            Text("· \(ScanAgeText.since(loadedAt))检测")
+                                .font(.system(size: 12))
+                                .foregroundStyle(textSub)
+                        }
                         Spacer()
-                        Button("刷新") { store.load() }
+                        Button("重新检测") { store.load(force: true) }
                             .font(.system(size: 12))
                             .buttonStyle(.link)
                     }
