@@ -118,7 +118,12 @@ final class CleanModule: AppModule {
 
     // MARK: - 每周自动清理
 
-    /// 到期检查：开关开启且距上次超过 7 天才执行
+    /// 到期检查：开关开启且距上次超过 7 天才执行。
+    /// 设置页打开开关时也会调用，立即生效一次。
+    func checkAutoCleanNow() {
+        runAutoCleanIfDue()
+    }
+
     private func runAutoCleanIfDue() {
         guard UserDefaults.standard.bool(forKey: Self.autoCleanEnabledKey) else { return }
         let last = UserDefaults.standard.object(forKey: Self.autoCleanLastKey) as? Date ?? .distantPast

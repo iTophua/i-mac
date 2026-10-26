@@ -200,6 +200,10 @@ private struct CleanAutomationSettings: View {
             Toggle("每周自动清理安全缓存", isOn: $enabled)
                 .onChange(of: enabled) { _, newValue in
                     UserDefaults.standard.set(newValue, forKey: "clean.autoClean.enabled")
+                    if newValue {
+                        // 打开开关立即做一次到期检查（不满 7 天不会执行，只补首跑）
+                        CleanModule.shared.checkAutoCleanNow()
+                    }
                 }
             Text("仅清理「安全」级（应用缓存/日志/开发缓存/废纸篓）且所属应用未运行的项目，运行中应用的缓存一律跳过，全部进废纸篓。默认关闭。")
                 .font(.caption).foregroundStyle(.secondary)

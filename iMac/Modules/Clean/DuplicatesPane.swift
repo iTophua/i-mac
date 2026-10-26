@@ -114,12 +114,17 @@ struct DuplicatesPane: View {
             if finder.groups.isEmpty {
                 VStack(spacing: 12) {
                     Spacer()
-                    Image(systemName: "checkmark.seal.fill")
+                    Image(systemName: finder.timedOut ? "clock.badge.exclamationmark" : "checkmark.seal.fill")
                         .font(.system(size: 40))
-                        .foregroundStyle(Color.green.opacity(0.85))
+                        .foregroundStyle(finder.timedOut ? .orange : Color.green.opacity(0.85))
                         .accessibilityHidden(true)
-                    Text("没有发现重复文件")
+                    Text(finder.timedOut ? "目录太大，未在时限内扫完" : "没有发现重复文件")
                         .font(.system(size: 17, weight: .semibold))
+                    Text(finder.timedOut
+                        ? "已扫部分没有发现重复；可清理下载/文稿等大目录后重试"
+                        : "内容完全相同的文件才会被认定，误报率为零")
+                        .font(.system(size: 13))
+                        .foregroundStyle(textSub)
                     Button("重新扫描") { finder.reset() }
                         .font(.system(size: 13))
                         .buttonStyle(.link)
@@ -138,6 +143,14 @@ struct DuplicatesPane: View {
                                 .buttonStyle(.link)
                         }
                         .padding(.horizontal, 4)
+
+                        if finder.timedOut {
+                            Label("目录较大未全部扫完，以上为部分结果", systemImage: "clock.badge.exclamationmark")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 4)
+                                .padding(.bottom, 2)
+                        }
 
                         ForEach(finder.groups) { group in
                             groupCard(group)

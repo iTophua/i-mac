@@ -43,7 +43,7 @@ final class SnapshotStore: ObservableObject {
         defer { isDeleting = false }
 
         let stamps = snapshots.map(\.name)
-        let (deleted, error) = await Task.detached(priority: .userInitiated) {
+        let (deletedCount, error) = await Task.detached(priority: .userInitiated) {
             Self.deleteSnapshots(stamps: stamps)
         }.value
         lastError = error
@@ -52,7 +52,8 @@ final class SnapshotStore: ObservableObject {
             Self.listLocalSnapshots()
         }.value
         snapshots = names
-        return deleted
+        // 删除期间系统可能新建快照导致计数倒挂，钳到 0
+        return max(deletedCount, 0)
     }
 
     // MARK: - tmutil 封装（后台执行）
@@ -84,8 +85,10 @@ final class SnapshotStore: ObservableObject {
     /// 提权删除快照（单次管理员授权，串行执行全部 deletelocalsnapshots）
     nonisolated private static func deleteSnapshots(stamps: [String]) -> (Int, String?) {
         let commands = stamps.map { "tmutil deletelocalsnapshots \($0)" }.joined(separator: "; ")
-        // osascript 的 shell 命令经 /bin/sh -c 执行，双引号转义即可
-        let script = "do shell script \"\(commands.replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
+        // osascript 的 shell 命令经 /bin/sh -c 执行，双引号转义即可；
+        // with prompt 让授权弹窗说明来意
+        let script = "do shell script \"\(commands.replacingOccurrences(of: "\"", with: "\\\""))\" "
+            + "with administrator privileges with prompt \"iMac 清理 Time Machine 本地快照\""
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", script]

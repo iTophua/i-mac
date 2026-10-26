@@ -33,6 +33,8 @@ final class DuplicateFinder: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var groups: [DuplicateGroup] = []
     @Published private(set) var wastedBytes: Int64 = 0
+    /// 超时/未扫完：结果是部分的，视图须提示"可能不全"而不是"没有重复"
+    @Published private(set) var timedOut = false
 
     private var scanTask: Task<Void, Never>?
 
@@ -42,12 +44,14 @@ final class DuplicateFinder: ObservableObject {
         phase = .idle
         groups = []
         wastedBytes = 0
+        timedOut = false
     }
 
     func startScan() {
         scanTask?.cancel()
         groups = []
         wastedBytes = 0
+        timedOut = false
         phase = .scanning("正在枚举文件")
         scanTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
@@ -59,8 +63,9 @@ final class DuplicateFinder: ObservableObject {
                 }
             }.value
             guard !Task.isCancelled else { return }
-            self?.groups = result
-            self?.wastedBytes = result.reduce(0) { $0 + $1.wastedBytes }
+            self?.groups = result.groups
+            self?.wastedBytes = result.groups.reduce(0) { $0 + $1.wastedBytes }
+            self?.timedOut = result.timedOut
             self?.phase = .done
         }
     }
@@ -89,11 +94,12 @@ final class DuplicateFinder: ObservableObject {
         static let chunkBytes = 4 * 1024 * 1024
     }
 
-    nonisolated private static func scan(progress: (String, Int64) -> Void) async -> [DuplicateGroup] {
+    nonisolated private static func scan(progress: (String, Int64) -> Void) async -> (groups: [DuplicateGroup], timedOut: Bool) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let deadline = Date().addingTimeInterval(Config.deadline)
+        var timedOut = false
 
-        // ① 枚举 + 按大小分组
+        // ① 枚举 + 按大小分组（超时保留已枚举部分，继续后续阶段）
         progress("正在枚举文件", 0)
         var bySize: [Int64: [URL]] = [:]
         var totalFiles = 0
@@ -105,7 +111,11 @@ final class DuplicateFinder: ObservableObject {
                 options: [.skipsHiddenFiles]
             ) else { continue }
             while let url = enumerator.nextObject() as? URL {
-                if Task.isCancelled || Date() > deadline { return [] }
+                if Task.isCancelled { return ([], false) }
+                if Date() > deadline {
+                    timedOut = true
+                    break
+                }
                 guard let values = try? url.resourceValues(
                     forKeys: [.fileSizeKey, .isRegularFileKey, .isPackageKey]
                 ),
@@ -121,15 +131,20 @@ final class DuplicateFinder: ObservableObject {
                 totalFiles += 1
                 if totalFiles % 2000 == 0 { progress("正在枚举文件（\(totalFiles) 个）", 0) }
             }
+            if timedOut { break }
         }
         let sizeCandidates = bySize.values.filter { $0.count > 1 }
-        guard !sizeCandidates.isEmpty else { return [] }
+        guard !sizeCandidates.isEmpty else { return ([], timedOut) }
 
         // ② 头部哈希（64KB）：同大小的文件先粗筛
         progress("正在比对文件头（\(sizeCandidates.count) 组候选）", 0)
         var byHead: [String: [(url: URL, size: Int64)]] = [:]
         for (size, group) in bySize where group.count > 1 {
-            if Task.isCancelled { return [] }
+            if Task.isCancelled { return ([], false) }
+            if Date() > deadline {
+                timedOut = true
+                break
+            }
             for url in group {
                 if let hash = await headHash(url) {
                     byHead[hash, default: []].append((url, size))
@@ -142,7 +157,11 @@ final class DuplicateFinder: ObservableObject {
         var confirmed: [[DuplicateFile]] = []
         var confirmedWasted: Int64 = 0
         for (index, group) in headCandidates.enumerated() {
-            if Task.isCancelled || Date() > deadline { break }
+            if Task.isCancelled { return ([], false) }
+            if Date() > deadline {
+                timedOut = true
+                break
+            }
             progress("正在校验内容（第 \(index + 1)/\(headCandidates.count) 组）", confirmedWasted)
             var byFull: [String: [DuplicateFile]] = [:]
             for entry in group {
@@ -165,9 +184,10 @@ final class DuplicateFinder: ObservableObject {
             }
         }
         progress("校验完成", confirmedWasted)
-        return confirmed
+        let groups = confirmed
             .map { DuplicateGroup(files: $0) }
             .sorted { $0.wastedBytes > $1.wastedBytes }
+        return (groups, timedOut)
     }
 
     nonisolated private static func relativePath(_ url: URL, home: URL) -> String {
