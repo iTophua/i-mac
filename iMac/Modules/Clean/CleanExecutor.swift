@@ -1,11 +1,18 @@
 import AppKit
 import Foundation
 
+/// 清理来源（历史记录区分手动 / 每周自动）
+enum CleanSource: String {
+    case manual = "手动"
+    case auto = "自动"
+}
+
 /// 清理执行器（安全铁律②③：一律进废纸篓可反悔；仅执行用户勾选的明细）。
 /// 废纸篓条目本身直接移除（"清空废纸篓"语义，已是删除状态）。
+/// 聚合条目（extraPaths 非空，如旧运行时模拟器）按实际目标逐个进废纸篓。
 enum CleanExecutor {
-    /// 清理所选条目，返回执行结果
-    static func clean(_ findings: [CleanFinding]) async -> CleanResult {
+    /// 清理所选条目，返回执行结果（并写入清理历史）
+    static func clean(_ findings: [CleanFinding], source: CleanSource = .manual) async -> CleanResult {
         var result = CleanResult()
         let home = FileManager.default.homeDirectoryForCurrentUser
 
@@ -15,17 +22,31 @@ enum CleanExecutor {
 
         // 1. 进废纸篓（NSWorkspace.recycle，可反悔）
         if !recycleItems.isEmpty {
-            let urls = recycleItems.map { home.appendingPathComponent($0.path) }
-            let (recycled, failed) = await recycle(urls)
+            // 每条 finding 的实际删除目标：extraPaths 优先（聚合条目），否则自身 path
+            var urls: [URL] = []
+            var owners: [UUID] = [] // 目标 URL → 所属 finding
+            var findingsByID: [UUID: CleanFinding] = [:]
             for finding in recycleItems {
-                if failed.contains(where: { $0.path == finding.path }) {
-                    result.failedCount += 1
-                } else {
-                    result.deletedCount += 1
-                    result.freedBytes += finding.sizeBytes
+                findingsByID[finding.id] = finding
+                let targets = finding.extraPaths.isEmpty ? [finding.path] : finding.extraPaths
+                for path in targets {
+                    urls.append(home.appendingPathComponent(path))
+                    owners.append(finding.id)
                 }
             }
-            _ = recycled
+            let failedURLs = await recycleURLs(urls)
+            // 目标全部成功进废纸篓的条目才算成功
+            var failedIDs = Set<UUID>()
+            for (url, id) in zip(urls, owners) where failedURLs.contains(url.path) {
+                failedIDs.insert(id)
+            }
+            for (url, id) in zip(urls, owners) {
+                guard !failedURLs.contains(url.path),
+                      let finding = findingsByID[id] else { continue }
+                result.deletedCount += 1
+                result.freedBytes += perTargetBytes(finding, url)
+            }
+            result.failedCount += failedIDs.count
         }
 
         // 2. 清空废纸篓条目（已在废纸篓中，直接移除）
@@ -40,7 +61,37 @@ enum CleanExecutor {
             }
         }
 
+        recordHistory(result, findings: findings, source: source)
         return result
+    }
+
+    /// 聚合条目按目标均摊字节（extraPaths 按目录均分，普通条目即自身大小）
+    private static func perTargetBytes(_ finding: CleanFinding, _ url: URL) -> Int64 {
+        if finding.extraPaths.isEmpty { return finding.sizeBytes }
+        return finding.sizeBytes / Int64(finding.extraPaths.count)
+    }
+
+    private static func recordHistory(
+        _ result: CleanResult,
+        findings: [CleanFinding],
+        source: CleanSource
+    ) {
+        guard result.freedBytes > 0 || result.deletedCount > 0 else { return }
+        var breakdown: [String: Int64] = [:]
+        for finding in findings where finding.category.isCleanable {
+            breakdown[finding.category.rawValue, default: 0] += finding.sizeBytes
+        }
+        let entry = CleanHistoryRecord(
+            date: Date(),
+            freedBytes: result.freedBytes,
+            deletedCount: result.deletedCount,
+            failedCount: result.failedCount,
+            isAuto: source == .auto,
+            breakdown: breakdown
+        )
+        Task { @MainActor in
+            CleanHistoryStore.shared.record(entry)
+        }
     }
 
     /// 废纸篓当前总大小
@@ -83,18 +134,26 @@ enum CleanExecutor {
         return result
     }
 
+    /// 回收任意 home 相对路径（重复文件页等复用），返回失败的相对路径集合
+    static func recyclePaths(_ paths: [String]) async -> Set<String> {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let urlByPath = Dictionary(
+            uniqueKeysWithValues: paths.map { ($0, home.appendingPathComponent($0).path) }
+        )
+        let failedAbsolute = await recycleURLs(urlByPath.values.map { URL(fileURLWithPath: $0) })
+        return Set(paths.filter { failedAbsolute.contains(urlByPath[$0] ?? "") })
+    }
+
     // MARK: - 内部
 
-    private static func recycle(_ urls: [URL]) async -> (recycled: [URL], failed: [URL]) {
-        await withCheckedContinuation { (continuation: CheckedContinuation<(recycled: [URL], failed: [URL]), Never>) in
-            NSWorkspace.shared.recycle(urls) { (recycled: [URL: URL], error: (any Error)?) in
+    /// 批量进废纸篓，返回失败的完整路径集合
+    private static func recycleURLs(_ urls: [URL]) async -> Set<String> {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Set<String>, Never>) in
+            NSWorkspace.shared.recycle(urls) { (_: [URL: URL], error: (any Error)?) in
                 let userInfo: [String: Any] = (error as? NSError)?.userInfo ?? [:]
                 // NSWorkspaceRecycledOperationURLsKey 未桥接为 Swift 常量，其值即常量名
                 let failedURLs: [URL] = (userInfo["NSWorkspaceRecycledOperationURLsKey"] as? [URL]) ?? []
-                let failed: [URL] = urls.filter { url in
-                    failedURLs.contains { $0.path == url.path }
-                }
-                continuation.resume(returning: (recycled: Array(recycled.keys), failed: failed))
+                continuation.resume(returning: Set(failedURLs.map(\.path)))
             }
         }
     }

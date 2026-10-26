@@ -1,11 +1,16 @@
 import AppKit
+import CoreServices
 import Foundation
 
-/// 深度卸载器服务：应用列表 + 全域关联文件发现 + 已卸载应用残留扫描。
+/// 深度卸载器服务：应用列表 + 全域关联文件发现 + 已卸载应用残留扫描
+/// + 卸载时的服务/登录项注销与关联进程退出。
 /// 安全约束（与清洁三铁律同源）：
 /// ① 只在 ~/Library 标准区域和 /Applications 内查找（白名单区域）；
 /// ② 删除一律 NSWorkspace.recycle（可从废纸篓找回）；
 /// ③ Apple 系统 app 硬保护（/System 与 com.apple.* 前缀拒绝）。
+///
+/// 顽固应用卸载顺序（实战教训，来自手工卸载 CleanMyMac 类应用）：
+/// 先注销 launchd 服务（防重生）→ 退出应用与帮手进程 → 删文件 → 再杀残留。
 enum UninstallerService {
     struct AppRecord: Identifiable, Hashable {
         var id: String { bundleID }
@@ -14,6 +19,8 @@ enum UninstallerService {
         let url: URL
         let sizeBytes: Int64
         let isAppleSystem: Bool
+        /// Spotlight 记录的最近使用时间（未用应用判定与列表展示；nil = 无记录）
+        var lastUsedAt: Date? = nil
     }
 
     struct RelatedFile: Identifiable, Hashable {
@@ -26,6 +33,13 @@ enum UninstallerService {
     struct UninstallResult {
         var recycledCount = 0
         var failedCount = 0
+        var freedBytes: Int64 = 0
+        /// 已 launchctl bootout 的服务 Label
+        var bootedOutLabels: [String] = []
+        /// 需要管理员手动处理的系统级服务（/Library/LaunchDaemons 等）
+        var needsAdminPaths: [String] = []
+        /// 未能移入废纸篓的路径
+        var failedPaths: [String] = []
     }
 
     // MARK: - 扫描区域（白名单）
@@ -63,9 +77,18 @@ enum UninstallerService {
         "corespotlight", "imac",
     ]
 
+    /// 家目录隐藏配置目录的白名单式排除：
+    /// 系统/CLI 工具目录与安全敏感目录一律不作为残留（.ssh/.gnupg 永不可动）
+    private static let homeDotDenylist: Set<String> = [
+        ".Trash", ".ssh", ".gnupg", ".cache", ".config", ".local",
+        ".npm", ".cargo", ".rustup", ".gradle", ".m2", ".android",
+        ".cups", ".DS_Store", ".TemporaryItems", ".Spotlight-V100",
+    ]
+
     // MARK: - 应用列表
 
-    static func scanApps() -> [AppRecord] {
+    /// includeSizes = false 时不计算应用体积（残留/未用判定只需身份，省掉整包遍历）
+    static func scanApps(includeSizes: Bool = true) -> [AppRecord] {
         let directories = ["/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities"]
         var records: [AppRecord] = []
         var seen = Set<String>()
@@ -90,13 +113,20 @@ enum UninstallerService {
                         name: name,
                         bundleID: bundleID,
                         url: child,
-                        sizeBytes: isApple ? 0 : directorySize(child), // 系统 app 不算大小（不可卸载）
-                        isAppleSystem: isApple
+                        sizeBytes: isApple ? 0 : (includeSizes ? directorySize(child) : 0),
+                        isAppleSystem: isApple,
+                        lastUsedAt: spotlightLastUsed(child)
                     )
                 )
             }
         }
         return records.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Spotlight 记录的最近使用时间（无记录/Spotlight 关闭返回 nil）
+    private static func spotlightLastUsed(_ url: URL) -> Date? {
+        guard let item = MDItemCreate(nil, url.path as CFString) else { return nil }
+        return MDItemCopyAttribute(item, kMDItemLastUsedDate as CFString) as? Date
     }
 
     // MARK: - 关联文件发现（深度）
@@ -236,8 +266,8 @@ enum UninstallerService {
 
     // MARK: - 残留扫描（已卸载应用的数据）
 
-    /// 扫描 ~/Library 标准区域中不属于任何已安装应用的孤儿数据：
-    /// 应用本体已删、数据还躺着的「卸载残留」。返回按大小降序。
+    /// 扫描 ~/Library 标准区域与家目录隐藏配置目录中不属于任何已安装应用的孤儿数据。
+    /// 返回按大小降序。
     static func scanLeftovers(installedApps: [AppRecord]) -> [RelatedFile] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let fm = FileManager.default
@@ -302,32 +332,82 @@ enum UninstallerService {
                 results.append(RelatedFile(path: display, kind: kindName(for: area, path: child.path), sizeBytes: size))
             }
         }
+
+        // —— 家目录隐藏配置目录（~/.xxx）：已卸载应用的配置残留 ——
+        // 白名单式排除 CLI 工具与安全敏感目录；身份命中已安装应用则视为在用
+        if let entries = try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: [.isDirectoryKey]) {
+            for entry in entries {
+                let name = entry.lastPathComponent
+                guard name.hasPrefix("."),
+                      (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
+                      !homeDotDenylist.contains(name)
+                else { continue }
+                let bare = String(name.dropFirst()).lowercased()
+                if bare.isEmpty || isOwned(bare) { continue }
+                let size = directorySize(entry)
+                guard size > 1_000_000 else { continue } // 小于 1MB 的配置目录无清理价值
+                results.append(RelatedFile(path: "~/\(name)", kind: "配置目录", sizeBytes: size))
+            }
+        }
+
         return results.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
-    // MARK: - 卸载（先退出运行中的 app，再全部进废纸篓）
+    // MARK: - 卸载（先注销服务与登录项，再退出进程，最后删文件）
 
+    /// 顽固应用完整卸载流程：
+    /// ① launchctl bootout 用户域 LaunchAgent（防 launchd 重生）；
+    /// ② 检测 /Library 系统级服务（无管理员权限处理不了，报告给用户）；
+    /// ③ 退出同 bundleID 的应用 + 可执行文件位于应用/关联目录内的帮手进程；
+    /// ④ 全部移入废纸篓；⑤ 再查一遍残留进程（文件已删，重生进程失活）。
     static func uninstall(app: AppRecord, related: [RelatedFile]) async -> UninstallResult {
         var result = UninstallResult()
         guard !app.isAppleSystem else { return result }
 
-        // 退出正在运行的实例
-        for running in NSWorkspace.shared.runningApplications where running.bundleIdentifier == app.bundleID {
-            running.terminate()
-        }
-        // 给系统一点时间完成退出
-        try? await Task.sleep(for: .seconds(1))
-
-        var urls: [URL] = [app.url]
         let home = FileManager.default.homeDirectoryForCurrentUser
+        var relatedURLs: [URL] = []
         for file in related {
-            let expanded = file.path.replacingOccurrences(of: "~", with: home.path)
-            urls.append(URL(fileURLWithPath: expanded))
+            relatedURLs.append(URL(fileURLWithPath: file.path.replacingOccurrences(of: "~", with: home.path)))
+        }
+        let allURLs = [app.url] + relatedURLs
+
+        // ① 用户域 LaunchAgent 注销（防重生）+ 系统级服务检测
+        result.bootedOutLabels = await bootoutUserAgents(matching: app, relatedURLs: relatedURLs)
+        result.needsAdminPaths = await detectSystemServices(matching: app)
+
+        // ② 退出运行中的应用
+        await MainActor.run {
+            for running in NSWorkspace.shared.runningApplications where running.bundleIdentifier == app.bundleID {
+                running.terminate()
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(800))
+
+        // ③ 可执行文件在应用/关联目录内的进程（帮手进程、重生进程）全部退出
+        await terminatePathOwnedProcesses(under: allURLs.map(\.path))
+
+        // ④ 移入废纸篓
+        let recycled = await recycleToTrash(allURLs)
+        let recycledPaths = Set(recycled.map(\.path))
+        result.recycledCount = recycled.count
+        result.failedCount = allURLs.count - recycled.count
+        for url in allURLs where !recycledPaths.contains(url.path) {
+            // 家目录内显示 ~ 缩写；/Applications 等保持绝对路径
+            let display = url.path.hasPrefix(home.path)
+                ? "~" + url.path.dropFirst(home.path.count)
+                : url.path
+            result.failedPaths.append(String(display))
+        }
+        // 释放量：应用本体 + 成功回收的关联文件
+        result.freedBytes = recycledPaths.contains(app.url.path) ? app.sizeBytes : 0
+        for file in related where recycledPaths.contains(
+            URL(fileURLWithPath: file.path.replacingOccurrences(of: "~", with: home.path)).path
+        ) {
+            result.freedBytes += file.sizeBytes
         }
 
-        let recycled = await recycleToTrash(urls)
-        result.recycledCount = recycled.count
-        result.failedCount = urls.count - recycled.count
+        // ⑤ 文件已删，清掉可能的重生残留进程
+        await terminatePathOwnedProcesses(under: allURLs.map(\.path))
         return result
     }
 
@@ -336,10 +416,117 @@ enum UninstallerService {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let urls = files.map { URL(fileURLWithPath: $0.path.replacingOccurrences(of: "~", with: home.path)) }
         let recycled = await recycleToTrash(urls)
+        let recycledPaths = Set(recycled.map(\.path))
+        var freed: Int64 = 0
+        for file in files where recycledPaths.contains(
+            URL(fileURLWithPath: file.path.replacingOccurrences(of: "~", with: home.path)).path
+        ) {
+            freed += file.sizeBytes
+        }
         return UninstallResult(
             recycledCount: recycled.count,
-            failedCount: urls.count - recycled.count
+            failedCount: urls.count - recycled.count,
+            freedBytes: freed
         )
+    }
+
+    // MARK: - 服务与进程处理
+
+    /// bootout 用户域（gui/<uid>）里指向该应用的 LaunchAgent。
+    /// 覆盖 ~/Library/LaunchAgents 与 /Library/LaunchAgents 中内容匹配应用的项。
+    private static func bootoutUserAgents(matching app: AppRecord, relatedURLs: [URL]) async -> [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let agentDirs = [
+            home.appendingPathComponent("Library/LaunchAgents"),
+            URL(fileURLWithPath: "/Library/LaunchAgents"),
+        ]
+        var labels: [String] = []
+        for dir in agentDirs {
+            guard let plists = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+            for plist in plists where plist.pathExtension == "plist" {
+                guard let label = serviceMatchesApp(plist, app: app, relatedURLs: relatedURLs) else { continue }
+                let uid = getuid()
+                _ = await runCommand("/bin/launchctl", ["bootout", "gui/\(uid)/\(label)"])
+                labels.append(label)
+            }
+        }
+        return labels
+    }
+
+    /// /Library/LaunchDaemons 中的系统级守护进程（bootout system 域需 root，只能报告）
+    private static func detectSystemServices(matching app: AppRecord) async -> [String] {
+        let dir = URL(fileURLWithPath: "/Library/LaunchDaemons")
+        guard let plists = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
+        return plists
+            .filter { $0.pathExtension == "plist" }
+            .compactMap { plist -> String? in
+                guard serviceMatchesApp(plist, app: app, relatedURLs: []) != nil else { return nil }
+                return "/Library/LaunchDaemons/\(plist.lastPathComponent)"
+            }
+    }
+
+    /// 服务 plist 是否指向该应用（Label 携带 bundleID，或 Program/ProgramArguments 引用应用路径）
+    private static func serviceMatchesApp(_ plist: URL, app: AppRecord, relatedURLs: [URL]) -> String? {
+        guard let data = try? Data(contentsOf: plist),
+              let dict = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let label = dict["Label"] as? String
+        else { return nil }
+
+        if label.lowercased().contains(app.bundleID.lowercased()) { return label }
+
+        var referenced = [dict["Program"] as? String].compactMap { $0 } ?? []
+        if let args = dict["ProgramArguments"] as? [String] {
+            referenced.append(contentsOf: args)
+        }
+        let lowered = referenced.map { $0.lowercased() }
+        if lowered.contains(where: { $0.contains(app.url.path.lowercased()) || $0.contains(app.bundleID.lowercased()) }) {
+            return label
+        }
+        // 应用已删除后的孤儿服务（Program 路径已不存在）指向关联目录也算
+        let relatedPaths = relatedURLs.map { $0.path.lowercased() }
+        if lowered.contains(where: { path in relatedPaths.contains(where: { path.contains($0) }) }) {
+            return label
+        }
+        return nil
+    }
+
+    /// 退出可执行文件位于指定目录树内的全部进程（ps 归属匹配，TERM 信号）
+    private static func terminatePathOwnedProcesses(under directoryPaths: [String]) async {
+        let owned = directoryPaths.map { $0.lowercased() }
+        guard let output = await runCommand("/bin/ps", ["-axo", "pid=,comm="]) else { return }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        for line in output.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let spaceIndex = trimmed.firstIndex(of: " "),
+                  let pid = Int32(trimmed[trimmed.startIndex..<spaceIndex])
+            else { continue }
+            let path = String(trimmed[trimmed.index(after: spaceIndex)...]).trimmingCharacters(in: .whitespaces)
+            guard pid != selfPID, !path.isEmpty,
+                  owned.contains(where: { path.lowercased().hasPrefix($0) })
+            else { continue }
+            _ = await runCommand("/bin/kill", ["-TERM", String(pid)])
+        }
+    }
+
+    /// 同步执行外部命令（在后台线程跑，避免卡主线程）
+    private static func runCommand(_ launchPath: String, _ arguments: [String]) async -> String? {
+        await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launchPath)
+            process.arguments = arguments
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                return nil
+            }
+            guard process.terminationStatus == 0 else { return nil }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8)
+        }.value
     }
 
     // MARK: - 内部

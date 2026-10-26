@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 清理中心窗口（CleanMyMac 主界面式）：
-/// 深紫渐变全屏背景 + 左栏主菜单（智能扫描/垃圾清理/应用卸载）
+/// 深紫渐变全屏背景 + 左栏主菜单（智能扫描/垃圾清理/应用卸载/重复文件/快照空间）
 /// + 主区内容 + 底部中央发光扫描圆钮。
 struct CleanScanView: View {
     /// 窗口主菜单
@@ -10,6 +10,8 @@ struct CleanScanView: View {
         case smartScan = "智能扫描"
         case junkClean = "垃圾清理"
         case appUninstall = "应用卸载"
+        case duplicates = "重复文件"
+        case snapshots = "快照空间"
 
         var id: String { rawValue }
 
@@ -18,6 +20,8 @@ struct CleanScanView: View {
             case .smartScan: return "sparkles"
             case .junkClean: return "trash.circle.fill"
             case .appUninstall: return "arrow.down.app.fill"
+            case .duplicates: return "doc.on.doc.fill"
+            case .snapshots: return "externaldrive.badge.timemachine"
             }
         }
     }
@@ -31,6 +35,9 @@ struct CleanScanView: View {
     @State private var showConfirm = false
     @State private var cleanResult: CleanResult?
     @State private var isCleaning = false
+    @ObservedObject private var history = CleanHistoryStore.shared
+    /// 全盘访问状态（无权限时废纸篓等扫不全，页面顶部横幅引导）
+    @State private var fullDiskAccess = true
 
     init(scanner: CleanScanner, initialPage: Page = .smartScan) {
         self.scanner = scanner
@@ -49,14 +56,14 @@ struct CleanScanView: View {
         static let buttonBottom = Color(red: 0.48, green: 0.18, blue: 0.97)
     }
 
-    /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定三类）
+    /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定四类）
     private var effectiveCategories: [CleanCategory] {
         switch selectedPage {
         case .smartScan:
             return CleanCategory.allCases
         case .junkClean:
-            return [.systemJunk, .devJunk, .trash]
-        case .appUninstall:
+            return [.systemJunk, .sandboxCaches, .devJunk, .trash]
+        case .appUninstall, .duplicates, .snapshots:
             return []
         }
     }
@@ -126,6 +133,19 @@ struct CleanScanView: View {
                 "共 \(ByteCountFormatter.string(fromByteCount: targets.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))，均先移入废纸篓，可随时找回"
             )
         }
+        // 扫描完成：默认勾选全部「安全」级（运行中应用的缓存跳过），展开第一个有结果的类别
+        .onChange(of: phase) { _, new in
+            guard case .done = new else { return }
+            fullDiskAccess = PermissionManager.checkFullDiskAccess()
+            selectedIDs = Set(
+                scanner.findings
+                    .filter { $0.risk == .safe && !$0.isRunningApp }
+                    .map(\.id)
+            )
+            expandedCategory = CleanCategory.allCases.first { category in
+                scanner.findings.contains { $0.category == category }
+            }
+        }
     }
 
     // MARK: - 清理执行
@@ -145,6 +165,8 @@ struct CleanScanView: View {
         cleanResult = result
         selectedIDs.removeAll()
         scanner.reset()
+        // 清理后废纸篓变大，菜单栏的废纸篓大小缓存要刷新
+        CleanModule.shared.refreshTrashSize()
     }
 
     // MARK: - 左栏（主菜单 + 智能扫描的范围选择）
@@ -201,6 +223,8 @@ struct CleanScanView: View {
         case .smartScan: return Color(red: 0.76, green: 0.23, blue: 1.0)
         case .junkClean: return Color(red: 0.30, green: 0.78, blue: 0.45)
         case .appUninstall: return Color(red: 0.30, green: 0.62, blue: 0.95)
+        case .duplicates: return Color(red: 0.95, green: 0.55, blue: 0.15)
+        case .snapshots: return Color(red: 0.35, green: 0.65, blue: 0.85)
         }
     }
 
@@ -217,9 +241,12 @@ struct CleanScanView: View {
     private func categoryColor(_ category: CleanCategory) -> Color {
         switch category {
         case .systemJunk: return Color(red: 0.30, green: 0.72, blue: 0.95)
+        case .sandboxCaches: return Color(red: 0.35, green: 0.75, blue: 0.70)
         case .devJunk: return Color(red: 0.62, green: 0.40, blue: 0.95)
         case .trash: return Color(red: 0.98, green: 0.60, blue: 0.25)
         case .largeFiles: return Color(red: 0.95, green: 0.38, blue: 0.60)
+        case .leftovers: return Color(red: 0.80, green: 0.60, blue: 0.30)
+        case .unusedApps: return Color(red: 0.55, green: 0.60, blue: 0.70)
         }
     }
 
@@ -230,8 +257,17 @@ struct CleanScanView: View {
         if selectedPage == .appUninstall {
             UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
+        } else if selectedPage == .duplicates {
+            DuplicatesPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+                .padding(.leading, 8)
+        } else if selectedPage == .snapshots {
+            SnapshotPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+                .padding(.leading, 8)
         } else {
             VStack(spacing: 0) {
+                if !fullDiskAccess {
+                    fullDiskAccessBanner
+                }
                 switch phase {
                 case .idle:
                     if let cleanResult {
@@ -248,7 +284,45 @@ struct CleanScanView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.leading, 16)
             .padding(.trailing, 36)
+            .task { fullDiskAccess = PermissionManager.checkFullDiskAccess() }
         }
+    }
+
+    /// 未开全盘访问时废纸篓等位置扫不到（静默为空会误导），顶部引导横幅
+    private var fullDiskAccessBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("未开启全盘访问")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("废纸篓等位置无法扫描，结果可能偏小")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CM.textSub)
+            }
+            Spacer()
+            Button("去开启") {
+                if let url = PermissionManager.fullDiskAccessSettingsURL {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(CM.buttonTop)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.orange.opacity(0.15))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+                )
+        )
+        .padding(.bottom, 14)
     }
 
     // MARK: - 起始页
@@ -259,8 +333,8 @@ struct CleanScanView: View {
 
     private var pageSubtitle: String {
         selectedPage == .smartScan
-            ? "扫描系统垃圾、开发垃圾、废纸篓与大文件，\n删除前逐项确认，一切可从废纸篓找回。"
-            : "清理系统冗余文件以释放更多可用空间：\n应用缓存日志、开发缓存与废纸篓。"
+            ? "扫描系统垃圾、沙盒缓存、开发垃圾、废纸篓、大文件、\n应用残留与长期未用的应用，安全项自动勾选。"
+            : "清理系统冗余文件以释放更多可用空间：\n应用缓存日志、沙盒缓存、开发缓存与废纸篓。"
     }
 
     private var introPage: some View {
@@ -274,6 +348,11 @@ struct CleanScanView: View {
                         .font(.system(size: 15))
                         .foregroundStyle(CM.textSub)
                         .lineSpacing(4)
+                    if let last = history.lastRecord {
+                        Text("上次清理：\(Self.shortDate(last.date)) · 释放 \(ByteCountFormatter.string(fromByteCount: last.freedBytes, countStyle: .file))\(last.isAuto ? "（自动）" : "") · 累计 \(history.totalCount) 次共 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                    }
                 }
                 .padding(.bottom, 30)
                 VStack(alignment: .leading, spacing: 16) {
@@ -340,11 +419,9 @@ struct CleanScanView: View {
             }
         } else if isScanning {
             VStack(spacing: 3) {
-                Text(ByteCountFormatter.string(fromByteCount: scanner.foundBytes, countStyle: .file))
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.7)
-                Text("已发现").font(.system(size: 10)).opacity(0.8)
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                Text("取消").font(.system(size: 12, weight: .bold))
             }
         } else if let result = cleanResult {
             VStack(spacing: 2) {
@@ -365,7 +442,8 @@ struct CleanScanView: View {
     }
 
     private var scanButtonEnabled: Bool {
-        if isCleaning || isScanning { return false }
+        if isCleaning { return false }
+        if isScanning { return true } // 扫描中作为取消按钮
         if case .done = phase { return !selectedIDs.isEmpty }
         return true
     }
@@ -373,7 +451,7 @@ struct CleanScanView: View {
     /// 圆钮的朗读文案：阶段不同动作不同，说清"按下去会发生什么"
     private var scanButtonSpokenLabel: String {
         if isCleaning { return "正在清理，请稍候" }
-        if isScanning { return "正在扫描" }
+        if isScanning { return "取消扫描" }
         if let result = cleanResult {
             return "清理完成，已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))"
         }
@@ -389,11 +467,11 @@ struct CleanScanView: View {
             cleanResult = nil
             selectedIDs = []
             let categories = selectedPage == .junkClean
-                ? [CleanCategory.systemJunk, .devJunk, .trash]
+                ? [CleanCategory.systemJunk, .sandboxCaches, .devJunk, .trash]
                 : CleanCategory.allCases
             scanner.startScan(categories: categories)
         case .scanning:
-            break
+            scanner.reset() // 取消
         case .done:
             showConfirm = true
         }
@@ -410,9 +488,16 @@ struct CleanScanView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("正在扫描")
                         .font(.system(size: 34, weight: .bold))
-                    Text("当前类别：\(currentCategory)")
-                        .font(.system(size: 15))
-                        .foregroundStyle(CM.textSub)
+                    HStack(spacing: 8) {
+                        Text("当前类别：\(currentCategory)")
+                            .font(.system(size: 15))
+                            .foregroundStyle(CM.textSub)
+                        if scanner.foundBytes > 0 {
+                            Text("· 已发现 \(ByteCountFormatter.string(fromByteCount: scanner.foundBytes, countStyle: .file))")
+                                .font(.system(size: 15).monospacedDigit())
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
+                    }
                 }
                 .padding(.bottom, 26)
                 VStack(alignment: .leading, spacing: 14) {
@@ -532,8 +617,19 @@ struct CleanScanView: View {
             }
             if !scanner.findings.isEmpty {
                 VStack(spacing: 8) {
-                    Button("全选") {
-                        selectedIDs = selectedAll ? [] : Set(scanner.findings.map(\.id))
+                    HStack(spacing: 14) {
+                        Button("只选安全项") {
+                            selectedIDs = Set(
+                                scanner.findings
+                                    .filter { $0.risk == .safe && !$0.isRunningApp }
+                                    .map(\.id)
+                            )
+                        }
+                        Button(selectedAllCleanable ? "全不选" : "全选") {
+                            selectedIDs = selectedAllCleanable
+                                ? []
+                                : Set(scanner.findings.filter(\.category.isCleanable).map(\.id))
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
@@ -544,8 +640,10 @@ struct CleanScanView: View {
         }
     }
 
-    private var selectedAll: Bool {
-        selectedIDs.count == scanner.findings.count && !scanner.findings.isEmpty
+    /// 可清理条目是否已全部勾选（未用应用不可清理，不参与）
+    private var selectedAllCleanable: Bool {
+        let cleanable = scanner.findings.filter(\.category.isCleanable)
+        return !cleanable.isEmpty && cleanable.allSatisfy { selectedIDs.contains($0.id) }
     }
 
     private func resultCategoryCard(_ category: CleanCategory, items: [CleanFinding]) -> some View {
@@ -606,7 +704,55 @@ struct CleanScanView: View {
         )
     }
 
+    @ViewBuilder
     private func findingRow(_ finding: CleanFinding) -> some View {
+        if finding.category == .unusedApps {
+            unusedAppRow(finding)
+        } else {
+            cleanableFindingRow(finding)
+        }
+    }
+
+    /// 未用应用：不可清理（卸载须在应用卸载页确认关联文件），整行点击跳转
+    private func unusedAppRow(_ finding: CleanFinding) -> some View {
+        Button {
+            CleanModule.shared.openScanWindowPublic(page: .appUninstall)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.app.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(finding.title)
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                    Text(finding.path)
+                        .font(.system(size: 11))
+                        .foregroundStyle(CM.textSub)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if let lastUsed = finding.modifiedAt {
+                    Text("上次使用 \(Self.shortDate(lastUsed))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(CM.textSub)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(CM.textSub)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("未用应用 \(finding.title)")
+        .accessibilityHint("跳转到应用卸载页处理")
+    }
+
+    private func cleanableFindingRow(_ finding: CleanFinding) -> some View {
         HStack(spacing: 10) {
             Toggle("", isOn: Binding(
                 get: { selectedIDs.contains(finding.id) },
@@ -632,13 +778,56 @@ struct CleanScanView: View {
                     .foregroundStyle(CM.textSub)
                     .lineLimit(1)
             }
+            // 运行中应用标记：默认不勾选（退出后清理更稳）
+            if finding.isRunningApp {
+                Text("运行中")
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.orange.opacity(0.3)))
+                    .foregroundStyle(.orange.opacity(0.9))
+                    .help("该应用正在运行，清理其缓存建议先退出应用")
+                    .accessibilityLabel("所属应用正在运行")
+            }
             Spacer()
+            if finding.category == .largeFiles, let modified = finding.modifiedAt {
+                Text(Self.shortDate(modified))
+                    .font(.system(size: 11))
+                    .foregroundStyle(CM.textSub)
+                    .help("修改时间")
+            }
             Text(ByteCountFormatter.string(fromByteCount: finding.sizeBytes, countStyle: .file))
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(CM.textSub)
+            if finding.category == .largeFiles {
+                Button {
+                    revealInFinder(finding)
+                } label: {
+                    Image(systemName: "magnifyingglass.circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(CM.textSub)
+                }
+                .buttonStyle(.plain)
+                .help("在 Finder 中显示")
+                .accessibilityLabel("在 Finder 中显示 \(finding.title)")
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
+    }
+
+    private func revealInFinder(_ finding: CleanFinding) {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let path = finding.path.hasPrefix("~")
+            ? home.path + String(finding.path.dropFirst())
+            : finding.path
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    static func shortDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日"
+        return formatter.string(from: date)
     }
 
     // MARK: - 清理完成
@@ -664,6 +853,12 @@ struct CleanScanView: View {
                 Text("成功 \(result.deletedCount) 项" + (result.failedCount > 0 ? "，失败 \(result.failedCount) 项（可能被占用）" : ""))
                     .font(.system(size: 14))
                     .foregroundStyle(CM.textSub)
+                if history.totalCount > 1 {
+                    Text("累计清理 \(history.totalCount) 次 · 共释放 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .padding(.top, 4)
+                }
             }
             Spacer()
             Button {

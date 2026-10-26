@@ -47,7 +47,7 @@ final class SystemCareModule: AppModule {
 
 private struct SystemCareSettingsView: View {
     private enum SubPage: String, Identifiable {
-        case overview, monitor, clean, uninstall
+        case overview, monitor, clean, uninstall, space
         var id: String { rawValue }
     }
 
@@ -64,26 +64,28 @@ private struct SystemCareSettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
                 Button("打开监控面板") { CommandRegistry.shared.perform(id: "monitor.panel") }
             }
-            case .clean: SubPageView(title: "智能清理", icon: "sparkles", tint: .cyan, back: { subpage = .overview }) {
-                Text("扫描系统垃圾、开发垃圾、废纸篓与大文件，执行前逐项预览；「垃圾清理」菜单聚焦系统垃圾、开发垃圾与废纸篓三类。")
-                    .font(.callout).foregroundStyle(.secondary)
-                Text("扫描结果按大小排序，勾选后一键安全清理。")
-                    .font(.callout).foregroundStyle(.secondary)
-                Button("打开智能扫描") { CleanModule.shared.openScanWindowPublic(page: .smartScan) }
-            }
+            case .clean: cleanSettings
             case .uninstall: SubPageView(title: "应用卸载", icon: "trash.slash", tint: .indigo, back: { subpage = .overview }) {
-                Text("勾选一个或多个应用批量卸载：应用本体与偏好、缓存、容器等关联残留一并移入废纸篓，可随时找回。运行中的应用会先被退出。")
+                Text("勾选一个或多个应用批量卸载：先注销服务与登录项、退出应用及帮手进程，再把应用本体与偏好、缓存、容器等关联文件一并移入废纸篓，可随时找回。")
                     .font(.callout).foregroundStyle(.secondary)
-                Text("卸载入口在清理中心窗口的「应用卸载」菜单。")
+                Text("顽固应用（带常驻进程/开机自启）也能卸干净；系统级守护进程会提示手动处理。按大小/最近使用排序，快速找出吃灰应用。")
                     .font(.callout).foregroundStyle(.secondary)
                 Button("打开应用卸载") { CleanModule.shared.openScanWindowPublic(page: .appUninstall) }
+            }
+            case .space: SubPageView(title: "空间回收", icon: "doc.on.doc.fill", tint: .orange, back: { subpage = .overview }) {
+                Text("重复文件：在下载/文稿/桌面/影片目录做逐字节校验查重，每组默认保留最新一份。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("快照空间：查看并清理 Time Machine 本地快照——它们由系统自动创建，常悄悄占走几十 GB。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("打开重复文件查找") { CleanModule.shared.openScanWindowPublic(page: .duplicates) }
+                Button("打开快照空间") { CleanModule.shared.openScanWindowPublic(page: .snapshots) }
             }
             }
         }
         .navigationTitle(subpage == .overview ? "系统维护" : "")
     }
 
-    // 总览：三张功能卡片（图标磁贴 + 描述 + 进入）
+    // 总览：功能卡片（图标磁贴 + 描述 + 进入）
     private var overview: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -98,18 +100,26 @@ private struct SystemCareSettingsView: View {
                 card(
                     icon: "sparkles", tint: .cyan,
                     title: "智能清理",
-                    detail: "系统垃圾 · 开发垃圾 · 废纸篓 · 大文件，清理前预览",
-                    action: "打开垃圾清理", secondary: "了解详情",
-                    primaryAction: { CleanModule.shared.openScanWindowPublic(page: .junkClean) },
+                    detail: "系统垃圾 · 沙盒缓存 · 开发垃圾 · 废纸篓 · 大文件 · 应用残留，安全项自动勾选",
+                    action: "打开智能扫描", secondary: "了解详情",
+                    primaryAction: { CleanModule.shared.openScanWindowPublic(page: .smartScan) },
                     enter: { subpage = .clean }
                 )
                 card(
                     icon: "arrow.down.app.fill", tint: .indigo,
                     title: "应用卸载",
-                    detail: "多选批量卸载 · 关联残留一并清理（进废纸篓可找回）",
+                    detail: "注销服务与登录项 · 退出帮手进程 · 关联残留一并清理（进废纸篓可找回）",
                     action: "打开应用卸载", secondary: "了解详情",
                     primaryAction: { CleanModule.shared.openScanWindowPublic(page: .appUninstall) },
                     enter: { subpage = .uninstall }
+                )
+                card(
+                    icon: "doc.on.doc.fill", tint: .orange,
+                    title: "空间回收",
+                    detail: "重复文件逐字节查重 · Time Machine 本地快照清理",
+                    action: "打开", secondary: "了解详情",
+                    primaryAction: { CleanModule.shared.openScanWindowPublic(page: .duplicates) },
+                    enter: { subpage = .space }
                 )
 
                 HStack(spacing: 4) {
@@ -120,6 +130,23 @@ private struct SystemCareSettingsView: View {
                 .padding(.top, 2)
             }
             .padding(16)
+        }
+    }
+
+    // 智能清理设置：说明 + 每周自动清理开关 + 排除清单 + 累计统计
+    private var cleanSettings: some View {
+        SubPageView(title: "智能清理", icon: "sparkles", tint: .cyan, back: { subpage = .overview }) {
+            Text("扫描系统垃圾、沙盒缓存、开发垃圾、废纸篓、大文件、应用残留与长期未用应用；「安全」级缓存与日志自动勾选，「谨慎」级（归档、残留、大文件）逐项确认。全部先移入废纸篓，可随时找回。")
+                .font(.callout).foregroundStyle(.secondary)
+            Button("打开智能扫描") { CleanModule.shared.openScanWindowPublic(page: .smartScan) }
+            Button("打开垃圾清理") { CleanModule.shared.openScanWindowPublic(page: .junkClean) }
+
+            Divider().padding(.vertical, 6)
+            CleanAutomationSettings()
+            Divider().padding(.vertical, 6)
+            CleanExclusionsEditor()
+            Divider().padding(.vertical, 6)
+            CleanHistorySummary()
         }
     }
 
@@ -164,6 +191,100 @@ private struct SystemCareSettingsView: View {
     }
 }
 
+/// 每周自动清理开关（仅安全级缓存，全部进废纸篓）
+private struct CleanAutomationSettings: View {
+    @State private var enabled = UserDefaults.standard.bool(forKey: "clean.autoClean.enabled")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("每周自动清理安全缓存", isOn: $enabled)
+                .onChange(of: enabled) { _, newValue in
+                    UserDefaults.standard.set(newValue, forKey: "clean.autoClean.enabled")
+                }
+            Text("仅清理「安全」级（应用缓存/日志/开发缓存/废纸篓）且所属应用未运行的项目，运行中应用的缓存一律跳过，全部进废纸篓。默认关闭。")
+                .font(.caption).foregroundStyle(.secondary)
+            if let last = UserDefaults.standard.object(forKey: "clean.autoClean.last") as? Date {
+                Text("上次自动清理：\(Self.dateTime(last))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static func dateTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy/M/d HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+/// 排除清单编辑：扫描时跳过匹配的目录/文件（名称或路径，含子路径）
+private struct CleanExclusionsEditor: View {
+    @ObservedObject private var store = CleanExclusionsStore.shared
+    @State private var newEntry = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("扫描排除清单").font(.body.weight(.semibold))
+            Text("匹配名称或路径的条目及其子内容不扫描、不清理（如 Downloads 可排除整个下载目录）。")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(store.items, id: \.self) { item in
+                HStack {
+                    Image(systemName: "minus.circle.fill")
+                        .foregroundStyle(.red.opacity(0.7))
+                    Text(item).font(.callout.monospaced())
+                    Spacer()
+                    Button("移除") { store.remove(item) }
+                        .controlSize(.small)
+                }
+                .padding(.vertical, 2)
+            }
+            HStack {
+                TextField("添加名称或路径（如 Chrome、Downloads）", text: $newEntry)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Button("添加", action: add)
+                    .disabled(newEntry.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+
+    private func add() {
+        store.add(newEntry)
+        newEntry = ""
+    }
+}
+
+/// 累计清理统计
+private struct CleanHistorySummary: View {
+    @ObservedObject private var history = CleanHistoryStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("清理战绩").font(.body.weight(.semibold))
+            if history.totalCount == 0 {
+                Text("还没有清理记录——跑一次智能扫描试试。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("累计清理 \(history.totalCount) 次 · 共释放 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
+                    .font(.callout)
+                ForEach(history.records.prefix(5)) { record in
+                    HStack {
+                        Text("\(CleanAutomationSettings.dateTime(record.date))\(record.isAuto ? "（自动）" : "")")
+                            .font(.caption.monospacedDigit())
+                        Spacer()
+                        Text("释放 \(ByteCountFormatter.string(fromByteCount: record.freedBytes, countStyle: .file))")
+                            .font(.caption.monospacedDigit())
+                        Text(record.breakdown.keys.sorted().joined(separator: "、"))
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+        }
+    }
+}
+
 /// 子功能说明页（返回总览）
 private struct SubPageView<Content: View>: View {
     let title: String
@@ -196,4 +317,3 @@ private struct SubPageView<Content: View>: View {
         }
     }
 }
-

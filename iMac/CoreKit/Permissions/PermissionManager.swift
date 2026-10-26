@@ -54,6 +54,17 @@ final class PermissionManager: ObservableObject {
         CGPreflightScreenCaptureAccess()
     }
 
+    /// 全盘访问检测：探测一个仅在全盘访问授权后可读的系统文件。
+    /// TCC 拦截 stat/read——读不到即未授权（清理模块扫废纸篓等需要它）
+    nonisolated static func checkFullDiskAccess() -> Bool {
+        FileManager.default.isReadableFile(atPath: "/Library/Preferences/com.apple.Bluetooth.plist")
+    }
+
+    /// 全盘访问的系统设置直达链接
+    nonisolated static let fullDiskAccessSettingsURL = URL(
+        string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"
+    )
+
     // MARK: - 申请
 
     /// 弹出系统辅助功能授权引导（带提示弹窗），随后轮询状态直到授权

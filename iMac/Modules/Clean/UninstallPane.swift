@@ -27,6 +27,10 @@ struct UninstallPane: View {
     @State private var allScannedApps: [UninstallerService.AppRecord] = []
     @State private var isLoadingApps = true
     @State private var search = ""
+    /// 列表排序：名称 / 大小 / 最近使用
+    @State private var sortMode: SortMode = .name
+    /// 使用时长筛选：全部 / 未用 30 天 / 未用 90 天
+    @State private var usageFilter: UsageFilter = .all
     /// 多选待卸载集合（bundleID）
     @State private var selectedIDs: Set<String> = []
     /// 详情面板展示的应用（最近点击）
@@ -34,6 +38,8 @@ struct UninstallPane: View {
     @State private var related: [UninstallerService.RelatedFile] = []
     /// 关联文件勾选（path）；默认全选，取消的可保留
     @State private var relatedSelected: Set<String> = []
+    /// 保留偏好预设：取消勾选 偏好设置/窗口状态 类（卸载后可能重装的场景）
+    @State private var keepPreferences = false
     @State private var scanningRelated = false
     @State private var showConfirm = false
     @State private var uninstallResult: UninstallerService.UninstallResult?
@@ -56,12 +62,58 @@ struct UninstallPane: View {
         apps.filter { selectedIDs.contains($0.id) }
     }
 
+    enum SortMode: String, CaseIterable {
+        case name = "名称"
+        case size = "大小"
+        case used = "最近使用"
+    }
+
+    enum UsageFilter: String, CaseIterable {
+        case all = "全部"
+        case unused30 = "30天未用"
+        case unused90 = "90天未用"
+
+        var days: Int? {
+            switch self {
+            case .all: return nil
+            case .unused30: return 30
+            case .unused90: return 90
+            }
+        }
+    }
+
     private var filtered: [UninstallerService.AppRecord] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return apps }
-        return apps.filter {
-            $0.name.lowercased().contains(query) || $0.bundleID.lowercased().contains(query)
+        var result = apps
+        if !query.isEmpty {
+            result = result.filter {
+                $0.name.lowercased().contains(query) || $0.bundleID.lowercased().contains(query)
+            }
         }
+        if let days = usageFilter.days {
+            let threshold = Date().addingTimeInterval(-Double(days) * 86_400)
+            result = result.filter { app in
+                // 无使用记录的应用按"可能未用"对待（Spotlight 无记录 ≠ 常用）
+                return app.lastUsedAt.map { $0 < threshold } ?? true
+            }
+        }
+        switch sortMode {
+        case .name:
+            result.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .size:
+            result.sort { $0.sizeBytes > $1.sizeBytes }
+        case .used:
+            // 最近使用新→旧；无记录的排最后
+            result.sort { lhs, rhs in
+                switch (lhs.lastUsedAt, rhs.lastUsedAt) {
+                case let (l?, r?): return l > r
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return lhs.name < rhs.name
+                }
+            }
+        }
+        return result
     }
 
     private var selectedLeftovers: [UninstallerService.RelatedFile] {
@@ -219,6 +271,45 @@ struct UninstallPane: View {
             .padding(.vertical, 8)
             .background(Capsule().fill(Color.white.opacity(0.10)))
 
+            // 排序 + 使用时长筛选
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(SortMode.allCases, id: \.self) { mode in
+                        Button(mode.rawValue) { sortMode = mode }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 9))
+                        Text(sortMode.rawValue)
+                            .font(.system(size: 11))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("排序方式：\(sortMode.rawValue)")
+
+                ForEach(UsageFilter.allCases, id: \.self) { filter in
+                    let isActive = usageFilter == filter
+                    Button {
+                        usageFilter = filter
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.system(size: 11, weight: isActive ? .semibold : .regular))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(isActive ? danger.opacity(0.6) : Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
+                }
+                Spacer()
+            }
+            .padding(.top, 8)
+
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 4) {
                     ForEach(filtered) { app in
@@ -291,9 +382,14 @@ struct UninstallPane: View {
                         Text(app.name)
                             .font(.system(size: 13, weight: .medium))
                             .lineLimit(1)
-                        Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
-                            .font(.system(size: 11))
-                            .foregroundStyle(textSub)
+                        HStack(spacing: 5) {
+                            Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                            if let lastUsed = app.lastUsedAt {
+                                Text("· 上次使用 \(Self.shortUsedText(lastUsed))")
+                            }
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(textSub)
                     }
                     Spacer()
                 }
@@ -327,9 +423,14 @@ struct UninstallPane: View {
                             Text(app.bundleID)
                                 .font(.system(size: 11).monospaced())
                                 .foregroundStyle(textSub)
-                            Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
-                                .font(.system(size: 12))
-                                .foregroundStyle(textSub)
+                            HStack(spacing: 5) {
+                                Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
+                                if let lastUsed = app.lastUsedAt {
+                                    Text("· 上次使用 \(Self.usedDateText(lastUsed))")
+                                }
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(textSub)
                         }
                         Spacer()
                     }
@@ -370,6 +471,28 @@ struct UninstallPane: View {
                                             .foregroundStyle(.white.opacity(0.7))
                                     }
                                     .buttonStyle(.plain)
+                                    // 保留偏好预设：打算重装时留下偏好设置/窗口状态
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                            keepPreferences.toggle()
+                                            applyRelatedPreset()
+                                        }
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: keepPreferences ? "checkmark.square.fill" : "square")
+                                                .font(.system(size: 10))
+                                            Text("保留偏好")
+                                                .font(.system(size: 11))
+                                        }
+                                        .foregroundStyle(keepPreferences ? .white : .white.opacity(0.7))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(keepPreferences ? danger.opacity(0.55) : Color.white.opacity(0.10)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("取消勾选偏好设置与窗口状态，卸载后重装可沿用原配置")
+                                    .accessibilityLabel("保留偏好设置")
+                                    .accessibilityValue(keepPreferences ? "已开启" : "已关闭")
                                 }
                                 Spacer()
                                 if !related.isEmpty {
@@ -395,18 +518,40 @@ struct UninstallPane: View {
                     if isUninstalling {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small).tint(.white)
-                            Text("正在卸载…")
+                            Text("正在卸载…（先注销服务与登录项，再退出进程，最后移入废纸篓）")
                                 .font(.system(size: 13))
                                 .foregroundStyle(textSub)
                         }
                         .padding(.vertical, 10)
                     } else if let result = uninstallResult {
-                        Label(
-                            "已卸载（\(result.recycledCount) 项成功\(result.failedCount > 0 ? "，\(result.failedCount) 项失败" : "")），可在废纸篓找回",
-                            systemImage: "checkmark.circle.fill"
-                        )
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.green)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(
+                                "已卸载（\(result.recycledCount) 项移入废纸篓\(result.failedCount > 0 ? "，\(result.failedCount) 项失败" : "")），可随时找回",
+                                systemImage: "checkmark.circle.fill"
+                            )
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.green)
+                            if result.freedBytes > 0 {
+                                Text("释放约 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))")
+                                    .font(.system(size: 12).monospacedDigit())
+                                    .foregroundStyle(textSub)
+                            }
+                            if !result.bootedOutLabels.isEmpty {
+                                Label("已注销服务/登录项：\(result.bootedOutLabels.joined(separator: "、"))", systemImage: "bolt.badge.a")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(textSub)
+                            }
+                            if !result.needsAdminPaths.isEmpty {
+                                Label("系统级守护进程需手动处理：\(result.needsAdminPaths.joined(separator: "、"))", systemImage: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.orange)
+                            }
+                            if !result.failedPaths.isEmpty {
+                                Label("未能移入废纸篓：\(result.failedPaths.joined(separator: "、"))", systemImage: "xmark.circle")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.orange.opacity(0.9))
+                            }
+                        }
                         .padding(.vertical, 8)
                     }
                 }
@@ -700,6 +845,22 @@ struct UninstallPane: View {
 
     // MARK: 数据
 
+    /// 保留偏好预设覆盖的关联文件类别
+    private static let preferenceKinds: Set<String> = ["偏好设置", "窗口状态"]
+
+    /// 按「保留偏好」预设重算关联文件勾选
+    private func applyRelatedPreset() {
+        if keepPreferences {
+            relatedSelected = Set(
+                related
+                    .filter { !Self.preferenceKinds.contains($0.kind) }
+                    .map(\.path)
+            )
+        } else {
+            relatedSelected = Set(related.map(\.path))
+        }
+    }
+
     private func loadApps() async {
         isLoadingApps = true
         let result = await Task.detached(priority: .userInitiated) {
@@ -725,7 +886,7 @@ struct UninstallPane: View {
             }.value
             withAnimation(.easeOut(duration: 0.25)) {
                 related = result
-                relatedSelected = Set(result.map(\.path)) // 默认全选
+                applyRelatedPreset() // 默认全选（保留偏好开启时排除偏好类）
                 scanningRelated = false
             }
         }
@@ -763,6 +924,19 @@ struct UninstallPane: View {
         }
     }
 
+    /// 相对时间短文案（如 "3 天" / "2 周" / "5 小时"）
+    static func shortUsedText(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    static func usedDateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy/M/d"
+        return formatter.string(from: date)
+    }
+
     /// 批量卸载：逐个深度查找关联文件并卸载，圆钮显示 i/N 进度。
     /// 单选且详情正对目标时：尊重用户勾选（取消的可保留）。
     private func startUninstall(_ targets: [UninstallerService.AppRecord]) {
@@ -772,19 +946,31 @@ struct UninstallPane: View {
         Task {
             var totalRecycled = 0
             var totalFailed = 0
+            var totalFreed: Int64 = 0
+            var bootedOut: [String] = []
+            var needsAdmin: [String] = []
+            var failedPaths: [String] = []
             for (index, target) in targets.enumerated() {
                 await MainActor.run { uninstallProgressText = "\(index + 1)/\(targets.count)" }
                 let relatedFiles: [UninstallerService.RelatedFile]
                 if targets.count == 1, target.id == detailID {
                     relatedFiles = related.filter { checkedPaths.contains($0.path) }
                 } else {
-                    relatedFiles = await Task.detached(priority: .userInitiated) {
+                    var found = await Task.detached(priority: .userInitiated) {
                         UninstallerService.findRelated(for: target)
                     }.value
+                    if keepPreferences {
+                        found = found.filter { !Self.preferenceKinds.contains($0.kind) }
+                    }
+                    relatedFiles = found
                 }
                 let result = await UninstallerService.uninstall(app: target, related: relatedFiles)
                 totalRecycled += result.recycledCount
                 totalFailed += result.failedCount
+                totalFreed += result.freedBytes
+                bootedOut.append(contentsOf: result.bootedOutLabels)
+                needsAdmin.append(contentsOf: result.needsAdminPaths)
+                failedPaths.append(contentsOf: result.failedPaths)
             }
             let refreshed = await Task.detached(priority: .userInitiated) {
                 UninstallerService.scanApps()
@@ -793,7 +979,12 @@ struct UninstallPane: View {
                 isUninstalling = false
                 uninstallProgressText = ""
                 uninstallResult = UninstallerService.UninstallResult(
-                    recycledCount: totalRecycled, failedCount: totalFailed
+                    recycledCount: totalRecycled,
+                    failedCount: totalFailed,
+                    freedBytes: totalFreed,
+                    bootedOutLabels: bootedOut,
+                    needsAdminPaths: needsAdmin,
+                    failedPaths: failedPaths
                 )
                 allScannedApps = refreshed
                 apps = refreshed.filter { !$0.isAppleSystem }

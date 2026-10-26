@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 系统清理模块：菜单入口（智能扫描/清空废纸篓）+ 清理中心窗口管理。
+/// 系统清理模块：菜单入口（智能扫描/重复文件/清空废纸篓）+ 清理中心窗口管理
+/// + 每周自动清理（仅安全级缓存，设置页开关）。
 /// 窗口打开时临时切换为 regular 应用（Dock 出现图标），关闭后回到 accessory。
 @MainActor
 final class CleanModule: AppModule {
@@ -16,17 +17,18 @@ final class CleanModule: AppModule {
     /// 打开清理窗口时的前台窗口（如设置窗口）——关闭时带回前台
     private weak var originWindowOnOpen: NSWindow?
     private var trashSizeCache: Int64 = 0
+    /// 上次刷新废纸篓大小的时间（菜单每次打开都会重建，节流 30s 防反复全量遍历）
+    private var trashSizeRefreshedAt: Date?
+    /// 每日检查一次自动清理是否到期（应用常驻菜单栏）
+    private var autoCleanTimer: Timer?
+
+    private static let autoCleanEnabledKey = "clean.autoClean.enabled"
+    private static let autoCleanLastKey = "clean.autoClean.last"
 
     private init() {}
 
     func activate() {
-        // 缓存废纸篓大小供菜单显示（后台）
-        Task.detached(priority: .utility) {
-            let size = CleanExecutor.trashSize()
-            await MainActor.run {
-                self.trashSizeCache = size
-            }
-        }
+        refreshTrashSize(force: true)
         // 启动台命令面板注册
         CommandRegistry.shared.register(
             CommandRegistry.Command(
@@ -36,26 +38,55 @@ final class CleanModule: AppModule {
                 symbolName: "sparkles",
                 keywords: ["clean", "qingli", "清理", "扫描", "垃圾"]
             ) { [weak self] in
-                self?.openScanWindowFromCommand()
+                self?.openScanWindow()
             }
         )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "clean.duplicates",
+                title: "重复文件查找",
+                subtitle: "系统清理模块",
+                symbolName: "doc.on.doc",
+                keywords: ["duplicate", "chongfu", "重复", "查重", "文件"]
+            ) { [weak self] in
+                self?.openDuplicates()
+            }
+        )
+        // 每周自动清理（默认关闭，设置页开启）：启动检查 + 每日复查
+        runAutoCleanIfDue()
+        autoCleanTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.runAutoCleanIfDue() }
+        }
     }
 
     func deactivate() {
         CommandRegistry.shared.unregister(id: "clean.smartScan")
+        CommandRegistry.shared.unregister(id: "clean.duplicates")
+        autoCleanTimer?.invalidate()
+        autoCleanTimer = nil
     }
 
-    @objc private func openScanWindowFromCommand() {
-        openScanWindow()
+    @objc private func openScanWindow() {
+        openCenterWindow(page: .smartScan)
     }
 
     func menuItems() -> [NSMenuItem] {
+        // 菜单每次打开都会重建（menuNeedsUpdate）——这里顺手节流刷新废纸篓大小
+        refreshTrashSize()
+
         let scanItem = NSMenuItem(
             title: "智能扫描…",
             action: #selector(openScanWindow),
             keyEquivalent: ""
         )
         scanItem.target = self
+
+        let duplicatesItem = NSMenuItem(
+            title: "重复文件查找…",
+            action: #selector(openDuplicates),
+            keyEquivalent: ""
+        )
+        duplicatesItem.target = self
 
         let trashSizeText = trashSizeCache > 0
             ? "（\(ByteCountFormatter.string(fromByteCount: trashSizeCache, countStyle: .file))）"
@@ -67,7 +98,46 @@ final class CleanModule: AppModule {
         )
         trashItem.target = self
 
-        return [scanItem, trashItem]
+        return [scanItem, duplicatesItem, trashItem]
+    }
+
+    // MARK: - 废纸篓大小缓存
+
+    /// 后台刷新废纸篓大小（节流；清理/清空后可 force 立即刷新）
+    func refreshTrashSize(force: Bool = false) {
+        let now = Date()
+        if !force, let last = trashSizeRefreshedAt, now.timeIntervalSince(last) < 30 { return }
+        trashSizeRefreshedAt = now
+        Task.detached(priority: .utility) { [weak self] in
+            let size = CleanExecutor.trashSize()
+            await MainActor.run {
+                self?.trashSizeCache = size
+            }
+        }
+    }
+
+    // MARK: - 每周自动清理
+
+    /// 到期检查：开关开启且距上次超过 7 天才执行
+    private func runAutoCleanIfDue() {
+        guard UserDefaults.standard.bool(forKey: Self.autoCleanEnabledKey) else { return }
+        let last = UserDefaults.standard.object(forKey: Self.autoCleanLastKey) as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 7 * 86_400 else { return }
+        Task { await runAutoClean() }
+    }
+
+    /// 自动清理只碰「安全」级且所属应用未运行的缓存/日志/废纸篓，全部进废纸篓
+    private func runAutoClean() async {
+        UserDefaults.standard.set(Date(), forKey: Self.autoCleanLastKey)
+        let categories: [CleanCategory] = [.systemJunk, .sandboxCaches, .devJunk, .trash]
+        let findings = await CleanScanner.scanOnce(categories: categories)
+        let targets = findings.filter { $0.risk == .safe && !$0.isRunningApp && $0.category.isCleanable }
+        guard !targets.isEmpty else {
+            refreshTrashSize(force: true)
+            return
+        }
+        _ = await CleanExecutor.clean(targets, source: .auto)
+        refreshTrashSize(force: true)
     }
 
     // MARK: - 清理中心窗口
@@ -77,8 +147,8 @@ final class CleanModule: AppModule {
         openCenterWindow(page: page)
     }
 
-    @objc private func openScanWindow() {
-        openCenterWindow(page: .smartScan)
+    @objc private func openDuplicates() {
+        openCenterWindow(page: .duplicates)
     }
 
     private func openCenterWindow(page: CleanScanView.Page) {
