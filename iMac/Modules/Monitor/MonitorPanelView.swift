@@ -526,20 +526,13 @@ private struct MainPanel: View {
                 actionPill("管理设备") { select(.bluetooth) }
             }
         }
-        // 主面板常驻，随 collector 心跳重枚举已连接设备（IOBluetooth 内存
-        // 查询，后台线程零压力）——只靠挂载时枚举一次会漏掉后连上的设备。
-        // 数据源是 BluetoothStore 单例快照：面板打开第一帧就有上次数
-        // 据（不空帧），心跳只是安静地更新它
-        .onReceive(collector.$latest) { _ in bluetooth.refreshDevices() }
-        .task {
-            bluetooth.refreshDevices()
-            bluetooth.refreshPrefs() // plist 电量读取内部节流 5 分钟
-        }
+        // 数据来自 BluetoothStore：常驻 30s 轮询，面板打开时切 2s
+        //（presentPanel 里 setPanelOpen 驱动），视图不再自己拉取
     }
 
     /// 已连接设备预览（至多 4 行 + 溢出行数），电量来自设备自带读数
     private var devicesPreview: (items: [DevicesInfo.ConnectedDeviceItem], overflow: Int) {
-        let batteries = DevicesInfo.mergedBatteries(collector: collector)
+        let batteries = DevicesInfo.mergedBatteries(collector: collector, bleExtra: bluetooth.prefsBatteries)
         let connected = bluetooth.devices
             .filter(\.isConnected)
             .compactMap { d in
@@ -2246,15 +2239,14 @@ private struct DevicesDetail: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Text("已连接的设备").font(.system(size: 13, weight: .semibold)).foregroundStyle(CMM.textSub)
-                if let at = bluetooth.devicesUpdatedAt {
+                if let at = bluetooth.updatedAt {
                     Text("· \(ScanAgeText.since(at))更新")
                         .font(.system(size: 11))
                         .foregroundStyle(CMM.textDim)
                 }
                 Spacer()
                 Button {
-                    bluetooth.refreshDevices()
-                    bluetooth.refreshPrefs(force: true)
+                    bluetooth.refreshNow()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11))
@@ -2322,14 +2314,9 @@ private struct DevicesDetail: View {
             }
         }
         .task {
-            // 快照缓存：第一帧直接渲染上次数据，刷新在后台安静进行
-            bluetooth.refreshDevices()
-            bluetooth.refreshPrefs()
+            // 数据来自 BluetoothStore（常驻轮询 + 面板打开 2s），这里只拉外置卷
             volumes = await Task.detached(priority: .utility) { Self.loadExternalVolumes() }.value
         }
-        // 设备随 collector 心跳（2s）重枚举：页面开着时新连上的耳机也要
-        // 立刻出现——只在挂载时枚举一次的话，"连接后没显示"就复现了
-        .onReceive(collector.$latest) { _ in bluetooth.refreshDevices() }
     }
 
     /// 枚举外置卷（可能枚举到虚拟卷，走后台线程避免占住刷新帧）

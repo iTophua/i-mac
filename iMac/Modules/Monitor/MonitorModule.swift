@@ -15,6 +15,7 @@ final class MonitorModule: NSObject, AppModule {
     let symbolName = "gauge.with.dots.needle.50percent"
 
     private let collector = MetricsCollector.shared
+    private let bluetoothStore = BluetoothStore.shared
     private let panelState = MonitorPanelState.shared
     private var panel: NSPanel?
     private var slideAnimation: NSViewAnimation?
@@ -61,9 +62,8 @@ final class MonitorModule: NSObject, AppModule {
         collector.sample()
         collector.startBackground()
 
-        // 蓝牙快照预热：应用启动即拿一份数据，首次打开面板直接有内容
-        BluetoothStore.shared.refreshDevices()
-        BluetoothStore.shared.refreshPrefs()
+        // 蓝牙数据调度器：常驻 30s 轮询（面板打开自动切 2s，与 collector 同构）
+        bluetoothStore.startBackground()
 
         // 选中卡片/内容高度变化 → 窗口尺寸跟随（右缘固定向左扩宽，底边随高度伸缩）
         stateObservation = panelState.$selectedCard
@@ -137,6 +137,7 @@ final class MonitorModule: NSObject, AppModule {
         }
         closePanel(animated: false)
         collector.shutdown()
+        bluetoothStore.shutdown()
         SubRegionRegistry.set("monitor", [])
         CommandRegistry.shared.unregister(id: "monitor.panel")
     }
@@ -164,6 +165,7 @@ final class MonitorModule: NSObject, AppModule {
             return
         }
         collector.addConsumer() // 可见 → 2s 高频采样
+        bluetoothStore.setPanelOpen(true) // 蓝牙同款：立即读一次 + 2s 轮询
         showPanel()
     }
 
@@ -554,6 +556,7 @@ final class MonitorModule: NSObject, AppModule {
         outsideClickMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideClickMonitors.removeAll()
         MetricsCollector.shared.removeConsumer()
+        bluetoothStore.setPanelOpen(false) // 蓝牙回到后台 30s 轮询
         SubRegionRegistry.set("monitor", [])
 
         guard let panel, panel.isVisible else {
