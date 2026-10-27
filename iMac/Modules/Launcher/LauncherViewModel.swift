@@ -244,6 +244,8 @@ final class LauncherViewModel: ObservableObject {
             score = max(score, 90) // wx → 微信
         } else if pinyinInitials.contains(query) {
             score = max(score, 50)
+        } else if query.count >= 2, Self.isSubsequence(query, of: pinyinInitials) {
+            score = max(score, 45) // qw → 企业微信(qywx)：首字母按序命中
         }
 
         if pinyinFull.contains(query) {
@@ -255,6 +257,20 @@ final class LauncherViewModel: ObservableObject {
         }
 
         return score
+    }
+
+    /// 有序子序列匹配："qw" 命中 "qywx"（q 之后按顺序出现 w，中间可跳过字符）。
+    /// 首字母缩写输入的常见形态——用户记得头两个字母但记不全。
+    private static func isSubsequence(_ query: String, of target: String) -> Bool {
+        var index = target.startIndex
+        for char in query {
+            while index < target.endIndex, target[index] != char {
+                index = target.index(after: index)
+            }
+            guard index < target.endIndex else { return false }
+            index = target.index(after: index)
+        }
+        return !query.isEmpty
     }
 
     // MARK: - 动作

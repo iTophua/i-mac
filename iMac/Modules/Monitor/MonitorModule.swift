@@ -61,6 +61,10 @@ final class MonitorModule: NSObject, AppModule {
         collector.sample()
         collector.startBackground()
 
+        // 蓝牙快照预热：应用启动即拿一份数据，首次打开面板直接有内容
+        BluetoothStore.shared.refreshDevices()
+        BluetoothStore.shared.refreshPrefs()
+
         // 选中卡片/内容高度变化 → 窗口尺寸跟随（右缘固定向左扩宽，底边随高度伸缩）
         stateObservation = panelState.$selectedCard
             .removeDuplicates()

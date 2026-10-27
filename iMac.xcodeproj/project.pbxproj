@@ -55,6 +55,7 @@
 		143D70D3A1506E65E2FCBF3E /* SMCSensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */; };
 		152C346D61DF1F54ABD3B221 /* MacBatteryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A78F824195A236EA76A15376 /* MacBatteryManager.swift */; };
 		1573ABED7603856D25B6FF23 /* MusicVisualizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442A129F71A99AB68236AB10 /* MusicVisualizer.swift */; };
+		177D406AA93AE1E41143FA33 /* BluetoothStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6AD6AA5946D064A75887D18 /* BluetoothStore.swift */; };
 		17FBD21372DEAEE38D494A26 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A85037FFF7544BA0EFF0404D /* ContentView.swift */; };
 		1844447F36C1B32118198180 /* KeyboardShortcutsHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA99463F50BD8D4165D7658E /* KeyboardShortcutsHelper.swift */; };
 		1AB72C0143B4264385C5BF6C /* MusicControlButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 132BD2FBCBD49C8A690F8421 /* MusicControlButton.swift */; };
@@ -900,6 +901,7 @@
 		F3839F1F34595112D48E4E85 /* ModuleHotkeySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleHotkeySection.swift; sourceTree = "<group>"; };
 		F6030BC182000D7F12A50F62 /* matters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = matters.swift; sourceTree = "<group>"; };
 		F631E9C26A67A7D2FDE964BD /* MonitorHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorHistoryStore.swift; sourceTree = "<group>"; };
+		F6AD6AA5946D064A75887D18 /* BluetoothStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothStore.swift; sourceTree = "<group>"; };
 		F6DE8C522EF51278B27E8300 /* SwiftTerm */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SwiftTerm; path = vendor/SwiftTerm; sourceTree = SOURCE_ROOT; };
 		F72BCCC76C4D84D81C331C41 /* TimerControlOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerControlOverlay.swift; sourceTree = "<group>"; };
 		F7E59A25CACEA80EACA32E1E /* ExtensionRenderingHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionRenderingHelpers.swift; sourceTree = "<group>"; };
@@ -1435,6 +1437,7 @@
 			children = (
 				4B4AB9CD127792366CFCF852 /* BLEBatteryReader.swift */,
 				F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */,
+				F6AD6AA5946D064A75887D18 /* BluetoothStore.swift */,
 				0C0745D6BF2E94E530514C51 /* MemoryReleaser.swift */,
 				20D4556D9755451B8E6BD667 /* MetricsCollector.swift */,
 				74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */,
@@ -2310,6 +2313,7 @@
 				5B9E070EE4125CB06F6B6990 /* BetterDisplayManager.swift in Sources */,
 				1FC1A1A70FEE992C10AFC88D /* BluetoothAudioManager.swift in Sources */,
 				92EF6E28928B35F96A14316E /* BluetoothBatteryReader.swift in Sources */,
+				177D406AA93AE1E41143FA33 /* BluetoothStore.swift in Sources */,
 				207BEAFBD505C4EEC9DCEABD /* Bookmark.swift in Sources */,
 				53A31305491075241F63C598 /* BottomDrawerController.swift in Sources */,
 				F80A1CE9B1170E4D9B1A42E3 /* BottomRoundedRectangle.swift in Sources */,
