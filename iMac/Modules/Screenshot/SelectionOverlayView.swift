@@ -55,10 +55,14 @@ struct SelectionOverlayView: View {
 
     // MARK: - 桌面检测目标（无窗口可检测时，按鼠标位置分工作区/菜单栏）
 
-    /// 鼠标是否落在本屏顶部菜单栏条上（仅主屏有菜单栏时生效）
+    /// 鼠标是否落在本屏顶部菜单栏条上（仅主屏有菜单栏时生效）。
+    /// 按下冻结期用冻结的 mousePoint 判定（实时位置会把工作区/菜单栏
+    /// 检测目标来回切换——画面闪变）
     private var mouseOnMenuBar: Bool {
         guard isActive, menuBarHeight > 1 else { return false }
-        let mouse = NSEvent.mouseLocation
+        let mouse = state.pressLockedFrame != nil
+            ? (state.mousePoint ?? NSEvent.mouseLocation)
+            : NSEvent.mouseLocation
         return screen.frame.contains(mouse) && mouse.y > screen.frame.maxY - menuBarHeight
     }
 
@@ -226,7 +230,11 @@ struct SelectionOverlayView: View {
         )
         .onHover { hovering in
             guard hovering else {
-                state.hoveredWindow = nil
+                // 冻结期不清悬停窗（跨屏甩动离开本屏视图时的共享状态
+                // 突变，会让冻结屏的检测框跳回桌面目标）
+                if state.pressLockedFrame == nil {
+                    state.hoveredWindow = nil
+                }
                 return
             }
         }
@@ -373,11 +381,15 @@ struct SelectionOverlayView: View {
 
     /// 悬停窗口 frame（**仅当鼠标当前确实在其范围内**才有效）——
     /// 防"窗口高亮残留 + 整屏误遮成黑"：悬浮面板自动收起/窗口移动后
-    /// hoveredWindow 未及时清空，直接画高亮/挖洞会把整屏遮成黑的
+    /// hoveredWindow 未及时清空，直接画高亮/挖洞会把整屏遮成黑的。
+    /// 按下冻结期（pressLockedFrame 非 nil）跳过实时位置校验：指针
+    /// 甩出窗口边界也不撤框——检测框钉死在按下时刻，画面不闪变
     private var effectiveHoveredWindowFrame: CGRect? {
         guard let frame = state.hoveredWindowFrame else { return nil }
-        let mouse = NSEvent.mouseLocation
-        guard frame.insetBy(dx: -6, dy: -6).contains(mouse) else { return nil }
+        if state.pressLockedFrame == nil {
+            let mouse = NSEvent.mouseLocation
+            guard frame.insetBy(dx: -6, dy: -6).contains(mouse) else { return nil }
+        }
         return frame
     }
 
@@ -605,6 +617,10 @@ private final class HoverTracker: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        // 按下冻结期：悬停跟踪整体停更（活动屏/取景/窗口/元素检测全部
+        // 钉死在按下时刻）——点击确认期间指针再怎么甩，检测 UI 不跟随；
+        // 会话收场时 state 丢弃即解冻
+        guard state.pressLockedFrame == nil else { return }
         // 鼠标落点屏 = 活动屏（该屏才有遮罩/UI；跨屏移动即切换）
         if let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int)
             .map(CGDirectDisplayID.init) {

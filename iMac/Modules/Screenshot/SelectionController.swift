@@ -141,8 +141,6 @@ final class SelectionController {
     /// 移动容差小且不可控，统一在事件层处理
     private var clickDownMonitor: Any?
     private var clickUpMonitor: Any?
-    /// 按下时刻锁定的检测框（本次按压期间的单击确认目标）
-    private var pressLockedFrame: CGRect?
     /// 首击的延迟确认（等双击窗口期过后仍无第二击才按锁定框确认）
     private var pendingClickConfirm: Task<Void, Never>?
     /// 双击窗口期内收到第二击按下：其抬起 = 整屏确认
@@ -280,7 +278,9 @@ final class SelectionController {
                 self.awaitingSecondClickUp = true
                 shotLog("click 二击按下：等抬起整屏")
             } else {
-                self.pressLockedFrame = self.detectionFrameAtPress()
+                // 点下即锁定：检测框快照进 state（非 nil = 视图检测 UI
+                // 冻结——悬停跟踪停更、检测框钉死，确认全程画面稳定）
+                state.pressLockedFrame = self.detectionFrameAtPress()
             }
             return event
         }
@@ -310,9 +310,10 @@ final class SelectionController {
                 }
                 return event
             }
-            guard let locked = self.pressLockedFrame else { return event }
-            self.pressLockedFrame = nil
+            guard let locked = state.pressLockedFrame else { return event }
             let lockedRect = locked
+            // 锁定框保持到会话结束（双击等待期检测 UI 不回跟随指针），
+            // 会话收场时 state 整体丢弃即解除冻结
             self.pendingClickConfirm = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: Self.clickConfirmDelayNanos)
                 guard let self, self.selectionState === state,
@@ -533,7 +534,6 @@ final class SelectionController {
         pendingClickConfirm?.cancel()
         pendingClickConfirm = nil
         awaitingSecondClickUp = false
-        pressLockedFrame = nil
     }
 
     /// 抓取选区（confirmSelection 专用；权限/失败语义在此收敛）
@@ -856,6 +856,11 @@ final class SelectionState: ObservableObject {
     /// 鼠标当前位置（AppKit 全局；HoverTracker 每 mouseMoved 更新，
     /// 供选区放大镜取景）
     @Published var mousePoint: CGPoint?
+    /// 按下时刻锁定的检测框（非 nil = 冻结中）：从首次左键按下到会话
+    /// 结束，悬停跟踪与检测 UI 钉死在这个框上——点击确认期间指针再
+    /// 怎么甩，画面不跟随、不闪烁（"变一下又恢复"的根治）。冻结期间
+    /// 视图的一切检测输入保持按下时刻的值；确认目标也同源于它
+    @Published var pressLockedFrame: CGRect?
     /// 空格按住中（拖动选区时按住 = 平移选区而非重定大小；未在拖动时
     /// 空格 = 整屏截图——keyDown 监控里按 selectionRect 区分）
     @Published var spaceHeld = false
