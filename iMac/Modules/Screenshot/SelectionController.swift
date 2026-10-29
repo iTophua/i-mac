@@ -87,8 +87,20 @@ enum CaptureCursor {
 /// 手势语义（Snipaste）：选区阶段拖动永远是自由画矩形，悬停窗口只通过
 /// 单击确认——两种方式互不抢占；确认后进编辑器，区域微调（移动/手柄）
 /// 在编辑器内完成，选区阶段无"拖动窗口框固化微调"。
+///
+/// 单击/双击确认（v2 点下即锁定）：左键 mouseDown 瞬间快照当前检测框为
+/// 锁定目标（元素 > 悬停窗口 > 桌面目标），此后无论指针怎么抖，松手都按
+/// 锁定框确认——只有持续拖动 ≥clickSlop 才切换为自由画矩形。双击窗口期
+/// 内的第二击 = 含菜单栏整屏。实现见 SelectionController 的左键监控
+/// （SwiftUI tap 手势的移动容差小且不可控，抖动点击会两头落空，已弃用）
 @MainActor
 final class SelectionController {
+    /// 点击与拖画的分界（pt）：按下后移动在此之内一律视为点击（锁定框
+    /// 确认）；拖画出两边都 ≥ 此值的矩形才算有效手画选区
+    static let clickSlop: CGFloat = 14
+    /// 首击延迟确认（双击窗口期；与旧 tap+双击并存的系统消歧延迟同量级）
+    private static let clickConfirmDelayNanos: UInt64 = 300_000_000
+
     struct CapturedShot {
         let image: NSImage
         /// 全局选区（AppKit 坐标）
@@ -124,6 +136,17 @@ final class SelectionController {
     /// 选区阶段右键退出监控（编辑器阶段有自己的右键监控，职责不重叠：
     /// 成功交付后 finishSession 会先撤掉这个）
     private var rightMonitor: Any?
+    /// 左键单击/双击语义（点下即锁定）：mouseDown 快照检测框 → 松手按
+    /// 锁定框确认；拖画（视图 DragGesture ≥clickSlop）才改选区。tap 手势
+    /// 移动容差小且不可控，统一在事件层处理
+    private var clickDownMonitor: Any?
+    private var clickUpMonitor: Any?
+    /// 按下时刻锁定的检测框（本次按压期间的单击确认目标）
+    private var pressLockedFrame: CGRect?
+    /// 首击的延迟确认（等双击窗口期过后仍无第二击才按锁定框确认）
+    private var pendingClickConfirm: Task<Void, Never>?
+    /// 双击窗口期内收到第二击按下：其抬起 = 整屏确认
+    private var awaitingSecondClickUp = false
     /// 会话代次：确认抓取是异步的，期间 Esc 取消后旧抓取结果必须作废
     /// （否则"取消"后仍会弹出编辑器）
     private var generation = 0
@@ -242,7 +265,71 @@ final class SelectionController {
             completion(.failure(.cancelled))
             return nil
         }
-        shotLog("begin：gen=\(sessionGeneration) 键盘/右键监控已装")
+        // 左键点击语义（点下即锁定）：mouseDown 快照检测框，松手按锁定框
+        // 确认——按下后无论怎么抖都不改区。首击延迟 clickConfirmDelay 再
+        // 确认（双击窗口期，第二击 = 整屏）；拖画被视图 DragGesture 抢占时
+        // selectionRect != nil，松手监控自动让路
+        clickDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let state = self.selectionState,
+                  state.selectionRect == nil, !state.completing
+            else { return event }
+            if self.pendingClickConfirm != nil {
+                // 双击的第二击：取消首击延迟确认，本次抬起直接整屏
+                self.pendingClickConfirm?.cancel()
+                self.pendingClickConfirm = nil
+                self.awaitingSecondClickUp = true
+                shotLog("click 二击按下：等抬起整屏")
+            } else {
+                self.pressLockedFrame = self.detectionFrameAtPress()
+            }
+            return event
+        }
+        clickUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            guard let self else { return event }
+            guard let state = self.selectionState,
+                  state.selectionRect == nil, !state.completing
+            else {
+                // 拖画松手（选区已画出）/确认中：交给视图手势收尾
+                self.awaitingSecondClickUp = false
+                return event
+            }
+            if self.awaitingSecondClickUp {
+                // 双击第二击抬起 = 含菜单栏整屏（与空格同款兜底）
+                self.awaitingSecondClickUp = false
+                let mouse = NSEvent.mouseLocation
+                let screen = (NSScreen.screens ?? []).first { $0.frame.contains(mouse) }
+                    ?? NSScreen.main
+                if let screen {
+                    shotLog("click 双击：整屏确认")
+                    Task { await self.confirmSelection(
+                        rect: screen.frame,
+                        state: state,
+                        generation: sessionGeneration,
+                        deliver: deliver
+                    ) }
+                }
+                return event
+            }
+            guard let locked = self.pressLockedFrame else { return event }
+            self.pressLockedFrame = nil
+            let lockedRect = locked
+            self.pendingClickConfirm = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: Self.clickConfirmDelayNanos)
+                guard let self, self.selectionState === state,
+                      self.generation == sessionGeneration,
+                      !state.completing, state.selectionRect == nil
+                else { return }
+                shotLog("click 单击：按锁定框确认 \(Int(lockedRect.width))×\(Int(lockedRect.height))@(\(Int(lockedRect.minX)),\(Int(lockedRect.minY)))")
+                await self.confirmSelection(
+                    rect: lockedRect,
+                    state: state,
+                    generation: sessionGeneration,
+                    deliver: deliver
+                )
+            }
+            return event
+        }
+        shotLog("begin：gen=\(sessionGeneration) 键盘/右键/左键监控已装")
 
         // 步骤1（架构 v3：冻结先行）：**任何窗口操作之前**抓帧——遮罩
         // 窗口哪怕不夺键，出现在菜单层之上本身就会让系统结束菜单跟踪
@@ -411,22 +498,7 @@ final class SelectionController {
     func cancel() {
         generation += 1
         overlaysKeyed = false
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-        }
-        keyMonitor = nil
-        if let keyUpMonitor {
-            NSEvent.removeMonitor(keyUpMonitor)
-        }
-        keyUpMonitor = nil
-        if let rightMonitor {
-            NSEvent.removeMonitor(rightMonitor)
-        }
-        rightMonitor = nil
-        if let scrollMonitor {
-            NSEvent.removeMonitor(scrollMonitor)
-        }
-        scrollMonitor = nil
+        removeEventMonitors()
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
         elementDetector.endSession()
@@ -437,26 +509,31 @@ final class SelectionController {
     /// 确认交付与取消共用（确认成功即收场——编辑器自带遮罩视觉）。
     private func finishSession() {
         overlaysKeyed = false
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-        }
-        keyMonitor = nil
-        if let keyUpMonitor {
-            NSEvent.removeMonitor(keyUpMonitor)
-        }
-        keyUpMonitor = nil
-        if let rightMonitor {
-            NSEvent.removeMonitor(rightMonitor)
-        }
-        rightMonitor = nil
-        if let scrollMonitor {
-            NSEvent.removeMonitor(scrollMonitor)
-        }
-        scrollMonitor = nil
+        removeEventMonitors()
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
         elementDetector.endSession()
         selectionState = nil
+    }
+
+    /// 撤掉本会话的全部事件监控与点击待定状态（取消/确认收场共用；
+    /// 监控逐个成对安装，遗漏一个就会泄漏到其他模块的事件流里）
+    private func removeEventMonitors() {
+        for monitor in [keyMonitor, keyUpMonitor, rightMonitor, scrollMonitor, clickDownMonitor, clickUpMonitor] {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+        keyMonitor = nil
+        keyUpMonitor = nil
+        rightMonitor = nil
+        scrollMonitor = nil
+        clickDownMonitor = nil
+        clickUpMonitor = nil
+        pendingClickConfirm?.cancel()
+        pendingClickConfirm = nil
+        awaitingSecondClickUp = false
+        pressLockedFrame = nil
     }
 
     /// 抓取选区（confirmSelection 专用；权限/失败语义在此收敛）
@@ -605,6 +682,42 @@ final class SelectionController {
     }
 
     // MARK: - 窗口自动检测（步骤1：悬停高亮 / 单击确认）
+
+    /// 按下时刻的检测目标（与视图渲染同一优先级：元素 > 悬停窗口 >
+    /// 桌面目标）。mouseMoved 在按下前已把悬停态刷到指针处，这里快照
+    /// 即"点下锁定"的框；仅活动屏有效（非活动屏无检测 UI，与旧 tap 的
+    /// isActive 守卫同语义）
+    private func detectionFrameAtPress() -> CGRect? {
+        guard let state = selectionState else { return nil }
+        let mouse = NSEvent.mouseLocation
+        guard let screen = (NSScreen.screens ?? []).first(where: { $0.frame.contains(mouse) }),
+              CaptureEngine.displayID(for: screen) == state.activeDisplayID
+        else { return nil }
+        if let element = state.effectiveElement {
+            return element.frame
+        }
+        if let hovered = state.hoveredWindow,
+           hovered.frame.insetBy(dx: -6, dy: -6).contains(mouse) {
+            return hovered.frame
+        }
+        let menuBar = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
+        if menuBar > 1, mouse.y > screen.frame.maxY - menuBar {
+            // 菜单栏条
+            return CGRect(
+                x: screen.frame.minX,
+                y: screen.frame.maxY - menuBar,
+                width: screen.frame.width,
+                height: menuBar
+            )
+        }
+        // 工作区（整屏不含顶部菜单栏）
+        return CGRect(
+            x: screen.frame.minX,
+            y: screen.frame.minY,
+            width: screen.frame.width,
+            height: screen.frame.height - menuBar
+        )
+    }
 
     /// 供覆盖层命中检测：屏幕上可见的应用窗口（正常图层、浮层 NSPanel、
     /// 桌面小组件）——**含自家窗口**（监控面板/控制台/终端抽屉等都要能

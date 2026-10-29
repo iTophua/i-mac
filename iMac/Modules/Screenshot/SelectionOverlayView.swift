@@ -136,16 +136,12 @@ struct SelectionOverlayView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(
-            // 步骤1 自由画：任意位置按下拖动都画新选区（Snipaste 手势——
-            // 画矩形与窗口选中互不冲突：拖动=画，单击=按检测框确认）。
-            // 拖动中磁吸按"选区边缘距窗口边缘 ≤8pt"实时吸附。
-            //
-            // minimumDistance=5 是"点击 vs 拖动"的滞回阈：单击确认检测框时
-            // 鼠标抖 2~3pt 是常态，阈值太低会被拖拽抢占——检测框被小矩形
-            // 顶掉、松手确认丢失（"点确认时区域突变"的根因）。配合
-            // onEnded 的回退（拖了但没拖出有效矩形 = 按点击确认），抖到
-            // 11pt 以内的单击都能正确按检测框截取
-            DragGesture(minimumDistance: 5)
+            // 步骤1 自由画：只有持续拖动 ≥clickSlop 才切换为画矩形（磁吸
+            // 按"选区边缘距窗口边缘 ≤8pt"实时吸附）。单击/双击确认已收归
+            // SelectionController 的左键监控（mouseDown 即锁定检测框，
+            // 按下后无论怎么抖松手都按锁定框截取）——SwiftUI tap 手势的
+            // 移动容差小且不可控，抖动点击会两头落空，已弃用
+            DragGesture(minimumDistance: SelectionController.clickSlop)
                 .onChanged { value in
                     // 拖动起手就激活本屏：活动屏按"最近一次 mouseMoved 所在屏"
                     // 判定，但按住拖动只产生 mouseDragged（HoverTracker 不换屏）
@@ -205,11 +201,14 @@ struct SelectionOverlayView: View {
                 .onEnded { _ in
                     dragAnchor = nil
                     guard isActive else { return }
-                    // 步骤2：手画区域画完（松手）直接确定，进编辑器；
-                    // 拖了但没拖出有效矩形（单击伴抖动）= 按点击确认
-                    // 检测框——与 onTapGesture 同一语义，覆盖拖拽抢占
-                    // 了 tap 的窗口期
-                    if let rect = state.effectiveRect {
+                    // 步骤2：有效手画矩形（两边 ≥clickSlop）松手直接确定；
+                    // 拖了但没画出有效矩形（单击伴抖动被拖画抢占的窗口期）
+                    // → 回退按点击确认。悬停态在按下期间冻结（拖动不产生
+                    // mouseMoved），检测框即按下时刻的锁定框，与控制器
+                    // 左键监控的语义一致
+                    if let rect = state.effectiveRect,
+                       rect.width >= SelectionController.clickSlop,
+                       rect.height >= SelectionController.clickSlop {
                         confirm(rect)
                     } else {
                         state.selectionRect = nil
@@ -223,17 +222,8 @@ struct SelectionOverlayView: View {
                 return
             }
         }
-        .onTapGesture(count: 2) {
-            // 双击 → 含菜单栏整屏（兜底）
-            guard isActive else { return }
-            confirm(screen.frame)
-        }
-        .onTapGesture {
-            // 单击确认当前检测框：元素（智能分级/滚轮选定）> 悬停窗口
-            // > 桌面目标（菜单栏条/工作区）
-            guard isActive, state.selectionRect == nil else { return }
-            confirmDetectionFrame()
-        }
+        // 单击/双击确认不在此挂 tap 手势：SelectionController 的左键
+        // 监控统一处理（按下即锁定检测框 + 双击窗口期）
         .background {
             HoverTrackerRepresentable(screen: screen, state: state, controller: controller)
         }
