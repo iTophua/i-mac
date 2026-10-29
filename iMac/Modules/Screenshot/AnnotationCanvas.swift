@@ -6,9 +6,11 @@ import SwiftUI
 // 主体见 ScreenshotEditorView.swift；标注数据模型见 AnnotationModels.swift。
 
 extension ScreenshotEditorView {
-    /// 冻结帧像素密度（像素/点；预览线宽/字号换算）
+    /// 冻结帧像素密度（像素/点；预览线宽/字号换算）。CGImage 换算走
+    /// 会话级缓存（frozenCGCache）——这里被每个标注每帧调用，不缓存
+    /// 等于每帧做 N 次整屏 NSImage→CGImage 转换
     var previewPixelScale: CGFloat {
-        guard let cg = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
+        guard let cg = frozenCGCache.image(for: frozenImage),
               frozenFrame.width > 0 else { return 1 }
         return CGFloat(cg.width) / frozenFrame.width
     }
@@ -363,13 +365,12 @@ extension ScreenshotEditorView {
     }
 
     /// 马赛克/模糊瓦片：裁剪原图区域 → 与导出同一套 ImageEffects，所见即所得
-    /// 强度 = lineWidth（面板可调），缓存键含强度
+    /// 强度 = lineWidth（面板可调），缓存键含强度。
+    /// 键 = **内容区域**（冻结帧像素坐标）而非 regionRect：区域平移时标注
+    /// 按内容锚定迁移，覆盖的屏幕像素不变 → 瓦片也不变；旧键含 regionRect
+    /// 导致平移每步都失效重算像素完全相同的瓦片（拖区域带大马赛克必卡）
     private func effectTile(for annotation: Annotation) -> NSImage? {
-        let key = "\(annotation.id.uuidString)|\(annotation.rect)|\(annotation.lineWidth)|\(regionRect)"
-        if let cached = effectCache.image(key: key) {
-            return cached
-        }
-        guard let cgImage = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let cgImage = frozenCGCache.image(for: frozenImage) else { return nil }
         // 标注像素区域 = region 左上偏移 + 标注归一化 × region 尺寸，再按像素比换算
         // （CG 裁剪坐标原点在图像左上。旧实现把归一化分数直接乘像素比，
         // 且 y 用 (1-…) 翻转，裁出区域完全错位）
@@ -381,6 +382,11 @@ extension ScreenshotEditorView {
             width: max(1, annotation.rect.width * regionRect.width * scaleX),
             height: max(1, annotation.rect.height * regionRect.height * scaleY)
         ).integral
+        let kindKey = annotation.kind == .mosaic ? "m" : "b"
+        let key = "\(kindKey)|\(cropRect)|\(annotation.lineWidth)"
+        if let cached = effectCache.image(key: key) {
+            return cached
+        }
         guard let cropped = cgImage.cropping(to: cropRect) else { return nil }
         let processed = annotation.kind == .mosaic
             ? ImageEffects.pixelated(cropped, factor: max(3, annotation.lineWidth))
@@ -395,6 +401,21 @@ extension ScreenshotEditorView {
         )
         effectCache.store(image: tile, key: key)
         return tile
+    }
+}
+
+/// 冻结帧的 CGImage 换算缓存盒（引用类型，见 EffectTileCache 同款理由：
+/// Canvas 渲染闭包内懒填充，不触碰 SwiftUI state）。编辑器会话内
+/// frozenImage 不变，整场只换算一次；previewPixelScale（每标注每帧）
+/// 与效果瓦片裁剪共用。仅主线程访问
+final class FrozenCGCache {
+    private var cached: CGImage?
+
+    func image(for nsImage: NSImage) -> CGImage? {
+        if let cached { return cached }
+        let cg = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        cached = cg
+        return cg
     }
 }
 

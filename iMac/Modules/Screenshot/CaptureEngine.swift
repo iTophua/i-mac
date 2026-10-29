@@ -237,6 +237,9 @@ enum CaptureEngine {
     private static func colorMatched(_ image: CGImage, rect: CGRect) -> CGImage {
         let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(rect) }
         guard let cs = screen?.colorSpace?.cgColorSpace else { return image }
+        // 已一致直接返回：copy(colorSpace:) 无条件整屏重拷（5K 屏 ~40MB，
+        // 正卡在冻结热路径上）——CG 老接口抓出的帧通常本就是屏幕色域
+        if image.colorSpace == cs { return image }
         return image.copy(colorSpace: cs) ?? image
     }
 

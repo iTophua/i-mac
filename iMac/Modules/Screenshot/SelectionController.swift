@@ -737,6 +737,9 @@ final class SelectionState: ObservableObject {
     var elementDefaultIndex: Int?
     /// 各屏冻结帧（开始截图时抓取；遮罩下显示定格画面）
     @Published var frozenFrames: [CGDirectDisplayID: NSImage] = [:]
+    /// 冻结帧的 CGImage 换算缓存：放大镜取景每次鼠标移动都要 CG 底图，
+    /// NSImage→CGImage 换算不便宜——会话内每屏只换一次（帧抓到后不再变）
+    private var frozenCGCache: [CGDirectDisplayID: CGImage] = [:]
     /// 鼠标当前位置（AppKit 全局；HoverTracker 每 mouseMoved 更新，
     /// 供选区放大镜取景）
     @Published var mousePoint: CGPoint?
@@ -752,6 +755,19 @@ final class SelectionState: ObservableObject {
             return nil
         }
         return frozenFrames[id]
+    }
+
+    /// 该屏冻结帧的 CGImage（带换算缓存；供放大镜取景高频读取）
+    func frozenCGImage(for screen: NSScreen) -> CGImage? {
+        guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int).map(CGDirectDisplayID.init) else {
+            return nil
+        }
+        if let cached = frozenCGCache[id] { return cached }
+        guard let cg = frozenFrames[id]?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        frozenCGCache[id] = cg
+        return cg
     }
 
     var hoveredWindowFrame: CGRect? { hoveredWindow?.frame }

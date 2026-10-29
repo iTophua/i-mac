@@ -37,6 +37,9 @@ struct ScreenshotEditorView: View {
     /// 效果瓦片缓存（马赛克/模糊）。引用类型：Canvas 渲染闭包内只改对象内部，
     /// 不触碰 SwiftUI state（渲染期写 @State 会触发 view-update 警告）。
     @State var effectCache = EffectTileCache()
+    /// 冻结帧 CGImage 单次换算缓存（previewPixelScale / 效果瓦片共用，
+    /// 见 AnnotationCanvas 的 FrozenCGCache）
+    @State var frozenCGCache = FrozenCGCache()
     /// 无工具态 hover 到的标注（高亮提示可点选/可删除）
     @State var hoverAnnotationID: UUID?
     /// 标注 resize 拖动中：开始时的 rect 快照（锚定对边/对角用）

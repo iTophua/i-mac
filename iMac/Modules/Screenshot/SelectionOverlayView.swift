@@ -139,7 +139,13 @@ struct SelectionOverlayView: View {
             // 步骤1 自由画：任意位置按下拖动都画新选区（Snipaste 手势——
             // 画矩形与窗口选中互不冲突：拖动=画，单击=按检测框确认）。
             // 拖动中磁吸按"选区边缘距窗口边缘 ≤8pt"实时吸附。
-            DragGesture(minimumDistance: 2)
+            //
+            // minimumDistance=5 是"点击 vs 拖动"的滞回阈：单击确认检测框时
+            // 鼠标抖 2~3pt 是常态，阈值太低会被拖拽抢占——检测框被小矩形
+            // 顶掉、松手确认丢失（"点确认时区域突变"的根因）。配合
+            // onEnded 的回退（拖了但没拖出有效矩形 = 按点击确认），抖到
+            // 11pt 以内的单击都能正确按检测框截取
+            DragGesture(minimumDistance: 5)
                 .onChanged { value in
                     // 拖动起手就激活本屏：活动屏按"最近一次 mouseMoved 所在屏"
                     // 判定，但按住拖动只产生 mouseDragged（HoverTracker 不换屏）
@@ -190,18 +196,24 @@ struct SelectionOverlayView: View {
                         height: abs(end.y - start.y)
                     )
                     rect = magnetizing(rect)
+                    // 抖动保护：不足 4pt 的碎矩形不上屏（检测框保持原样，
+                    // 松手走点击确认）——否则按下期间检测框被一个点顶掉，
+                    // 视觉上"区域突变"
+                    guard rect.width >= 4, rect.height >= 4 else { return }
                     state.selectionRect = rect
                 }
                 .onEnded { _ in
                     dragAnchor = nil
                     guard isActive else { return }
-                    // 步骤2：手画区域画完（松手）直接确定，进编辑器
+                    // 步骤2：手画区域画完（松手）直接确定，进编辑器；
+                    // 拖了但没拖出有效矩形（单击伴抖动）= 按点击确认
+                    // 检测框——与 onTapGesture 同一语义，覆盖拖拽抢占
+                    // 了 tap 的窗口期
                     if let rect = state.effectiveRect {
                         confirm(rect)
                     } else {
-                        // 误触的极小框不残留（否则会留一个挖洞残影并
-                        // 挡掉后续"单击检测框确认"）
                         state.selectionRect = nil
+                        confirmDetectionFrame()
                     }
                 }
         )
@@ -220,11 +232,7 @@ struct SelectionOverlayView: View {
             // 单击确认当前检测框：元素（智能分级/滚轮选定）> 悬停窗口
             // > 桌面目标（菜单栏条/工作区）
             guard isActive, state.selectionRect == nil else { return }
-            if let detection = effectiveDetectionFrame {
-                confirm(detection.frame)
-            } else {
-                confirm(desktopZoneFrame)
-            }
+            confirmDetectionFrame()
         }
         .background {
             HoverTrackerRepresentable(screen: screen, state: state, controller: controller)
@@ -233,6 +241,17 @@ struct SelectionOverlayView: View {
 
     // MARK: - 遮罩
 
+    /// 单击确认当前检测框：元素（智能分级/滚轮选定）> 悬停窗口 > 桌面
+    /// 目标（菜单栏条/工作区）。onTapGesture 与拖拽 onEnded 的"没拖出
+    /// 有效矩形"回退共用同一语义
+    private func confirmDetectionFrame() {
+        if let detection = effectiveDetectionFrame {
+            confirm(detection.frame)
+        } else {
+            confirm(desktopZoneFrame)
+        }
+    }
+
     // MARK: 选区放大镜取色（B1）
 
     /// 跟随鼠标的取景放大镜：冻结帧 21×21pt 采样窗 6× 像素级放大 +
@@ -240,8 +259,7 @@ struct SelectionOverlayView: View {
     @ViewBuilder
     private var selectionLoupe: some View {
         if let mouse = state.mousePoint,
-           let frozen = state.frozenImage(for: screen),
-           let cg = frozen.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+           let cg = state.frozenCGImage(for: screen) {
             // 鼠标全局（AppKit）→ 本屏局部（SwiftUI 左上原点）
             let local = CGPoint(
                 x: mouse.x - screen.frame.minX,
