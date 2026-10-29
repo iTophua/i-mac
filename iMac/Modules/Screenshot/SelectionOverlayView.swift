@@ -169,11 +169,16 @@ struct SelectionOverlayView: View {
                                 width: abs(current.x - start.x),
                                 height: abs(current.y - start.y)
                             )
-                        state.selectionRect = base.offsetBy(
+                        let moved = base.offsetBy(
                             dx: current.x - start.x,
                             dy: current.y - start.y
                         )
                         dragAnchor = value.location
+                        // 与手画同一上屏门槛（构造出的平移基底可能未达
+                        // 确认线——不足则不显示，维持"看得见即可截取"）
+                        guard moved.width >= SelectionController.clickSlop,
+                              moved.height >= SelectionController.clickSlop else { return }
+                        state.selectionRect = moved
                         return
                     }
 
@@ -192,10 +197,13 @@ struct SelectionOverlayView: View {
                         height: abs(end.y - start.y)
                     )
                     rect = magnetizing(rect)
-                    // 抖动保护：不足 4pt 的碎矩形不上屏（检测框保持原样，
-                    // 松手走点击确认）——否则按下期间检测框被一个点顶掉，
-                    // 视觉上"区域突变"
-                    guard rect.width >= 4, rect.height >= 4 else { return }
+                    // 只把"可确认的选区"上屏（两边 ≥clickSlop）：不足时
+                    // selectionRect 保持 nil——检测框原样显示、松手走
+                    // 点击确认。否则快速点击的拖尾会闪出小矩形、松手又
+                    // 回退检测框（"变一下又恢复"的闪烁）。附带性质：
+                    // 看得见的选区必然会被截取（上屏即达确认线）
+                    guard rect.width >= SelectionController.clickSlop,
+                          rect.height >= SelectionController.clickSlop else { return }
                     state.selectionRect = rect
                 }
                 .onEnded { _ in
