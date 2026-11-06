@@ -31,7 +31,15 @@ struct LauncherPanelView: View {
         VStack(spacing: 0) {
             searchBar
             Divider().opacity(0.35)
-            if isSearching {
+            if let plugin = viewModel.activePlugin {
+                // 插件态（uTools 式）：输入条保留为 query 源，结果区换插件页
+                PluginRunnerView(
+                    viewModel: viewModel,
+                    plugin: plugin,
+                    onLayoutStateChanged: notifyLayoutChange
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            } else if isSearching {
                 resultsGrid
                     .transition(.opacity.combined(with: .scale(scale: 0.985)))
             } else if expanded {
@@ -43,7 +51,7 @@ struct LauncherPanelView: View {
                 Divider().opacity(0.35)
                 expandFooter
             }
-            if isSearching || expanded {
+            if viewModel.activePlugin == nil, isSearching || expanded {
                 Divider().opacity(0.35)
             }
             footerBar
@@ -51,6 +59,7 @@ struct LauncherPanelView: View {
         .frame(width: 680)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expanded)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
+        .animation(.spring(response: 0.3, dampingFraction: 0.9), value: viewModel.activePlugin != nil)
         .panelChrome(.compact)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
@@ -69,7 +78,7 @@ struct LauncherPanelView: View {
         }
         .onChange(of: viewModel.query) { _, _ in
             expanded = false
-            viewModel.refresh()
+            viewModel.refresh() // 插件态内部直接返回（query 由 runner 转发）
             notifyLayoutChange()
         }
         .onChange(of: expanded) { _, newValue in
@@ -92,7 +101,7 @@ struct LauncherPanelView: View {
     private var searchBar: some View {
         DSSearchField(
             text: $viewModel.query,
-            placeholder: "搜索应用或命令…",
+            placeholder: searchPlaceholder,
             scale: .hero,
             focus: $searchFocused
         ) { press in
@@ -102,10 +111,29 @@ struct LauncherPanelView: View {
         .padding(.vertical, DS.Space.s3)
     }
 
+    /// 插件态输入框提示改为"将传给谁"，普通态维持原文案
+    private var searchPlaceholder: String {
+        if let plugin = viewModel.activePlugin {
+            return "输入将传给「\(plugin.name)」…"
+        }
+        return "搜索应用或命令…"
+    }
+
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
         // IME 组字中（拼音候选未上屏）：全部放行给输入法——
         // 回车=确认候选、方向键=翻页选字，拦截会误启动选中应用
         if imeComposing { return .ignored }
+
+        // 插件态：回车 = 发送给插件（imac.onEnter），方向键不再驱动列表
+        // 选中（列表已隐藏）；其余按键（含页面内导航）放行
+        if viewModel.activePlugin != nil {
+            if press.key == .return, !press.modifiers.contains(.command) {
+                PluginRuntime.shared.pushEnterToActive()
+                return .handled
+            }
+            return .ignored
+        }
+
         let hasCommand = press.modifiers.contains(.command)
 
         switch press.key {
@@ -390,17 +418,28 @@ struct LauncherPanelView: View {
 
     private var footerBar: some View {
         HStack {
-            HintRow(pairs: [
-                ("←→↑↓", "移动"),
-                ("⏎", "打开"),
-                ("⌘⏎", "Finder"),
-                ("⌘1-9", "快开"),
-                ("esc", "关闭"),
-            ])
+            if viewModel.activePlugin != nil {
+                // 插件态：列表快捷键无意义，操作提示在插件头（⏎ 发送 / esc 返回）
+                HintRow(pairs: [
+                    ("⏎", "发送给插件"),
+                    ("esc", "返回启动台"),
+                    ("⌥Space", "关闭"),
+                ])
+            } else {
+                HintRow(pairs: [
+                    ("←→↑↓", "移动"),
+                    ("⏎", "打开"),
+                    ("⌘⏎", "Finder"),
+                    ("⌘1-9", "快开"),
+                    ("esc", "关闭"),
+                ])
+            }
             Spacer()
-            Text("\(viewModel.results.count) 个结果")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            if viewModel.activePlugin == nil {
+                Text("\(viewModel.results.count) 个结果")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, DS.Space.s4)
         .padding(.vertical, DS.Space.s2)
@@ -498,6 +537,19 @@ struct LauncherCardView: View {
                 colors: GradientTile.gradient(.teal, .blue),
                 size: 34
             )
+        case .plugin(let plugin, _):
+            if let icon = plugin.manifest.iconImage(in: plugin.directory) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 34, height: 34)
+            } else {
+                GradientTile(
+                    systemImage: plugin.manifest.resolvedSymbol,
+                    colors: GradientTile.gradient(.orange, .pink),
+                    size: 34
+                )
+            }
         }
     }
 }

@@ -48,7 +48,7 @@ final class iMacAppDelegate: AppDelegate {
             NSApp.applicationIconImage = icon
         }
 
-        // iMac 自有功能模块（剪贴板/启动台/终端/截图/翻译/系统维护/菜单栏管理/灵动岛）
+        // iMac 自有功能模块（剪贴板/启动台/终端/截图/翻译/系统维护/菜单栏管理/灵动岛/插件）
         ModuleRegistry.shared.register(ClipboardModule.shared)
         ModuleRegistry.shared.register(LauncherModule.shared)
         ModuleRegistry.shared.register(ScreenshotModule.shared)
@@ -56,6 +56,7 @@ final class iMacAppDelegate: AppDelegate {
         ModuleRegistry.shared.register(TerminalModule.shared)
         ModuleRegistry.shared.register(SystemCareModule.shared)
         ModuleRegistry.shared.register(NotchModule.shared)
+        ModuleRegistry.shared.register(PluginModule.shared)
 
         // 唯一菜单栏图标（模块之后创建：菜单内容包含各模块入口）
         MenuBarCoordinator.shared.start()

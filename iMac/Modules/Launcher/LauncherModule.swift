@@ -211,7 +211,7 @@ final class LauncherModule: AppModule {
                 DispatchQueue.main.async {
                     // IME 组字中：Esc 先交给输入法取消组字，不关启动台
                     guard !imeComposing else { return }
-                    self?.hide()
+                    self?.handleEscapeKey()
                 }
             }
         )
@@ -219,10 +219,40 @@ final class LauncherModule: AppModule {
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard event.keyCode == 53 else { return event }
                 if imeComposing { return event }
-                self?.hide()
+                self?.handleEscapeKey()
                 return nil
             }
         )
+    }
+
+    /// Esc 路由：插件态先退插件（回启动台列表），再按才是收起面板
+    private func handleEscapeKey() {
+        if viewModel?.activePlugin != nil {
+            PluginRuntime.shared.closeActiveSession()
+        } else {
+            hide()
+        }
+    }
+
+    // MARK: - 插件态（PluginStore/PluginRuntime 的宿主协作）
+
+    /// 打开插件（命令面板/插件条目共用）：确保面板可见后进插件态
+    func openPlugin(_ plugin: InstalledPlugin, query: String) {
+        if panel?.isVisible != true {
+            show()
+        }
+        viewModel?.enterPlugin(plugin, query: query)
+    }
+
+    /// 退出插件态回启动台（PluginRuntime 关闭会话时回调）
+    func exitPluginMode() {
+        viewModel?.exitPluginMode()
+    }
+
+    /// 当前传给激活插件的查询（页面加载完成补推用）
+    func currentPluginQuery() -> String? {
+        guard viewModel?.activePlugin != nil else { return nil }
+        return viewModel?.query
     }
 
     private func removeOutsideClickMonitor() {

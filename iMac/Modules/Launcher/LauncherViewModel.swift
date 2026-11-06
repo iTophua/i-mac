@@ -11,6 +11,8 @@ final class LauncherViewModel: ObservableObject {
         case command(CommandRegistry.Command)
         case file(FileSearchProvider.FileHit)
         case webSearch(String)
+        /// 插件（payload = keyword 空格后传给插件的参数，uTools 语法）
+        case plugin(InstalledPlugin, String)
 
         var id: String {
             switch self {
@@ -18,6 +20,7 @@ final class LauncherViewModel: ObservableObject {
             case .command(let command): return "cmd:" + command.id
             case .file(let hit): return "file:" + hit.path
             case .webSearch(let query): return "web:" + query
+            case .plugin(let plugin, let payload): return "plugin:\(plugin.id):\(payload)"
             }
         }
 
@@ -27,6 +30,8 @@ final class LauncherViewModel: ObservableObject {
             case .command(let command): return command.title
             case .file(let hit): return hit.name
             case .webSearch(let query): return "网页搜索「\(query)」"
+            case .plugin(let plugin, let payload):
+                return payload.isEmpty ? plugin.name : "\(plugin.name)：\(payload)"
             }
         }
 
@@ -36,6 +41,9 @@ final class LauncherViewModel: ObservableObject {
             case .command(let command): return command.subtitle
             case .file(let hit): return (hit.isDirectory ? "文件夹 · " : "文件 · ") + hit.path
             case .webSearch: return "用默认搜索引擎打开"
+            case .plugin(let plugin, _):
+                let kw = plugin.manifest.keywords.first ?? ""
+                return "插件\(kw.isEmpty ? "" : " · \(kw)")\(plugin.isDev ? " · 开发" : "")"
             }
         }
     }
@@ -58,6 +66,9 @@ final class LauncherViewModel: ObservableObject {
     }
     @Published private(set) var results: [Item] = []
     @Published var selectedIndex = 0
+    /// 插件态：接管面板的插件（nil = 普通启动台）。输入条保留为 query
+    /// 来源，结果区由 PluginRunnerView 顶替
+    @Published var activePlugin: InstalledPlugin?
 
     /// 网格列数（小尺寸卡片，导航 ↑↓ 步进用）
     static let columnsPerRow = 7
@@ -120,6 +131,12 @@ final class LauncherViewModel: ObservableObject {
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
 
+        // 插件列表变化（安装/卸载/总开关）→ 搜索结果跟随
+        PluginStore.shared.$plugins
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+
         refresh()
     }
 
@@ -141,6 +158,7 @@ final class LauncherViewModel: ObservableObject {
     /// 高亮 A 回车启动 B 的根源
     func resetForAppearance() {
         expandedMode = false
+        activePlugin = nil
         query = ""
         fileSearch.cancel()
         refresh()
@@ -163,6 +181,8 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func refresh() {
+        // 插件态不跑搜索（结果区被插件页面顶替，输入由 runner 转发）
+        guard activePlugin == nil else { return }
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             fileSearch.cancel()
@@ -217,11 +237,45 @@ final class LauncherViewModel: ObservableObject {
             scored.append(Scored(item: .file(hit), score: 45))
         }
 
+        // 插件（总开关开启才有列表）：keyword + 空格 = 带参直达（uTools
+        // 语法，最高优先）；否则按名称/关键字/拼音常规匹配
+        if PluginStore.shared.moduleEnabled {
+            for plugin in PluginStore.shared.plugins where PluginStore.shared.isPluginEnabled(plugin) {
+                if let payload = pluginDirectPayload(query: query, plugin: plugin) {
+                    scored.append(Scored(item: .plugin(plugin, payload), score: 97))
+                    continue
+                }
+                let base = matchScore(
+                    query: query,
+                    name: plugin.name,
+                    pinyinFull: PinyinConverter.fullPinyin(plugin.name),
+                    pinyinInitials: PinyinConverter.initials(plugin.name),
+                    keywords: plugin.manifest.keywords
+                )
+                guard base > 0 else { continue }
+                scored.append(Scored(item: .plugin(plugin, ""), score: base + 2))
+            }
+        }
+
         return scored
             .sorted { $0.score > $1.score }
             .prefix(30)
             .map(\.item)
             + [.webSearch(query)] // 网页搜索恒为最后一项
+    }
+
+    /// keyword>query 直达判定："json {…}" 且 json 是该插件关键字（或插件
+    /// 名）→ 返回空格后的参数；不满足返回 nil
+    private func pluginDirectPayload(query: String, plugin: InstalledPlugin) -> String? {
+        guard let firstSpace = query.firstIndex(of: " ") else { return nil }
+        let head = String(query[query.startIndex..<firstSpace]).lowercased()
+        let payload = String(query[query.index(after: firstSpace)...])
+            .trimmingCharacters(in: .whitespaces)
+        guard !head.isEmpty,
+              (plugin.manifest.keywords.contains { $0.lowercased() == head }
+                  || plugin.name.lowercased() == head)
+        else { return nil }
+        return payload
     }
 
     private func matchScore(
@@ -319,8 +373,30 @@ final class LauncherViewModel: ObservableObject {
             ), let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
                 NSWorkspace.shared.open(url)
             }
+        case .plugin(let plugin, let payload):
+            // 插件态接管面板：不触发 onDismiss（面板保持打开）
+            enterPlugin(plugin, query: payload)
+            return
         }
         onDismiss?()
+    }
+
+    // MARK: - 插件态（uTools 式：输入条保留为 query 源，结果区换插件页）
+
+    func enterPlugin(_ plugin: InstalledPlugin, query payload: String) {
+        guard PluginStore.shared.moduleEnabled,
+              PluginStore.shared.isPluginEnabled(plugin) else { return }
+        activePlugin = plugin
+        // 输入框换成参数原文：所见即所传（onChange 会推给插件页面）
+        query = payload
+    }
+
+    /// 退出插件态回启动台列表（Esc / imac.outPlugin / 会话关闭共用）
+    func exitPluginMode() {
+        guard activePlugin != nil else { return }
+        activePlugin = nil
+        query = ""
+        refresh()
     }
 
     /// ⌘回车：在 Finder 中显示（应用/文件）
