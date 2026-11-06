@@ -162,13 +162,17 @@ final class PluginStore: ObservableObject {
         rescan()
     }
 
-    // MARK: - 命令面板注册（只注册"插件管理"入口）
+    // MARK: - 命令面板注册（插件管理 + 各插件声明的命令入口）
 
-    /// 每个插件**不**单独注册命令：启动台的 .plugin 条目就是唯一入口。
-    /// 曾把每个插件也注册成命令，结果同一插件在搜索结果里出现两次
-    /// （.plugin 条目 + 命令项）
+    /// 插件整体**不**注册命令（启动台 .plugin 条目就是整体入口，注册了会
+    /// 重复出现两次）；但插件可在 plugin.json 里声明 commands，每个命令
+    /// 单独成一条——多工具插件据此把每个工具都变成可搜入口
     private func refreshCommands() {
-        CommandRegistry.shared.unregister(id: "plugins.manage")
+        // 先撤旧命令（含已删除插件/命令的残留）
+        for command in CommandRegistry.shared.commands
+        where command.id == "plugins.manage" || command.id.hasPrefix("plugin.") {
+            CommandRegistry.shared.unregister(id: command.id)
+        }
         guard moduleEnabled else { return }
 
         CommandRegistry.shared.register(CommandRegistry.Command(
@@ -180,5 +184,26 @@ final class PluginStore: ObservableObject {
         ) {
             ModuleSettingsShortcut.open(moduleID: "plugins")
         })
+
+        for plugin in plugins where isPluginEnabled(plugin) {
+            for spec in plugin.manifest.commands {
+                CommandRegistry.shared.register(CommandRegistry.Command(
+                    id: "plugin.\(plugin.id).\(spec.id)",
+                    title: spec.title,
+                    subtitle: "插件 · \(plugin.name)",
+                    symbolName: spec.symbol ?? plugin.manifest.resolvedSymbol,
+                    keywords: spec.keywords + [spec.title]
+                ) { [weak self] in
+                    guard let self,
+                          let live = self.plugins.first(where: { $0.id == plugin.id }),
+                          self.isPluginEnabled(live) else { return }
+                    LauncherModule.shared.openPlugin(
+                        live,
+                        keyword: spec.keyword ?? spec.id,
+                        query: ""
+                    )
+                })
+            }
+        }
     }
 }

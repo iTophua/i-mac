@@ -13,6 +13,9 @@ struct PluginRunnerView: View {
     let keyword: String
     var onLayoutStateChanged: (() -> Void)?
 
+    /// 开发态文件改动提示（PluginRuntime 在会话期间监听插件目录）
+    @ObservedObject private var runtime = PluginRuntime.shared
+
     /// 插件请求的内容高度（manifest.window.height 起手，setExpendHeight /
     /// setWindowSize 后续调整）
     @State private var contentHeight: CGFloat = 320
@@ -51,6 +54,20 @@ struct PluginRunnerView: View {
         }
     }
 
+    /// 重载：先重扫（plugin.json 的窗口尺寸/命令声明等改动一并生效），
+    /// 再刷新页面；查询与关键字由 didFinish 补推，无状态丢失
+    private func reloadPlugin() {
+        PluginStore.shared.rescan()
+        if let fresh = PluginStore.shared.plugins.first(where: { $0.id == plugin.id }) {
+            if let height = fresh.manifest.window?.height { contentHeight = height }
+            if let width = fresh.manifest.window?.width {
+                viewModel.updatePluginPanelWidth(width)
+            }
+        }
+        PluginRuntime.shared.reloadActiveSession()
+        onLayoutStateChanged?()
+    }
+
     /// 头部：插件标识 + 返回提示（与启动台底栏同视觉语言）
     private var header: some View {
         HStack(spacing: DS.Space.s2) {
@@ -71,11 +88,31 @@ struct PluginRunnerView: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.orange.opacity(0.18)))
                 Button("重载") {
-                    PluginRuntime.shared.reloadActiveSession()
+                    reloadPlugin()
                 }
                 .font(.caption)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+            }
+            // 开发态检测到文件改动：醒目提示，点击即重载（同时重读
+            // manifest——窗口尺寸/命令等声明也一并生效）
+            if runtime.updateAvailable {
+                Button {
+                    reloadPlugin()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("检测到改动 · 点击重载")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor))
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             Spacer()
             HStack(spacing: 4) {

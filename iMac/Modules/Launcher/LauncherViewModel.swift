@@ -288,6 +288,16 @@ final class LauncherViewModel: ObservableObject {
                 // 关键字直达对应工具
                 let matchedKeyword = plugin.manifest.keywords
                     .first { $0.lowercased() == query } ?? ""
+                // 该查询已被插件声明的某个命令入口（如"JSON"工具）精确命中
+                // → 只留命令那一条，不再重复出插件整体条目
+                if !matchedKeyword.isEmpty,
+                   plugin.manifest.commands.contains(where: { spec in
+                       spec.keywords.contains { $0.lowercased() == query }
+                           || spec.keyword?.lowercased() == query
+                           || spec.title.lowercased() == query
+                   }) {
+                    continue
+                }
                 scored.append(Scored(
                     item: .plugin(plugin, keyword: matchedKeyword, payload: ""),
                     score: base + 2

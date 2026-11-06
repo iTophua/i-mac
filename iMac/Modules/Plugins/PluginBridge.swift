@@ -5,22 +5,34 @@ import UserNotifications
 import WebKit
 
 /// 插件运行时中枢：当前激活会话的登记与事件推送（回车/查询）。
-/// 会话由 PluginRunnerView 的 WebView 生命周期创建/销毁
+/// 会话由 PluginRunnerView 的 WebView 生命周期创建/销毁。
+/// 开发目录插件在会话期间监听文件改动（1.5s 轻量指纹比对，仅面板打开时
+/// 有开销），检出后置 updateAvailable，启动台内提示点击重载
 @MainActor
 final class PluginRuntime: ObservableObject {
     static let shared = PluginRuntime()
 
     /// 当前激活的插件会话（启动台插件态；nil = 无）
     private(set) var session: PluginSession?
+    /// 开发中的插件文件已变更 → 头部亮"检测到改动 · 重载"
+    @Published private(set) var updateAvailable = false
+
+    private var watchTimer: Timer?
+    private var lastFingerprint: String?
+    private var watchedDirectory: URL?
+
+    private static let watchInterval: TimeInterval = 1.5
 
     private init() {}
 
     func register(_ session: PluginSession) {
         self.session = session
+        startWatching(directory: session.plugin.isDev ? session.plugin.directory : nil)
     }
 
     /// 退出插件态（Esc / outPlugin / 总开关关闭 / 卸载共用）
     func closeActiveSession() {
+        stopWatching()
         guard session != nil else { return }
         session = nil
         LauncherModule.shared.exitPluginMode()
@@ -32,6 +44,7 @@ final class PluginRuntime: ObservableObject {
         if self.session === session {
             self.session = nil
         }
+        stopWatching()
     }
 
     func isActive(plugin: InstalledPlugin) -> Bool {
@@ -46,6 +59,62 @@ final class PluginRuntime: ObservableObject {
     /// 重载当前插件页面（开发态改完代码点一下即生效）
     func reloadActiveSession() {
         session?.reload()
+        updateAvailable = false
+        lastFingerprint = watchedDirectory.map(Self.fingerprint)
+    }
+
+    // MARK: - 开发插件文件监听（仅会话期间）
+
+    private func startWatching(directory: URL?) {
+        stopWatching()
+        guard let directory else { return }
+        watchedDirectory = directory
+        lastFingerprint = Self.fingerprint(directory)
+        let timer = Timer(timeInterval: Self.watchInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollForChanges() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchTimer = timer
+    }
+
+    private func stopWatching() {
+        watchTimer?.invalidate()
+        watchTimer = nil
+        watchedDirectory = nil
+        lastFingerprint = nil
+        updateAvailable = false
+    }
+
+    private func pollForChanges() {
+        guard let directory = watchedDirectory, !updateAvailable else { return }
+        let now = Self.fingerprint(directory)
+        guard now != lastFingerprint else { return }
+        lastFingerprint = now
+        updateAvailable = true
+    }
+
+    /// 内容指纹：目录内（跳过点文件）最大修改时间 + 总字节 + 文件数。
+    /// 插件目录只有几个文件，一次枚举足够轻；改任意文件都会变
+    private static func fingerprint(_ directory: URL) -> String {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey]
+        guard let en = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: Array(keys)
+        ) else { return "" }
+        var maxTime: TimeInterval = 0
+        var bytes = 0
+        var count = 0
+        for case let url as URL in en {
+            if url.lastPathComponent.hasPrefix(".") { continue }
+            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+            if values.isDirectory == true { continue }
+            if let date = values.contentModificationDate {
+                maxTime = max(maxTime, date.timeIntervalSince1970)
+            }
+            bytes += values.fileSize ?? 0
+            count += 1
+        }
+        return "\(maxTime)-\(bytes)-\(count)"
     }
 }
 

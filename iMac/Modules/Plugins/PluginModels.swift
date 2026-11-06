@@ -1,6 +1,40 @@
 import AppKit
 import Foundation
 
+/// 插件声明的命令入口：每个命令在启动台命令面板单独成一条
+/// （多工具插件用它把每个工具都变成一个可搜/可导航的入口）
+struct PluginCommandSpec: Codable, Hashable {
+    /// 插件内唯一（与插件 id 拼接成全局命令 id）
+    let id: String
+    let title: String
+    /// 搜索关键字（含拼音/缩写）
+    let keywords: [String]
+    /// 打开插件时传过去的触发关键字（工具 id，如 "json"）；nil = 用 id
+    let keyword: String?
+    /// SF Symbol（nil = 用插件图标）
+    let symbol: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
+        keyword = try c.decodeIfPresent(String.self, forKey: .keyword)
+        symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(keywords, forKey: .keywords)
+        try c.encodeIfPresent(keyword, forKey: .keyword)
+        try c.encodeIfPresent(symbol, forKey: .symbol)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, keywords, keyword, symbol }
+}
+
 /// 插件声明的首选窗口尺寸（启动台据此自适应；缺省 = 默认 680 宽 / 320 高）
 struct PluginWindowSize: Codable, Hashable {
     /// 面板宽度（pt；宿主按屏幕可视区 clamp）
@@ -43,6 +77,8 @@ struct PluginManifest: Codable, Hashable {
     let permissions: [String]
     /// 首选窗口尺寸（启动台自适应；插件内还可 imac.setWindowSize 动态改）
     let window: PluginWindowSize?
+    /// 命令入口（每个在启动台命令面板单独成条；空 = 只有插件整体一个入口）
+    let commands: [PluginCommandSpec]
 
     /// 宽松解码：keywords/symbol/icon/permissions 等可选字段缺省不炸
     init(from decoder: Decoder) throws {
@@ -58,6 +94,7 @@ struct PluginManifest: Codable, Hashable {
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
         window = try c.decodeIfPresent(PluginWindowSize.self, forKey: .window)
+        commands = try c.decodeIfPresent([PluginCommandSpec].self, forKey: .commands) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -73,11 +110,12 @@ struct PluginManifest: Codable, Hashable {
         try c.encodeIfPresent(icon, forKey: .icon)
         try c.encode(permissions, forKey: .permissions)
         try c.encodeIfPresent(window, forKey: .window)
+        try c.encode(commands, forKey: .commands)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, version, description, author, main
-        case keywords, symbol, icon, permissions, window
+        case keywords, symbol, icon, permissions, window, commands
     }
 
     /// 图标（SF Symbol 优先，其次 icon 文件，最后拼图兜底）
