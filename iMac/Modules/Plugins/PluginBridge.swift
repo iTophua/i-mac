@@ -117,18 +117,20 @@ enum PluginBridge {
             window.webkit.messageHandlers.imac.postMessage({ method: method, args: args, seq: seq });
         });
     }
-    window.__imacQuery = function(q) {
-        try { window.__imacQueryCB && window.__imacQueryCB(q); } catch (e) {}
+    window.__imacQuery = function(q, kw) {
+        try { window.__imacQueryCB && window.__imacQueryCB(q, kw || ''); } catch (e) {}
     };
     window.__imacEnter = function() {
         try { window.__imacEnterCB && window.__imacEnterCB(); } catch (e) {}
     };
     window.imac = {
-        // 订阅启动台输入（每次呼出/输入变化都会推；页面加载完成也会补推当前值）
+        // 订阅启动台输入：回调 (query, keyword)。keyword = 触发本插件的
+        // 关键字（如 "json"），用于多工具插件直达对应 Tab；空 = 无序
         onQuery: function(cb) { window.__imacQueryCB = cb; },
         onEnter: function(cb) { window.__imacEnterCB = cb; },
-        // 面板高度自控（pt；面板宽度固定 680）
+        // 面板尺寸自控（pt）：只定内容区高度 / 同时定宽高
         setExpendHeight: function(h) { return __imacCall('setExpendHeight', [h]); },
+        setWindowSize: function(w, h) { return __imacCall('setWindowSize', [w, h]); },
         // 退出插件态回到启动台 / 整个面板隐藏
         outPlugin: function() { return __imacCall('outPlugin', []); },
         hide: function() { return __imacCall('hide', []); },
@@ -169,6 +171,8 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private weak var contentController: WKUserContentController?
     /// 高度回调（setExpendHeight → SwiftUI frame → 面板尺寸动画）
     var onExpendHeight: ((CGFloat) -> Void)?
+    /// 尺寸回调（setWindowSize → 宽高同时生效）
+    var onWindowSize: ((CGFloat, CGFloat) -> Void)?
 
     init(plugin: InstalledPlugin) {
         self.plugin = plugin
@@ -217,8 +221,8 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     // MARK: - 事件推送（输入变化 / 回车 / 首帧补推）
 
     @MainActor
-    func pushQuery(_ query: String) {
-        evaluateJS("window.__imacQuery(\(jsValue(query)))")
+    func pushQuery(_ query: String, keyword: String) {
+        evaluateJS("window.__imacQuery(\(jsValue(query)), \(jsValue(keyword)))")
     }
 
     @MainActor
@@ -235,8 +239,8 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// 页面加载完成：补推当前查询（onQuery 注册可能晚于首次推送）
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
-            if let current = LauncherModule.shared.currentPluginQuery() {
-                self.pushQuery(current)
+            if let context = LauncherModule.shared.currentPluginContext() {
+                self.pushQuery(context.query, keyword: context.keyword)
             }
         }
     }
@@ -286,7 +290,16 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         switch method {
         case "setExpendHeight":
             if let h = args.first as? Double {
-                onExpendHeight?(CGFloat(min(max(h, 120), 720)))
+                onExpendHeight?(CGFloat(min(max(h, 120), 900)))
+            }
+            resolve(seq, ok: true, payload: nil)
+
+        case "setWindowSize":
+            // 宽高同时生效（宿主按屏幕可视区 clamp）
+            if args.count >= 2,
+               let w = args[0] as? Double,
+               let h = args[1] as? Double {
+                onWindowSize?(CGFloat(min(max(w, 480), 1600)), CGFloat(min(max(h, 120), 900)))
             }
             resolve(seq, ok: true, payload: nil)
 

@@ -237,11 +237,11 @@ final class LauncherModule: AppModule {
     // MARK: - 插件态（PluginStore/PluginRuntime 的宿主协作）
 
     /// 打开插件（命令面板/插件条目共用）：确保面板可见后进插件态
-    func openPlugin(_ plugin: InstalledPlugin, query: String) {
+    func openPlugin(_ plugin: InstalledPlugin, keyword: String, query: String) {
         if panel?.isVisible != true {
             show()
         }
-        viewModel?.enterPlugin(plugin, query: query)
+        viewModel?.enterPlugin(plugin, keyword: keyword, query: query)
     }
 
     /// 退出插件态回启动台（PluginRuntime 关闭会话时回调）
@@ -249,10 +249,10 @@ final class LauncherModule: AppModule {
         viewModel?.exitPluginMode()
     }
 
-    /// 当前传给激活插件的查询（页面加载完成补推用）
-    func currentPluginQuery() -> String? {
+    /// 当前插件会话上下文（页面加载完成补推用）
+    func currentPluginContext() -> (query: String, keyword: String)? {
         guard viewModel?.activePlugin != nil else { return nil }
-        return viewModel?.query
+        return (viewModel?.query ?? "", viewModel?.activeKeyword ?? "")
     }
 
     private func removeOutsideClickMonitor() {

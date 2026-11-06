@@ -36,6 +36,7 @@ struct LauncherPanelView: View {
                 PluginRunnerView(
                     viewModel: viewModel,
                     plugin: plugin,
+                    keyword: viewModel.activeKeyword,
                     onLayoutStateChanged: notifyLayoutChange
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -56,10 +57,11 @@ struct LauncherPanelView: View {
             }
             footerBar
         }
-        .frame(width: 680)
+        .frame(width: viewModel.pluginPanelWidth)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: expanded)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: viewModel.activePlugin != nil)
+        .animation(.spring(response: 0.32, dampingFraction: 0.88), value: viewModel.pluginPanelWidth)
         .panelChrome(.compact)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
@@ -542,7 +544,7 @@ struct LauncherCardView: View {
                 colors: GradientTile.gradient(.teal, .blue),
                 size: 34
             )
-        case .plugin(let plugin, _):
+        case .plugin(let plugin, _, _):
             if let icon = plugin.manifest.iconImage(in: plugin.directory) {
                 Image(nsImage: icon)
                     .resizable()

@@ -1,6 +1,27 @@
 import AppKit
 import Foundation
 
+/// 插件声明的首选窗口尺寸（启动台据此自适应；缺省 = 默认 680 宽 / 320 高）
+struct PluginWindowSize: Codable, Hashable {
+    /// 面板宽度（pt；宿主按屏幕可视区 clamp）
+    let width: CGFloat?
+    /// 插件内容区高度（pt；不含搜索条/头部/底栏）
+    let height: CGFloat?
+
+    init(width: CGFloat? = nil, height: CGFloat? = nil) {
+        self.width = width
+        self.height = height
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        width = try c.decodeIfPresent(CGFloat.self, forKey: .width)
+        height = try c.decodeIfPresent(CGFloat.self, forKey: .height)
+    }
+
+    private enum CodingKeys: String, CodingKey { case width, height }
+}
+
 /// 插件清单（plugin.json）——一个目录 + 一份 JSON 即插件，无构建链。
 /// 前端任意技术栈，入口为 main 指向的 HTML。
 struct PluginManifest: Codable, Hashable {
@@ -20,6 +41,8 @@ struct PluginManifest: Codable, Hashable {
     let icon: String?
     /// 声明的能力（clipboard / storage / notify），安装时展示、调用时校验
     let permissions: [String]
+    /// 首选窗口尺寸（启动台自适应；插件内还可 imac.setWindowSize 动态改）
+    let window: PluginWindowSize?
 
     /// 宽松解码：keywords/symbol/icon/permissions 等可选字段缺省不炸
     init(from decoder: Decoder) throws {
@@ -34,6 +57,7 @@ struct PluginManifest: Codable, Hashable {
         symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
+        window = try c.decodeIfPresent(PluginWindowSize.self, forKey: .window)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -48,11 +72,12 @@ struct PluginManifest: Codable, Hashable {
         try c.encodeIfPresent(symbol, forKey: .symbol)
         try c.encodeIfPresent(icon, forKey: .icon)
         try c.encode(permissions, forKey: .permissions)
+        try c.encodeIfPresent(window, forKey: .window)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, version, description, author, main
-        case keywords, symbol, icon, permissions
+        case keywords, symbol, icon, permissions, window
     }
 
     /// 图标（SF Symbol 优先，其次 icon 文件，最后拼图兜底）
