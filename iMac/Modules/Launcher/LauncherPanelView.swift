@@ -87,6 +87,10 @@ struct LauncherPanelView: View {
             viewModel.setExpanded(newValue) // 键盘导航域跟随界面形态
             notifyLayoutChange()
         }
+        // 进出插件态 / 插件改尺寸：面板窗口尺寸要跟着重算（宽度先回落到
+        // 680，高度按新 fittingSize）——否则关掉插件后窗口停在插件尺寸
+        .onChange(of: viewModel.activePlugin != nil) { _, _ in notifyLayoutChange() }
+        .onChange(of: viewModel.pluginPanelWidth) { _, _ in notifyLayoutChange() }
         .onChange(of: viewModel.results.isEmpty) { _, _ in
             notifyLayoutChange()
         }

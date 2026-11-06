@@ -180,6 +180,10 @@ final class LauncherViewModel: ObservableObject {
     func resetForAppearance() {
         expandedMode = false
         activePlugin = nil
+        // 插件态的宽度/关键字必须一并复位：点面板外关闭不会走
+        // exitPluginMode，残留的 900 宽会让下次呼出的启动台"变大"
+        activeKeyword = ""
+        pluginPanelWidth = 680
         query = ""
         fileSearch.cancel()
         refresh()
@@ -419,6 +423,9 @@ final class LauncherViewModel: ObservableObject {
             }
         case .command(let command):
             command.action()
+            // 命令可能打开了插件态（如"JSON 工具"）：面板要保持打开，
+            // 不能走下面的 onDismiss（否则刚进去就被关掉）
+            if activePlugin != nil { return }
         case .file(let hit):
             NSWorkspace.shared.open(URL(fileURLWithPath: hit.path))
         case .webSearch(let text):

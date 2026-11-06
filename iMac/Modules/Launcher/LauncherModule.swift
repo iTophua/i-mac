@@ -182,6 +182,13 @@ final class LauncherModule: AppModule {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) {
             panel?.orderOut(nil)
             panel?.alphaValue = 1
+            // 隐藏后收掉插件会话：面板常驻复用，视图不销毁——不主动收
+            // 的话 WebView 与开发态文件监听会一直挂在隐藏的窗口里
+            //（动画结束后再收，避免淡出期间内容突变；若这 0.17s 内
+            // 面板已被重新呼出则跳过，别误杀新会话）
+            if panel?.isVisible != true {
+                PluginRuntime.shared.closeActiveSession()
+            }
         }
     }
 
