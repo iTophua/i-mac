@@ -259,6 +259,11 @@ struct LauncherPanelView: View {
                     sectionHeader("全部应用", count: viewModel.resultApps.count)
                     itemGrid(viewModel.resultApps)
 
+                    if !viewModel.resultPlugins.isEmpty {
+                        sectionHeader("插件", count: viewModel.resultPlugins.count)
+                        itemGrid(viewModel.resultPlugins)
+                    }
+
                     if !viewModel.resultCommands.isEmpty {
                         sectionHeader("命令", count: viewModel.resultCommands.count)
                         itemGrid(viewModel.resultCommands)

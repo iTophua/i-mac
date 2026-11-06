@@ -162,14 +162,13 @@ final class PluginStore: ObservableObject {
         rescan()
     }
 
-    // MARK: - 命令面板注册（总开关/单插件开关变化时同步）
+    // MARK: - 命令面板注册（只注册"插件管理"入口）
 
-    /// 每个启用插件一条命令：命令面板直接打开（不经启动台搜索也能进）
+    /// 每个插件**不**单独注册命令：启动台的 .plugin 条目就是唯一入口。
+    /// 曾把每个插件也注册成命令，结果同一插件在搜索结果里出现两次
+    /// （.plugin 条目 + 命令项）
     private func refreshCommands() {
         CommandRegistry.shared.unregister(id: "plugins.manage")
-        for plugin in plugins {
-            CommandRegistry.shared.unregister(id: "plugin.\(plugin.id)")
-        }
         guard moduleEnabled else { return }
 
         CommandRegistry.shared.register(CommandRegistry.Command(
@@ -181,20 +180,5 @@ final class PluginStore: ObservableObject {
         ) {
             ModuleSettingsShortcut.open(moduleID: "plugins")
         })
-
-        for plugin in plugins where isPluginEnabled(plugin) {
-            CommandRegistry.shared.register(CommandRegistry.Command(
-                id: "plugin.\(plugin.id)",
-                title: plugin.name,
-                subtitle: "插件 · \(plugin.manifest.keywords.first ?? plugin.id)",
-                symbolName: plugin.manifest.resolvedSymbol,
-                keywords: plugin.manifest.keywords + [plugin.name]
-            ) { [weak self] in
-                guard let self,
-                      let live = self.plugins.first(where: { $0.id == plugin.id }),
-                      self.isPluginEnabled(live) else { return }
-                LauncherModule.shared.openPlugin(live, query: "")
-            })
-        }
     }
 }

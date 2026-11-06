@@ -102,6 +102,14 @@ final class LauncherViewModel: ObservableObject {
         commands.commands.map(Item.command)
     }
 
+    /// 启用中的插件（展开态独立分区；搜索态由 search() 按分数混排）
+    var pluginItems: [Item] {
+        guard PluginStore.shared.moduleEnabled else { return [] }
+        return PluginStore.shared.plugins
+            .filter { PluginStore.shared.isPluginEnabled($0) }
+            .map { Item.plugin($0, "") }
+    }
+
     private let appIndex: AppIndex
     private let commands: CommandRegistry
     private let frecency: FrecencyStore
@@ -131,8 +139,9 @@ final class LauncherViewModel: ObservableObject {
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
 
-        // 插件列表变化（安装/卸载/总开关）→ 搜索结果跟随
-        PluginStore.shared.$plugins
+        // 插件变化 → 搜索结果跟随。订阅 objectWillChange 而非 $plugins：
+        // 单插件启停只动 UserDefaults 标志、不改列表，也要让结果刷新
+        PluginStore.shared.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
@@ -173,6 +182,13 @@ final class LauncherViewModel: ObservableObject {
         }
     }
 
+    var resultPlugins: [Item] {
+        results.filter { item in
+            if case .plugin = item { return true }
+            return false
+        }
+    }
+
     var resultCommands: [Item] {
         results.filter { item in
             if case .command = item { return true }
@@ -187,8 +203,8 @@ final class LauncherViewModel: ObservableObject {
         if trimmed.isEmpty {
             fileSearch.cancel()
             // 键盘域 = 当前界面可见项：默认态只有最近使用网格；
-            // 展开态是全部应用+命令分区
-            results = expandedMode ? (allAppItems + commandItems) : recentItems
+            // 展开态是全部应用 + 插件 + 命令分区
+            results = expandedMode ? (allAppItems + pluginItems + commandItems) : recentItems
         } else {
             fileSearch.search(trimmed)
             results = search(trimmed.lowercased())
