@@ -51,6 +51,9 @@ final class LauncherViewModel: ObservableObject {
     @Published var query = ""
     /// 打开重置信号（模块 show() 时 +1，视图据此收起展开态）
     @Published var resetToken = 0
+    /// 焦点请求信号（每次呼出 +1）：视图把焦点交还搜索框——恢复插件态
+    /// 时页面可能在 WebView 里持有焦点，⌥Space 后直接打字会落错地方
+    @Published var focusRequestToken = 0
     /// 本次显示以来指针是否移动过（面板可能弹在静止光标下方，
     /// onHover 会误报一次进入事件，用它门闸“悬停自动展开”）
     /// 面板呼出时的光标位置（屏幕坐标），配合 pointerReallyMoved 做防误报门闸

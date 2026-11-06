@@ -83,6 +83,10 @@ struct LauncherPanelView: View {
             viewModel.refresh() // 插件态内部直接返回（query 由 runner 转发）
             notifyLayoutChange()
         }
+        // 每次呼出把焦点交还搜索框（恢复插件态时焦点可能还在 WebView）
+        .onChange(of: viewModel.focusRequestToken) { _, _ in
+            DispatchQueue.main.async { searchFocused = true }
+        }
         .onChange(of: expanded) { _, newValue in
             viewModel.setExpanded(newValue) // 键盘导航域跟随界面形态
             notifyLayoutChange()

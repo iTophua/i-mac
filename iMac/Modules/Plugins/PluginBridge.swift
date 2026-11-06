@@ -63,13 +63,31 @@ final class PluginRuntime: ObservableObject {
         lastFingerprint = watchedDirectory.map(Self.fingerprint)
     }
 
-    // MARK: - 开发插件文件监听（仅会话期间）
+    /// 面板显示/隐藏：隐藏只是收面板（会话与页面状态保留，下次呼出原样
+    /// 恢复），但开发态文件监听暂停——隐藏期间不空转；呼出即恢复
+    func setPanelVisible(_ visible: Bool) {
+        guard visible else {
+            watchTimer?.invalidate()
+            watchTimer = nil
+            return
+        }
+        guard watchTimer == nil, watchedDirectory != nil else { return }
+        scheduleWatcher()
+    }
+
+    // MARK: - 开发插件文件监听（仅会话期间 + 面板可见时）
 
     private func startWatching(directory: URL?) {
-        stopWatching()
-        guard let directory else { return }
+        watchTimer?.invalidate()
+        watchTimer = nil
         watchedDirectory = directory
+        updateAvailable = false
+        guard let directory else { return }
         lastFingerprint = Self.fingerprint(directory)
+        scheduleWatcher()
+    }
+
+    private func scheduleWatcher() {
         let timer = Timer(timeInterval: Self.watchInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollForChanges() }
         }

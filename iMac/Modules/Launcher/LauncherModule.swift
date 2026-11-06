@@ -33,6 +33,8 @@ final class LauncherModule: AppModule {
         }
         hotkeyID = nil
         hide()
+        // 模块被停用：插件会话必须真正释放（hide 只暂停，不销毁）
+        PluginRuntime.shared.closeActiveSession()
         appIndex.stop()
     }
 
@@ -116,10 +118,19 @@ final class LauncherModule: AppModule {
         }
 
         // 呼出重置：清上次会话残留（展开态/搜索词/键盘域），保证
-        // "所见列表 = 键盘选中域"（VM/视图常驻，onAppear 不会再触发）
-        viewModel?.resetForAppearance()
-        viewModel?.resetToken += 1 // 每次打开重置为默认收起态
+        // "所见列表 = 键盘选中域"（VM/视图常驻，onAppear 不会再触发）。
+        // **唯一例外**：上次是被"点面板外"藏起来的插件态——此时会话
+        // 仍在，原样恢复（插件、当前工具、输入都保持），符合"隐藏不是退出"
+        let restoringPlugin = viewModel?.activePlugin != nil
+        if !restoringPlugin {
+            viewModel?.resetForAppearance()
+            viewModel?.resetToken += 1 // 每次打开重置为默认收起态
+        }
         viewModel?.initialMouseLocation = NSEvent.mouseLocation
+        // 每次呼出都把焦点交还搜索框（恢复插件态时焦点可能还在 WebView）
+        viewModel?.focusRequestToken += 1
+        // 隐藏期间暂停的开发态文件监听随即恢复
+        PluginRuntime.shared.setPanelVisible(true)
         // 出现动效：fade + scale 弹出（0.97→1 spring）
         panel?.alphaValue = 0
         panel?.makeKeyAndOrderFront(nil)
@@ -182,12 +193,11 @@ final class LauncherModule: AppModule {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) {
             panel?.orderOut(nil)
             panel?.alphaValue = 1
-            // 隐藏后收掉插件会话：面板常驻复用，视图不销毁——不主动收
-            // 的话 WebView 与开发态文件监听会一直挂在隐藏的窗口里
-            //（动画结束后再收，避免淡出期间内容突变；若这 0.17s 内
-            // 面板已被重新呼出则跳过，别误杀新会话）
+            // 隐藏 ≠ 退出插件：会话与页面状态保留（下次呼出原样恢复），
+            // 仅暂停开发态文件监听，避免隐藏期间每 1.5s 空转。
+            // 若这 0.17s 内面板已被重新呼出则什么都不做
             if panel?.isVisible != true {
-                PluginRuntime.shared.closeActiveSession()
+                PluginRuntime.shared.setPanelVisible(false)
             }
         }
     }
