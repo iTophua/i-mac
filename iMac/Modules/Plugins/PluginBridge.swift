@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreImage
 import Foundation
 import UserNotifications
 import WebKit
@@ -367,6 +368,9 @@ enum PluginBridge {
         readImage: function() { return __imacCall('readImage', []); },          // permissions:["clipboard"]
         copyImage: function(base64) { return __imacCall('copyImage', [base64]); }, // permissions:["clipboard"]
         pickColor: function() { return __imacCall('pickColor', []); },        // 屏幕取色（放大镜取色器）
+        // 二维码（CoreImage 原生，无需权限）：生成 PNG / 识别图中内容
+        qrGenerate: function(text, opts) { return __imacCall('qrGenerate', [text, opts || {}]); },
+        qrDetect: function(base64) { return __imacCall('qrDetect', [base64]); },
         captureSelection: function() { return __imacCall('captureSelection', []); }, // permissions:["screen"] 截图选区交给插件
         dbList: function() { return __imacCall('dbList', []); },                // permissions:["storage"]
         dbClear: function() { return __imacCall('dbClear', []); },              // permissions:["storage"]
@@ -730,6 +734,32 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 resolve(seq, ok: false, payload: ["error": "仅支持 http/https 链接"])
             }
 
+        case "qrGenerate":
+            // CoreImage CIQRCodeGenerator：黑白 PNG（scale=每模块像素，margin=白边模块数）
+            let text = args.first as? String ?? ""
+            let opts = (args.count > 1 ? args[1] as? [String: Any] : nil) ?? [:]
+            if let payload = Self.qrPayload(
+                text,
+                scale: (opts["scale"] as? Int) ?? 8,
+                margin: (opts["margin"] as? Int) ?? 2,
+                correction: (opts["correction"] as? String) ?? "M"
+            ) {
+                resolve(seq, ok: true, payload: payload)
+            } else {
+                resolve(seq, ok: false, payload: ["error": "生成失败（内容过长或参数无效）"])
+            }
+
+        case "qrDetect":
+            // CIDetector QRCode：识别图中二维码 → { text } 或 value=null
+            if let b64 = args.first as? String,
+               let data = Data(base64Encoded: b64),
+               let cg = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+               let text = Self.detectQR(in: cg) {
+                resolve(seq, ok: true, payload: ["value": text])
+            } else {
+                resolve(seq, ok: true, payload: ["value": NSNull()])
+            }
+
         case "pickColor":
             // 系统放大镜取色器：点击取色 / Esc 取消；无需屏幕录制权限
             let sampler = NSColorSampler()
@@ -897,6 +927,81 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 }
             }
         }
+    }
+
+    /// CoreImage 生成二维码 → PNG base64 + 尺寸
+    @MainActor
+    static func qrPayload(
+        _ text: String,
+        scale: Int,
+        margin: Int,
+        correction: String
+    ) -> [String: Any]? {
+        guard !text.isEmpty,
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        let level: String
+        switch correction.uppercased() {
+        case "L", "M", "Q", "H": level = correction.uppercased()
+        default: level = "M"
+        }
+        filter.setValue(text.data(using: .utf8), forKey: "inputMessage")
+        filter.setValue(level, forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        // 放大到目标像素 + 白底留边（QR 需要静区，默认 2 模块）
+        let moduleScale = max(1, min(32, scale))
+        let quiet = max(0, min(16, margin))
+        let scaled = output.transformed(
+            by: CGAffineTransform(scaleX: CGFloat(moduleScale), y: CGFloat(moduleScale))
+        )
+        let extent = scaled.extent
+        let side = Int(extent.width) + quiet * 2 * moduleScale
+        guard let qrCG = CIContext().createCGImage(scaled, from: extent) else { return nil }
+        // 白底 + 居中（QR 需要静区）
+        // RGB + alpha（samples 4 配 hasAlpha:false 是无效组合，rep 会返回 nil）
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: side,
+            pixelsHigh: side,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: side, height: side)).fill()
+        NSImage(cgImage: qrCG, size: extent.size).draw(
+            in: NSRect(
+                x: (CGFloat(side) - extent.width) / 2,
+                y: (CGFloat(side) - extent.height) / 2,
+                width: extent.width,
+                height: extent.height
+            )
+        )
+        NSGraphicsContext.current = nil
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return [
+            "base64": png.base64EncodedString(),
+            "width": side,
+            "height": side,
+        ]
+    }
+
+    /// CIDetector 识别图中二维码
+    @MainActor
+    static func detectQR(in cgImage: CGImage) -> String? {
+        let detector = CIDetector(
+            ofType: CIDetectorTypeQRCode,
+            context: nil,
+            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+        )
+        let features = detector?.features(in: CIImage(cgImage: cgImage)) as? [CIQRCodeFeature]
+        return features?.compactMap(\.messageString).first
     }
 
     /// NSImage → PNG base64 + 尺寸（栅格化保证可编码；剪贴板/截图共用）
