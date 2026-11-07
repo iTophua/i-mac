@@ -366,6 +366,8 @@ enum PluginBridge {
         llmChat: function(prompt, system) { return __imacCall('llmChat', [prompt, system || null]); }, // permissions:["llm"]
         readImage: function() { return __imacCall('readImage', []); },          // permissions:["clipboard"]
         copyImage: function(base64) { return __imacCall('copyImage', [base64]); }, // permissions:["clipboard"]
+        pickColor: function() { return __imacCall('pickColor', []); },        // 屏幕取色（放大镜取色器）
+        captureSelection: function() { return __imacCall('captureSelection', []); }, // permissions:["screen"] 截图选区交给插件
         dbList: function() { return __imacCall('dbList', []); },                // permissions:["storage"]
         dbClear: function() { return __imacCall('dbClear', []); },              // permissions:["storage"]
     };
@@ -385,6 +387,7 @@ enum PluginBridge {
         "dbClear": "storage",
         "notify": "notify",
         "fetch": "network",
+        "captureSelection": "screen",
         "ocr": "ocr",
         "llmChat": "llm",
     ]
@@ -405,9 +408,14 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     var onExpendHeight: ((CGFloat) -> Void)?
     /// 尺寸回调（setWindowSize → 宽高同时生效）
     var onWindowSize: ((CGFloat, CGFloat) -> Void)?
+    /// 页面加载失败回调（nil = 恢复正常）；面板会话转发给 runtime，
+    /// 独立窗口会话本地渲染错误卡
+    var onPageError: ((String?) -> Void)?
     /// 是否登记进 PluginRuntime（面板内会话 true；独立窗口会话 false，
     /// 独立窗口自己管理生命周期）
     var registersInRuntime = true
+    /// 独立窗口「重载」通知订阅（面板会话不订阅）
+    private var reloadCancellable: AnyCancellable?
     /// 独立窗口会话的进入上下文（面板内会话从启动台取，不需要）
     var standaloneContext: (keyword: String, payload: String)?
 
@@ -507,6 +515,23 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         webView?.loadFileURL(plugin.entryURL, allowingReadAccessTo: plugin.directory)
     }
 
+    /// 订阅独立窗口迷你工具条的「重载」通知（object = 插件 id）
+    @MainActor
+    func observeReload(pluginID: String) {
+        reloadCancellable = NotificationCenter.default
+            .publisher(for: .pluginStandaloneReload)
+            .compactMap { $0.object as? String }
+            .filter { $0 == pluginID }
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.reload() }
+    }
+
+    /// Safari 调试开关切换时对存活 WebView 即时生效
+    @MainActor
+    func setInspectable(_ on: Bool) {
+        webView?.isInspectable = on
+    }
+
     /// 页面加载完成：进入生命周期 + 补推当前查询（订阅可能晚于首推）。
     /// 面板内会话取启动台上下文；独立窗口会话取弹窗时快照的上下文
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -531,8 +556,10 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         withError error: Error
     ) {
         Task { @MainActor in
-            guard self.registersInRuntime else { return }
-            PluginRuntime.shared.reportPageError(error.localizedDescription)
+            self.onPageError?(error.localizedDescription)
+            if self.registersInRuntime {
+                PluginRuntime.shared.reportPageError(error.localizedDescription)
+            }
         }
     }
 
@@ -661,7 +688,7 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "readImage":
             // 剪贴板图片 → {base64(PNG), width, height}；无图片 value=null
             if let image = NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage {
-                resolve(seq, ok: true, payload: ["value": encodeClipboardImage(image)])
+                resolve(seq, ok: true, payload: ["value": Self.pngPayload(image)])
             } else {
                 resolve(seq, ok: true, payload: ["value": NSNull()])
             }
@@ -701,6 +728,38 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 resolve(seq, ok: true, payload: nil)
             } else {
                 resolve(seq, ok: false, payload: ["error": "仅支持 http/https 链接"])
+            }
+
+        case "pickColor":
+            // 系统放大镜取色器：点击取色 / Esc 取消；无需屏幕录制权限
+            let sampler = NSColorSampler()
+            sampler.show { [weak self] color in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let color {
+                        let rgb = color.usingColorSpace(.deviceRGB)
+                        let r = Int((rgb?.redComponent ?? 0) * 255)
+                        let g = Int((rgb?.greenComponent ?? 0) * 255)
+                        let b = Int((rgb?.blueComponent ?? 0) * 255)
+                        let hex = String(format: "#%02X%02X%02X", r, g, b)
+                        self.resolve(seq, ok: true, payload: ["value": ["hex": hex, "r": r, "g": g, "b": b]])
+                    } else {
+                        self.resolve(seq, ok: true, payload: ["value": NSNull()])
+                    }
+                }
+            }
+
+        case "captureSelection":
+            // 复用截图模块选区管线：选完把 PNG 交给插件（不经编辑器）
+            ScreenshotModule.shared.captureForPlugin { [weak self] image in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let image {
+                        self.resolve(seq, ok: true, payload: ["value": Self.pngPayload(image)])
+                    } else {
+                        self.resolve(seq, ok: true, payload: ["value": NSNull()])
+                    }
+                }
             }
 
         case "fetch":
@@ -840,9 +899,9 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
     }
 
-    /// 剪贴板图片 → PNG base64 + 尺寸（lockFocus 栅格化保证可编码）
+    /// NSImage → PNG base64 + 尺寸（栅格化保证可编码；剪贴板/截图共用）
     @MainActor
-    private func encodeClipboardImage(_ image: NSImage) -> [String: Any] {
+    static func pngPayload(_ image: NSImage) -> [String: Any] {
         let size = image.size
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -885,9 +944,17 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         evaluateJS("window.__imacResolve(\(seq), \(ok), \(payloadJSON))")
     }
 
-    /// 系统通知（与清洁模块自动清理通知同款通道）
+    /// 系统通知。授权"未决定"时先申请（此前从未申请过授权，
+    /// 插件通知会静默失败，开发者误以为桥坏了）；已决定则直接投递
     @MainActor
     private func postNotification(title: String, body: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            Task { @MainActor in
+                guard settings.authorizationStatus == .notDetermined else { return }
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
+        }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

@@ -291,6 +291,44 @@ final class ScreenshotModule: AppModule {
         ).displayString
     }
 
+    /// 插件取图入口（imac.captureSelection）：复用同一条选区管线，但选完
+    /// 不进编辑器——PNG 直接交回插件。取消/失败回 nil；完成后把键盘焦点
+    /// 还给启动台面板（选区遮罩夺走过 key）
+    func captureForPlugin(completion: @escaping (NSImage?) -> Void) {
+        guard PermissionManager.shared.ensure([.screenRecording]) else {
+            NSSound.beep()
+            completion(nil)
+            return
+        }
+        guard PermissionManager.shared.gateScreenRecordingEffectiveness() else {
+            completion(nil)
+            return
+        }
+        // 编辑器还开着：先收掉（防止编辑器+遮罩叠加）
+        editorWindow?.orderOut(nil)
+        editorWindow = nil
+        // 面板是自家庄窗口，CG 冻结路径不排除本 app——不藏会拍进画面
+        LauncherModule.shared.setPanelVisibleForCapture(false)
+        selectionController.begin { result in
+            switch result {
+            case .success(let shot):
+                completion(shot.image)
+            case .failure(let error):
+                if case .cancelled = error {
+                    completion(nil)
+                    LauncherModule.shared.setPanelVisibleForCapture(true)
+                    return
+                }
+                let alert = NSAlert()
+                alert.messageText = "截图失败"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+                completion(nil)
+            }
+            LauncherModule.shared.setPanelVisibleForCapture(true)
+        }
+    }
+
     func startCapture() {
         guard PermissionManager.shared.ensure([.screenRecording]) else {
             NSSound.beep()

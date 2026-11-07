@@ -170,6 +170,14 @@ final class PluginStore: ObservableObject {
             try fm.removeItem(at: dest)
         }
         try fm.copyItem(at: pluginDir, to: dest)
+        // 升级正在运行的插件：先关面板内会话与独立窗口——旧 WebView 还
+        // 挂在被替换的文件上，行为未定义；关掉后下次打开即新版本
+        if PluginRuntime.shared.isActive(plugin: InstalledPlugin(
+            manifest: manifest, directory: dest, isDev: false
+        )) {
+            PluginRuntime.shared.closeActiveSession()
+        }
+        PluginPopoutController.shared.closeWindows(for: manifest.id)
         rescan()
     }
 

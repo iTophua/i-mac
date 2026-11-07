@@ -206,25 +206,29 @@ struct PluginWebViewRep: NSViewRepresentable {
     var enterContext: (keyword: String, payload: String)?
     let onExpendHeight: (CGFloat) -> Void
     let onWindowSize: ((CGFloat, CGFloat) -> Void)?
+    let onPageError: ((String?) -> Void)?
 
     init(
         plugin: InstalledPlugin,
         registersInRuntime: Bool = true,
         enterContext: (keyword: String, payload: String)? = nil,
         onExpendHeight: @escaping (CGFloat) -> Void,
-        onWindowSize: ((CGFloat, CGFloat) -> Void)? = nil
+        onWindowSize: ((CGFloat, CGFloat) -> Void)? = nil,
+        onPageError: ((String?) -> Void)? = nil
     ) {
         self.plugin = plugin
         self.registersInRuntime = registersInRuntime
         self.enterContext = enterContext
         self.onExpendHeight = onExpendHeight
         self.onWindowSize = onWindowSize
+        self.onPageError = onPageError
     }
 
     func makeCoordinator() -> PluginSession {
         let session = PluginSession(plugin: plugin)
         session.onExpendHeight = onExpendHeight
         session.onWindowSize = onWindowSize
+        session.onPageError = onPageError
         session.registersInRuntime = registersInRuntime
         session.standaloneContext = enterContext
         if registersInRuntime {
@@ -238,6 +242,8 @@ struct PluginWebViewRep: NSViewRepresentable {
         let config = context.coordinator.makeConfiguration()
         let webView = WKWebView(frame: .zero, configuration: config)
         context.coordinator.attach(to: webView)
+        // 独立窗口迷你工具条的「重载」经通知进来（面板会话不走这里）
+        context.coordinator.observeReload(pluginID: plugin.id)
         return webView
     }
 

@@ -272,6 +272,25 @@ final class LauncherModule: AppModule {
         return (viewModel?.query ?? "", viewModel?.activeKeyword ?? "")
     }
 
+    /// 面板复焦（选区遮罩等夺走过 key 后还回来；不重算布局、不动状态）
+    func refocusPanel() {
+        guard panel?.isVisible == true else { return }
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 截图取景期间隐藏/恢复面板：自家庄窗口会进 CG 冻结帧（旧接口不排除
+    /// 本 app），不藏的话截出的图可能包含启动台自己
+    func setPanelVisibleForCapture(_ visible: Bool) {
+        guard let panel else { return }
+        if visible {
+            if !panel.isVisible {
+                panel.makeKeyAndOrderFront(nil)
+            }
+        } else if panel.isVisible {
+            panel.orderOut(nil)
+        }
+    }
+
     /// 把激活插件弹成独立窗口：携带当前关键字/参数开新会话；
     /// 面板内会话收掉（回启动台列表）并隐藏面板——"从启动台拎出去"
     func popOutActivePlugin() {

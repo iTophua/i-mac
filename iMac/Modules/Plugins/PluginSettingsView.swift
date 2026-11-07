@@ -246,7 +246,12 @@ struct PluginSettingsView: View {
                 }
                 Spacer()
                 Toggle("Safari 调试", isOn: $devToolsEnabled)
-                    .help("开启后可在 Safari「开发」菜单检查插件 WebView（对新建的插件会话生效）")
+                    .help("开启后可在 Safari「开发」菜单检查插件 WebView（对已打开的插件即时生效）")
+                    .onChange(of: devToolsEnabled) { _, on in
+                        // 对存活的会话即时生效（新会话在 attach 时读取）
+                        PluginRuntime.shared.session?.setInspectable(on)
+                        PluginPopoutController.shared.setAllInspectable(on)
+                    }
             }
             ForEach(store.devPaths, id: \.self) { path in
                 HStack {
