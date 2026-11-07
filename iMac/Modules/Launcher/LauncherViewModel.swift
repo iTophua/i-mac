@@ -450,6 +450,15 @@ final class LauncherViewModel: ObservableObject {
     func enterPlugin(_ plugin: InstalledPlugin, keyword: String, query payload: String) {
         guard PluginStore.shared.moduleEnabled,
               PluginStore.shared.isPluginEnabled(plugin) else { return }
+        // 版本协商：插件要求的 API 比宿主新 → 拒绝打开并说明（一次性弹窗，
+        // 避免插件在未知 API 上行为错乱）
+        guard plugin.manifest.apiVersion <= PluginAPI.current else {
+            let alert = NSAlert()
+            alert.messageText = "无法打开「\(plugin.name)」"
+            alert.informativeText = "该插件需要插件 API v\(plugin.manifest.apiVersion)，当前 iMac 为 v\(PluginAPI.current)。请升级 iMac 或插件。"
+            alert.runModal()
+            return
+        }
         activePlugin = plugin
         activeKeyword = keyword
         // 尺寸取插件声明（缺省回 680），随后插件仍可 setWindowSize 动态改

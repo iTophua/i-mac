@@ -4,10 +4,12 @@ import Foundation
 import UserNotifications
 import WebKit
 
-/// 插件运行时中枢：当前激活会话的登记与事件推送（回车/查询）。
-/// 会话由 PluginRunnerView 的 WebView 生命周期创建/销毁。
-/// 开发目录插件在会话期间监听文件改动（1.5s 轻量指纹比对，仅面板打开时
-/// 有开销），检出后置 updateAvailable，启动台内提示点击重载
+// MARK: - 运行时中枢
+
+/// 插件运行时中枢：面板内激活会话的登记、事件推送（回车/查询/生命周期）
+/// 与插件态的可观测状态（subInput / 加载错误 / 开发日志）。
+/// 面板内会话由 PluginRunnerView 的 WebView 生命周期创建/销毁；
+/// 独立窗口（pop-out）的会话不登记在这里，自成一体。
 @MainActor
 final class PluginRuntime: ObservableObject {
     static let shared = PluginRuntime()
@@ -16,12 +18,26 @@ final class PluginRuntime: ObservableObject {
     private(set) var session: PluginSession?
     /// 开发中的插件文件已变更 → 头部亮"检测到改动 · 重载"
     @Published private(set) var updateAvailable = false
+    /// 插件请求的二级输入框占位文案（nil = 不显示）
+    @Published private(set) var subInputPlaceholder: String?
+    /// 页面加载失败信息（nil = 正常；runner 内联错误卡）
+    @Published private(set) var pageError: String?
+    /// 插件页 console/错误日志（设置页开发者控制台展示）
+    @Published private(set) var logs: [PluginLogEntry] = []
+
+    struct PluginLogEntry: Identifiable, Equatable {
+        let id = UUID()
+        let time: Date
+        let level: String   // log / warn / error / host
+        let message: String
+    }
 
     private var watchTimer: Timer?
     private var lastFingerprint: String?
     private var watchedDirectory: URL?
 
     private static let watchInterval: TimeInterval = 1.5
+    private static let logCap = 500
 
     private init() {}
 
@@ -33,7 +49,10 @@ final class PluginRuntime: ObservableObject {
     /// 退出插件态（Esc / outPlugin / 总开关关闭 / 卸载共用）
     func closeActiveSession() {
         stopWatching()
+        subInputPlaceholder = nil
+        pageError = nil
         guard session != nil else { return }
+        session?.pushPluginOut()
         session = nil
         LauncherModule.shared.exitPluginMode()
     }
@@ -45,6 +64,8 @@ final class PluginRuntime: ObservableObject {
             self.session = nil
         }
         stopWatching()
+        subInputPlaceholder = nil
+        pageError = nil
     }
 
     func isActive(plugin: InstalledPlugin) -> Bool {
@@ -63,16 +84,50 @@ final class PluginRuntime: ObservableObject {
         lastFingerprint = watchedDirectory.map(Self.fingerprint)
     }
 
+    // MARK: - subInput（二级输入框）
+
+    func requestSubInput(placeholder: String?) {
+        subInputPlaceholder = placeholder
+    }
+
+    func pushSubInputToActive(_ text: String) {
+        session?.pushSubInput(text)
+    }
+
+    // MARK: - 日志与页面状态
+
+    func appendLog(level: String, message: String) {
+        logs.append(PluginLogEntry(time: Date(), level: level, message: message))
+        if logs.count > Self.logCap {
+            logs.removeFirst(logs.count - Self.logCap)
+        }
+    }
+
+    func clearLogs() {
+        logs.removeAll()
+    }
+
+    func reportPageError(_ message: String?) {
+        pageError = message
+        if let message {
+            appendLog(level: "error", message: "页面加载失败：\(message)")
+        }
+    }
+
+    // MARK: - 面板显隐生命周期
+
     /// 面板显示/隐藏：隐藏只是收面板（会话与页面状态保留，下次呼出原样
     /// 恢复），但开发态文件监听暂停——隐藏期间不空转；呼出即恢复
     func setPanelVisible(_ visible: Bool) {
-        guard visible else {
+        if visible {
+            if let session { session.pushShow() }
+            guard watchTimer == nil, watchedDirectory != nil else { return }
+            scheduleWatcher()
+        } else {
+            session?.pushHide()
             watchTimer?.invalidate()
             watchTimer = nil
-            return
         }
-        guard watchTimer == nil, watchedDirectory != nil else { return }
-        scheduleWatcher()
     }
 
     // MARK: - 开发插件文件监听（仅会话期间 + 面板可见时）
@@ -136,7 +191,7 @@ final class PluginRuntime: ObservableObject {
     }
 }
 
-// MARK: - 每插件 KV 存储（JSON 文件，整读整写；P1 量级够用）
+// MARK: - 每插件 KV 存储（JSON 文件，整读整写）
 
 /// 数据目录：Application Support/iMac/PluginDB/<id>.json
 @MainActor
@@ -159,6 +214,7 @@ final class PluginDB {
     }
 
     func get(_ key: String) -> Any? { cache[key] }
+    func keys() -> [String] { cache.keys.sorted() }
 
     func set(_ key: String, _ value: Any) {
         // 只收 JSON 可表达类型（JS 桥传来的本就是 plist 桥接类型）
@@ -172,24 +228,50 @@ final class PluginDB {
         persist()
     }
 
+    func clear() {
+        cache.removeAll()
+        persist()
+    }
+
+    /// 数据文件占用字节数（详情页展示）
+    var fileSizeBytes: Int64 {
+        (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
+    }
+
+    /// 数据文件路径（详情页"打开数据目录"）
+    static func dataDirectory(pluginID: String) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        return base.appendingPathComponent("iMac/PluginDB", isDirectory: true)
+    }
+
     private func persist() {
         guard let data = try? JSONSerialization.data(withJSONObject: cache, options: [.sortedKeys]) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 }
 
-// MARK: - JS 桥（window.imac.*）
+// MARK: - JS 桥（window.imac.*，API v2）
 
-/// 注入 API 脚本：documentStart 起可用。异步调用走 seq/Promise 配对，
-/// 原生通过 __imacResolve(seq, ok, payload) 回填；查询/回车走原生主动推
-///（__imacQuery / __imacEnter），页面用 imac.onQuery / imac.onEnter 订阅
+/// 注入脚本：documentStart 起可用。异步调用走 seq/Promise 配对，原生
+/// 通过 __imacResolve(seq, ok, payload) 回填；事件由原生主动推
+/// （__imacQuery/__imacEnter/__imacPluginEnter/…），页面用 imac.onXxx 订阅。
+/// console.log/warn/error 与未捕获异常转发原生（设置页控制台展示）
 enum PluginBridge {
+    /// 宿主实现的 API 大版本（与 PluginAPI.current 一致，注入给页面探测）
+    static let apiVersion = PluginAPI.current
+
     static let apiScript = #"""
 (function() {
     window.__imacSeq = 0;
     window.__imacPending = {};
     window.__imacQueryCB = null;
     window.__imacEnterCB = null;
+    window.__imacPluginEnterCB = null;
+    window.__imacPluginOutCB = null;
+    window.__imacShowCB = null;
+    window.__imacHideCB = null;
+    window.__imacSubInputCB = null;
     window.__imacResolve = function(seq, ok, payload) {
         const p = window.__imacPending[seq];
         if (!p) return;
@@ -204,51 +286,114 @@ enum PluginBridge {
             window.webkit.messageHandlers.imac.postMessage({ method: method, args: args, seq: seq });
         });
     }
+    function __imacEmit(cbName) {
+        try { window[cbName] && window[cbName](); } catch (e) {}
+    }
     window.__imacQuery = function(q, kw) {
         try { window.__imacQueryCB && window.__imacQueryCB(q, kw || ''); } catch (e) {}
     };
-    window.__imacEnter = function() {
-        try { window.__imacEnterCB && window.__imacEnterCB(); } catch (e) {}
+    window.__imacEnter = function() { __imacEmit('__imacEnterCB'); };
+    window.__imacPluginEnter = function(ctxJson) {
+        var ctx = {};
+        try { ctx = JSON.parse(ctxJson); } catch (e) {}
+        try { window.__imacPluginEnterCB && window.__imacPluginEnterCB(ctx); } catch (e) {}
     };
+    window.__imacPluginOut = function() { __imacEmit('__imacPluginOutCB'); };
+    window.__imacShow = function() { __imacEmit('__imacShowCB'); };
+    window.__imacHide = function() { __imacEmit('__imacHideCB'); };
+    window.__imacSubInput = function(q) {
+        try { window.__imacSubInputCB && window.__imacSubInputCB(q); } catch (e) {}
+    };
+    // console / 未捕获异常 → 原生控制台（开发期排错不再靠猜）
+    function __imacLog(level, args) {
+        try {
+            var parts = [];
+            for (var i = 0; i < args.length; i++) {
+                var a = args[i];
+                parts.push(typeof a === 'object' ? JSON.stringify(a) : String(a));
+            }
+            window.webkit.messageHandlers.imac.postMessage({
+                method: '__log', args: [level, parts.join(' ')], seq: -1
+            });
+        } catch (e) {}
+    }
+    ['log', 'warn', 'error'].forEach(function(level) {
+        var original = console[level] ? console[level].bind(console) : function() {};
+        console[level] = function() { __imacLog(level, arguments); original.apply(null, arguments); };
+    });
+    window.addEventListener('error', function(ev) {
+        __imacLog('error', [(ev.message || '异常') + ' @' + (ev.lineno || '?')]);
+    });
     window.imac = {
-        // 订阅启动台输入：回调 (query, keyword)。keyword = 触发本插件的
-        // 关键字（如 "json"），用于多工具插件直达对应 Tab；空 = 无序
+        meta: { apiVersion: 2 },
+
+        // ── v1 ──
         onQuery: function(cb) { window.__imacQueryCB = cb; },
         onEnter: function(cb) { window.__imacEnterCB = cb; },
-        // 面板尺寸自控（pt）：只定内容区高度 / 同时定宽高
         setExpendHeight: function(h) { return __imacCall('setExpendHeight', [h]); },
         setWindowSize: function(w, h) { return __imacCall('setWindowSize', [w, h]); },
-        // 退出插件态回到启动台 / 整个面板隐藏
         outPlugin: function() { return __imacCall('outPlugin', []); },
         hide: function() { return __imacCall('hide', []); },
-        // 剪贴板（需 permissions: ["clipboard"]）
         copyText: function(text) { return __imacCall('copyText', [text]); },
         readClipboard: function() { return __imacCall('readClipboard', []); },
-        // 每插件 KV 存储（需 permissions: ["storage"]）
         dbGet: function(key) { return __imacCall('dbGet', [key]); },
         dbSet: function(key, value) { return __imacCall('dbSet', [key, value]); },
         dbRemove: function(key) { return __imacCall('dbRemove', [key]); },
-        // 系统通知（需 permissions: ["notify"]）
         notify: function(title, body) { return __imacCall('notify', [title, body]); },
-        // 打开 URL（仅 http/https，系统默认浏览器）
         shellOpen: function(url) { return __imacCall('shellOpen', [url]); },
+
+        // ── v2：生命周期 ──
+        onPluginEnter: function(cb) { window.__imacPluginEnterCB = cb; },
+        onPluginOut: function(cb) { window.__imacPluginOutCB = cb; },
+        onShow: function(cb) { window.__imacShowCB = cb; },
+        onHide: function(cb) { window.__imacHideCB = cb; },
+
+        // ── v2：二级输入框 ──
+        subInput: function(cb, placeholder) {
+            window.__imacSubInputCB = cb;
+            return __imacCall('subInput', [placeholder || '']);
+        },
+        setSubInput: function(placeholder) { return __imacCall('subInput', [placeholder || '']); },
+        removeSubInput: function() { return __imacCall('subInput', [null]); },
+
+        // ── v2：网络（需 permissions:["network"] + manifest allowNetwork 白名单）──
+        fetch: function(url, opts) {
+            return __imacCall('fetch', [url, opts || {}]);
+        },
+
+        // ── v2：系统能力 ──
+        ocr: function(base64) { return __imacCall('ocr', [base64]); },          // permissions:["ocr"]
+        llmChat: function(prompt, system) { return __imacCall('llmChat', [prompt, system || null]); }, // permissions:["llm"]
+        readImage: function() { return __imacCall('readImage', []); },          // permissions:["clipboard"]
+        copyImage: function(base64) { return __imacCall('copyImage', [base64]); }, // permissions:["clipboard"]
+        dbList: function() { return __imacCall('dbList', []); },                // permissions:["storage"]
+        dbClear: function() { return __imacCall('dbClear', []); },              // permissions:["storage"]
     };
 })();
 """#
 
-    /// 方法 → 所需 permissions 声明（nil = 无需声明）
+    /// 方法 → 所需 permissions 声明（nil = 无需声明；"__log" 为内部日志通道）
     static let requiredPermissions: [String: String] = [
         "copyText": "clipboard",
         "readClipboard": "clipboard",
+        "readImage": "clipboard",
+        "copyImage": "clipboard",
         "dbGet": "storage",
         "dbSet": "storage",
         "dbRemove": "storage",
+        "dbList": "storage",
+        "dbClear": "storage",
         "notify": "notify",
+        "fetch": "network",
+        "ocr": "ocr",
+        "llmChat": "llm",
     ]
 }
 
-/// 单次插件会话：一个 WKWebView + 消息处理 + 事件推送。
-/// 由 PluginRunnerView 的生命周期创建，随其销毁关闭
+// MARK: - 插件会话（一个 WKWebView 的完整生命周期）
+
+/// 单次插件会话：WKWebView + 消息处理 + 事件推送。
+/// 由 PluginWebViewRep 的生命周期创建，随其销毁关闭
 final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let plugin: InstalledPlugin
     private let db: PluginDB
@@ -260,6 +405,11 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     var onExpendHeight: ((CGFloat) -> Void)?
     /// 尺寸回调（setWindowSize → 宽高同时生效）
     var onWindowSize: ((CGFloat, CGFloat) -> Void)?
+    /// 是否登记进 PluginRuntime（面板内会话 true；独立窗口会话 false，
+    /// 独立窗口自己管理生命周期）
+    var registersInRuntime = true
+    /// 独立窗口会话的进入上下文（面板内会话从启动台取，不需要）
+    var standaloneContext: (keyword: String, payload: String)?
 
     init(plugin: InstalledPlugin) {
         self.plugin = plugin
@@ -267,7 +417,7 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         super.init()
     }
 
-    // MARK: - WebView 装配（PluginRunnerView 的 Representable 调用）
+    // MARK: - WebView 装配
 
     /// 构建配置：user script 与消息 handler 必须在 WKWebView 初始化**之前**
     /// 加进 configuration——`WKWebView.configuration` 返回的是副本，创建后
@@ -291,6 +441,8 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         webView.navigationDelegate = self
         // 透明背景：页面透出面板材质（插件卡片自绘底色）
         webView.underPageBackgroundColor = .clear
+        // 开发者可在 Safari「开发」菜单直接调试本 WebView（设置页开关）
+        webView.isInspectable = UserDefaults.standard.bool(forKey: "plugin.devTools")
         // 文件读取权限限定在插件目录内
         webView.loadFileURL(plugin.entryURL, allowingReadAccessTo: plugin.directory)
     }
@@ -302,10 +454,12 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         contentController = nil
         webView?.navigationDelegate = nil
         webView = nil
-        PluginRuntime.shared.sessionClosed(self)
+        if registersInRuntime {
+            PluginRuntime.shared.sessionClosed(self)
+        }
     }
 
-    // MARK: - 事件推送（输入变化 / 回车 / 首帧补推）
+    // MARK: - 事件推送
 
     @MainActor
     func pushQuery(_ query: String, keyword: String) {
@@ -317,18 +471,76 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         evaluateJS("window.__imacEnter()")
     }
 
+    /// 进入插件（v2 生命周期；query 即启动台传参）
+    @MainActor
+    func pushPluginEnter(keyword: String, payload: String) {
+        let ctx = ["keyword": keyword, "payload": payload]
+        guard let data = try? JSONSerialization.data(withJSONObject: ctx),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluateJS("window.__imacPluginEnter(\(jsValue(json)))")
+    }
+
+    @MainActor
+    func pushPluginOut() {
+        evaluateJS("window.__imacPluginOut()")
+    }
+
+    @MainActor
+    func pushShow() {
+        evaluateJS("window.__imacShow()")
+    }
+
+    @MainActor
+    func pushHide() {
+        evaluateJS("window.__imacHide()")
+    }
+
+    @MainActor
+    func pushSubInput(_ text: String) {
+        evaluateJS("window.__imacSubInput(\(jsValue(text)))")
+    }
+
     /// 重新加载入口页（会话与存储保持，页面全刷新）
     @MainActor
     func reload() {
+        PluginRuntime.shared.reportPageError(nil)
         webView?.loadFileURL(plugin.entryURL, allowingReadAccessTo: plugin.directory)
     }
 
-    /// 页面加载完成：补推当前查询（onQuery 注册可能晚于首次推送）
+    /// 页面加载完成：进入生命周期 + 补推当前查询（订阅可能晚于首推）。
+    /// 面板内会话取启动台上下文；独立窗口会话取弹窗时快照的上下文
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
-            if let context = LauncherModule.shared.currentPluginContext() {
+            if self.registersInRuntime {
+                PluginRuntime.shared.reportPageError(nil)
+                guard let context = LauncherModule.shared.currentPluginContext() else { return }
+                self.pushPluginEnter(keyword: context.keyword, payload: context.query)
+                self.pushShow()
                 self.pushQuery(context.query, keyword: context.keyword)
+            } else if let ctx = self.standaloneContext {
+                self.pushPluginEnter(keyword: ctx.keyword, payload: ctx.payload)
+                self.pushQuery(ctx.payload, keyword: ctx.keyword)
             }
+        }
+    }
+
+    /// 加载失败（入口不存在/目录被移走等）→ runner 内联错误卡
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        Task { @MainActor in
+            guard self.registersInRuntime else { return }
+            PluginRuntime.shared.reportPageError(error.localizedDescription)
+        }
+    }
+
+    /// WebContent 进程崩溃（内存压力等）：自愈重载，用户无感
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Task { @MainActor in
+            PluginRuntime.shared.appendLog(level: "host", message: "WebContent 进程终止，自动重载")
+            self.reload()
         }
     }
 
@@ -367,6 +579,14 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         else { return }
         let args = body["args"] as? [Any] ?? []
 
+        // 内部日志通道（console/异常转发，不走 Promise）
+        if method == "__log" {
+            let level = args.first as? String ?? "log"
+            let text = args.count > 1 ? args[1] as? String ?? "" : ""
+            PluginRuntime.shared.appendLog(level: level, message: "[\(plugin.name)] \(text)")
+            return
+        }
+
         // 权限校验：未声明的能力直接拒绝（manifest.permissions）
         if let required = PluginBridge.requiredPermissions[method],
            !plugin.manifest.permissions.contains(required) {
@@ -390,12 +610,24 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             }
             resolve(seq, ok: true, payload: nil)
 
+        case "subInput":
+            // placeholder 为 null/空 = 移除二级输入框
+            let placeholder = args.first.flatMap { $0 as? String }
+            if registersInRuntime {
+                PluginRuntime.shared.requestSubInput(
+                    placeholder: (placeholder?.isEmpty == false) ? placeholder : nil
+                )
+            }
+            resolve(seq, ok: true, payload: nil)
+
         case "outPlugin":
             resolve(seq, ok: true, payload: nil)
+            guard registersInRuntime else { return }
             PluginRuntime.shared.closeActiveSession()
 
         case "hide":
             resolve(seq, ok: true, payload: nil)
+            guard registersInRuntime else { return }
             PluginRuntime.shared.closeActiveSession()
             LauncherModule.shared.hide()
 
@@ -412,6 +644,28 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             let text = NSPasteboard.general.string(forType: .string)
             resolve(seq, ok: true, payload: ["value": text ?? ""])
 
+        case "copyImage":
+            // base64 PNG → 剪贴板（截图/拼图类插件回写）
+            if let b64 = args.first as? String,
+               let data = Data(base64Encoded: b64),
+               let image = NSImage(data: data) {
+                ClipboardMonitor.shared.performProgrammaticWrite {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([image])
+                }
+                resolve(seq, ok: true, payload: nil)
+            } else {
+                resolve(seq, ok: false, payload: ["error": "无效的图片 base64"])
+            }
+
+        case "readImage":
+            // 剪贴板图片 → {base64(PNG), width, height}；无图片 value=null
+            if let image = NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage {
+                resolve(seq, ok: true, payload: ["value": encodeClipboardImage(image)])
+            } else {
+                resolve(seq, ok: true, payload: ["value": NSNull()])
+            }
+
         case "dbGet":
             let key = args.first as? String ?? ""
             resolve(seq, ok: true, payload: ["value": db.get(key) ?? NSNull()])
@@ -424,6 +678,13 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
         case "dbRemove":
             db.remove(args.first as? String ?? "")
+            resolve(seq, ok: true, payload: nil)
+
+        case "dbList":
+            resolve(seq, ok: true, payload: ["keys": db.keys()])
+
+        case "dbClear":
+            db.clear()
             resolve(seq, ok: true, payload: nil)
 
         case "notify":
@@ -442,9 +703,172 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 resolve(seq, ok: false, payload: ["error": "仅支持 http/https 链接"])
             }
 
+        case "fetch":
+            fetchProxy(
+                seq: seq,
+                url: args.first as? String ?? "",
+                opts: (args.count > 1 ? args[1] as? [String: Any] : nil) ?? [:]
+            )
+
+        case "ocr":
+            ocrProxy(seq: seq, base64: args.first as? String ?? "")
+
+        case "llmChat":
+            llmProxy(seq: seq, prompt: args.first as? String ?? "", system: args.count > 1 ? args[1] as? String : nil)
+
         default:
             resolve(seq, ok: false, payload: ["error": "未知方法：\(method)"])
         }
+    }
+
+    // MARK: - fetch 白名单代理（绕 CORS：原生 URLSession 执行）
+
+    @MainActor
+    private func fetchProxy(seq: Int, url rawURL: String, opts: [String: Any]) {
+        guard let url = URL(string: rawURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host else {
+            resolve(seq, ok: false, payload: ["error": "仅支持 http/https"])
+            return
+        }
+        guard Self.hostAllowed(host, allowlist: plugin.manifest.allowNetwork) else {
+            resolve(seq, ok: false, payload: ["error": "域名不在 allowNetwork 白名单：\(host)"])
+            return
+        }
+        let method = (opts["method"] as? String ?? "GET").uppercased()
+        let headers = (opts["headers"] as? [String: String]) ?? [:]
+        let body = opts["body"] as? String
+
+        Task { [weak self] in
+            guard let self else { return }
+            let result: [String: Any] = await withCheckedContinuation { continuation in
+                Task.detached(priority: .userInitiated) {
+                    var request = URLRequest(url: url)
+                    request.httpMethod = method
+                    request.timeoutInterval = 20
+                    for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+                    if let body { request.httpBody = Data(body.utf8) }
+                    let semaphore = DispatchSemaphore(value: 0)
+                    var box: [String: Any] = [:]
+                    URLSession.shared.dataTask(with: request) { data, response, error in
+                        defer { semaphore.signal() }
+                        if let error {
+                            box = ["error": error.localizedDescription]
+                            return
+                        }
+                        guard let http = response as? HTTPURLResponse else {
+                            box = ["error": "非 HTTP 响应"]
+                            return
+                        }
+                        var payload: [String: Any] = [
+                            "status": http.statusCode,
+                            "headers": http.allHeaderFields.mapValues { "\($0)" },
+                        ]
+                        if let data {
+                            if let text = String(data: data, encoding: .utf8) {
+                                payload["body"] = text
+                            } else {
+                                payload["body"] = data.base64EncodedString()
+                                payload["isBase64"] = true
+                            }
+                        }
+                        box = payload
+                    }.resume()
+                    semaphore.wait()
+                    continuation.resume(returning: box)
+                }
+            }
+            await MainActor.run {
+                self.resolve(seq, ok: result["error"] == nil, payload: result)
+            }
+        }
+    }
+
+    /// 白名单匹配：精确命中或 "*.example.com" 子域通配
+    private static func hostAllowed(_ host: String, allowlist: [String]) -> Bool {
+        let lowered = host.lowercased()
+        for rule in allowlist {
+            let r = rule.lowercased()
+            if r == lowered { return true }
+            if r.hasPrefix("*.") {
+                let suffix = r.dropFirst(1) // ".example.com"
+                if lowered.hasSuffix(suffix) && lowered.count > suffix.count { return true }
+            }
+        }
+        return false
+    }
+
+    // MARK: - OCR / LLM
+
+    @MainActor
+    private func ocrProxy(seq: Int, base64: String) {
+        guard let data = Data(base64Encoded: base64) else {
+            resolve(seq, ok: false, payload: ["error": "无效的 base64"])
+            return
+        }
+        Task { [weak self] in
+            let text = await OCRService.recognizeText(in: data) ?? ""
+            await MainActor.run {
+                self?.resolve(seq, ok: true, payload: ["text": text])
+            }
+        }
+    }
+
+    @MainActor
+    private func llmProxy(seq: Int, prompt: String, system: String?) {
+        let client = LLMClient()
+        guard client.isConfigured else {
+            resolve(seq, ok: false, payload: ["error": "LLM 未配置 API Key（系统维护 → AI 设置）"])
+            return
+        }
+        Task { [weak self] in
+            do {
+                let reply = try await client.chat(
+                    messages: [.init(role: "user", content: prompt)],
+                    system: system,
+                    timeout: 60
+                )
+                await MainActor.run {
+                    self?.resolve(seq, ok: true, payload: ["text": reply])
+                }
+            } catch {
+                await MainActor.run {
+                    self?.resolve(seq, ok: false, payload: ["error": error.localizedDescription])
+                }
+            }
+        }
+    }
+
+    /// 剪贴板图片 → PNG base64 + 尺寸（lockFocus 栅格化保证可编码）
+    @MainActor
+    private func encodeClipboardImage(_ image: NSImage) -> [String: Any] {
+        let size = image.size
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(1, Int(size.width)),
+            pixelsHigh: max(1, Int(size.height)),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let rep else { return [:] }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.current = nil
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return [:] }
+        return [
+            "base64": png.base64EncodedString(),
+            "width": Int(size.width),
+            "height": Int(size.height),
+        ]
     }
 
     /// 回填 JS Promise：window.__imacResolve(seq, ok, payload)

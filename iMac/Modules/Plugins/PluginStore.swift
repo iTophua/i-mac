@@ -104,18 +104,72 @@ final class PluginStore: ObservableObject {
 
     // MARK: - 安装 / 卸载
 
-    /// 从文件夹安装：复制进安装目录（id 冲突覆盖 = 升级）
+    /// 预读清单（安装确认弹窗展示用；目录无效返回 nil）
+    static func loadManifest(at directory: URL) -> PluginManifest? {
+        let url = directory.appendingPathComponent("plugin.json")
+        guard let data = try? Data(contentsOf: url),
+              let manifest = try? JSONDecoder().decode(PluginManifest.self, from: data)
+        else { return nil }
+        return manifest
+    }
+
+    /// 解包 .imacpkg / .zip 到临时目录（ditto 解压）。返回暂存目录，
+    /// 随后 locatePluginDir 找插件根
+    static func unpackPackage(_ archive: URL) throws -> URL {
+        let staging = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imac-pkg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", archive.path, staging.path]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw PluginError.invalidPackage
+        }
+        return staging
+    }
+
+    /// 在解包目录里定位插件根（plugin.json 所在层：根目录或某个子目录，
+    /// 自动跳过 __MACOSX 等 zip 杂项）
+    static func locatePluginDir(in root: URL) -> URL? {
+        if loadManifest(at: root) != nil { return root }
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) else { return nil }
+        let dirs = children.filter { child in
+            guard !child.lastPathComponent.hasPrefix("__"),
+                  !child.lastPathComponent.hasPrefix("."),
+                  let values = try? child.resourceValues(forKeys: [.isDirectoryKey])
+            else { return false }
+            return values.isDirectory == true
+        }
+        return dirs.first { loadManifest(at: $0) != nil }
+    }
+
+    /// 从文件夹安装：复制进安装目录（id 冲突覆盖 = 升级）。
+    /// 调用方（设置页）应先做权限确认——store 只管落盘
     func install(from source: URL) throws {
-        guard let plugin = loadPlugin(at: source, isDev: false) else {
+        try installStaged(from: source)
+    }
+
+    /// 解包/选定目录的统一落盘
+    func installStaged(from pluginDir: URL) throws {
+        guard let manifest = Self.loadManifest(at: pluginDir) else {
             throw PluginError.invalidManifest
         }
+        // 版本协商：包要求的 API 比宿主新 → 拒绝安装（提示升级宿主）
+        guard manifest.apiVersion <= PluginAPI.current else {
+            throw PluginError.apiTooNew(manifest.apiVersion)
+        }
         let fm = FileManager.default
-        let dest = Self.installRoot.appendingPathComponent(plugin.id, isDirectory: true)
+        let dest = Self.installRoot.appendingPathComponent(manifest.id, isDirectory: true)
         try fm.createDirectory(at: Self.installRoot, withIntermediateDirectories: true)
         if fm.fileExists(atPath: dest.path) {
             try fm.removeItem(at: dest)
         }
-        try fm.copyItem(at: source, to: dest)
+        try fm.copyItem(at: pluginDir, to: dest)
         rescan()
     }
 
@@ -136,8 +190,18 @@ final class PluginStore: ObservableObject {
 
     enum PluginError: LocalizedError {
         case invalidManifest
+        case invalidPackage
+        case apiTooNew(Int)
+
         var errorDescription: String? {
-            "所选文件夹缺少有效的 plugin.json（或入口文件不存在）"
+            switch self {
+            case .invalidManifest:
+                return "缺少有效的 plugin.json（或入口文件不存在）"
+            case .invalidPackage:
+                return "无法解压安装包（不是有效的 .imacpkg / .zip）"
+            case .apiTooNew(let version):
+                return "该插件需要插件 API v\(version)，当前宿主为 v\(PluginAPI.current)，请先升级 iMac"
+            }
         }
     }
 

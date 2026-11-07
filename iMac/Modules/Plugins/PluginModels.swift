@@ -1,6 +1,15 @@
 import AppKit
 import Foundation
 
+/// 宿主当前实现的桥 API 大版本。plugin.json 的 apiVersion 大于此值时
+/// 拒绝打开（一次性弹窗说明，避免插件在未知 API 上行为错乱）。
+/// v1：onQuery/onEnter/尺寸/剪贴板/db/notify/shellOpen
+/// v2：+生命周期(enter/out/show/hide)、subInput、fetch 白名单代理、
+///     OCR/LLM、图片剪贴板、dbList/dbClear、console 捕获
+enum PluginAPI {
+    static let current = 2
+}
+
 /// 插件声明的命令入口：每个命令在启动台命令面板单独成一条
 /// （多工具插件用它把每个工具都变成一个可搜/可导航的入口）
 struct PluginCommandSpec: Codable, Hashable {
@@ -77,6 +86,11 @@ struct PluginManifest: Codable, Hashable {
     let permissions: [String]
     /// 首选窗口尺寸（启动台自适应；插件内还可 imac.setWindowSize 动态改）
     let window: PluginWindowSize?
+    /// 需要的桥 API 大版本（缺省 1 = 最初版；宿主低于此值拒绝打开）
+    let apiVersion: Int
+    /// fetch 允许访问的域名白名单（支持 "*.example.com" 子域通配）。
+    /// 需配合 permissions 里的 "network"，安装时一并展示
+    let allowNetwork: [String]
     /// 命令入口（每个在启动台命令面板单独成条；空 = 只有插件整体一个入口）
     let commands: [PluginCommandSpec]
 
@@ -95,6 +109,8 @@ struct PluginManifest: Codable, Hashable {
         permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
         window = try c.decodeIfPresent(PluginWindowSize.self, forKey: .window)
         commands = try c.decodeIfPresent([PluginCommandSpec].self, forKey: .commands) ?? []
+        apiVersion = try c.decodeIfPresent(Int.self, forKey: .apiVersion) ?? 1
+        allowNetwork = try c.decodeIfPresent([String].self, forKey: .allowNetwork) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -111,11 +127,13 @@ struct PluginManifest: Codable, Hashable {
         try c.encode(permissions, forKey: .permissions)
         try c.encodeIfPresent(window, forKey: .window)
         try c.encode(commands, forKey: .commands)
+        try c.encode(apiVersion, forKey: .apiVersion)
+        try c.encode(allowNetwork, forKey: .allowNetwork)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, version, description, author, main
-        case keywords, symbol, icon, permissions, window, commands
+        case keywords, symbol, icon, permissions, window, commands, apiVersion, allowNetwork
     }
 
     /// 图标（SF Symbol 优先，其次 icon 文件，最后拼图兜底）

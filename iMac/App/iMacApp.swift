@@ -89,6 +89,19 @@ final class iMacAppDelegate: AppDelegate {
         }
 
         let imacURLs = deduped.filter { $0.scheme == "imac" }
+        // 双击 .imacpkg / .zip 插件包（Finder 关联打开）：解包 + 权限确认安装。
+        // 插件模块停用时忽略（无安装去向）
+        let packageURL = deduped.first { url in
+            guard url.isFileURL else { return false }
+            let ext = url.pathExtension.lowercased()
+            return ext == "imacpkg" || ext == "zip"
+        }
+        if let packageURL, PluginStore.shared.moduleEnabled {
+            Task { @MainActor in
+                PluginPackageInstaller.confirmAndInstall(packageURL)
+            }
+        }
+
         for url in imacURLs {
             let host = url.host ?? url.pathComponents.dropFirst().first ?? ""
             let commandID = host.replacingOccurrences(of: "-", with: ".")

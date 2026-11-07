@@ -272,6 +272,22 @@ final class LauncherModule: AppModule {
         return (viewModel?.query ?? "", viewModel?.activeKeyword ?? "")
     }
 
+    /// 把激活插件弹成独立窗口：携带当前关键字/参数开新会话；
+    /// 面板内会话收掉（回启动台列表）并隐藏面板——"从启动台拎出去"
+    func popOutActivePlugin() {
+        guard let plugin = viewModel?.activePlugin else { return }
+        let keyword = viewModel?.activeKeyword ?? ""
+        let payload = viewModel?.query ?? ""
+        PluginPopoutController.shared.popOut(
+            plugin: plugin,
+            keyword: keyword,
+            payload: payload,
+            from: panel?.frame
+        )
+        PluginRuntime.shared.closeActiveSession()
+        hide()
+    }
+
     private func removeOutsideClickMonitor() {
         outsideMonitors.forEach { NSEvent.removeMonitor($0) }
         outsideMonitors.removeAll()

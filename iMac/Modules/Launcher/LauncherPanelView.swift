@@ -37,7 +37,8 @@ struct LauncherPanelView: View {
                     viewModel: viewModel,
                     plugin: plugin,
                     keyword: viewModel.activeKeyword,
-                    onLayoutStateChanged: notifyLayoutChange
+                    onLayoutStateChanged: notifyLayoutChange,
+                    onPopOut: { LauncherModule.shared.popOutActivePlugin() }
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
             } else if isSearching {
