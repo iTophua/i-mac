@@ -368,6 +368,7 @@ enum PluginBridge {
         readImage: function() { return __imacCall('readImage', []); },          // permissions:["clipboard"]
         copyImage: function(base64) { return __imacCall('copyImage', [base64]); }, // permissions:["clipboard"]
         pickColor: function() { return __imacCall('pickColor', []); },        // 屏幕取色（放大镜取色器）
+        localIPs: function() { return __imacCall('localIPs', []); },       // 本机网卡地址（getifaddrs）
         // 二维码（CoreImage 原生，无需权限）：生成 PNG / 识别图中内容
         qrGenerate: function(text, opts) { return __imacCall('qrGenerate', [text, opts || {}]); },
         qrDetect: function(base64) { return __imacCall('qrDetect', [base64]); },
@@ -759,6 +760,33 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             } else {
                 resolve(seq, ok: true, payload: ["value": NSNull()])
             }
+
+        case "localIPs":
+            // getifaddrs 枚举本机网卡（过滤 lo0 与 IPv6 链路本地 fe80::），
+            // 无需权限——读的是自己的接口信息
+            var interfaces: [[String: Any]] = []
+            var ifaddr: UnsafeMutablePointer<ifaddrs>?
+            if getifaddrs(&ifaddr) == 0 {
+                var cursor = ifaddr
+                while let current = cursor {
+                    let info = current.pointee
+                    defer { cursor = info.ifa_next }
+                    guard let sa = info.ifa_addr else { continue }
+                    let family = Int32(sa.pointee.sa_family)
+                    guard family == AF_INET || family == AF_INET6 else { continue }
+                    let name = String(cString: info.ifa_name)
+                    guard name != "lo0" else { continue }
+                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(NI_MAXHOST), nil, 0, NI_NUMERICHOST) == 0 else {
+                        continue
+                    }
+                    let addr = String(cString: host)
+                    if family == AF_INET6 && addr.lowercased().hasPrefix("fe80") { continue }
+                    interfaces.append(["name": name, "addr": addr, "v6": family == AF_INET6])
+                }
+                freeifaddrs(ifaddr)
+            }
+            resolve(seq, ok: true, payload: ["interfaces": interfaces])
 
         case "pickColor":
             // 系统放大镜取色器：点击取色 / Esc 取消；无需屏幕录制权限
