@@ -108,8 +108,22 @@ final class LauncherModule: AppModule {
             self.panel = panel
         }
 
-        // 屏幕上部 1/3 居中
-        if let screen = ScreenPicker.preferred() {
+        // 恢复插件态判定提前：位置策略依赖它
+        let restoringPlugin = viewModel?.activePlugin != nil
+
+        if restoringPlugin, let panel {
+            // 恢复插件态：**保留隐藏前的窗口位置**（只 clamp 回当前屏幕可视
+            // 区）。此前按"上部 1/3 居中"公式重算——插件面板比普通启动台高，
+            // 公式把顶边抬高，每次"隐藏→重进"位置都向顶部漂移
+            let visible = (ScreenPicker.preferred() ?? NSScreen.main)?.visibleFrame ?? panel.frame
+            var origin = panel.frame.origin
+            origin.x = min(max(origin.x, visible.minX + 8),
+                           max(visible.maxX - panel.frame.width - 8, visible.minX + 8))
+            origin.y = min(max(origin.y, visible.minY + 20),
+                           max(visible.maxY - panel.frame.height - 8, visible.minY + 20))
+            panel.setFrameOrigin(origin)
+        } else if let screen = ScreenPicker.preferred() {
+            // 普通呼出：屏幕上部 1/3 居中
             let frame = screen.visibleFrame
             let size = panel?.contentView?.fittingSize ?? CGSize(width: 680, height: 420)
             let x = frame.midX - size.width / 2
@@ -119,9 +133,8 @@ final class LauncherModule: AppModule {
 
         // 呼出重置：清上次会话残留（展开态/搜索词/键盘域），保证
         // "所见列表 = 键盘选中域"（VM/视图常驻，onAppear 不会再触发）。
-        // **唯一例外**：上次是被"点面板外"藏起来的插件态——此时会话
-        // 仍在，原样恢复（插件、当前工具、输入都保持），符合"隐藏不是退出"
-        let restoringPlugin = viewModel?.activePlugin != nil
+        // **唯一例外**：恢复插件态——会话仍在，原样恢复（插件、当前
+        // 工具、输入都保持），符合"隐藏不是退出"
         if !restoringPlugin {
             viewModel?.resetForAppearance()
             viewModel?.resetToken += 1 // 每次打开重置为默认收起态
