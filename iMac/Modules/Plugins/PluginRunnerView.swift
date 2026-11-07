@@ -117,17 +117,17 @@ struct PluginRunnerView: View {
             }
             .buttonStyle(.plain)
             .help("弹出为独立窗口")
-            if plugin.isDev {
-                Button {
-                    reloadPlugin()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11))
-                        .foregroundStyle(CMM.textSub)
-                }
-                .buttonStyle(.plain)
-                .help("重载插件")
+            // 重载对所有插件可见（不只开发态）：手动同步文件/升级后无需
+            // 重进；开发态另有文件监听的「检测到改动」提示
+            Button {
+                reloadPlugin()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CMM.textSub)
             }
+            .buttonStyle(.plain)
+            .help("重载插件")
         }
         .padding(.horizontal, DS.Space.s4)
         .padding(.vertical, DS.Space.s2)

@@ -40,13 +40,15 @@ final class PluginStore: ObservableObject {
         var found: [InstalledPlugin] = []
         var seen = Set<String>()
 
-        // 安装目录：每个子目录一份 plugin.json
-        found.append(contentsOf: scanDirectory(Self.installRoot, isDev: false, seen: &seen))
-        // 开发目录：把仓库的 plugins/ 加进来即可一键加载全部（一层子目录）
+        // 开发目录**优先**：同 id 时遮蔽安装副本——你正在开发迭代它，
+        // 装过的旧 .imacpkg 不该悄悄挡住源码目录（曾导致热重载按钮
+        // 消失、权限声明停留在旧版）
         for devPath in devPaths {
             let url = URL(fileURLWithPath: devPath)
             found.append(contentsOf: scanDirectory(url, isDev: true, seen: &seen))
         }
+        // 安装目录补齐开发目录没有的 id
+        found.append(contentsOf: scanDirectory(Self.installRoot, isDev: false, seen: &seen))
 
         plugins = found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         refreshCommands()
