@@ -762,31 +762,7 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             }
 
         case "localIPs":
-            // getifaddrs 枚举本机网卡（过滤 lo0 与 IPv6 链路本地 fe80::），
-            // 无需权限——读的是自己的接口信息
-            var interfaces: [[String: Any]] = []
-            var ifaddr: UnsafeMutablePointer<ifaddrs>?
-            if getifaddrs(&ifaddr) == 0 {
-                var cursor = ifaddr
-                while let current = cursor {
-                    let info = current.pointee
-                    defer { cursor = info.ifa_next }
-                    guard let sa = info.ifa_addr else { continue }
-                    let family = Int32(sa.pointee.sa_family)
-                    guard family == AF_INET || family == AF_INET6 else { continue }
-                    let name = String(cString: info.ifa_name)
-                    guard name != "lo0" else { continue }
-                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(NI_MAXHOST), nil, 0, NI_NUMERICHOST) == 0 else {
-                        continue
-                    }
-                    let addr = String(cString: host)
-                    if family == AF_INET6 && addr.lowercased().hasPrefix("fe80") { continue }
-                    interfaces.append(["name": name, "addr": addr, "v6": family == AF_INET6])
-                }
-                freeifaddrs(ifaddr)
-            }
-            resolve(seq, ok: true, payload: ["interfaces": interfaces])
+            resolve(seq, ok: true, payload: ["interfaces": Self.localInterfaces()])
 
         case "pickColor":
             // 系统放大镜取色器：点击取色 / Esc 取消；无需屏幕录制权限
@@ -955,6 +931,90 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 }
             }
         }
+    }
+
+    /// 枚举本机网卡（去噪 + 主网卡标记），无需权限——读的是自身接口
+    /// 噪音过滤：lo0 回环、IPv6 fe80 链路本地与 fc/fd ULA、IPv4 169.254
+    /// 链路本地（awdl0 等）——这些不是可用的内网地址，混进来只会误导
+    @MainActor
+    static func localInterfaces() -> [[String: Any]] {
+        let primary = primaryIPv4()
+        var interfaces: [[String: Any]] = []
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0 else { return [] }
+        defer { freeifaddrs(ifaddr) }
+
+        var cursor = ifaddr
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            let info = current.pointee
+            guard let sa = info.ifa_addr else { continue }
+            let family = Int32(sa.pointee.sa_family)
+            guard family == AF_INET || family == AF_INET6 else { continue }
+            let name = String(cString: info.ifa_name)
+            guard name != "lo0" else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(NI_MAXHOST), nil, 0, NI_NUMERICHOST) == 0 else {
+                continue
+            }
+            let addr = String(cString: host)
+            if family == AF_INET {
+                if addr.hasPrefix("169.254.") { continue }
+            } else {
+                // IPv6 只保留全局单播 2000::/3（首段 0x2000-0x3fff）
+                if let first = Int(addr.split(separator: ":").first ?? "", radix: 16),
+                   (0x2000...0x3fff).contains(first) {
+                    // 保留
+                } else {
+                    continue
+                }
+            }
+            interfaces.append([
+                "name": name,
+                "addr": addr,
+                "v6": family == AF_INET6,
+                "primary": addr == primary,
+            ])
+        }
+        // 主网卡最前，其余保持系统顺序
+        interfaces.sort { (lhs: [String: Any], rhs: [String: Any]) in
+            let lp = lhs["primary"] as? Bool ?? false
+            let rp = rhs["primary"] as? Bool ?? false
+            return lp && !rp
+        }
+        return interfaces
+    }
+
+    /// 主网卡 IPv4：UDP connect 外网地址（不发包）后读本地套接字地址——
+    /// 走默认路由的出口 IP，VPN 启用时返回的是 VPN 出口（与系统行为一致）
+    static func primaryIPv4() -> String? {
+        let sock = socket(AF_INET, SOCK_DGRAM, 0)
+        guard sock >= 0 else { return nil }
+        defer { Darwin.close(sock) }
+        var remote = sockaddr_in()
+        remote.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        remote.sin_family = sa_family_t(AF_INET)
+        remote.sin_port = in_port_t(53).bigEndian
+        guard inet_pton(AF_INET, "8.8.8.8", &remote.sin_addr) == 1 else { return nil }
+        let connected = withUnsafePointer(to: &remote) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                connect(sock, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+        var local = sockaddr_in()
+        var localLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &local) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                getsockname(sock, sa, &localLen)
+            }
+        }
+        guard named == 0, local.sin_family == sa_family_t(AF_INET) else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard inet_ntop(AF_INET, &local.sin_addr, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil else {
+            return nil
+        }
+        return String(cString: buffer)
     }
 
     /// CoreImage 生成二维码 → PNG base64 + 尺寸
