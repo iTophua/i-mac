@@ -31,6 +31,7 @@ final class LiveTextPanelController: NSObject {
     private var container: LiveTextContainerView?
     private var coordinator: LiveTextCoordinator?
     private var keyMonitor: Any?
+    private var rightClickMonitor: Any?
     private weak var parentWindow: NSWindow?
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -95,6 +96,7 @@ final class LiveTextPanelController: NSObject {
         panel.orderFrontRegardless()
         shotLog("OCR 浮层：rect=\(screenRect) level=\(panel.level.rawValue) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible))")
         installKeyMonitor()
+        installRightClickMonitor()
     }
 
     /// 关闭浮层（幂等）
@@ -104,6 +106,7 @@ final class LiveTextPanelController: NSObject {
 
     private func teardown(notify: Bool) {
         removeKeyMonitor()
+        removeRightClickMonitor()
         guard let panel else { return }
         if let overlay = container?.overlay {
             LiveTextSession.detach(overlay)
@@ -145,6 +148,28 @@ final class LiveTextPanelController: NSObject {
     private func removeKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+    }
+
+    /// 右键：不用 Live Text 自带菜单（英文 Copy/Look Up，且没有整段复制），
+    /// 拦截后弹我们自己的中文菜单
+    private func installRightClickMonitor() {
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            guard let self,
+                  let panel = self.panel,
+                  event.window === panel,
+                  let container = self.container,
+                  let coordinator = self.coordinator
+            else { return event }
+            let point = container.overlay.convert(event.locationInWindow, from: nil)
+            let menu = coordinator.makeContextMenu(at: point)
+            NSMenu.popUpContextMenu(menu, with: event, for: container.overlay)
+            return nil
+        }
+    }
+
+    private func removeRightClickMonitor() {
+        if let rightClickMonitor { NSEvent.removeMonitor(rightClickMonitor) }
+        rightClickMonitor = nil
     }
 }
 
@@ -360,63 +385,47 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
         for event: NSEvent,
         atPoint point: CGPoint
     ) -> NSMenu {
-        // 「只复制这一行」：命中点先换算成归一化坐标，找包含它的识别行
+        // 系统 Live Text 自带的菜单（Copy/Look Up…）不满足需求，
+        // 统一换成我们自己的中文菜单（点菜单/局部复制/翻译）
+        makeContextMenu(at: point)
+    }
+
+    /// 构建右键菜单（浮层的 rightMouseDown 监听直接调用；也作为
+    /// VisionKit 菜单回调的返回）
+    func makeContextMenu(at point: CGPoint) -> NSMenu {
+        let menu = NSMenu()
         pendingLineText = nil
-        if let line = line(at: point, in: overlayView) {
+        // 「只复制这一段」：命中点换算成归一化坐标，找包含它的识别行
+        if let overlay = container?.overlay, let line = line(at: point, in: overlay) {
             pendingLineText = line.text
             let preview = line.text.count > 14
                 ? String(line.text.prefix(14)) + "…"
                 : line.text
-            let item = NSMenuItem(
-                title: "拷贝这一段：\(preview)",
-                action: #selector(copyLineAction),
-                keyEquivalent: ""
-            )
-            item.target = self
-            menu.insertItem(item, at: 0)
-            menu.insertItem(.separator(), at: 1)
+            menu.addItem(makeItem("拷贝这一段：\(preview)", action: #selector(copyLineAction)))
+            menu.addItem(.separator())
         }
-
-        for item in menu.items {
-            switch item.title {
-            case "Copy": item.title = "拷贝选中文字"
-            case "Select All": item.title = "全选文字"
-            case "Translate": item.title = "翻译选中文字"
-            case "Look Up": item.title = "查询"
-            default: break
-            }
+        guard let overlay = container?.overlay, !overlay.text.isEmpty else {
+            shotLog("OCR 取词：菜单（无文本）")
+            return menu
         }
-        guard !overlayView.text.isEmpty else { return menu }
-
-        let hasCopyItem = menu.items.contains {
-            ["Copy", "拷贝", "拷贝选中文字"].contains($0.title)
+        if overlay.hasActiveTextSelection, !overlay.selectedText.isEmpty {
+            menu.addItem(makeItem("拷贝选中文字", action: #selector(copySelectionAction)))
         }
-        let selected = overlayView.selectedText
-        if !hasCopyItem, !selected.isEmpty {
-            let copySelection = NSMenuItem(
-                title: "拷贝选中文字",
-                action: #selector(copySelectionAction),
-                keyEquivalent: ""
-            )
-            copySelection.target = self
-            menu.addItem(copySelection)
-        }
-        let copyAll = NSMenuItem(
-            title: "拷贝全部文字",
-            action: #selector(copyAllAction),
-            keyEquivalent: ""
-        )
-        copyAll.target = self
-        menu.addItem(copyAll)
-        let translate = NSMenuItem(
-            title: overlayView.hasActiveTextSelection ? "翻译选中文字" : "翻译全部文字",
-            action: #selector(translateAction),
-            keyEquivalent: ""
-        )
-        translate.target = self
-        menu.addItem(translate)
+        menu.addItem(makeItem("拷贝全部文字", action: #selector(copyAllAction)))
+        menu.addItem(makeItem("全选文字", action: #selector(selectAllAction)))
+        menu.addItem(.separator())
+        menu.addItem(makeItem(
+            overlay.hasActiveTextSelection ? "翻译选中文字" : "翻译全部文字",
+            action: #selector(translateAction)
+        ))
         shotLog("OCR 取词：菜单项 \(menu.items.map(\.title))")
         return menu
+    }
+
+    private func makeItem(_ title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
     }
 
     /// 命中测试：overlay 未翻转（原点左下），Vision 包围盒同坐标系
@@ -432,6 +441,11 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
             .filter { $0.normalizedRect.insetBy(dx: -0.003, dy: -0.002).contains(normalized) }
             .min { $0.normalizedRect.width * $0.normalizedRect.height
                 < $1.normalizedRect.width * $1.normalizedRect.height }
+    }
+
+    @objc private func selectAllAction() {
+        guard let overlay = container?.overlay, !overlay.text.isEmpty else { return }
+        overlay.selectedRanges = [overlay.text.startIndex..<overlay.text.endIndex]
     }
 
     @objc private func copyLineAction() {
