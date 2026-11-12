@@ -311,9 +311,10 @@ extension ScreenshotEditorView {
         onDismiss()
     }
 
-    /// OCR：进入「图内取词」态——成图铺底，Live Text 在图中高亮文字，
-    /// 鼠标拖选、右键复制/翻译；再点按钮或 Esc 退出（不退出截图，
-    /// 可继续标注/导出）。分析在 LiveTextImageView 内部完成，回调回填状态
+    /// OCR：弹出「图内取词」浮层——无边框窗口正好盖在选区上，成图铺底 +
+    /// Live Text 高亮/拖选，右键复制。独立窗口是为了绕开 SwiftUI 手势树
+    /// （画布的 DragGesture 会吞掉左键拖动，取词层收不到 mouseDown）。
+    /// 再点按钮或 Esc 关闭浮层；截图编辑器与标注保持不变
     func ocrAction() {
         if ocrActive {
             exitOCRAction()
@@ -321,18 +322,41 @@ extension ScreenshotEditorView {
         }
         commitTextInput() // 输入中的文字草稿先进标注模型，识别范围一致
         viewModel.deselect() // 收起标注手柄，别压在文字上
-        ocrImage = ocrSourceImage
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        let screenRect = window.convertToScreen(windowRect(for: regionRect))
+        let image = ocrSourceImage
+
         ocrActive = true
         ocrRunning = true
-        ocrNoText = false
+        LiveTextPanelController.shared.onAnalysis = { _ in
+            ocrRunning = false
+        }
+        LiveTextPanelController.shared.onTranslate = { text in
+            TranslateInputController.shared.show(withText: text)
+        }
+        LiveTextPanelController.shared.onDismiss = {
+            ocrActive = false
+            ocrRunning = false
+        }
+        LiveTextPanelController.shared.show(image: image, screenRect: screenRect, above: window)
     }
 
-    /// 退出图内取词态（保留截图编辑器与已有标注）
+    /// 退出图内取词态（关闭浮层，保留截图编辑器与已有标注）
     func exitOCRAction() {
+        LiveTextPanelController.shared.dismiss()
         ocrActive = false
         ocrRunning = false
-        ocrNoText = false
-        ocrImage = nil
+    }
+
+    /// 选区 rect（SwiftUI 全局左上原点）→ 窗口坐标（左下原点）。
+    /// 编辑器窗口是无边框全屏窗，contentView 原点即窗口原点
+    private func windowRect(for region: CGRect) -> CGRect {
+        CGRect(
+            x: region.minX - windowSwiftOrigin.x,
+            y: windowSwiftSize.height - (region.maxY - windowSwiftOrigin.y),
+            width: region.width,
+            height: region.height
+        )
     }
 
     private static func timestamp() -> String {

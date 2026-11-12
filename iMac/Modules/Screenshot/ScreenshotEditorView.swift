@@ -33,11 +33,8 @@ struct ScreenshotEditorView: View {
 
     @ObservedObject var viewModel = AnnotationViewModel()
     @State var ocrRunning = false
-    /// 图内取词态（Live Text 铺在成图上：高亮/拖选/右键复制）
+    /// 图内取词态（浮层窗口铺在选区上：高亮/拖选/右键复制）
     @State var ocrActive = false
-    @State var ocrNoText = false
-    /// 本次识别用的成图（进入识别态时渲染一次并缓存，避免 body 重复渲染）
-    @State var ocrImage: NSImage?
     /// 效果瓦片缓存（马赛克/模糊）。引用类型：Canvas 渲染闭包内只改对象内部，
     /// 不触碰 SwiftUI state（渲染期写 @State 会触发 view-update 警告）。
     @State var effectCache = EffectTileCache()
@@ -517,6 +514,8 @@ struct ScreenshotEditorView: View {
             onKeyboardReady?()
         }
         .onDisappear {
+            // 取词浮层是独立窗口：编辑器收场必须先关掉，避免残留孤儿窗口
+            LiveTextPanelController.shared.dismiss()
             if let escMonitor {
                 NSEvent.removeMonitor(escMonitor)
             }
@@ -619,47 +618,6 @@ struct ScreenshotEditorView: View {
 
     // MARK: - 选区画布（洞内：内容=冻结帧对应位置 + 标注层）
 
-    /// 图内取词层：成图上铺系统 Live Text（高亮文字/拖选/右键复制）。
-    /// 顶部是操作提示；分析与识别状态由 LiveTextImageView 回调回填
-    @ViewBuilder
-    private var ocrLiveLayer: some View {
-        if let ocrImage {
-            LiveTextImageView(
-                image: ocrImage,
-                onAnalyzed: { hasText in
-                    ocrRunning = false
-                    ocrNoText = !hasText
-                },
-                onTranslate: { text in
-                    TranslateInputController.shared.show(withText: text)
-                }
-            )
-            .overlay(alignment: .top) {
-                HStack(spacing: 6) {
-                    if ocrRunning {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(.white)
-                        Text("识别中…")
-                    } else if ocrNoText {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                        Text("未识别到文字")
-                    } else {
-                        Image(systemName: "text.cursor")
-                        Text("拖选文字 · 右键复制/翻译 · Esc 退出")
-                    }
-                }
-                .font(.caption2)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(.black.opacity(0.62)))
-                .padding(.top, 8)
-                .allowsHitTesting(false)
-            }
-        }
-    }
-
     private var editorCanvas: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
@@ -671,11 +629,9 @@ struct ScreenshotEditorView: View {
                             .strokeBorder(selectionBorderColor, lineWidth: 2)
                     }
 
-                // 识别态：成图铺底 + 系统 Live Text（图中高亮文字、拖选、
-                // 右键复制/翻译）；编辑态的标注层让位（成图里已含标注）
-                if ocrActive {
-                    ocrLiveLayer
-                } else {
+                // 识别态：取词浮层是独立窗口（盖在选区上，事件不进 SwiftUI
+                // 手势树）；这里隐藏标注层省一次渲染，也避免视觉重影
+                if !ocrActive {
                     annotationLayer(geometry: geometry)
 
                     // 选中标注的浮动删除按钮 + 尺寸调整手柄

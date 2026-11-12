@@ -433,11 +433,11 @@
 		E287DB1F2F426E38CB2D8E12 /* ExtensionLiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400C2459AF05742481D4C134 /* ExtensionLiveActivityManager.swift */; };
 		E293A5926610BDE29A00D537 /* MediaControllerProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0800143AED1F1B562189D76 /* MediaControllerProtocol.swift */; };
 		E2C5C5C6A799DBC39CE5E3EF /* ThumbnailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B615955B9745290D683CDA6A /* ThumbnailService.swift */; };
+		E4A189976826FB426B33A79C /* LiveTextPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A0A4B010DACC11ED2E55897 /* LiveTextPanel.swift */; };
 		E4A5A7988D797D79C93A5219 /* TabSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2032F9B09AB07D09B35B36E7 /* TabSelectionView.swift */; };
 		E4E9EA06C91E9CB47FD574DE /* ColorPickedFeedbackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87F030F6F2808E3A0937D51A /* ColorPickedFeedbackView.swift */; };
 		E4F00466F060A8A986AC878C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFCC3A3AF5120DA6ABECB24D /* SettingsView.swift */; };
 		E5E78A44949E7EA8183B5A6E /* LockScreenDynamicIslandReplica.swift in Sources */ = {isa = PBXBuildFile; fileRef = D281CE67B6D8153A6F353134 /* LockScreenDynamicIslandReplica.swift */; };
-		E635AF146DA3AD58A428FF4B /* LiveTextImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC3FF153EA6FBDCC64FEEBA6 /* LiveTextImageView.swift */; };
 		E66AA8B65FA9E2EC39BE5F3C /* SensorMethod.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA289540CC881E3B2CE4DCF /* SensorMethod.swift */; };
 		E6AF840CE659EDFF2037BD3E /* AtollExtensionKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0822BB6DDEFA32595DEC1A07 /* AtollExtensionKit */; };
 		E6B93D11133F64C05B418DC5 /* SpotifyAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D62E2F52ECBAC5A10676931 /* SpotifyAuthManager.swift */; };
@@ -670,6 +670,7 @@
 		69D1FBE6F35456783F9B4926 /* EditPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditPanelView.swift; sourceTree = "<group>"; };
 		69DFE24FD2D708AB6107771D /* TemporaryFileStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryFileStorageService.swift; sourceTree = "<group>"; };
 		69EF1D775F6AC4F55CC62032 /* LockScreenMusicPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenMusicPanel.swift; sourceTree = "<group>"; };
+		6A0A4B010DACC11ED2E55897 /* LiveTextPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTextPanel.swift; sourceTree = "<group>"; };
 		6AA65BD762938A3DFA42DCEF /* ShelfStateViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfStateViewModel.swift; sourceTree = "<group>"; };
 		6AFC3E81C96549C3B120BB97 /* ColorPickerManager_Fixed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerManager_Fixed.swift; sourceTree = "<group>"; };
 		6B8119F29A510B314A04746F /* ClipboardWindowManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWindowManager.swift; sourceTree = "<group>"; };
@@ -851,7 +852,6 @@
 		CA380CE6617628D2AF9E9B94 /* TipStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipStore.swift; sourceTree = "<group>"; };
 		CA42B1DDA2E96A724DE5C434 /* AppleMusicController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusicController.swift; sourceTree = "<group>"; };
 		CB9881B7DD3824939B8E344B /* NotchStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchStatsView.swift; sourceTree = "<group>"; };
-		CC3FF153EA6FBDCC64FEEBA6 /* LiveTextImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTextImageView.swift; sourceTree = "<group>"; };
 		CC779DC8344EF051075F0336 /* MusicControlOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicControlOverlay.swift; sourceTree = "<group>"; };
 		CCD201C30FA24FE4731F4F93 /* SSHStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHStore.swift; sourceTree = "<group>"; };
 		CE86EDC728EF0121FDDD9D39 /* DisplayServicesDynamic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayServicesDynamic.swift; sourceTree = "<group>"; };
@@ -1912,7 +1912,7 @@
 		DF9982C45A05CB2C840E8898 /* OCR */ = {
 			isa = PBXGroup;
 			children = (
-				CC3FF153EA6FBDCC64FEEBA6 /* LiveTextImageView.swift */,
+				6A0A4B010DACC11ED2E55897 /* LiveTextPanel.swift */,
 				1E7A88F01288F41E190501A5 /* OCRService.swift */,
 			);
 			path = OCR;
@@ -2508,7 +2508,7 @@
 				7ED7858C9A04A6314287FDE1 /* ListItemPopover.swift in Sources */,
 				F38334972A4F92F96F6A4389 /* LiveActivityModifier.swift in Sources */,
 				CB1A24FB3FDF4B771033C1F9 /* LiveStreamProgressIndicator.swift in Sources */,
-				E635AF146DA3AD58A428FF4B /* LiveTextImageView.swift in Sources */,
+				E4A189976826FB426B33A79C /* LiveTextPanel.swift in Sources */,
 				EE790EC388CAFC237F741790 /* LocalSendDevicePickerWindowManager.swift in Sources */,
 				B85287814ADCB983B66673B9 /* LocalSendLiveActivity.swift in Sources */,
 				049CF542D77EDAD78615D3F0 /* LocalSendService.swift in Sources */,
