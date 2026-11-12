@@ -31,13 +31,21 @@ extension ScreenshotEditorView {
         return image
     }
 
-    /// 标注渲染（不含美化/降采样——OCR 用这份纯净图）
-    private func renderAnnotated() -> NSImage {
+    /// OCR 底图：标注渲染、无导出圆角/降采样/美化。既做图内取词的显示层，
+    /// 也直接交给 Live Text 分析——显示与识别用同一张图，坐标天然对齐
+    var ocrSourceImage: NSImage {
+        renderAnnotated(cornerRadius: 0)
+    }
+
+    /// 标注渲染（不含美化/降采样——OCR 用这份纯净图）。
+    /// cornerRadius 传 nil 时按导出设置；OCR 传 0（图内取词底图要与
+    /// 屏幕上原始画面一致，不能带导出圆角把四角文字裁掉）
+    private func renderAnnotated(cornerRadius: CGFloat? = nil) -> NSImage {
         // 美化模式：图片圆角全权交给美化滑杆（beautified() 内按 beautifyRadius
         // 裁剪）。此前这里仍先按 exportCornerRadius（设置页默认 16）剪一轮，
         // 像素只能裁不能补 → 美化滑杆 >16 的值全部被封顶在 16、滑到 0 也
         // 仍是 16 圆角（叠加 bug）。导出圆角设置只在非美化导出时生效
-        let preRadius: CGFloat = beautifyOn ? 0 : exportCornerRadius
+        let preRadius: CGFloat = cornerRadius ?? (beautifyOn ? 0 : exportCornerRadius)
         guard let cg = frozenImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return AnnotationExporter.render(
                 base: frozenImage,
@@ -303,60 +311,28 @@ extension ScreenshotEditorView {
         onDismiss()
     }
 
-    /// OCR 识别（结果浮层展示，不退出）
+    /// OCR：进入「图内取词」态——成图铺底，Live Text 在图中高亮文字，
+    /// 鼠标拖选、右键复制/翻译；再点按钮或 Esc 退出（不退出截图，
+    /// 可继续标注/导出）。分析在 LiveTextImageView 内部完成，回调回填状态
     func ocrAction() {
-        commitTextInput() // 输入中的文字草稿先进标注模型，识别范围一致
-        ocrRunning = true
-        let image = finalImage
-        Task {
-            let text = await OCRService.recognizeText(in: image)
-            await MainActor.run {
-                ocrRunning = false
-                ocrResult = text ?? "未识别到文字"
-            }
+        if ocrActive {
+            exitOCRAction()
+            return
         }
+        commitTextInput() // 输入中的文字草稿先进标注模型，识别范围一致
+        viewModel.deselect() // 收起标注手柄，别压在文字上
+        ocrImage = ocrSourceImage
+        ocrActive = true
+        ocrRunning = true
+        ocrNoText = false
     }
 
-    /// OCR 结果浮层
-    var ocrOverlay: some View {
-        VStack(spacing: 10) {
-            if ocrRunning {
-                ProgressView("识别中…")
-            } else if let ocrResult {
-                ScrollView {
-                    Text(ocrResult)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                }
-                .frame(maxHeight: 160)
-                HStack {
-                    Button {
-                        ClipboardMonitor.shared.performProgrammaticWrite {
-                            let pasteboard = NSPasteboard.general
-                            pasteboard.clearContents()
-                            pasteboard.setString(ocrResult, forType: .string)
-                        }
-                    } label: {
-                        Label("复制文字", systemImage: "doc.on.doc")
-                    }
-                    // B6 OCR → 翻译：进输入翻译面板（原文可改可重翻）
-                    Button {
-                        TranslateInputController.shared.show(withText: ocrResult)
-                    } label: {
-                        Label("翻译", systemImage: "character.book.closed")
-                    }
-                    Button("关闭") {
-                        self.ocrResult = nil
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: 320)
-        .background(RoundedRectangle(cornerRadius: 10).fill(.ultraThickMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
-        .padding(DS.Space.s2)
+    /// 退出图内取词态（保留截图编辑器与已有标注）
+    func exitOCRAction() {
+        ocrActive = false
+        ocrRunning = false
+        ocrNoText = false
+        ocrImage = nil
     }
 
     private static func timestamp() -> String {

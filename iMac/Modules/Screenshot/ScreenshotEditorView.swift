@@ -33,7 +33,11 @@ struct ScreenshotEditorView: View {
 
     @ObservedObject var viewModel = AnnotationViewModel()
     @State var ocrRunning = false
-    @State var ocrResult: String?
+    /// 图内取词态（Live Text 铺在成图上：高亮/拖选/右键复制）
+    @State var ocrActive = false
+    @State var ocrNoText = false
+    /// 本次识别用的成图（进入识别态时渲染一次并缓存，避免 body 重复渲染）
+    @State var ocrImage: NSImage?
     /// 效果瓦片缓存（马赛克/模糊）。引用类型：Canvas 渲染闭包内只改对象内部，
     /// 不触碰 SwiftUI state（渲染期写 @State 会触发 view-update 警告）。
     @State var effectCache = EffectTileCache()
@@ -299,8 +303,9 @@ struct ScreenshotEditorView: View {
                 .clipped()
 
             // 选区手柄：必须放在画布的 .clipped() **之外**——手柄圆心在
-            // 边框线上，画布裁剪会把每个点的外半圈裁掉（"只能看见一半"）
-            if textInput == nil {
+            // 边框线上，画布裁剪会把每个点的外半圈裁掉（"只能看见一半"）。
+            // 识别态藏起手柄：区域尺寸已定，避免误拖导致识别坐标错位
+            if textInput == nil, !ocrActive {
                 canvasRegionHandles(size: regionRect.size)
                     .frame(width: regionRect.width, height: regionRect.height)
                     .position(
@@ -410,6 +415,25 @@ struct ScreenshotEditorView: View {
                 if event.keyCode == 53 {
                     shotLog("editor esc：收到（hoveredPin=\(PinWindowManager.shared.hoveredPin() != nil)）")
                 }
+                // 识别态：只认 Esc（退回编辑态）与 ⌘C/⌘A（取词层没有焦点时
+                // 也能复制/全选），其它按键交给 Live Text
+                if ocrActive {
+                    if event.keyCode == 53 {
+                        handleEscape()
+                        return nil
+                    }
+                    let cmdOnly = event.modifierFlags
+                        .intersection([.command, .shift, .option, .control]) == .command
+                    if cmdOnly, event.keyCode == 8 { // ⌘C
+                        LiveTextSession.copySelection()
+                        return nil
+                    }
+                    if cmdOnly, event.keyCode == 0 { // ⌘A
+                        LiveTextSession.selectAll()
+                        return nil
+                    }
+                    return event
+                }
                 let cmd = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
                 let noMod = event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
                 // B4 工具字母快捷键（无修饰、非文字输入；macshot 惯例键位）：
@@ -467,6 +491,8 @@ struct ScreenshotEditorView: View {
             // 任意 leftMouseUp 做一次幂等收尾，状态自愈（onEnded 随后再跑
             // 一次也是 no-op，不会重复通知）
             mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { event in
+                // 识别态：拖的是文字选择，不做区域拖动收尾
+                guard !ocrActive else { return event }
                 endAnyRegionDragOnMouseUp()
                 return event
             }
@@ -477,6 +503,8 @@ struct ScreenshotEditorView: View {
                 guard let window = event.window,
                       window.contentView is NSHostingView<ScreenshotEditorView>
                 else { return event }
+                // 识别态：右键是 Live Text 的复制/翻译菜单，不能退出截图
+                if ocrActive { return event }
                 // NSEvent locationInWindow（左下原点）→ SwiftUI 左上原点
                 let loc = event.locationInWindow
                 let p = CGPoint(x: loc.x, y: windowSwiftSize.height - loc.y)
@@ -574,8 +602,12 @@ struct ScreenshotEditorView: View {
         BeautifyPreset(name: "暗夜", hexes: ("3C4454", "20242F")),
     ]
 
-    /// Esc：输入中仅取消本次输入；否则退出截图（步骤5）
+    /// Esc：识别态先退识别；输入中仅取消本次输入；否则退出截图（步骤5）
     private func handleEscape() {
+        if ocrActive {
+            exitOCRAction()
+            return
+        }
         if textInput != nil {
             textInput = nil
             textInputPosition = nil
@@ -586,6 +618,47 @@ struct ScreenshotEditorView: View {
     }
 
     // MARK: - 选区画布（洞内：内容=冻结帧对应位置 + 标注层）
+
+    /// 图内取词层：成图上铺系统 Live Text（高亮文字/拖选/右键复制）。
+    /// 顶部是操作提示；分析与识别状态由 LiveTextImageView 回调回填
+    @ViewBuilder
+    private var ocrLiveLayer: some View {
+        if let ocrImage {
+            LiveTextImageView(
+                image: ocrImage,
+                onAnalyzed: { hasText in
+                    ocrRunning = false
+                    ocrNoText = !hasText
+                },
+                onTranslate: { text in
+                    TranslateInputController.shared.show(withText: text)
+                }
+            )
+            .overlay(alignment: .top) {
+                HStack(spacing: 6) {
+                    if ocrRunning {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(.white)
+                        Text("识别中…")
+                    } else if ocrNoText {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text("未识别到文字")
+                    } else {
+                        Image(systemName: "text.cursor")
+                        Text("拖选文字 · 右键复制/翻译 · Esc 退出")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(.black.opacity(0.62)))
+                .padding(.top, 8)
+                .allowsHitTesting(false)
+            }
+        }
+    }
 
     private var editorCanvas: some View {
         GeometryReader { geometry in
@@ -598,13 +671,19 @@ struct ScreenshotEditorView: View {
                             .strokeBorder(selectionBorderColor, lineWidth: 2)
                     }
 
-                annotationLayer(geometry: geometry)
+                // 识别态：成图铺底 + 系统 Live Text（图中高亮文字、拖选、
+                // 右键复制/翻译）；编辑态的标注层让位（成图里已含标注）
+                if ocrActive {
+                    ocrLiveLayer
+                } else {
+                    annotationLayer(geometry: geometry)
 
-                // 选中标注的浮动删除按钮 + 尺寸调整手柄
-                if let selected = viewModel.selectedAnnotation {
-                    deleteHandle(for: selected.rect, geometrySize: geometry.size)
-                    if viewModel.isResizable(selected) {
-                        resizeHandles(for: selected.rect, geometrySize: geometry.size)
+                    // 选中标注的浮动删除按钮 + 尺寸调整手柄
+                    if let selected = viewModel.selectedAnnotation {
+                        deleteHandle(for: selected.rect, geometrySize: geometry.size)
+                        if viewModel.isResizable(selected) {
+                            resizeHandles(for: selected.rect, geometrySize: geometry.size)
+                        }
                     }
                 }
 
@@ -624,12 +703,8 @@ struct ScreenshotEditorView: View {
                         .allowsHitTesting(false)
                 }
 
-                if let textInput, let position = textInputPosition {
+                if !ocrActive, let textInput, let position = textInputPosition {
                     textEntryField(text: textInput, position: position, geometrySize: geometry.size)
-                }
-
-                if ocrRunning || ocrResult != nil {
-                    ocrOverlay
                 }
 
                 // （即时提示条已移到工具栏正下方——见 overlay 里的 hintBar）
@@ -637,20 +712,28 @@ struct ScreenshotEditorView: View {
             }
             .clipped()
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { location in
-                // 双击（文字工具且有输入中文字）：确认当前文字并在双击处
-                // 继续输入（Snipaste 式；双击复制已去除避免冲突）
-                if viewModel.currentTool == .text, textInput != nil {
-                    commitTextInput()
-                    viewModel.selectTool(.text) // 继续打字：保持文字工具
-                    openTextInput(at: normalize(location, in: geometry.size))
-                } else if viewModel.select(at: normalize(location, in: geometry.size)),
-                          let selected = viewModel.selectedAnnotation,
-                          case .text = selected.kind {
-                    // 双击文字标注 → 回填内容原位编辑（改完可继续双击再改）
-                    beginEditTextEditing(selected)
-                }
-            }
+            // 双击手势同样可禁用：识别态把点击完全让给 Live Text
+            //（onTapGesture 没有 including 掩码，改用 SpatialTapGesture）
+            .gesture(
+                SpatialTapGesture(count: 2)
+                    .onEnded { value in
+                        guard !ocrActive else { return }
+                        let location = value.location
+                        // 双击（文字工具且有输入中文字）：确认当前文字并在双击处
+                        // 继续输入（Snipaste 式；双击复制已去除避免冲突）
+                        if viewModel.currentTool == .text, textInput != nil {
+                            commitTextInput()
+                            viewModel.selectTool(.text) // 继续打字：保持文字工具
+                            openTextInput(at: normalize(location, in: geometry.size))
+                        } else if viewModel.select(at: normalize(location, in: geometry.size)),
+                                  let selected = viewModel.selectedAnnotation,
+                                  case .text = selected.kind {
+                            // 双击文字标注 → 回填内容原位编辑（改完可继续双击再改）
+                            beginEditTextEditing(selected)
+                        }
+                    },
+                including: ocrActive ? .none : .all
+            )
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { value in
@@ -815,39 +898,50 @@ struct ScreenshotEditorView: View {
                             //（工具态也能选中/拖动，见 onChanged 融合分支）
                             _ = viewModel.endDraft()
                         }
-                    }
+                    },
+                // 识别态整条拖动手势停用：把鼠标完全让给 Live Text
+                //（否则 SwiftUI 手势会抢走拖选文字的事件）
+                including: ocrActive ? .none : .all
             )
-            .onTapGesture { location in
-                let normalized = normalize(location, in: geometry.size)
-                if viewModel.currentTool == .text {
-                    if textInput != nil {
-                        // 单击（有输入中文字）= 仅确认（双击才"确认并下一个"）
-                        commitTextInput()
-                    } else if !viewModel.select(at: normalized) {
-                        // 首次放置文字 = 单击空白开输入框（点在标注上=选中它）
-                        openTextInput(at: normalized)
-                    }
-                } else if viewModel.currentTool == .number {
-                    // 序号工具：点空白放置自动递增数字（工具常驻可连放）；
-                    // 点在标注上 = 选中它编辑
-                    if !viewModel.select(at: normalized) {
-                        viewModel.addNumber(at: normalized, canvasSize: geometry.size)
-                    }
-                } else if viewModel.currentTool == .stamp {
-                    // C5 Emoji 工具：点空白放置当前表情（常驻可连放）；
-                    // 点在标注上 = 选中它编辑
-                    if !viewModel.select(at: normalized) {
-                        viewModel.addStamp(at: normalized, canvasSize: geometry.size)
-                    }
-                } else if viewModel.currentTool == nil {
-                    // 无工具：点选标注（空白处取消选中）
-                    viewModel.select(at: normalized)
-                } else {
-                    // 形状类工具：单击不落笔；点在标注上 = 选中它编辑
-                    viewModel.select(at: normalized)
-                }
-            }
+            .gesture(
+                SpatialTapGesture(count: 1)
+                    .onEnded { value in
+                        guard !ocrActive else { return }
+                        let normalized = normalize(value.location, in: geometry.size)
+                        if viewModel.currentTool == .text {
+                            if textInput != nil {
+                                // 单击（有输入中文字）= 仅确认（双击才"确认并下一个"）
+                                commitTextInput()
+                            } else if !viewModel.select(at: normalized) {
+                                // 首次放置文字 = 单击空白开输入框（点在标注上=选中它）
+                                openTextInput(at: normalized)
+                            }
+                        } else if viewModel.currentTool == .number {
+                            // 序号工具：点空白放置自动递增数字（工具常驻可连放）；
+                            // 点在标注上 = 选中它编辑
+                            if !viewModel.select(at: normalized) {
+                                viewModel.addNumber(at: normalized, canvasSize: geometry.size)
+                            }
+                        } else if viewModel.currentTool == .stamp {
+                            // C5 Emoji 工具：点空白放置当前表情（常驻可连放）；
+                            // 点在标注上 = 选中它编辑
+                            if !viewModel.select(at: normalized) {
+                                viewModel.addStamp(at: normalized, canvasSize: geometry.size)
+                            }
+                        } else if viewModel.currentTool == nil {
+                            // 无工具：点选标注（空白处取消选中）
+                            viewModel.select(at: normalized)
+                        } else {
+                            // 形状类工具：单击不落笔；点在标注上 = 选中它编辑
+                            viewModel.select(at: normalized)
+                        }
+                    },
+                including: ocrActive ? .none : .all
+            )
             .onContinuousHover { phase in
+                // 识别态：光标交给 Live Text（文字上是 I-beam），不画
+                // 区域拉伸/抓手光标，也不做标注 hover 高亮
+                guard !ocrActive else { return }
                 switch phase {
                 case .active(let location):
                     // hover 高亮（选择/工具态都开——工具态也能点选标注）；

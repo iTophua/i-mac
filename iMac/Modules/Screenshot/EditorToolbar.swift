@@ -61,7 +61,14 @@ extension ScreenshotEditorView {
                 ) {
                     withAnimation(.easeInOut(duration: 0.12)) { beautifyOn.toggle() }
                 }
-                toolbarIcon("text.viewfinder", help: "识别截图中的文字", disabled: ocrRunning) {
+                toolbarIcon(
+                    "text.viewfinder",
+                    help: ocrActive
+                        ? "退出文字识别（Esc）· 图中可直接拖选文字"
+                        : "识别截图中的文字（图内高亮取词·可拖选/右键复制）",
+                    disabled: ocrRunning,
+                    tint: ocrActive ? Color.accentColor : .primary
+                ) {
                     ocrAction()
                 }
                 toolbarIcon("xmark", help: "退出截图 (Esc / 右键)", tint: .red) {
