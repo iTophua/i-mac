@@ -322,9 +322,14 @@ extension ScreenshotEditorView {
         }
         commitTextInput() // 输入中的文字草稿先进标注模型，识别范围一致
         viewModel.deselect() // 收起标注手柄，别压在文字上
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        shotLog("OCR 点击：key=\(NSApp.keyWindow.map { "level=\($0.level.rawValue) \(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "nil") app=\(NSApp.isActive ? "active" : "background")")
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            shotLog("OCR 放弃：没有可用窗口")
+            return
+        }
         let screenRect = window.convertToScreen(windowRect(for: regionRect))
         let image = ocrSourceImage
+        shotLog("OCR 浮层参数：screenRect=\(screenRect) windowFrame=\(window.frame)")
 
         ocrActive = true
         ocrRunning = true

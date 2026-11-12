@@ -54,7 +54,12 @@ final class LiveTextPanelController: NSObject {
         panel.hasShadow = false
         panel.isMovable = false
         panel.isMovableByWindowBackground = false // 点/拖文字不能把浮层拖走
-        panel.level = parent.level
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = false // 点击即成为 key，Live Text 交互不依赖编辑器焦点
+        // 比编辑器（.screenSaver = 1000）高一层：同层时子窗口次序由 AppKit
+        // 决定，实测会被编辑器盖住——浮层「看不见也点不到」的根因
+        panel.level = NSWindow.Level(rawValue: parent.level.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.onEscape = { [weak self] in self?.dismiss() }
 
@@ -87,7 +92,8 @@ final class LiveTextPanelController: NSObject {
         coordinator.analyze(image: image, in: container)
 
         parent.addChildWindow(panel, ordered: .above)
-        panel.orderFront(nil)
+        panel.orderFrontRegardless()
+        shotLog("OCR 浮层：rect=\(screenRect) level=\(panel.level.rawValue) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.contains(.visible))")
         installKeyMonitor()
     }
 
@@ -214,15 +220,20 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
         container.setHighlights([])
         task?.cancel()
         task = Task { @MainActor [weak self, weak container] in
+            let started = Date()
             // Live Text 先就绪：取词/拖选/右键复制立刻可用
             let analysis = await Self.liveTextAnalysis(for: image)
             guard !Task.isCancelled else { return }
             container?.overlay.analysis = analysis
-            self?.onAnalyzed?(analysis?.hasResults(for: [.text]) ?? false)
+            let hasText = analysis?.hasResults(for: [.text]) ?? false
+            shotLog("OCR 分析：\(Int(Date().timeIntervalSince(started) * 1000))ms hasText=\(hasText)")
+            self?.onAnalyzed?(hasText)
             // 行数据随后到（高亮 + "拷贝这一段"），单独超时兜底，
             // 不阻塞已经可用的取词交互
+            let linesStarted = Date()
             let recognized = await Self.textLines(for: image)
             guard !Task.isCancelled else { return }
+            shotLog("OCR 行：\(Int(Date().timeIntervalSince(linesStarted) * 1000))ms count=\(recognized.count)")
             container?.setLines(recognized)
             container?.setHighlights(recognized.map(\.normalizedRect))
         }
@@ -271,7 +282,7 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
                 if once.claim() { continuation.resume(returning: analysis) }
             }
             // 兜底：极端情况下 Vision 长时间不返回，不能让取词面板一直转圈
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 12) {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 30) {
                 if once.claim() { continuation.resume(returning: nil) }
             }
         }
@@ -308,8 +319,9 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
                     if once.claim() { continuation.resume(returning: []) }
                 }
             }
-            // 兜底：这一路只影响高亮/整段复制，卡住也不拖累已就绪的取词
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 6) {
+            // 兜底：这一路只影响高亮/整段复制，卡住也不拖累已就绪的取词。
+            // 首次识别要加载 Vision 模型（实测冷启动可达 10s+），阈值放宽
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 30) {
                 if once.claim() { continuation.resume(returning: []) }
             }
         }
@@ -317,8 +329,20 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
 
     // MARK: - 右键菜单
 
-    func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
-        overlayView.bounds
+    // 不实现 contentsRect(for:)：overlay 作为 trackingImageView 的子视图，
+    // VisionKit 自己推导内容区；手工返回坐标矩形反而会让命中/选区错位
+
+    func overlayView(
+        _ overlayView: ImageAnalysisOverlayView,
+        shouldBeginAt point: CGPoint,
+        forAnalysisType analysisType: ImageAnalysisOverlayView.InteractionTypes
+    ) -> Bool {
+        shotLog("OCR 取词：交互开始 type=\(analysisType.rawValue) @(\(Int(point.x)),\(Int(point.y)))")
+        return true
+    }
+
+    func textSelectionDidChange(_ overlayView: ImageAnalysisOverlayView) {
+        shotLog("OCR 取词：选区 active=\(overlayView.hasActiveTextSelection) text=\(overlayView.selectedText.prefix(24))")
     }
 
     func overlayView(
@@ -326,7 +350,8 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
         shouldShowMenuForEvent event: NSEvent,
         atPoint point: CGPoint
     ) -> Bool {
-        true
+        shotLog("OCR 取词：右键菜单 @(\(Int(point.x)),\(Int(point.y)))")
+        return true
     }
 
     func overlayView(
@@ -390,6 +415,7 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
         )
         translate.target = self
         menu.addItem(translate)
+        shotLog("OCR 取词：菜单项 \(menu.items.map(\.title))")
         return menu
     }
 
@@ -459,14 +485,19 @@ final class LiveTextContainerView: NSView {
         imageView.imageScaling = .scaleAxesIndependently
         imageView.wantsLayer = true
         addSubview(imageView)
-        addSubview(highlightView)
+        // 关键：高亮层与 Live Text 覆盖层都作为 **imageView 的子视图**
+        //（Apple 样例的接法）。trackingImageView 依赖这种包含关系推导
+        // 图片内容区；此前把 overlay 当 imageView 的兄弟节点、再用
+        // contentsRect 手工换算，坐标映射不可靠——文字能命中但选不中
+        imageView.addSubview(highlightView)
+        imageView.addSubview(overlay)
 
+        overlay.trackingImageView = imageView
         overlay.preferredInteractionTypes = [.textSelection]
         // 悬停/选中由系统画；常驻高亮我们自绘
         overlay.selectableItemsHighlighted = true
         // 收起 Live Text 的浮起按钮等附加界面，保持截图原样
         overlay.isSupplementaryInterfaceHidden = true
-        addSubview(overlay)
 
         statusBar.isHidden = true
         addSubview(statusBar)
@@ -532,9 +563,10 @@ final class LiveTextContainerView: NSView {
             rect = bounds
         }
         imageView.frame = rect
-        highlightView.imageRect = rect
-        highlightView.frame = rect
-        overlay.frame = rect
+        // 子视图铺满 imageView（overlay 的坐标系 = 图片显示区）
+        highlightView.frame = imageView.bounds
+        highlightView.imageRect = imageView.bounds
+        overlay.frame = imageView.bounds
 
         // 状态条：图片顶部居中，不挡文字操作
         let statusSize = statusBar.intrinsicSize
