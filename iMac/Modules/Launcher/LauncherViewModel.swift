@@ -247,6 +247,7 @@ final class LauncherViewModel: ObservableObject {
                 name: entry.name,
                 pinyinFull: entry.pinyinFull,
                 pinyinInitials: entry.pinyinInitials,
+                acronym: entry.acronym,
                 keywords: []
             )
             // 有查询时必须真实匹配（frecency 只做排序加权，不能把 0 匹配的
@@ -261,6 +262,7 @@ final class LauncherViewModel: ObservableObject {
                 name: command.title,
                 pinyinFull: PinyinConverter.fullPinyin(command.title),
                 pinyinInitials: PinyinConverter.initials(command.title),
+                acronym: PinyinConverter.acronym(command.title),
                 keywords: command.keywords
             )
             guard query.isEmpty || base > 0 else { continue }
@@ -288,6 +290,7 @@ final class LauncherViewModel: ObservableObject {
                     name: plugin.name,
                     pinyinFull: PinyinConverter.fullPinyin(plugin.name),
                     pinyinInitials: PinyinConverter.initials(plugin.name),
+                    acronym: PinyinConverter.acronym(plugin.name),
                     keywords: plugin.manifest.keywords
                 )
                 guard base > 0 else { continue }
@@ -344,6 +347,7 @@ final class LauncherViewModel: ObservableObject {
         name: String,
         pinyinFull: String,
         pinyinInitials: String,
+        acronym: String,
         keywords: [String]
     ) -> Double {
         let lowerName = name.lowercased()
@@ -365,6 +369,14 @@ final class LauncherViewModel: ObservableObject {
 
         if pinyinFull.contains(query) {
             score = max(score, 55) // weixin → 微信
+        }
+
+        // 英文缩写：dsh → DeepSeek Harness、idbl → iDBLink。词首字母只取到
+        // 空格边界（"DeepSeek Harness" 仅 "dh"），驼峰词内的首字母补上
+        if acronym.hasPrefix(query) {
+            score = max(score, 88)
+        } else if query.count >= 2, acronym.contains(query) {
+            score = max(score, 48)
         }
 
         for keyword in keywords where keyword.lowercased().hasPrefix(query) {

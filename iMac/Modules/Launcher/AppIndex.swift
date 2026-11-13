@@ -13,6 +13,8 @@ final class AppIndex: ObservableObject {
         let url: URL
         let pinyinFull: String
         let pinyinInitials: String
+        /// 英文缩写（"DeepSeek Harness" → "dsh"），中文名通常为空
+        let acronym: String
 
         static func == (lhs: Entry, rhs: Entry) -> Bool { lhs.bundleID == rhs.bundleID }
         func hash(into hasher: inout Hasher) { hasher.combine(bundleID) }
@@ -107,7 +109,8 @@ final class AppIndex: ObservableObject {
                         bundleID: bundleID,
                         url: child,
                         pinyinFull: PinyinConverter.fullPinyin(name),
-                        pinyinInitials: PinyinConverter.initials(name)
+                        pinyinInitials: PinyinConverter.initials(name),
+                        acronym: PinyinConverter.acronym(name)
                     )
                 )
             }
