@@ -329,10 +329,9 @@ final class MetricsCollector: ObservableObject {
         let procBaseline = lastProcCPU
         let procElapsed = lastProcTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
         // 进程榜只在有可见消费者时采（前台 2s 模式）：后台 15s 只保历史
-        // 曲线与告警，快照全是轻量 syscall。ps 全量扫描（子进程 fork +
-        // 每 pid 一次 proc_pidinfo + 解析归并 ≈ 90ms）只服务面板/控制台
-        // 的 Top 列表，后台空跑白烧 ~0.6% 平均 CPU 并每天多 spawn 数千
-        // 个 ps 进程。
+        // 曲线与告警，快照全是轻量 syscall。进程全量扫描（每 pid 两次
+        // syscall + 归并 ≈ 7ms）只服务面板/控制台的 Top 列表，后台空跑
+        // 没有收益。
         let needsProcesses = visibleConsumerCount > 0
         Task.detached(priority: .utility) {
             let result = Self.takeSnapshot(baseline: baseline)
@@ -362,7 +361,11 @@ final class MetricsCollector: ObservableObject {
                 if needsProcesses {
                     self.lastProcTime = Date()
                 }
-                self.topProcesses = processes
+                // 榜单没变化就不触发 @Published（空闲机器上数值稳定，
+                // 少一次 objectWillChange 就少一整轮面板重算）
+                if processes != self.topProcesses {
+                    self.topProcesses = processes
+                }
                 self.history.append(result.snapshot)
                 self.historyDates.append(Date())
                 if self.history.count > self.maxHistory {
@@ -655,19 +658,20 @@ final class MetricsCollector: ObservableObject {
     /// 口径，同活动监视器：100% = 跑满 1 核）= 两次采样间每进程 cputime
     /// 增量 / 间隔——ps 的 pcpu 是生命周期平均，Chrome 空闲后仍显高。
     /// 返回 (条目, 新的每 pid CPU 累计基线)
+    ///
+    /// 数据源用 libproc 原生 API（proc_listallpids/proc_pidpath +
+    /// PROC_PIDTASKINFO），不 shell 出 ps——两个原因：
+    /// 1. GUI 进程没有 LANG/LC_CTYPE，ps 会把中文进程名打成 M- 转义
+    ///    （企业微信 → "M-dM-<M^A…"），面板里名称变乱码；
+    /// 2. 每 2s fork 一次 ps（fork + 全表扫描 + 管道回读 ≈ 90ms CPU），
+    ///    原生方式两次 syscall/进程（全量 ≈ 7ms），面板常开时省 ~4% CPU。
+    /// 代价：pid 0（kernel_task）拿不到路径，不进榜——ps 版也只多它一条。
     nonisolated static func fetchTopProcesses(
         cpuBaseline: [Int32: Double],
         elapsed: Double
     ) -> ([ProcessEntry], [Int32: Double]) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        // cputime = 进程累计 CPU 时间（[[dd-]hh:]mm:ss.cc）——差分用
-        process.arguments = ["-axwwwxo", "pid,cputime,pmem,comm"]
-        guard let output = try? process.runAndWait(),
-              !output.isEmpty
-        else { return ([], cpuBaseline) }
+        guard let pids = Self.allPIDs() else { return ([], cpuBaseline) }
 
-        let physicalMemory = Double(ProcessInfo.processInfo.physicalMemory)
         struct Row {
             var pid: Int32
             var cpuPercent: Double
@@ -680,15 +684,20 @@ final class MetricsCollector: ObservableObject {
         }
         var rows: [Row] = []
         var newCPU: [Int32: Double] = [:]
-        for line in output.split(separator: "\n").dropFirst() {
-            let columns = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
-            guard columns.count == 4,
-                  let pid = Int32(columns[0]),
-                  let cpuSeconds = parseCPUTime(String(columns[1]))
-            else { continue }
-            let memPercent = Double(columns[2]) ?? 0
-            let path = String(columns[3]).trimmingCharacters(in: .whitespaces)
+        var pathBuffer = [CChar](repeating: 0, count: Int(Self.pidPathBufferSize))
+        for pid in pids where pid > 0 {
+            // 进程刚退出时 path/taskinfo 调用失败，跳过即可（下一轮消失）
+            guard proc_pidpath(pid, &pathBuffer, Self.pidPathBufferSize) > 0 else { continue }
+            var info = proc_taskinfo()
+            guard proc_pidinfo(
+                pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size)
+            ) > 0 else { continue }
+            let path = String(cString: pathBuffer)
             guard !path.isEmpty else { continue }
+
+            // 累计 CPU 时间（pti_total_user + pti_total_system，纳秒 → 秒），
+            // 与 ps cputime 同口径（生命周期 user+sys 总量），差分基线兼容
+            let cpuSeconds = Double(info.pti_total_user + info.pti_total_system) / 1_000_000_000
             newCPU[pid] = cpuSeconds
 
             // 瞬时占用（单核口径 %，与活动监视器/CleanMyMac/主流工具一致）：
@@ -700,11 +709,9 @@ final class MetricsCollector: ObservableObject {
                 cpuPercent = max(0, (cpuSeconds - last) / elapsed * 100)
             }
 
-            // 内存：proc_pidinfo 精确常驻字节（Activity Monitor 同源）；
-            // ps pmem 只有 0.1% 粒度（64GB 机 ±32MB/进程，合并组误差累积）
-            // 失败（进程刚退出等）回退 pmem 估算
-            let memoryBytes = Self.residentSize(pid: pid)
-                ?? Int64(memPercent / 100 * physicalMemory)
+            // 内存：PROC_PIDTASKINFO 的 pti_resident_size（与 Activity
+            // Monitor 同源），与 CPU 时间同一次调用拿到，不额外花 syscall
+            let memoryBytes = Int64(info.pti_resident_size)
 
             // 归组键：可执行路径在 .app bundle 内 → bundle 路径；
             // 否则按可执行路径（同目录同名才同组，系统守护进程互不混）
@@ -783,34 +790,25 @@ final class MetricsCollector: ObservableObject {
         return (Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted }), newCPU)
     }
 
-    /// 解析 ps cputime：[[dd-]hh:]mm:ss[.cc] → 累计秒（double）
-    nonisolated private static func parseCPUTime(_ text: String) -> Double? {
-        var str = text
-        var days = 0.0
-        if let dash = str.firstIndex(of: "-") {
-            days = Double(str[..<dash]) ?? 0
-            str = String(str[str.index(after: dash)...])
-        }
-        let parts = str.split(separator: ":", omittingEmptySubsequences: false)
-        guard !parts.isEmpty else { return nil }
-        let multipliers: [Double] = [1, 60, 3600] // ss(.cc) / mm / hh
-        var seconds = 0.0
-        for (index, part) in parts.reversed().enumerated() {
-            guard index < multipliers.count, let value = Double(part) else { return nil }
-            seconds += value * multipliers[index]
-        }
-        return days * 86400 + seconds
-    }
+    /// proc_pidpath 缓冲大小（libproc.h 的 PROC_PIDPATHINFO_MAXSIZE 宏
+    /// 无法在 Swift 里导入，按头文件值写死）
+    nonisolated private static let pidPathBufferSize: UInt32 = 4096
 
-    /// 进程精确常驻内存（字节）：PROC_PIDTASKINFO 的 pti_resident_size，
-    /// 与 Activity Monitor 同源；失败（进程退出/权限）返回 nil
-    nonisolated private static func residentSize(pid: Int32) -> Int64? {
-        var info = proc_taskinfo()
-        let size = proc_pidinfo(
-            pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size)
-        )
-        guard size > 0 else { return nil }
-        return Int64(info.pti_resident_size)
+    /// 全量 pid 列表。返回个数等于缓冲容量时说明还有进程没装下，
+    /// 扩容重试；失败（异常情况）返回 nil，由调用方兜底空榜
+    nonisolated private static func allPIDs() -> [pid_t]? {
+        var capacity = 4096
+        while capacity <= 65536 {
+            var buffer = [pid_t](repeating: 0, count: capacity)
+            let count = Int(proc_listallpids(
+                &buffer, Int32(capacity) * Int32(MemoryLayout<pid_t>.size)
+            ))
+            if count > 0, count < capacity {
+                return Array(buffer[0..<count])
+            }
+            capacity *= 4
+        }
+        return nil
     }
 
     /// 品牌级归并：规范化名（小写、非字母数字→"-"）互为**词边界前缀**的
@@ -867,23 +865,5 @@ final class MetricsCollector: ObservableObject {
     nonisolated private static func appBundlePath(of executablePath: String) -> String? {
         guard let range = executablePath.range(of: ".app/") else { return nil }
         return String(executablePath[executablePath.startIndex..<range.upperBound]) // 含 .app/
-    }
-}
-
-// MARK: - Process 输出读取
-
-private extension Process {
-    func runAndWait() throws -> String {
-        let pipe = Pipe()
-        standardOutput = pipe
-        standardError = FileHandle.nullDevice
-        try run()
-        // 必须先读到 EOF 再 waitUntilExit：完整路径版 ps 输出 ~100KB，
-        // 超过管道缓冲（64KB）时 ps 会阻塞在写上——先等退出再读 =
-        // 双方互等死锁（曾致采样全部卡死、面板零数据、ps 进程堆积）
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        waitUntilExit()
-        guard terminationStatus == 0 else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
     }
 }
