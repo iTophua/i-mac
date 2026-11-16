@@ -103,6 +103,8 @@ final class MetricsCollector: ObservableObject {
     private var powerStateObserver: Any?
     /// 进程退出通知的观察者句柄（同 powerStateObserver，需显式反注册）
     private var terminationObserver: Any?
+    /// 内存压力源句柄（压力告警时清缓存/裁历史）
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     /// 是否已完成跨会话历史恢复（只做一次）
     private var didRestoreHistory = false
 
@@ -126,6 +128,7 @@ final class MetricsCollector: ObservableObject {
     private init() {
         installPowerStateObserver()
         installTerminationObserver()
+        installMemoryPressureObserver()
     }
 
     // MARK: - 调度
@@ -186,6 +189,8 @@ final class MetricsCollector: ObservableObject {
         backgroundTimer?.invalidate(); backgroundTimer = nil
         removePowerStateObserver()
         removeTerminationObserver()
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
         // 同步写：派发到后台队列的落盘任务，在进程/模块走完之后就没机会跑了
         MonitorHistoryBridge.shared.flushSync()
     }
@@ -267,6 +272,34 @@ final class MetricsCollector: ObservableObject {
         if let powerStateObserver {
             NotificationCenter.default.removeObserver(powerStateObserver)
             self.powerStateObserver = nil
+        }
+    }
+
+    // MARK: - 内存压力
+
+    /// 系统内存吃紧时主动瘦身：图标缓存全清（下次打开重新生成）、内存里
+    /// 的历史环形缓冲裁到近 2 小时（磁盘归档不受影响，跨会话曲线靠落盘
+    /// 恢复）。常驻菜单栏应用不响应压力告警会被系统直接杀掉重启
+    private func installMemoryPressureObserver() {
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.handleMemoryPressure() }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    private func handleMemoryPressure() {
+        ProcessIconCache.purge()
+        AppIndex.iconCache.removeAllObjects()
+        // 平行数组按同一个 firstKept 裁剪（对 dates 再夹一层上限防错位）
+        let cutoff = Date().addingTimeInterval(-2 * 3600)
+        if let firstKept = historyDates.firstIndex(where: { $0 >= cutoff }), firstKept > 0 {
+            history.removeFirst(min(firstKept, history.count))
+            historyDates.removeFirst(min(firstKept, historyDates.count))
         }
     }
 
@@ -732,7 +765,7 @@ final class MetricsCollector: ObservableObject {
                     pid: pid, cpuPercent: cpuPercent, cpuSeconds: cpuSeconds,
                     memoryBytes: memoryBytes,
                     path: path, appKey: path,
-                    displayName: exeName,
+                    displayName: Self.prettifyName(exeName),
                     isAppBundle: false
                 ))
             }
@@ -824,8 +857,7 @@ final class MetricsCollector: ObservableObject {
             return String(mapped).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         }
 
-        // 预计算规范化名（排序/扫描都是 O(n²)，别在比较器里反复分配）；
-        // 规范化为空（纯符号名）回退 appKey，保证不丢数据
+        // 预计算规范化名；规范化为空（纯符号名）回退 appKey，保证不丢数据
         var normalized: [(norm: String, entry: ProcessEntry)] = entries.map {
             let norm = normalize($0.name)
             return (norm.isEmpty ? "key:\($0.appKey)" : norm, $0)
@@ -833,10 +865,24 @@ final class MetricsCollector: ObservableObject {
         // 短名在前：品牌先落座，长名随后认前缀归入
         normalized.sort { $0.norm.count < $1.norm.count }
         var result: [(norm: String, entry: ProcessEntry)] = []
+        // 原来对每个 item 线性扫全部品牌做 hasPrefix（O(n²)＋每次比较都
+        // 拼一次 "brand-"，600 组在 Debug 构建下 ≈150ms/轮，面板常开就是
+        // 持续几个百分点 CPU）。改查哈希：item 的全部 "-" 边界前缀逐个
+        // 查表。语义等价——result 内任意两个品牌互不为前缀（是前缀的话
+        // 后者处理时必已并入前者），所以命中若存在则唯一
+        var indexByNorm: [String: Int] = [:]
         for item in normalized {
-            if let idx = result.firstIndex(where: { brand in
-                brand.norm == item.norm || item.norm.hasPrefix(brand.norm + "-")
-            }) {
+            var matchedIndex: Int?
+            var prefix = item.norm
+            while true {
+                if let idx = indexByNorm[prefix] {
+                    matchedIndex = idx
+                    break
+                }
+                guard let lastDash = prefix.lastIndex(of: "-") else { break }
+                prefix = String(prefix[..<lastDash])
+            }
+            if let idx = matchedIndex {
                 let brand = result[idx]
                 let pids = brand.entry.pids + item.entry.pids
                 // .app 身份优先（真实应用名 + 图标 + 可优雅退出的主进程）
@@ -852,10 +898,37 @@ final class MetricsCollector: ObservableObject {
                     memoryBytes: brand.entry.memoryBytes + item.entry.memoryBytes
                 )
             } else {
+                indexByNorm[item.norm] = result.count
                 result.append(item)
             }
         }
         return result.map(\.entry)
+    }
+
+    /// 反向域名风格的可执行名转可读显示名：
+    /// com.apple.WebKit.WebContent → "WebKit WebContent"、
+    /// com.apple.audio.SandboxHelper → "SandboxHelper"、
+    /// com.apple.xpc.launchd → "Xpc Launchd"。
+    /// 规则：剥掉开头的全小写域名段（com/apple/tencent…），其余按点
+    /// 拆开空格连接（保留各自大小写——WebKit 不能拆成 Web Kit），
+    /// 小写开头的段首字母大写。非反向域名风格（coreaudiod/python/
+    /// loginwindow）原样返回
+    nonisolated static func prettifyName(_ raw: String) -> String {
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, parts[0].count >= 2,
+              parts[0].allSatisfy({ $0.isLowercase && $0.isLetter })
+        else { return raw }
+        // 剥掉开头连续的全小写域名段（com/apple/tencent…）；整串都是
+        // 小写（com.apple.xpc.launchd 这类真守护进程）则只留最后两段，
+        // 避免名字被剥空、也避免把域名段全堆进显示名
+        let firstKeep = parts.firstIndex { !$0.allSatisfy { $0.isLowercase } }
+            ?? max(1, parts.count - 2)
+        let meaningful = parts[firstKeep...]
+        let tokens = meaningful.map { token in
+            token.prefix(1).uppercased() + token.dropFirst()
+        }
+        let joined = tokens.joined(separator: " ")
+        return joined.isEmpty ? raw : joined
     }
 
     /// 可执行路径若位于 .app bundle 内，返回**最外层** bundle 完整路径。

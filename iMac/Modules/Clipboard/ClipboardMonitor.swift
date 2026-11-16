@@ -53,6 +53,26 @@ final class ClipboardMonitor: ObservableObject {
         write()
     }
 
+    /// 用户主动复制通道（截图取词右键复制这类用户明确执行的"复制"）：
+    /// 内容照常入史。手动入史而不是放开旁路等轮询——取词浮层是
+    /// nonactivating 面板，轮询取到的 frontmost 是被遮住的其他 app，
+    /// 来源会记错；这里直接把来源记成 iMac，且无 0.3s 轮询延迟。
+    /// 隐身模式（isPaused）下尊重用户意愿不入史。
+    func performUserCopy(_ write: () -> Void) {
+        let pasteboard = NSPasteboard.general
+        bypassCounts.insert(pasteboard.changeCount + 1)
+        write()
+        guard !isPaused else { return }
+        workQueue.async { [weak self] in
+            guard let self, let draft = Self.readDraft(from: pasteboard) else { return }
+            _ = self.store.insert(draft, sourceApp: Bundle.main.bundleIdentifier)
+            let total = self.store.totalCount()
+            Task { @MainActor in
+                self.capturedCount = total
+            }
+        }
+    }
+
     // MARK: - 轮询
 
     private func poll() {

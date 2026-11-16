@@ -68,16 +68,41 @@ final class AppIndex: ObservableObject {
         }
     }
 
-    /// 取 app 图标（带缓存）
+    /// 取 app 图标（带缓存）。栅格化到 80px（网格卡片 38pt@2x 足够）：
+    /// NSWorkspace 图标带全套表示（最大 1024px），AppKit 按需解码后
+    /// 每个常驻上百 KB；缩完每个 ≈25KB，400 条上限从 64MB 级收紧到 ~10MB
     static func icon(for entry: Entry) -> NSImage? {
         if let cached = iconCache.object(forKey: entry.bundleID as NSString) {
             return cached
         }
-        let icon = NSWorkspace.shared.icon(forFile: entry.url.path)
+        let source = NSWorkspace.shared.icon(forFile: entry.url.path)
+        let icon = Self.rasterize(source, pixels: 80)
         // cost 取像素点数的粗略字节代价（4 字节/像素），供 totalCostLimit 兜底
-        let cost = Int(icon.size.width * icon.size.height) * 4
-        iconCache.setObject(icon, forKey: entry.bundleID as NSString, cost: max(cost, 1))
+        let cost = 80 * 80 * 4
+        iconCache.setObject(icon, forKey: entry.bundleID as NSString, cost: cost)
         return icon
+    }
+
+    /// 画进固定像素位图再包回 NSImage：缓存不再引用原图全套表示
+    private static func rasterize(_ image: NSImage, pixels: Int) -> NSImage {
+        let size = NSSize(width: pixels, height: pixels)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixels, pixelsHigh: pixels,
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return image }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.current = nil
+        NSGraphicsContext.restoreGraphicsState()
+        let small = NSImage(size: size)
+        small.addRepresentation(rep)
+        return small
     }
 
     // MARK: - 扫描（后台）

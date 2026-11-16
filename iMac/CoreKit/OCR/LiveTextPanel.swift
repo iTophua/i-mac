@@ -208,7 +208,7 @@ enum LiveTextSession {
         let selected = overlay.selectedText
         let text = selected.isEmpty ? overlay.text : selected
         guard !text.isEmpty else { return false }
-        ClipboardMonitor.shared.performProgrammaticWrite {
+        ClipboardMonitor.shared.performUserCopy {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
@@ -472,8 +472,9 @@ final class LiveTextCoordinator: NSObject, ImageAnalysisOverlayViewDelegate {
     }
 
     private func copy(_ text: String) {
-        // 与编辑器其它出口一致：走程序化写入（不污染剪贴板历史）
-        ClipboardMonitor.shared.performProgrammaticWrite {
+        // 用户主动复制：走入史通道（用户复制的正是想要的内容，理应进
+        // 剪贴板历史；来源记 iMac 而不是被浮层遮住的 frontmost app）
+        ClipboardMonitor.shared.performUserCopy {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)

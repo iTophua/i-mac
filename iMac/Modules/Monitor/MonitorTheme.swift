@@ -249,23 +249,55 @@ struct SeverityDot: View {
 /// 程序图标缓存（按 appKey）：.app 组**直接取 bundle 图标**——主进程
 /// 匹配可能失败（Electron 主进程 comm 是裸名，组里只剩 Helper，
 /// fallback 到 Helper 的图标近空白），bundle 路径取图标是确定性的；
-/// 非 app 组用 NSRunningApplication 图标，回退可执行文件图标
+/// 非 app 组用 NSRunningApplication 图标，回退可执行文件图标。
+/// 存进缓存前先栅格化到显示尺寸（40px）：NSWorkspace 图标带着全套
+/// 表示（最大 1024px），AppKit 按需解码后每个图标常驻几百 KB——
+/// 列表实际只用 18pt@2x，缩完每个 ≈6KB
 @MainActor
 enum ProcessIconCache {
     private static var icons: [String: NSImage] = [:]
+    private static let rasterPixelSize = 40
 
     static func icon(for entry: ProcessEntry) -> NSImage {
         if let cached = icons[entry.appKey] { return cached }
-        let image: NSImage
+        let source: NSImage
         if let bundlePath = entry.bundlePath {
-            image = NSWorkspace.shared.icon(forFile: bundlePath)
+            source = NSWorkspace.shared.icon(forFile: bundlePath)
         } else {
-            image = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
+            source = NSRunningApplication(processIdentifier: entry.mainPID)?.icon
                 ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
         }
+        let image = Self.rasterize(source, pixels: rasterPixelSize)
         if icons.count > 128 { icons.removeAll(keepingCapacity: true) }
         icons[entry.appKey] = image
         return image
+    }
+
+    /// 内存压力告警时全量清空（MetricsCollector 调用）
+    static func purge() {
+        icons.removeAll(keepingCapacity: false)
+    }
+
+    /// 画进固定像素位图再包回 NSImage：后续绘制不再引用原图全套表示
+    private static func rasterize(_ image: NSImage, pixels: Int) -> NSImage {
+        let size = NSSize(width: pixels, height: pixels)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixels, pixelsHigh: pixels,
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return image }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.current = nil
+        NSGraphicsContext.restoreGraphicsState()
+        let small = NSImage(size: size)
+        small.addRepresentation(rep)
+        return small
     }
 }
 

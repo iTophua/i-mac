@@ -1602,9 +1602,11 @@ private struct BatteryDetail: View {
         return p.cpuPercent / coreCount + netAdd
     }
 
-    /// nettop 进程名（pid/Helper 后缀已剥离）与品牌归并后的组名宽松匹配
+    /// nettop 进程名（pid/Helper 后缀已剥离）与品牌归并后的组名宽松匹配。
+    /// 进程榜侧的名字可能已过 prettifyName（com.apple.X.Y → "X Y"），
+    /// 流量名同步美化后再比，否则这两边的同名进程对不上
     private static func trafficNameMatches(_ trafficName: String, app: String) -> Bool {
-        let t = trafficName.lowercased()
+        let t = MetricsCollector.prettifyName(trafficName).lowercased()
         let a = app.lowercased()
         if t == a { return true }
         return t.hasPrefix(a + " ") || a.hasPrefix(t + " ")
@@ -1959,7 +1961,8 @@ private struct NetworkDetail: View {
     private func trafficRow(_ entry: ProcessTrafficStore.Entry?, hint: String) -> some View {
         HStack(spacing: 6) {
             if let entry {
-                Text(entry.name).font(.system(size: 12)).lineLimit(1)
+                // nettop 给的是反向域名风可执行名，同进程榜做可读化
+                Text(MetricsCollector.prettifyName(entry.name)).font(.system(size: 12)).lineLimit(1)
             } else if !hint.isEmpty {
                 Text(hint).font(.system(size: 11)).foregroundStyle(CMM.textSub)
             } else {
