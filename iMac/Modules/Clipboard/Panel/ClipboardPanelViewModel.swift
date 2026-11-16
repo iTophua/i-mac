@@ -35,6 +35,9 @@ final class ClipboardPanelViewModel: ObservableObject {
     private let monitor: ClipboardMonitor
     private var cancellables: Set<AnyCancellable> = []
     private var reloadTask: Task<Void, Never>?
+    /// 打开面板后的首次载入只定位一次（见 applyReload）；面板每次打开都
+    /// 新建 ViewModel，这个标志随实例生命周期走
+    private var didFocusLatestOnOpen = false
 
     init(store: ClipboardStore = .shared, monitor: ClipboardMonitor = .shared) {
         self.store = store
@@ -78,10 +81,22 @@ final class ClipboardPanelViewModel: ObservableObject {
                 store.fetch(filter)
             }.value
             guard !Task.isCancelled else { return }
-            self?.items = result
-            self?.selectedIndex = min(self?.selectedIndex ?? 0, max(result.count - 1, 0))
-            self?.pruneMultiSelection(to: result)
+            self?.applyReload(result)
         }
+    }
+
+    private func applyReload(_ result: [iMacClipboardItem]) {
+        items = result
+        if !didFocusLatestOnOpen {
+            // 打开面板定位到最新一条：列表是「收藏置顶 + 最新在前」，不定位
+            // 的话每次打开都停在开头的收藏区，刚复制的内容要滚半天才能看到
+            didFocusLatestOnOpen = true
+            let target = result.firstIndex(where: { !$0.pinned }) ?? 0
+            selectedIndex = min(target, max(result.count - 1, 0))
+        } else {
+            selectedIndex = min(selectedIndex, max(result.count - 1, 0))
+        }
+        pruneMultiSelection(to: result)
     }
 
     private func pruneMultiSelection(to items: [iMacClipboardItem]) {
@@ -172,6 +187,24 @@ final class ClipboardPanelViewModel: ObservableObject {
         store.delete(id: item.id)
         multiSelection.removeAll { $0 == item.id }
         reload()
+    }
+
+    /// 清空历史（保留收藏，与单条删除一致的口径——收藏是用户显式保存的
+    /// 内容）。toast 里把「保留了几条收藏」说明白，行为不藏着
+    func clearAll() {
+        let before = store.totalCount()
+        store.clearAll(keepPinned: true)
+        multiSelection.removeAll()
+        ocrStatuses.removeAll()
+        reload()
+        monitor.refreshCapturedCount()
+        let after = store.totalCount()
+        let removed = before - after
+        if removed > 0 {
+            showToast(after > 0 ? "已清空 \(removed) 条，保留 \(after) 条收藏" : "已清空 \(removed) 条")
+        } else {
+            showToast("没有可清空的记录")
+        }
     }
 
     // MARK: - OCR（图片识别文字并复制）

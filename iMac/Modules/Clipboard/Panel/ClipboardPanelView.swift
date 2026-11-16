@@ -15,6 +15,10 @@ struct iMacClipboardPanelView: View {
     @ObservedObject var viewModel: ClipboardPanelViewModel
     @ObservedObject private var monitor = ClipboardMonitor.shared
     @FocusState private var searchFocused: Bool
+    /// 清空按钮两步确认：第一次点击进入待确认态（红色"确认清空"胶囊），
+    /// 3 秒内再点才执行——清空不可撤销，误触一次不能代价这么大
+    @State private var clearArmed = false
+    @State private var clearArmToken = 0
 
     /// 便捷入口：模块传入关闭回调，内部自建 ViewModel
     init(onClose: (() -> Void)? = nil) {
@@ -132,13 +136,14 @@ struct iMacClipboardPanelView: View {
 
             Divider().frame(height: 18)
 
-            // 工具：暂停记录 / 设置
+            // 工具：暂停记录 / 清空 / 设置
             toolbarIcon(
                 icon: monitor.isPaused ? "record.circle" : "pause.circle",
                 tip: monitor.isPaused ? "恢复剪贴板记录" : "暂停记录（隐身）"
             ) {
                 monitor.setPaused(!monitor.isPaused)
             }
+            clearButton
             toolbarIcon(icon: "gearshape", tip: "剪贴板设置") {
                 SettingsWindowController.shared.showWindow()
                 NotificationCenter.default.post(name: .iMacOpenModuleSettings, object: "clipboard")
@@ -152,6 +157,14 @@ struct iMacClipboardPanelView: View {
                 .strokeBorder(searchFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.08), lineWidth: 1)
         }
         .animation(.easeInOut(duration: 0.15), value: searchFocused)
+        .animation(.easeInOut(duration: 0.15), value: clearArmed)
+        // 待确认态 3 秒后自动退出；token 变化会取消上一次计时
+        .task(id: clearArmToken) {
+            guard clearArmToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.15)) { clearArmed = false }
+        }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
@@ -178,6 +191,32 @@ struct iMacClipboardPanelView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// 清空历史按钮（两步确认）：平时是普通工具钮，armed 后换成红色
+    /// "确认清空"胶囊，3 秒不点自动退出待确认态
+    @ViewBuilder
+    private var clearButton: some View {
+        if clearArmed {
+            Button {
+                clearArmed = false
+                viewModel.clearAll()
+            } label: {
+                Label("确认清空", systemImage: "trash.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.red))
+            }
+            .buttonStyle(.plain)
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
+        } else {
+            toolbarIcon(icon: "trash", tip: "清空历史（保留收藏）") {
+                withAnimation(.easeInOut(duration: 0.15)) { clearArmed = true }
+                clearArmToken += 1
+            }
+        }
     }
 
     private func toolbarIcon(icon: String, tip: String, action: @escaping () -> Void) -> some View {

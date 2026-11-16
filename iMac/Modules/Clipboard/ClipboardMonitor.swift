@@ -46,6 +46,15 @@ final class ClipboardMonitor: ObservableObject {
         isPaused = paused
     }
 
+    /// 面板「清空历史」这类直接改库的操作之后，同步刷新总数（轮询只盯
+    /// pasteboard，感知不到库被外部清掉）
+    func refreshCapturedCount() {
+        let total = store.totalCount()
+        Task { @MainActor in
+            self.capturedCount = total
+        }
+    }
+
     /// 程序化写入旁路通道：回贴 / 翻译取词写剪贴板时使用，写入内容不进历史
     func performProgrammaticWrite(_ write: () -> Void) {
         let pasteboard = NSPasteboard.general
