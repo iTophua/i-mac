@@ -321,6 +321,10 @@ func processRow(_ entry: ProcessEntry, value: String) -> some View {
         // 关闭仅对用户应用提供：系统进程（WindowServer/kernel_task 等）
         // TERM 会导致注销/系统异常——行业工具同样不允许直接杀系统进程
         if entry.isApp {
+            Button("重启") {
+                AppRestartService.restart(entry)
+            }
+            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
             Button("关闭") {
                 // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
                 for pid in entry.pids {
@@ -334,4 +338,50 @@ func processRow(_ entry: ProcessEntry, value: String) -> some View {
         }
     }
     .padding(.vertical, 2)
+}
+
+// MARK: - 应用重启
+
+/// 温和重启一个应用组：先优雅退出（应用有机会保存，用户也可在保存
+/// 对话框里取消），确认全部退出后再拉起。
+/// macOS 没有"清别的进程内存"的 API——内存清理类工具普遍做的只是
+/// 系统级挤压（压缩非活跃页）；要把应用的内存真正还给系统，重启它
+/// 是唯一可靠手段
+@MainActor
+enum AppRestartService {
+    static func restart(_ entry: ProcessEntry) {
+        guard let bundlePath = entry.bundlePath else { return }
+        let bundleURL = URL(fileURLWithPath: bundlePath)
+
+        let running = entry.pids.compactMap { pid in
+            NSRunningApplication(processIdentifier: pid)
+        }
+        guard !running.isEmpty else {
+            open(bundleURL)
+            return
+        }
+        for app in running where !app.isTerminated {
+            app.terminate() // 优雅退出：不是 kill，应用可弹保存框
+        }
+
+        Task {
+            // 最多等 12 秒：应用可能停在保存对话框，超时不强杀、不再拉起
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(200))
+                let stillRunning = entry.pids.contains { pid in
+                    NSRunningApplication(processIdentifier: pid) != nil
+                }
+                if !stillRunning {
+                    open(bundleURL)
+                    return
+                }
+            }
+        }
+    }
+
+    private static func open(_ url: URL) {
+        Task {
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        }
+    }
 }
