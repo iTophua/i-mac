@@ -116,7 +116,8 @@ final class TerminalModule: NSObject, AppModule {
             let hosting = NSHostingView(
                 rootView: TerminalDrawerView(
                     viewModel: drawerSessions,
-                    onDetach: { [weak self] in self?.detachDrawer() }
+                    onDetach: { [weak self] in self?.detachDrawer() },
+                    onDetachCurrent: { [weak self] in self?.detachCurrentTab() }
                 )
             )
             hosting.autoresizingMask = [.width, .height]
@@ -135,6 +136,16 @@ final class TerminalModule: NSObject, AppModule {
         drawer?.hide() // 收起动画的 completion 强持有面板，直接释放引用无残留
         drawer = nil // 下次呼出重建抽屉（承载新 VM 的宿主视图）
         drawerSessions = TerminalSessionsViewModel()
+        openWindow(with: sessions)
+    }
+
+    /// 仅当前标签转为独立窗口（会话保活迁移）；抽屉留在原地，
+    /// 剩余标签不变，只剩一个时抽屉补新标签
+    func detachCurrentTab() {
+        guard drawer != nil,
+              let session = drawerSessions.takeCurrentSession() else { return }
+        let sessions = TerminalSessionsViewModel()
+        sessions.adopt(session: session)
         openWindow(with: sessions)
     }
 

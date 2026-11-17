@@ -171,6 +171,31 @@ final class TerminalSessionsViewModel: ObservableObject {
         focusCurrent()
     }
 
+    /// 摘除当前会话（进程保活、视图不销毁）——「当前标签转独立窗口」
+    /// 的迁移源。抽屉里只剩这一个标签时补一个新标签，抽屉不空转
+    func takeCurrentSession() -> Session? {
+        guard let index = currentIndex else { return nil }
+        let session = sessions.remove(at: index)
+        if sessions.isEmpty {
+            newSession()
+        } else {
+            selectedID = sessions[min(index, sessions.count - 1)].id
+            focusCurrent()
+        }
+        return session
+    }
+
+    /// 收编一个现成会话作为唯一内容（「当前标签转独立窗口」的目标窗口）。
+    /// init 自建的空会话被替换——shell 惰性启动，它的视图没起过进程，无泄漏。
+    /// 迁入会话的 pane 标记为已启动：shell 已在跑，重挂载时不能再次
+    /// startProcess（会在同一视图上再起一个进程）
+    func adopt(session: Session) {
+        sessions = [session]
+        startedPaneIDs.formUnion(session.panes.map(\.id))
+        selectedID = session.id
+        focusCurrent()
+    }
+
     /// ⌘←/⌘→：上一个/下一个标签（循环）
     func selectNeighbor(_ delta: Int) {
         guard !sessions.isEmpty else { return }
@@ -530,6 +555,13 @@ final class TerminalKeysMonitor {
             viewModel.selectNeighbor(1)
             return nil
         }
+        // ⌘Q 在终端容器（抽屉/独立窗口）里只关当前容器：终端窗口关窗
+        // （会话随之终止），抽屉收起（会话保活）——用户在终端按 ⌘Q 的
+        // 意图几乎从不是退出整个 iMac
+        if flags == .command, key == "q" {
+            event.window?.close()
+            return nil
+        }
         // ⌘C 拷贝选中（无选中不动作、不误清剪贴板）；⌘V 粘贴
         if flags == .command, key == "c" {
             if let view = viewModel.focusedPaneView(), view.selectionActive {
@@ -584,8 +616,10 @@ final class TerminalKeysMonitor {
 /// 标签栏 + 终端区（iTerm2 风格深色满铺：终端占满标签栏以外的全部空间）
 struct TerminalTabsView: View {
     @ObservedObject var viewModel: TerminalSessionsViewModel
-    /// 抽屉容器传入（右上角显示「转独立窗口」按钮）；独立窗口为 nil
+    /// 抽屉容器传入（右上角显示「转独立窗口」菜单）；独立窗口为 nil
     var onDetach: (() -> Void)? = nil
+    /// 仅当前标签转独立窗口（抽屉容器传入）
+    var onDetachCurrent: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -660,24 +694,32 @@ struct TerminalTabsView: View {
 
     private var barControls: some View {
         HStack(spacing: DS.Space.s2) {
-            if let onDetach {
-                // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
-                // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
-                Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
-                    .font(.caption2)
-                    .foregroundStyle(Color.white.opacity(0.32))
-                    .lineLimit(1)
-                    .fixedSize()
-                Button(action: onDetach) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.75))
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
+            // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
+            // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
+            Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
+                .font(.caption2)
+                .foregroundStyle(Color.white.opacity(0.32))
+                .lineLimit(1)
+                .fixedSize()
+            // 转独立窗口两档：全部标签 / 仅当前标签
+            Menu {
+                if let onDetach {
+                    Button("全部标签转独立窗口") { onDetach() }
                 }
-                .buttonStyle(.plain)
-                .help("转为独立窗口（全局终端下次呼出为全新会话）")
+                if let onDetachCurrent {
+                    Button("当前标签转独立窗口") { onDetachCurrent() }
+                }
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("转为独立窗口（全部标签 / 仅当前标签）")
         }
     }
 
