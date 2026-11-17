@@ -166,6 +166,15 @@ final class TerminalSessionsViewModel: ObservableObject {
         focusCurrent()
     }
 
+    /// ⌘←/⌘→：上一个/下一个标签（循环）
+    func selectNeighbor(_ delta: Int) {
+        guard !sessions.isEmpty else { return }
+        let index = currentIndex ?? 0
+        let next = (index + delta + sessions.count) % sessions.count
+        selectedID = sessions[next].id
+        focusCurrent()
+    }
+
     private func focusCurrent() {
         let views = currentSession?.panes.map(\.view) ?? []
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -468,6 +477,16 @@ final class TerminalKeysMonitor {
             viewModel.closeCurrent()
             return nil
         }
+        // ⌘←/⌘→ 切换标签（Terminal.app/iTerm2 同款；箭头无字符输入语义，
+        // 不与终端内容和启动台 ⌘数字速选冲突）
+        if flags == .command, event.keyCode == 123 {
+            viewModel.selectNeighbor(-1)
+            return nil
+        }
+        if flags == .command, event.keyCode == 124 {
+            viewModel.selectNeighbor(1)
+            return nil
+        }
         // ⌘C 拷贝选中（无选中不动作、不误清剪贴板）；⌘V 粘贴
         if flags == .command, key == "c" {
             if let view = viewModel.focusedPaneView(), view.selectionActive {
@@ -484,7 +503,10 @@ final class TerminalKeysMonitor {
         return event
     }
 
-    /// 第一响应者落在哪个容器的终端视图里，命令就归谁
+    /// 第一响应者落在哪个容器的终端视图里，命令就归谁；命中不了时仅在
+    /// 事件窗口恰为某终端容器所在窗口（抽屉面板/终端窗口）时回退到该
+    /// 容器。此前无条件回退到最近挂载的容器——在启动台/设置等其他窗口
+    /// 里按 ⌘T/⌘W 也会误触终端动作
     private static func viewModel(for event: NSEvent) -> TerminalSessionsViewModel? {
         if let responder = event.window?.firstResponder as? NSView {
             for box in viewModels.reversed() {
@@ -497,7 +519,14 @@ final class TerminalKeysMonitor {
                 if ownsResponder { return viewModel }
             }
         }
-        return viewModels.reversed().compactMap(\.viewModel).first
+        for box in viewModels.reversed() {
+            guard let viewModel = box.viewModel else { continue }
+            let ownsWindow = viewModel.sessions.contains { session in
+                session.panes.contains { $0.view.window === event.window }
+            }
+            if ownsWindow { return viewModel }
+        }
+        return nil
     }
 
     private final class WeakBox {
@@ -587,7 +616,7 @@ struct TerminalTabsView: View {
             if let onDetach {
                 // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
                 // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
-                Text("⌘T 标签 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
+                Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
                     .font(.caption2)
                     .foregroundStyle(Color.white.opacity(0.32))
                     .lineLimit(1)
