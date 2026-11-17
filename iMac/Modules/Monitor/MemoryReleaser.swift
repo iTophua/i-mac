@@ -7,18 +7,29 @@ import Foundation
 enum MemoryReleaser {
     /// 单块 64MB
     private static let chunkSize = 64 << 20
+    /// 占位总量上限：系统（macOS 26+）对单进程内存有看门狗，超过 ~4GB
+    /// 弹"Restart now to free memory?"——释放内存把进程自己顶过线等于
+    /// 自缚。压到 3GB：仍能挤掉数 GB 非活跃页，又不触发系统重启弹窗
+    private static let maxSqueezeBytes: Int64 = 3 << 30
 
     /// 执行释放；progress 0–1（分配阶段），返回释放出的可用字节数（≥0）。
+    ///
+    /// 占位缓冲走匿名 mmap 而不是 malloc：释放时 munmap 把整块直接归还
+    /// 系统。此前 malloc 的 64MB 大块 free 后滞留在 malloc zone 空闲表里
+    /// （phys_footprint 照算）——清完内存 iMac 自己顶着数 GB"已用"，
+    /// 清内存的工具反成最大内存占用，观感完全颠倒。
+    /// 分配期间的瞬时高占用是机制本身（占住空闲内存才能逼压缩器工作），
+    /// 结束后立即回落到基线。
     @discardableResult
     static func purge(progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Int64 {
         let before = availableBytes()
-        let target = Int64(Double(max(0, before)) * 0.8)
+        let target = min(Int64(Double(max(0, before)) * 0.8), maxSqueezeBytes)
         guard target > 0 else { return 0 }
 
         var buffers: [UnsafeMutableRawPointer] = []
         var allocated = 0
         while allocated < target {
-            guard let buffer = malloc(chunkSize) else { break }
+            guard let buffer = allocateChunk() else { break }
             memset(buffer, 0x5A, chunkSize) // 触碰全部页，真正占住物理内存
             buffers.append(buffer)
             allocated += chunkSize
@@ -31,7 +42,7 @@ enum MemoryReleaser {
         try? await Task.sleep(for: .milliseconds(800))
 
         for buffer in buffers {
-            free(buffer)
+            freeChunk(buffer)
         }
         buffers.removeAll()
 
@@ -39,6 +50,26 @@ enum MemoryReleaser {
         try? await Task.sleep(for: .milliseconds(600))
         let after = availableBytes()
         return max(0, after - before)
+    }
+
+    // MARK: - 占位缓冲（匿名 mmap：释放即归还，不在堆里留 64MB 空闲块）
+
+    private static func allocateChunk() -> UnsafeMutableRawPointer? {
+        let raw: UnsafeMutableRawPointer? = mmap(
+            nil, chunkSize,
+            PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANON,
+            -1, 0
+        )
+        // Swift overlay 下失败返回 nil 或 MAP_FAILED(-1)，两种都防
+        guard let pointer = raw, pointer != UnsafeMutableRawPointer(bitPattern: -1) else {
+            return nil
+        }
+        return pointer
+    }
+
+    private static func freeChunk(_ pointer: UnsafeMutableRawPointer) {
+        munmap(pointer, chunkSize)
     }
 
     /// 当前可用物理内存（free + 非活跃，可被立即回收的部分）
