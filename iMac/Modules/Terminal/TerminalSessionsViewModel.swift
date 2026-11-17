@@ -28,6 +28,11 @@ final class TerminalSessionsViewModel: ObservableObject {
 
     @Published private(set) var sessions: [Session] = []
     @Published var selectedID: UUID?
+    /// 已启动 shell 的 pane（惰性启动：视图首次挂载时才 startProcess，
+    /// 见 startProcessIfNeeded）
+    private var startedPaneIDs: Set<UUID> = []
+    /// shell 启动前收到的注入命令（SSH 直连/助手插入），启动后按序补发
+    private var pendingCommands: [String] = []
 
     var currentSession: Session? {
         sessions.first { $0.id == selectedID }
@@ -191,9 +196,43 @@ final class TerminalSessionsViewModel: ObservableObject {
         sessions[index].title = String(cleaned.prefix(24))
     }
 
-    /// 向当前会话首个 pane 输入（SSH 直连/命令注入用）
+    /// 向当前会话首个 pane 输入（SSH 直连/命令注入用）。
+    /// shell 是挂载时惰性启动的——若此刻还没启动，先排队，启动后补发
     func send(txt: String) {
-        currentSession?.panes.first?.view.send(txt: txt)
+        if currentSession == nil {
+            newSession()
+        }
+        guard let pane = currentSession?.panes.first else { return }
+        if startedPaneIDs.contains(pane.id) {
+            pane.view.send(txt: txt)
+        } else {
+            pendingCommands.append(txt)
+        }
+    }
+
+    /// pane 首次挂载时启动 shell（幂等）。此前 shell 在 newSession 就预热，
+    /// 首个标签的 shell 在应用启动时跑完了第一轮 prompt——它上报的
+    /// OSC 标题（zsh 每条 prompt 都会报 user@host/目录）落在标签视图
+    /// 尚未注册的窗口期，首个标签永远停在兜底名 "zsh"。
+    /// 挂载后启动保证上报有接收方，标签名即刻跟手
+    func startProcessIfNeeded(sessionID: UUID, pane: Pane) {
+        guard let session = sessions.first(where: { $0.id == sessionID }),
+              session.panes.contains(where: { $0.id == pane.id }),
+              startedPaneIDs.insert(pane.id).inserted
+        else { return }
+        Self.launchShell(in: pane.view)
+        // 补发 shell 启动前收到的注入命令（SSH 直连先呼抽屉后注入的时序）
+        if session.panes.first?.id == pane.id, !pendingCommands.isEmpty {
+            let commands = pendingCommands
+            pendingCommands.removeAll()
+            // 给 shell 一点时间过完 zshrc（登录 shell 加载 p10k 等）；
+            // 数据先进 pty 缓冲，prompt 就绪后按行执行
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                for command in commands {
+                    self?.currentSession?.panes.first?.view.send(txt: command)
+                }
+            }
+        }
     }
 
     private static func makeTerminalView() -> LocalProcessTerminalView {
@@ -210,7 +249,10 @@ final class TerminalSessionsViewModel: ObservableObject {
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = .white
         view.optionAsMetaKey = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
+        return view
+    }
 
+    private static func launchShell(in view: LocalProcessTerminalView) {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         view.startProcess(
             executable: shell,
@@ -222,7 +264,6 @@ final class TerminalSessionsViewModel: ObservableObject {
             execName: URL(fileURLWithPath: shell).lastPathComponent,
             currentDirectory: NSHomeDirectory() // 会话默认在用户目录
         )
-        return view
     }
 
     /// 终端等宽字号：读设置项，缺省或越界值兜底到 13pt
@@ -409,6 +450,8 @@ struct TerminalPaneHost: NSViewRepresentable {
         TerminalSessionRegistry.shared.register(
             view: pane.view, sessionID: sessionID, viewModel: viewModel
         )
+        // 挂载即启动 shell（若尚未启动）——标题上报（OSC）自此有接收方
+        viewModel.startProcessIfNeeded(sessionID: sessionID, pane: pane)
         let container = NSView()
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.black.cgColor
