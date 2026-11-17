@@ -559,6 +559,14 @@ struct TerminalTabsView: View {
         .frame(minWidth: 0, maxWidth: .infinity)
     }
 
+    /// 当前生效的终端呼出/隐藏热键（与 TerminalModule 注册同源）
+    private var hideHotkeyDisplay: String {
+        HotkeyCenter.resolveCombo(
+            key: "terminal.toggle",
+            default: KeyCombo(keyCode: VK.space, modifiers: [.option, .shift])
+        ).displayString
+    }
+
     private var barControls: some View {
         HStack(spacing: DS.Space.s2) {
             Button {
@@ -577,7 +585,9 @@ struct TerminalTabsView: View {
             Spacer(minLength: DS.Space.s2)
 
             if let onDetach {
-                Text("⌘T 标签 · ⌘D 分屏 · ⌘W 关闭 · ⌥⇧Space 隐藏")
+                // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
+                // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
+                Text("⌘T 标签 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
                     .font(.caption2)
                     .foregroundStyle(Color.white.opacity(0.32))
                     .lineLimit(1)
@@ -623,6 +633,11 @@ struct TerminalTabsView: View {
                     sessionID: session.id,
                     viewModel: viewModel
                 )
+                // 身份随 pane 走：NSViewRepresentable 在同一结构位点上默认
+                // 走 updateNSView（空的）而不是重新 makeNSView——新建/切换
+                // 标签时新终端视图从未挂载，⌘T/＋/⌘W 全部"无反应"的根因。
+                // .id(pane.id) 让身份变化强制重挂载
+                .id(session.panes[paneIndex].id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
