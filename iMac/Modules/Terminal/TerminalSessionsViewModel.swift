@@ -583,10 +583,28 @@ struct TerminalTabsView: View {
                 ForEach(viewModel.sessions) { session in
                     tabChip(session)
                 }
+                // 加号跟在最后一个标签后（浏览器习惯），标签多时随条滚动，
+                // 不钉在右缘
+                newTabButton
             }
             .padding(.vertical, 1)
         }
         .frame(minWidth: 160, maxWidth: .infinity)
+    }
+
+    private var newTabButton: some View {
+        Button {
+            viewModel.newSession()
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.white.opacity(0.10)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("新标签 (⌘T)")
     }
 
     /// 当前生效的终端呼出/隐藏热键（与 TerminalModule 注册同源）
@@ -599,19 +617,6 @@ struct TerminalTabsView: View {
 
     private var barControls: some View {
         HStack(spacing: DS.Space.s2) {
-            Button {
-                viewModel.newSession()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.75))
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color.white.opacity(0.10)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("新标签 (⌘T)")
-
             if let onDetach {
                 // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
                 // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
