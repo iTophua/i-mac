@@ -573,9 +573,10 @@ struct TerminalTabsView: View {
         .background(Color.white.opacity(0.045))
     }
 
-    /// 标签条：ScrollView 的理想宽度等于全部标签宽度之和，在 HStack 里又
-    /// 不肯自行收缩——标签一多就把右侧的「+」和分离按钮挤没（甚至撑破
-    /// 抽屉）。maxWidth: .infinity 让它吃剩余宽度改为内部滚动
+    /// 标签条。横向 ScrollView 在 HStack 里的理想宽度是 0——右侧控件
+    /// 带 layoutPriority(1) 时整条被压成零宽，标签一个都显示不出来
+    /// （真实窗口截图验证：minWidth 0 → 空条；160 → 正常）。minWidth
+    /// 保底 + maxWidth 吃剩余宽度，标签多了内部滚动不挤右侧控件
     private var tabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
@@ -585,7 +586,7 @@ struct TerminalTabsView: View {
             }
             .padding(.vertical, 1)
         }
-        .frame(minWidth: 0, maxWidth: .infinity)
+        .frame(minWidth: 160, maxWidth: .infinity)
     }
 
     /// 当前生效的终端呼出/隐藏热键（与 TerminalModule 注册同源）
