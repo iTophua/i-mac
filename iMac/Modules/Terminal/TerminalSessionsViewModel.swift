@@ -694,38 +694,48 @@ struct TerminalTabsView: View {
 
     @ViewBuilder
     private var barControls: some View {
-        // 抽屉才有这两样（回调由抽屉注入）；独立窗口两个回调都是 nil，
-        // 渲染出来会是空菜单 + 与窗口语境不符的「隐藏」提示
+        // 抽屉才有这些（回调由抽屉注入）；独立窗口两个回调都是 nil，
+        // 渲染出来会是多余控件 + 与窗口语境不符的「隐藏」提示
         if onDetach != nil || onDetachCurrent != nil {
             HStack(spacing: DS.Space.s2) {
-            // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
-            // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
-            Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
-                .font(.caption2)
-                .foregroundStyle(Color.white.opacity(0.32))
-                .lineLimit(1)
-                .fixedSize()
-            // 转独立窗口两档：全部标签 / 仅当前标签
-            Menu {
+                // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
+                // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
+                Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
+                    .font(.caption2)
+                    .foregroundStyle(Color.white.opacity(0.32))
+                    .lineLimit(1)
+                    .fixedSize()
+                // 转独立窗口两个直出按钮（菜单要多一步展开，常用动作不值得；
+                // 且 borderlessButton 菜单样式在新系统上渲染异常导致按钮不可见）
                 if let onDetach {
-                    Button("全部标签转独立窗口") { onDetach() }
+                    barButton(
+                        icon: "arrow.up.left.and.arrow.down.right",
+                        tip: "全部标签转独立窗口（抽屉重置为新会话）",
+                        action: onDetach
+                    )
                 }
                 if let onDetachCurrent {
-                    Button("当前标签转独立窗口") { onDetachCurrent() }
+                    barButton(
+                        icon: "arrow.up.right",
+                        tip: "当前标签转独立窗口（会话保活迁移，抽屉保留其余标签）",
+                        action: onDetachCurrent
+                    )
                 }
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.75))
-                    .frame(width: 24, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("转为独立窗口（全部标签 / 仅当前标签）")
             }
         }
+    }
+
+    private func barButton(icon: String, tip: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .frame(width: 24, height: 22)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tip)
     }
 
     @ViewBuilder
