@@ -563,9 +563,7 @@ struct TerminalTabsView: View {
     private var tabBar: some View {
         HStack(spacing: DS.Space.s2) {
             tabStrip
-            // 右侧控件先取固有尺寸，剩下的全给标签条
             barControls
-                .layoutPriority(1)
         }
         .padding(.horizontal, DS.Space.s3)
         .padding(.top, 10)
@@ -573,10 +571,12 @@ struct TerminalTabsView: View {
         .background(Color.white.opacity(0.045))
     }
 
-    /// 标签条。横向 ScrollView 在 HStack 里的理想宽度是 0——右侧控件
-    /// 带 layoutPriority(1) 时整条被压成零宽，标签一个都显示不出来
-    /// （真实窗口截图验证：minWidth 0 → 空条；160 → 正常）。minWidth
-    /// 保底 + maxWidth 吃剩余宽度，标签多了内部滚动不挤右侧控件
+    /// 标签条：唯一的弹性元素（maxWidth 吃剩余宽度），标签自然横向铺开，
+    /// 挤不下才内部滚动。两个坑（均有真实窗口截图验证）：
+    /// 1. 横向 ScrollView 在 HStack 里理想宽度是 0——minWidth 保底 160，
+    ///    否则整条塌缩成零宽、标签全部不可见；
+    /// 2. 兄弟控件不能带贪婪 Spacer / layoutPriority——弹性空间会被
+    ///    吃光，标签条停在保底宽度，两三个标签就开始滚动
     private var tabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
@@ -611,8 +611,6 @@ struct TerminalTabsView: View {
             }
             .buttonStyle(.plain)
             .help("新标签 (⌘T)")
-
-            Spacer(minLength: DS.Space.s2)
 
             if let onDetach {
                 // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
