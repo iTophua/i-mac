@@ -708,34 +708,23 @@ struct TerminalTabsView: View {
                 // 转独立窗口两个直出按钮（菜单要多一步展开，常用动作不值得；
                 // 且 borderlessButton 菜单样式在新系统上渲染异常导致按钮不可见）
                 if let onDetach {
-                    barButton(
+                    BarIconButton(
                         icon: "arrow.up.left.and.arrow.down.right",
+                        shortTip: "全部标签转窗口",
                         tip: "全部标签转独立窗口（抽屉重置为新会话）",
                         action: onDetach
                     )
                 }
                 if let onDetachCurrent {
-                    barButton(
+                    BarIconButton(
                         icon: "arrow.up.right",
+                        shortTip: "当前标签转窗口",
                         tip: "当前标签转独立窗口（会话保活迁移，抽屉保留其余标签）",
                         action: onDetachCurrent
                     )
                 }
             }
         }
-    }
-
-    private func barButton(icon: String, tip: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.75))
-                .frame(width: 24, height: 22)
-                .background(Circle().fill(Color.white.opacity(0.08)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(tip)
     }
 
     @ViewBuilder
@@ -834,5 +823,38 @@ private struct PaneCloseOverlay: View {
         .padding(6)
         .onHover { hovering = $0 }
         .help("关闭此分屏")
+    }
+}
+
+/// 标签栏圆形图标按钮：悬停点亮 + 左侧浮出动作短说明（系统 tooltip
+/// 有秒级延迟且不显眼，常用动作要一眼看懂）
+private struct BarIconButton: View {
+    let icon: String
+    let shortTip: String
+    let tip: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if hovering {
+                    Text(shortTip)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .transition(.opacity)
+                }
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(hovering ? 0.95 : 0.75))
+                    .frame(width: 24, height: 22)
+                    .background(Circle().fill(Color.white.opacity(hovering ? 0.22 : 0.08)))
+                    .contentShape(Rectangle())
+            }
+            .animation(.easeInOut(duration: 0.12), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(tip)
     }
 }
