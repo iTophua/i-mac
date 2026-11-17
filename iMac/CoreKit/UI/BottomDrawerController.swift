@@ -8,6 +8,7 @@ import Foundation
 final class BottomDrawerController: NSObject {
     let panel: DrawerPanel
     private var eventMonitors: [Any] = []
+    private var closeObserver: NSObjectProtocol?
     private let widthFraction: CGFloat
     private let drawerHeight: CGFloat
 
@@ -41,6 +42,28 @@ final class BottomDrawerController: NSObject {
         }
         self.panel = panel
         super.init()
+
+        // close()（如终端 ⌘Q 收抽屉）不走 hide() 的动画路径——统一挂
+        // willClose 清监听器与收起状态，否则每次 close→show 都会多装
+        // 一套全局鼠标/键盘监听（监听器只增不减）
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.removeMonitors()
+                self.isHiding = false
+                self.hideToken = UUID()
+            }
+        }
+    }
+
+    deinit {
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+        }
     }
 
     var isVisible: Bool { panel.isVisible }

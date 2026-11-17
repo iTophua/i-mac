@@ -692,8 +692,12 @@ struct TerminalTabsView: View {
         ).displayString
     }
 
+    @ViewBuilder
     private var barControls: some View {
-        HStack(spacing: DS.Space.s2) {
+        // 抽屉才有这两样（回调由抽屉注入）；独立窗口两个回调都是 nil，
+        // 渲染出来会是空菜单 + 与窗口语境不符的「隐藏」提示
+        if onDetach != nil || onDetachCurrent != nil {
+            HStack(spacing: DS.Space.s2) {
             // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
             // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
             Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
@@ -720,6 +724,7 @@ struct TerminalTabsView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("转为独立窗口（全部标签 / 仅当前标签）")
+            }
         }
     }
 
