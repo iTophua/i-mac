@@ -378,7 +378,7 @@ private struct MainPanel: View {
         switch state.purgeState {
         case .idle: return "释放"
         case .running: return "清理中…"
-        case .done(let freed): return "已释放 \(formatBytes(freed))"
+        case .done(let freed): return freed > 0 ? "已释放 \(formatBytes(freed))" : "内存充裕，无需释放"
         }
     }
 
@@ -1389,7 +1389,7 @@ private struct MemoryDetail: View {
         switch state.purgeState {
         case .idle: return "释放内存"
         case .running: return "清理中…"
-        case .done(let freed): return "已释放 \(formatBytes(freed))"
+        case .done(let freed): return freed > 0 ? "已释放 \(formatBytes(freed))" : "内存充裕，无需释放"
         }
     }
 

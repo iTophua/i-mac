@@ -7,10 +7,13 @@ import Foundation
 enum MemoryReleaser {
     /// 单块 64MB
     private static let chunkSize = 64 << 20
-    /// 占位总量上限：系统（macOS 26+）对单进程内存有看门狗，超过 ~4GB
-    /// 弹"Restart now to free memory?"——释放内存把进程自己顶过线等于
-    /// 自缚。压到 3GB：仍能挤掉数 GB 非活跃页，又不触发系统重启弹窗
-    private static let maxSqueezeBytes: Int64 = 3 << 30
+    /// 进程占用峰值上限：系统（macOS 26+）对单进程内存有看门狗，超过
+    /// ~4GB 弹"Restart now to free memory?"。固定占位 3GB 不够——自身
+    /// 基线有 1GB+ 时总占用仍会过线。按实时 footprint 算余量，把总占用
+    /// （基线 + 占位）钉在 3GB 内
+    private static let footprintCeiling: Int64 = 3 << 30
+    /// 余量低于该值就不值得动手（也接近危险区），直接返回 0
+    private static let minSqueezeBytes: Int64 = 512 << 20
 
     /// 执行释放；progress 0–1（分配阶段），返回释放出的可用字节数（≥0）。
     ///
@@ -23,16 +26,19 @@ enum MemoryReleaser {
     @discardableResult
     static func purge(progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Int64 {
         let before = availableBytes()
-        let target = min(Int64(Double(max(0, before)) * 0.8), maxSqueezeBytes)
-        guard target > 0 else { return 0 }
+        let headroom = footprintCeiling - currentFootprint()
+        let target = min(Int64(Double(max(0, before)) * 0.8), headroom - (128 << 20))
+        guard target >= minSqueezeBytes else { return 0 }
 
         var buffers: [UnsafeMutableRawPointer] = []
-        var allocated = 0
+        var allocated: Int64 = 0
         while allocated < target {
+            // 保险丝：占用逼近看门狗线立即收手（分配/压缩期间基线会波动）
+            if currentFootprint() + Int64(chunkSize) > footprintCeiling { break }
             guard let buffer = allocateChunk() else { break }
             memset(buffer, 0x5A, chunkSize) // 触碰全部页，真正占住物理内存
             buffers.append(buffer)
-            allocated += chunkSize
+            allocated += Int64(chunkSize)
             progress(Double(allocated) / Double(target))
             // 分块间让路：UI 与系统压缩器都需要 CPU
             try? await Task.sleep(for: .milliseconds(30))
@@ -50,6 +56,21 @@ enum MemoryReleaser {
         try? await Task.sleep(for: .milliseconds(600))
         let after = availableBytes()
         return max(0, after - before)
+    }
+
+    /// 本进程 phys_footprint（活动监视器/系统看门狗同口径）
+    private static func currentFootprint() -> Int64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride
+        )
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Int64(info.phys_footprint)
     }
 
     // MARK: - 占位缓冲（匿名 mmap：释放即归还，不在堆里留 64MB 空闲块）
