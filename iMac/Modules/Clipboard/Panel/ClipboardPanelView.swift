@@ -790,6 +790,10 @@ private struct CardImage: View {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
+            // 不让 ImageIO 在 source 里保留整图解码缓存——缩略图之外的
+            // 解码位图（5K 截图 ≈56-236MB）随 source 释放，靠我们自己的
+            // 小图缓存即可，否则反复滚动历史会把大块解码页囤在堆里
+            kCGImageSourceShouldCache: false,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {

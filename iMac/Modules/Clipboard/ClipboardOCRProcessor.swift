@@ -17,9 +17,21 @@ final class ClipboardOCRProcessor {
 
         Task.detached(priority: .utility) { [weak self] in
             defer { self?.pending.withLock { $0.remove(id) } }
+            await Self.serial.process(id: id, imagePath: imagePath)
+        }
+    }
+
+    /// 串行执行器：Vision 管线一次只跑一条。accurate 模式在 retina 整屏
+    /// 图上的瞬时内存达数百 MB（5K 图实测 +222MB），此前每张图片各起
+    /// 一个并发管线——连续截图/复制图片时进程被顶到 GB 级峰值。
+    /// 串行把峰值钉在单管线上限；识别本身几百毫秒，排队无感
+    private actor Serial {
+        func process(id: Int64, imagePath: String) async {
             guard let data = ClipboardBlobStore.shared.load(imagePath) else { return }
             guard let text = await OCRService.recognizeText(in: data) else { return }
             ClipboardStore.shared.updateOCR(id: id, text: text)
         }
     }
+
+    private static let serial = Serial()
 }
