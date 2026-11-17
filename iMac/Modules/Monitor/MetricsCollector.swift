@@ -401,11 +401,13 @@ final class MetricsCollector: ObservableObject {
                 // 只有几秒而 cputime 差是几小时 → 进程 CPU 算出天文数字
                 if needsProcesses {
                     self.lastProcTime = Date()
-                }
-                // 榜单没变化就不触发 @Published（空闲机器上数值稳定，
-                // 少一次 objectWillChange 就少一整轮面板重算）
-                if processes != self.topProcesses {
-                    self.topProcesses = processes
+                    // 榜单没变化就不触发 @Published（空闲机器上数值稳定，
+                    // 少一次 objectWillChange 就少一整轮面板重算）。
+                    // 只在真实采到进程榜的轮次发布：隔帧空采轮要是把空数组
+                    // 发出去，列表每 4s 闪一次"暂无数据"
+                    if processes != self.topProcesses {
+                        self.topProcesses = processes
+                    }
                 }
                 self.history.append(result.snapshot)
                 self.historyDates.append(Date())
