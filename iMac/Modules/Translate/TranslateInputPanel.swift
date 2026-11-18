@@ -72,12 +72,13 @@ private enum PanelMetrics {
     /// 面板主体宽（即窗口宽，内容实际宽度）
     static let materialWidth: CGFloat = 460
     static let width: CGFloat = materialWidth
-    /// 无结果时的窗口高度：上一版 214 = 旧布局，本轮去掉上下各 12pt 阴影
-    /// 余量、底部 padding 再收 4pt → 214 - 24 - 4 = 186
-    static let baseHeight: CGFloat = 186
-    /// 结果区除正文外的固定开销：随底部 padding 12→8 收 4pt（86→82），
-    /// 避免「复制」行到面板下沿留白过大
-    static let resultChrome: CGFloat = 82
+    /// 无结果时窗口高度 = 实际内容（头 28 + 输入 102 + 提示行 29 + 上下
+    /// padding 16 ≈ 175）+ ~5pt 缓冲。此前 186 多算约 11pt，提示行下方空一块。
+    static let baseHeight: CGFloat = 180
+    /// 结果区除正文外的固定开销 = 结果包裹 12 + 分隔线 1 + 区内上边距 10 +
+    /// 标题行 16 + 两处间距 16 + 动作行 16 ≈ 71，留 ~2pt 缓冲。此前 82 多算
+    /// 约 11pt，叠加 baseHeight 的误差，「复制」行下方累计空出 22pt（用户两次反馈）。
+    static let resultChrome: CGFloat = 73
     static let resultMin: CGFloat = 44
     static let resultMax: CGFloat = 320
     /// 结果区正文可用宽度（视图侧 = 主体宽 - 面板左右边距 16×2 - 结果块内边距 20）
@@ -106,11 +107,26 @@ final class TranslateInputViewModel: ObservableObject {
 
     @Published var inputText = "" { didSet { scheduleDetect() } }
     @Published var detectedLanguage: String?
+    /// 用户手动指定的源语种（nil = 自动识别）。自动识别偶尔不准
+    /// （如 test 被识别成法语），允许在头部点开后纠正。
+    @Published var sourceCode: String? = nil {
+        didSet {
+            if let sourceCode {
+                detectedLanguage = sourceCode
+                if !sourceText.isEmpty { translate() }
+            } else {
+                scheduleDetect()
+            }
+        }
+    }
     @Published var sourceText = ""
     @Published var resultText = ""
     @Published var phase: Phase = .idle
     /// 用户首选的起始引擎（可在翻译前切换）。翻译失败时从此引擎向后降级。
-    @Published var engineIndex = 0
+    /// 持久化到 UserDefaults：下次打开保持上次选择（用户要求）。
+    @Published var engineIndex = 0 {
+        didSet { UserDefaults.standard.set(engineIndex, forKey: "translate.engineIndex") }
+    }
     /// 实际完成翻译的引擎下标（降级后 ≠ engineIndex），结果区显示用
     @Published var servedEngineIndex = 0
     /// 因首选引擎不可用而自动降级时的提示（如「AI 翻译未配置，已切换到 DeepL」）
@@ -148,6 +164,8 @@ final class TranslateInputViewModel: ObservableObject {
     init() {
         pinned = UserDefaults.standard.bool(forKey: "translate.input.pinned")
         targetCode = UserDefaults.standard.string(forKey: "translate.lockedTarget") ?? ""
+        let savedEngine = UserDefaults.standard.integer(forKey: "translate.engineIndex")
+        engineIndex = (0..<3).contains(savedEngine) ? savedEngine : 0
     }
 
     /// 首选引擎（翻译前下拉展示/切换用）
@@ -187,7 +205,10 @@ final class TranslateInputViewModel: ObservableObject {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         sourceText = trimmed
-        detectedLanguage = LanguageGuesser.detect(trimmed)
+        // 用户手动指定源语种时以手动值为准，不再被自动检测覆盖
+        if sourceCode == nil {
+            detectedLanguage = LanguageGuesser.detect(trimmed)
+        }
         translate()
     }
 
@@ -290,6 +311,8 @@ final class TranslateInputViewModel: ObservableObject {
         isSwapping = true
         defer { isSwapping = false }
         let backTarget = detectedLanguage
+        // 回译后输入变成译文，源语种应重新自动识别，清掉手动指定
+        sourceCode = nil
         inputText = resultText
         if let backTarget, TranslateLanguage(rawValue: backTarget) != nil {
             targetCode = backTarget
@@ -312,6 +335,8 @@ final class TranslateInputViewModel: ObservableObject {
 
     private func scheduleDetect() {
         detectTask?.cancel()
+        // 用户手动指定源语种时不被自动检测覆盖（自动识别偶尔不准）
+        if sourceCode != nil { return }
         let text = inputText
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             detectedLanguage = nil
@@ -637,11 +662,11 @@ struct TranslateInputPanelView: View {
                 ))
             }
         }
-        // 水平 16pt；顶部 12pt；底部收至 8pt——「复制/朗读」行到面板
-        // 下边缘的空白此前过大（用户反馈），系统阴影由宿主绘制不占内边距
+        // 水平 16pt；顶部 12pt；底部收至 4pt——「复制/朗读」行到面板
+        // 下边缘的空白此前过大（用户反馈两次），系统阴影由宿主绘制不占内边距
         .padding(.horizontal, DS.Space.s4)
         .padding(.top, DS.Space.s3)
-        .padding(.bottom, DS.Space.s2)
+        .padding(.bottom, DS.Space.s1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // 实色面板外壳走设计系统：白/黑底跟随深浅色 + 圆角 + 内容裁剪 +
         // 细描边。阴影交给宿主 NSPanel（.host 不自绘），四周零透明余量
@@ -736,13 +761,47 @@ struct TranslateInputPanelView: View {
     }
 
     private var sourceChip: some View {
-        Text(viewModel.detectedDisplayName ?? "自动识别")
-            .font(.caption)
+        // 源语种可手动指定：自动识别偶有偏差（如 test 被识别成法语），
+        // 点开选「自动识别」或具体语言即可纠正，并重译已有原文。
+        Menu {
+            Button {
+                viewModel.sourceCode = nil
+            } label: {
+                if viewModel.sourceCode == nil {
+                    Label("自动识别", systemImage: "checkmark")
+                } else {
+                    Text("自动识别")
+                }
+            }
+            Divider()
+            ForEach(TranslateLanguage.allCases) { language in
+                Button {
+                    viewModel.sourceCode = language.rawValue
+                } label: {
+                    if viewModel.sourceCode == language.rawValue {
+                        Label(language.nativeName, systemImage: "checkmark")
+                    } else {
+                        Text(language.nativeName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(viewModel.detectedDisplayName ?? "自动识别")
+                    .font(.caption)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .help("源语种：输入后自动检测")
+            .contentShape(Capsule())
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("源语种：自动识别不准时可手动指定")
     }
 
     private var targetMenu: some View {
