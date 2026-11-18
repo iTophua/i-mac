@@ -66,20 +66,18 @@ enum TranslateLanguage: String, CaseIterable, Identifiable {
 // MARK: - 面板尺寸常量（控制器测高与视图共用，文件内可见）
 
 private enum PanelMetrics {
-    /// 阴影余量：无边框窗口裁掉一切出界绘制，余量必须完整容纳投影
-    /// （radius + y 偏移），否则阴影在窗口边被切成硬边。floatShadow 收紧到
-    /// radius 10 / y 2 后，12pt 足够容纳；此前 24pt 余量配 24pt 大投影，
-    /// 视觉上就是主体四周一圈过宽的透明边（用户反馈）。
-    static let outerMargin: CGFloat = 12
-    /// 毛玻璃主体宽（内容实际宽度，保持不变）
+    /// 无阴影余量：阴影交给宿主 NSPanel 的系统窗口阴影绘制在窗口外，
+    /// 视图四周不再留透明边（用户明确要求"透明边框去掉"）。
+    static let outerMargin: CGFloat = 0
+    /// 面板主体宽（即窗口宽，内容实际宽度）
     static let materialWidth: CGFloat = 460
-    /// 窗口宽 = 主体宽 + 左右各一份阴影余量
-    static let width: CGFloat = materialWidth + outerMargin * 2
-    /// 无结果时的窗口高度（头部 + 输入区 + 提示行 + 边距 + 阴影余量）
-    /// 较原先下调：垂直 padding 从 16 收到 12，阴影余量 24→12（上下各 -12）
-    static let baseHeight: CGFloat = 214
-    /// 结果区除正文外的固定开销（分隔线/标签行/动作行/间距）
-    static let resultChrome: CGFloat = 86
+    static let width: CGFloat = materialWidth
+    /// 无结果时的窗口高度：上一版 214 = 旧布局，本轮去掉上下各 12pt 阴影
+    /// 余量、底部 padding 再收 4pt → 214 - 24 - 4 = 186
+    static let baseHeight: CGFloat = 186
+    /// 结果区除正文外的固定开销：随底部 padding 12→8 收 4pt（86→82），
+    /// 避免「复制」行到面板下沿留白过大
+    static let resultChrome: CGFloat = 82
     static let resultMin: CGFloat = 44
     static let resultMax: CGFloat = 320
     /// 结果区正文可用宽度（视图侧 = 主体宽 - 面板左右边距 16×2 - 结果块内边距 20）
@@ -243,11 +241,6 @@ final class TranslateInputViewModel: ObservableObject {
         guard engines.indices.contains(index), index != engineIndex else { return }
         engineIndex = index
         if !sourceText.isEmpty { translate() }
-    }
-
-    /// 结果区「换引擎重查」：仍按列表顺序轮换首选引擎并重译。
-    func switchEngine() {
-        selectEngine((engineIndex + 1) % max(engines.count, 1))
     }
 
     func retry() {
@@ -414,10 +407,10 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        // 系统窗口阴影关死：透明窗口上系统按不透明像素估算阴影，与
-        // SwiftUI 自绘投影叠出双层，边缘抖动成一圈曲折灰线（用户截图
-        // 实证）。阴影只在窗口内自绘（视图层 blur 形状，24pt 余量内）
-        panel.hasShadow = false
+        // 用系统窗口阴影：NSPanel 按窗口形状在窗口外绘制，不被无边框
+        // 窗口矩形裁剪，因此视图无需留透明余量（outerMargin = 0）。
+        // 视图侧改用 panelChrome(.host) 不自绘阴影，避免双层叠加。
+        panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
@@ -608,17 +601,15 @@ struct TranslateInputPanelView: View {
                 ))
             }
         }
-        // 水平维持 16pt，垂直收至 12pt：提示行/翻译按钮下方的空白此前
-        // 与顶部一样是 16pt，显得底部空一大块（用户反馈）
+        // 水平 16pt；顶部 12pt；底部收至 8pt——「复制/朗读」行到面板
+        // 下边缘的空白此前过大（用户反馈），系统阴影由宿主绘制不占内边距
         .padding(.horizontal, DS.Space.s4)
-        .padding(.vertical, DS.Space.s3)
+        .padding(.top, DS.Space.s3)
+        .padding(.bottom, DS.Space.s2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // 实色面板外壳走设计系统：白/黑底跟随深浅色 + 圆角 + 内容裁剪 +
-        // 细描边 + 大投影。相比毛玻璃：文字对比度稳定、渲染干净。
-        // 原先手写的 black.opacity(0.12) 描边在深色模式下几乎不可见，
-        // 且缺少 clipShape（结果区滚动内容会画到圆角外）
-        .panelChrome(.float)
-        .padding(PanelMetrics.outerMargin)
+        // 细描边。阴影交给宿主 NSPanel（.host 不自绘），四周零透明余量
+        .panelChrome(.host)
         // 整窗空白区可拖：手势挂在根上，AppKit 控件（输入框/语种菜单/
         // 按钮/结果滚动区）自己消费鼠标事件，拖拽只落在空白处——
         // 顶部与四周余量、头部空白、标签行都能拖
@@ -742,22 +733,17 @@ struct TranslateInputPanelView: View {
                 }
             }
         } label: {
-            // 从原先的高饱和蓝色胶囊改为与源语种 chip 同族的素净款：
-            // 中性底 + 细描边 + 主文字，仅用 chevron 提示可展开——
-            // 蓝色实心药丸在头部一排小控件里过于跳脱（用户反馈"有点丑"）
-            HStack(spacing: 4) {
+            // 纯文字 + chevron，去掉底色/描边（用户要求"下拉不要背景色"）
+            HStack(spacing: 3) {
                 Text(targetLabel)
                     .font(.caption.weight(.medium))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 1))
             .foregroundStyle(.primary)
-            .contentShape(Capsule())
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
         .fixedSize()
@@ -797,16 +783,9 @@ struct TranslateInputPanelView: View {
                             lineWidth: inputFocused ? 1.2 : 1
                         )
                 }
-                .overlay(alignment: .topLeading) {
-                    if viewModel.inputText.isEmpty {
-                        Text("输入要翻译的文本…")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 10)
-                            .allowsHitTesting(false)
-                    }
-                }
+                // 占位符已移入 NSTextView 自身（见 PlaceholderTextView）：
+                // 与真实文字共用一套布局、同一个绘制源，避免 SwiftUI overlay
+                // 与 NSTextView 内容因绑定更新时序不同步而短暂并存（重影）
 
             if !viewModel.inputText.isEmpty {
                 Button {
@@ -901,15 +880,6 @@ struct TranslateInputPanelView: View {
                         .foregroundStyle(.tertiary)
                 }
                 Spacer()
-                Button {
-                    viewModel.switchEngine()
-                } label: {
-                    Image(systemName: "arrow.2.squarepath")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("切换引擎重查")
             }
 
             // 首选引擎不可用而自动降级时给出明确提示（尤其 AI 未配置 Key）
@@ -1007,7 +977,8 @@ private struct InputTextView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
 
-        let textView = NSTextView()
+        let textView = PlaceholderTextView()
+        textView.placeholder = "输入要翻译的文本…"
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
@@ -1027,7 +998,7 @@ private struct InputTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView else { return }
+        guard let textView = scrollView.documentView as? PlaceholderTextView else { return }
         if textView.string != text {
             textView.string = text
         }
@@ -1053,5 +1024,29 @@ private struct InputTextView: NSViewRepresentable {
         func textDidEndEditing(_ notification: Notification) {
             parent.focused.wrappedValue = false
         }
+    }
+}
+
+/// 自绘占位符的 NSTextView：占位文字与真实文字都在同一 draw 调用里按
+/// `string.isEmpty` 二选一绘制。此前用 SwiftUI overlay 叠加占位符，
+/// 绑定更新（IME 组词 / 程序写入）与 NSTextView 绘制有一帧时差，出现
+/// "输入内容 + 占位符"同时可见的重影（用户截图实证）。
+private final class PlaceholderTextView: NSTextView {
+    var placeholder: String = ""
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // 有真实文字，或正在输入法组词（marked text）时都不画占位符——
+        // 组词内容不在 string 里，只判 string.isEmpty 仍会与组词内容重影
+        guard string.isEmpty, markedRange().location == NSNotFound else { return }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: self.font ?? NSFont.systemFont(ofSize: 14),
+            .foregroundColor: NSColor.tertiaryLabelColor
+        ]
+        // textContainerInset 与真实文字起点一致（10,10），逐像素对齐
+        (placeholder as NSString).draw(
+            at: NSPoint(x: textContainerInset.width, y: textContainerInset.height),
+            withAttributes: attrs
+        )
     }
 }

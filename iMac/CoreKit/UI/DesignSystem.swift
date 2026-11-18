@@ -65,6 +65,9 @@ enum DSPanelChrome {
     case compact
     /// 底部抽屉：宿主窗口尺寸固定，自带厚重投影，无需额外余量
     case drawer
+    /// 阴影交给宿主 NSPanel（hasShadow=true，系统按窗口形状在窗口外绘制，
+    /// 不会被无边框窗口裁剪）。视图自身不画阴影——用于零透明余量的面板。
+    case host
 }
 
 // MARK: - 容器修饰符
@@ -80,18 +83,9 @@ extension View {
     /// 面板统一外观（背景 / 圆角 / 内容裁剪 / 描边 / 投影）。
     /// - Parameter style: 投影与余量预设；选 `.float` 或 `.compact` 时宿主要留
     ///   够余量，否则出界投影会被无边框窗口切成硬边
-    func panelChrome(_ style: DSPanelChrome = .float) -> some View {
+    func panelChrome(_ style: DSPanelChrome = .float) -> AnyView {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-        let shadow: (color: Color, radius: CGFloat, y: CGFloat)
-        switch style {
-        case .float:
-            shadow = (DS.floatShadow.color, DS.floatShadow.radius, DS.floatShadow.y)
-        case .compact:
-            shadow = (DS.compactShadow.color, DS.compactShadow.radius, DS.compactShadow.y)
-        case .drawer:
-            shadow = (DS.drawerShadow.color, DS.drawerShadow.radius, DS.drawerShadow.y)
-        }
-        return self
+        let base = self
             .background(Color(nsColor: .windowBackgroundColor), in: shape)
             // 滚动内容等一切出界绘制锁进圆角
             .clipShape(shape)
@@ -99,7 +93,21 @@ extension View {
                 shape
                     .strokeBorder(DS.hairline, lineWidth: 1)
             }
-            .shadow(color: shadow.color, radius: shadow.radius, y: shadow.y)
+        switch style {
+        case .host:
+            // 阴影交给宿主 NSPanel（系统按窗口形状绘制在窗口外，不被裁剪）
+            return AnyView(base)
+        case .float, .compact, .drawer:
+            let shadow: (color: Color, radius: CGFloat, y: CGFloat) = {
+                switch style {
+                case .float: return (DS.floatShadow.color, DS.floatShadow.radius, DS.floatShadow.y)
+                case .compact: return (DS.compactShadow.color, DS.compactShadow.radius, DS.compactShadow.y)
+                case .drawer: return (DS.drawerShadow.color, DS.drawerShadow.radius, DS.drawerShadow.y)
+                case .host: return (DS.floatShadow.color, DS.floatShadow.radius, DS.floatShadow.y)
+                }
+            }()
+            return AnyView(base.shadow(color: shadow.color, radius: shadow.radius, y: shadow.y))
+        }
     }
 
     /// 卡片外观：浅底 + 圆角 + 微投影
