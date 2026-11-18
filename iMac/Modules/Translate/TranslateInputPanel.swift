@@ -201,6 +201,9 @@ final class TranslateInputViewModel: ObservableObject {
         let detected = detectedLanguage
         let start = engines.indices.contains(engineIndex) ? engineIndex : 0
         let chain = engines // 值类型捕获，闭包内不再强引用 self
+        // 开始前就把展示的引擎对齐到本次起始引擎：翻译中/全部失败时
+        // 也不会停留在上一次成功用的引擎（此前切换后标签停在「AI 翻译」）
+        servedEngineIndex = start
         phase = .translating
         task = Task { [weak self] in
             var lastError = ""
@@ -240,7 +243,11 @@ final class TranslateInputViewModel: ObservableObject {
     func selectEngine(_ index: Int) {
         guard engines.indices.contains(index), index != engineIndex else { return }
         engineIndex = index
-        if !sourceText.isEmpty { translate() }
+        // 同步更新结果区展示的引擎：此前只等 translate 成功后才改，
+        // 切换后到成功前（或新引擎失败时）标签一直停在旧引擎「AI 翻译」。
+        servedEngineIndex = index
+        fallbackNote = nil
+        if !sourceText.isEmpty || !resultText.isEmpty { translate() }
     }
 
     func retry() {
