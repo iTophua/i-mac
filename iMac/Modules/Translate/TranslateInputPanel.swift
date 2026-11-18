@@ -1029,6 +1029,12 @@ private struct InputTextView: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
+        // 细滚动条：系统默认 scroller 在 92pt 高的输入框右侧画成一条偏亮
+        // 偏宽的竖条，深色面板上很突兀（用户截图反馈）。换成自绘 3pt
+        // 半透明圆角条，内容超出滚动时才出现。
+        scrollView.verticalScroller = SlimScroller(
+            frame: NSRect(x: 0, y: 0, width: 8, height: 0)
+        )
 
         let textView = PlaceholderTextView()
         textView.placeholder = "输入要翻译的文本…"
@@ -1151,5 +1157,27 @@ private struct TranslateDropdown<Content: View>: View {
         .onHover { hovering = $0 }
         .animation(.easeInOut(duration: 0.12), value: hovering)
         .help(help ?? "")
+    }
+}
+
+// MARK: - 细滚动条
+
+/// 替换系统 NSScroller 的默认粗竖条：在输入框右侧画一条 3pt 宽、半透明、
+/// 圆角的拇指，只在能滚动时显示（knob 不占满时）。宽度仍占 8pt 便于命中，
+/// 但绘制收在中间 3pt，视觉上极轻。
+private final class SlimScroller: NSScroller {
+    override func draw(_ dirtyRect: NSRect) {
+        // 内容没超出（knob 占满整个轨道）时不画——NSScroller 只在可滚动时
+        // 才被 NSScrollView 显示，这里再兜一层避免空槽露出来
+        guard knobProportion < 0.999 else { return }
+        let usable = rect(for: .knob)
+        let bar = NSRect(
+            x: bounds.midX - 1.5,
+            y: usable.minY,
+            width: 3,
+            height: max(usable.height, 8)
+        )
+        NSColor.controlTextColor.withAlphaComponent(0.28).setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
     }
 }
