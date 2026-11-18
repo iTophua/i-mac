@@ -760,10 +760,14 @@ struct TranslateInputPanelView: View {
         .frame(height: 28)
     }
 
+    // 源/目标/引擎三处下拉统一走 TranslateDropdown：同一套浅色胶囊 +
+    // 细描边 + 文字 + 箭头 + 悬停提亮，避免此前一处实心、一处纯文字的杂乱。
+
     private var sourceChip: some View {
         // 源语种可手动指定：自动识别偶有偏差（如 test 被识别成法语），
         // 点开选「自动识别」或具体语言即可纠正，并重译已有原文。
-        Menu {
+        TranslateDropdown(title: viewModel.detectedDisplayName ?? "自动识别",
+                          help: "源语种：自动识别不准时可手动指定") {
             Button {
                 viewModel.sourceCode = nil
             } label: {
@@ -785,27 +789,12 @@ struct TranslateInputPanelView: View {
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 3) {
-                Text(viewModel.detectedDisplayName ?? "自动识别")
-                    .font(.caption)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .contentShape(Capsule())
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("源语种：自动识别不准时可手动指定")
     }
 
     private var targetMenu: some View {
-        Menu {
+        TranslateDropdown(title: targetLabel,
+                          help: "选择翻译目标语言（划词/截图翻译同步生效）") {
             Button {
                 viewModel.targetCode = ""
             } label: {
@@ -827,22 +816,7 @@ struct TranslateInputPanelView: View {
                     }
                 }
             }
-        } label: {
-            // 纯文字 + chevron，去掉底色/描边（用户要求"下拉不要背景色"）
-            HStack(spacing: 3) {
-                Text(targetLabel)
-                    .font(.caption.weight(.medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(.primary)
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("选择翻译目标语言（划词/截图翻译同步生效）")
     }
 
     private var targetLabel: String {
@@ -924,7 +898,9 @@ struct TranslateInputPanelView: View {
     /// 翻译前的引擎选择：原先只能出结果后在译文行切换，用户希望点翻译
     /// 前就能指定。选中即设为首选引擎；已有原文时立即按新引擎重译。
     private var enginePicker: some View {
-        Menu {
+        TranslateDropdown(title: viewModel.currentEngineName,
+                          icon: "cpu",
+                          help: "翻译前选择引擎（AI / DeepL / 系统）") {
             ForEach(viewModel.engineOptions, id: \.index) { option in
                 Button {
                     viewModel.selectEngine(option.index)
@@ -936,25 +912,7 @@ struct TranslateInputPanelView: View {
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "cpu")
-                    .font(.system(size: 10))
-                Text(viewModel.currentEngineName)
-                    .font(.caption2)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 7))
-                    .foregroundStyle(.tertiary)
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.primary.opacity(0.045)))
-            .contentShape(Capsule())
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("翻译前选择引擎（AI / DeepL / 系统）")
     }
 
     // MARK: 结果区
@@ -1143,5 +1101,55 @@ private final class PlaceholderTextView: NSTextView {
             at: NSPoint(x: textContainerInset.width, y: textContainerInset.height),
             withAttributes: attrs
         )
+    }
+}
+
+// MARK: - 统一下拉组件
+
+/// 源语种 / 目标语种 / 引擎三处下拉共用的外观：
+/// 浅色胶囊底 + 细描边 + 可选前置图标 + 文字 + 箭头，悬停轻微提亮。
+/// 之前三处各写一套（源实心胶囊、目标纯文字无底、引擎带 cpu 图标），
+/// 样式不统一且目标那处又因"不要背景色"反复改动——统一到本组件后
+/// 一处调整三处同步，观感一致。
+private struct TranslateDropdown<Content: View>: View {
+    let title: String
+    var icon: String? = nil
+    var help: String? = nil
+    @ViewBuilder let content: Content
+
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            content
+        } label: {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                Text(title)
+                    .font(.caption.weight(.medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                Capsule().fill(Color.primary.opacity(hovering ? 0.10 : 0.055))
+            )
+            .overlay(
+                Capsule().strokeBorder(DS.hairline, lineWidth: 1)
+            )
+            .contentShape(Capsule())
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .animation(.easeInOut(duration: 0.12), value: hovering)
+        .help(help ?? "")
     }
 }
