@@ -149,6 +149,8 @@ enum TranslateError: LocalizedError {
     case engineFailure(String)
     case emptyResult
     case noSelectedText
+    /// 单次翻译尝试超时（含系统翻译：语言包下载时框架可能长时间不回调）
+    case timeout
 
     var errorDescription: String? {
         switch self {
@@ -156,6 +158,7 @@ enum TranslateError: LocalizedError {
         case .engineFailure(let message): return message
         case .emptyResult: return "引擎未返回结果"
         case .noSelectedText: return "没有找到选中的文本"
+        case .timeout: return "翻译超时（30 秒），请检查网络或稍后重试"
         }
     }
 }

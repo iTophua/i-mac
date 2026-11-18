@@ -211,7 +211,12 @@ final class TranslateInputViewModel: ObservableObject {
                 if Task.isCancelled { return }
                 let engine = chain[index]
                 do {
-                    let result = try await engine.translate(text: text, from: detected, to: target)
+                    // 每个引擎都套一层硬超时：系统翻译在语言包下载时框架
+                    // 可能长时间不回调 continuation，没有这层会永远挂在
+                    // 「翻译中」（用户实测）。超时按失败处理，继续降级。
+                    let result = try await Self.withTimeout(seconds: Self.engineTimeout) {
+                        try await engine.translate(text: text, from: detected, to: target)
+                    }
                     guard !Task.isCancelled else { return }
                     await MainActor.run {
                         guard let self else { return }
@@ -236,6 +241,30 @@ final class TranslateInputViewModel: ObservableObject {
             await MainActor.run {
                 self?.phase = .failed(lastError.isEmpty ? "所有翻译引擎均不可用" : lastError)
             }
+        }
+    }
+
+    /// 单次翻译引擎尝试的硬超时（秒）。与 UI 文案「30 秒」一致。
+    private static let engineTimeout: Double = 30
+
+    /// 给任意 async 工作套硬超时：胜出的一方返回结果，超时抛 .timeout。
+    /// 用 task group 而非 Task.sleep + continuation，确保超时后工作被取消，
+    /// 不泄漏挂起的 continuation（尤其系统翻译那种不回调的会话）。
+    private static func withTimeout<T>(
+        seconds: Double,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw TranslateError.timeout
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else {
+                throw TranslateError.timeout
+            }
+            return result
         }
     }
 
