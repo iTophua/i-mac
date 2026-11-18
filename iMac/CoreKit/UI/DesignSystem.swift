@@ -34,8 +34,11 @@ enum DS {
     // MARK: - 投影
 
     /// 浮层投影（毛玻璃必须有阴影才悬浮）
+    /// 收紧为紧凑软影：此前 24pt 半径 + 10pt 偏移要求宿主留 24pt 余量，
+    /// 在翻译面板上表现为主体四周一圈过宽的透明边（用户反馈）。
+    /// 新参数只要 ≥10pt 余量即可容纳，翻译面板据此把 outerMargin 降到 12。
     static let floatShadow: (color: Color, radius: CGFloat, y: CGFloat) = (
-        .black.opacity(0.18), 24, 10
+        .black.opacity(0.20), 10, 2
     )
     /// 紧凑浮层投影 + 所需窗口余量（启动台等贴屏元素）。
     /// 余量必须容纳投影 radius+y 的可见主体，否则被无边框窗口切硬边

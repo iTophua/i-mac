@@ -66,16 +66,18 @@ enum TranslateLanguage: String, CaseIterable, Identifiable {
 // MARK: - 面板尺寸常量（控制器测高与视图共用，文件内可见）
 
 private enum PanelMetrics {
-    /// 窗口宽（含四周阴影余量）
-    static let width: CGFloat = 508
-    /// 毛玻璃主体宽
-    static let materialWidth: CGFloat = 460
     /// 阴影余量：无边框窗口裁掉一切出界绘制，余量必须完整容纳投影
-    /// （radius+y 偏移），否则阴影在窗口边被切成硬边——此前 12pt 余量
-    /// 配 panelChrome 的 24pt 大投影，切出一圈曲折灰线
-    static let outerMargin: CGFloat = 24
+    /// （radius + y 偏移），否则阴影在窗口边被切成硬边。floatShadow 收紧到
+    /// radius 10 / y 2 后，12pt 足够容纳；此前 24pt 余量配 24pt 大投影，
+    /// 视觉上就是主体四周一圈过宽的透明边（用户反馈）。
+    static let outerMargin: CGFloat = 12
+    /// 毛玻璃主体宽（内容实际宽度，保持不变）
+    static let materialWidth: CGFloat = 460
+    /// 窗口宽 = 主体宽 + 左右各一份阴影余量
+    static let width: CGFloat = materialWidth + outerMargin * 2
     /// 无结果时的窗口高度（头部 + 输入区 + 提示行 + 边距 + 阴影余量）
-    static let baseHeight: CGFloat = 246
+    /// 较原先下调：垂直 padding 从 16 收到 12，阴影余量 24→12（上下各 -12）
+    static let baseHeight: CGFloat = 214
     /// 结果区除正文外的固定开销（分隔线/标签行/动作行/间距）
     static let resultChrome: CGFloat = 86
     static let resultMin: CGFloat = 44
@@ -87,6 +89,8 @@ private enum PanelMetrics {
     static let failureButtonChrome: CGFloat = DS.Space.s2 + 26
     /// 失败态提示是 Label（图标 + 文字），图标与间隔占掉的水平宽度
     static let failureIconWidth: CGFloat = 28
+    /// 降级提示行（caption2 Label）行高 + 与正文间距
+    static let fallbackNoteHeight: CGFloat = 22
 }
 
 // MARK: - 视图模型
@@ -107,7 +111,12 @@ final class TranslateInputViewModel: ObservableObject {
     @Published var sourceText = ""
     @Published var resultText = ""
     @Published var phase: Phase = .idle
+    /// 用户首选的起始引擎（可在翻译前切换）。翻译失败时从此引擎向后降级。
     @Published var engineIndex = 0
+    /// 实际完成翻译的引擎下标（降级后 ≠ engineIndex），结果区显示用
+    @Published var servedEngineIndex = 0
+    /// 因首选引擎不可用而自动降级时的提示（如「AI 翻译未配置，已切换到 DeepL」）
+    @Published var fallbackNote: String?
     /// 结果区正文高度（控制器测量后写入，视图按此定高）
     @Published var resultHeight: CGFloat = PanelMetrics.resultMin
     /// 每次唤起 +1，驱动视图重新聚焦输入框
@@ -143,9 +152,21 @@ final class TranslateInputViewModel: ObservableObject {
         targetCode = UserDefaults.standard.string(forKey: "translate.lockedTarget") ?? ""
     }
 
+    /// 首选引擎（翻译前下拉展示/切换用）
     var currentEngineName: String {
         guard engines.indices.contains(engineIndex) else { return "" }
         return engines[engineIndex].name
+    }
+
+    /// 引擎下拉选项（翻译前即可切换）
+    var engineOptions: [(index: Int, name: String)] {
+        engines.enumerated().map { (index: $0.offset, name: $0.element.name) }
+    }
+
+    /// 实际完成翻译的引擎（降级后 ≠ 首选，结果区展示用）
+    var servedEngineName: String {
+        guard engines.indices.contains(servedEngineIndex) else { return "" }
+        return engines[servedEngineIndex].name
     }
 
     var effectiveTarget: String {
@@ -172,52 +193,65 @@ final class TranslateInputViewModel: ObservableObject {
         translate()
     }
 
+    /// 从首选引擎开始，逐个尝试直到成功；降级只改局部变量，不覆盖用户
+    /// 的 engineIndex 偏好——下次翻译仍从用户选的引擎开始。
     private func translate() {
         cancel()
-        let engine = engines.indices.contains(engineIndex) ? engines[engineIndex] : engines[0]
+        fallbackNote = nil
         let text = sourceText
         let target = effectiveTarget
         let detected = detectedLanguage
+        let start = engines.indices.contains(engineIndex) ? engineIndex : 0
+        let chain = engines // 值类型捕获，闭包内不再强引用 self
         phase = .translating
         task = Task { [weak self] in
-            do {
-                let result = try await engine.translate(text: text, from: detected, to: target)
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard let self else { return }
-                    self.resultText = result
-                    self.phase = .done
-                    TranslateStore.shared.insert(
-                        source: text, result: result,
-                        engine: engine.id, from: detected, to: target
-                    )
-                }
-            } catch {
-                // 当前引擎失败 → 自动降级到下一个引擎；全部失败才报错
-                guard !Task.isCancelled else { return }
-                let message = error.localizedDescription
-                let nextIndex = (self?.engineIndex ?? 0) + 1
-                if let self, nextIndex < self.engines.count {
+            var lastError = ""
+            for index in start..<chain.count {
+                if Task.isCancelled { return }
+                let engine = chain[index]
+                do {
+                    let result = try await engine.translate(text: text, from: detected, to: target)
+                    guard !Task.isCancelled else { return }
                     await MainActor.run {
-                        self.engineIndex = nextIndex
-                        self.translate()
+                        guard let self else { return }
+                        self.resultText = result
+                        self.servedEngineIndex = index
+                        self.phase = .done
+                        // 首选引擎没成功 → 提示已自动降级（尤其 AI 未配置时）
+                        if index > start {
+                            self.fallbackNote = "\(chain[start].name)不可用，已自动切换到\(engine.name)"
+                        }
+                        TranslateStore.shared.insert(
+                            source: text, result: result,
+                            engine: engine.id, from: detected, to: target
+                        )
                     }
-                } else {
-                    await MainActor.run {
-                        self?.phase = .failed(message)
-                    }
+                    return
+                } catch {
+                    lastError = error.localizedDescription
                 }
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.phase = .failed(lastError.isEmpty ? "所有翻译引擎均不可用" : lastError)
             }
         }
     }
 
+    /// 切换首选引擎（翻译前下拉用）：立即按新引擎重译已有原文，与 Bob 一致。
+    func selectEngine(_ index: Int) {
+        guard engines.indices.contains(index), index != engineIndex else { return }
+        engineIndex = index
+        if !sourceText.isEmpty { translate() }
+    }
+
+    /// 结果区「换引擎重查」：仍按列表顺序轮换首选引擎并重译。
     func switchEngine() {
-        engineIndex = (engineIndex + 1) % max(engines.count, 1)
-        translate()
+        selectEngine((engineIndex + 1) % max(engines.count, 1))
     }
 
     func retry() {
-        engineIndex = 0 // 用户可能刚在设置里补了 Key，从头走链
+        // 保留用户当前选的引擎重新走链（用户可能刚在设置里补了 Key）
         translate()
     }
 
@@ -461,6 +495,12 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.relayout(animated: true) }
             .store(in: &cancellables)
+        viewModel.$fallbackNote
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: true) }
+            .store(in: &cancellables)
     }
 
     private func relayout(animated: Bool) {
@@ -496,7 +536,8 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
             return max(panel.frame.height, PanelMetrics.baseHeight + PanelMetrics.resultChrome + PanelMetrics.resultMin)
         default:
             measureResult()
-            return PanelMetrics.baseHeight + PanelMetrics.resultChrome + measuredResultHeight
+            let note = viewModel.fallbackNote == nil ? 0 : PanelMetrics.fallbackNoteHeight
+            return PanelMetrics.baseHeight + PanelMetrics.resultChrome + measuredResultHeight + note
         }
     }
 
@@ -567,7 +608,10 @@ struct TranslateInputPanelView: View {
                 ))
             }
         }
-        .padding(DS.Space.s4)
+        // 水平维持 16pt，垂直收至 12pt：提示行/翻译按钮下方的空白此前
+        // 与顶部一样是 16pt，显得底部空一大块（用户反馈）
+        .padding(.horizontal, DS.Space.s4)
+        .padding(.vertical, DS.Space.s3)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // 实色面板外壳走设计系统：白/黑底跟随深浅色 + 圆角 + 内容裁剪 +
         // 细描边 + 大投影。相比毛玻璃：文字对比度稳定、渲染干净。
@@ -698,17 +742,21 @@ struct TranslateInputPanelView: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
+            // 从原先的高饱和蓝色胶囊改为与源语种 chip 同族的素净款：
+            // 中性底 + 细描边 + 主文字，仅用 chevron 提示可展开——
+            // 蓝色实心药丸在头部一排小控件里过于跳脱（用户反馈"有点丑"）
+            HStack(spacing: 4) {
                 Text(targetLabel)
                     .font(.caption.weight(.medium))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .padding(.vertical, 3)
-            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.3), lineWidth: 0.8))
-            .foregroundStyle(Color.accentColor)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 1))
+            .foregroundStyle(.primary)
             .contentShape(Capsule())
         }
         .menuIndicator(.hidden)
@@ -783,9 +831,10 @@ struct TranslateInputPanelView: View {
     // MARK: 提示行
 
     private var hintRow: some View {
-        HStack {
+        HStack(spacing: DS.Space.s2) {
             HintRow(pairs: [("⏎", "翻译"), ("⇧⏎", "换行"), ("esc", "隐藏")])
-            Spacer()
+            Spacer(minLength: DS.Space.s1)
+            enginePicker
             Button {
                 viewModel.submit()
             } label: {
@@ -796,6 +845,42 @@ struct TranslateInputPanelView: View {
             .buttonStyle(.borderedProminent)
             .disabled(!viewModel.canSubmit)
         }
+    }
+
+    /// 翻译前的引擎选择：原先只能出结果后在译文行切换，用户希望点翻译
+    /// 前就能指定。选中即设为首选引擎；已有原文时立即按新引擎重译。
+    private var enginePicker: some View {
+        Menu {
+            ForEach(viewModel.engineOptions, id: \.index) { option in
+                Button {
+                    viewModel.selectEngine(option.index)
+                } label: {
+                    if option.index == viewModel.engineIndex {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 10))
+                Text(viewModel.currentEngineName)
+                    .font(.caption2)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 7))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.primary.opacity(0.045)))
+            .contentShape(Capsule())
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("翻译前选择引擎（AI / DeepL / 系统）")
     }
 
     // MARK: 结果区
@@ -810,7 +895,8 @@ struct TranslateInputPanelView: View {
                     Circle()
                         .fill(Color.purple)
                         .frame(width: 5, height: 5)
-                    Text(viewModel.currentEngineName)
+                    // 显示实际完成翻译的引擎：降级后与首选不同，避免误导
+                    Text(viewModel.servedEngineName)
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
@@ -824,6 +910,14 @@ struct TranslateInputPanelView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("切换引擎重查")
+            }
+
+            // 首选引擎不可用而自动降级时给出明确提示（尤其 AI 未配置 Key）
+            if let note = viewModel.fallbackNote {
+                Label(note, systemImage: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .transition(.opacity)
             }
 
             Group {
