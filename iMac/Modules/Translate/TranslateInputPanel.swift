@@ -86,10 +86,6 @@ private enum PanelMetrics {
     /// 失败态内的固定开销：提示文案与「重试」按钮之间的间距 + small
     /// 按钮高（宁可略高：矮了会把按钮裁掉一角）
     static let failureButtonChrome: CGFloat = DS.Space.s2 + 26
-    /// 输入区右侧为清空按钮预留的宽度（按钮 13pt + 左右余量）。
-    /// scrollView 因此缩窄：滚动条要贴输入框右缘需用 scrollerInsets 外推
-    /// 同样距离（见 InputTextView）。
-    static let clearButtonGutter: CGFloat = 26
     /// 失败态提示是 Label（图标 + 文字），图标与间隔占掉的水平宽度
     static let failureIconWidth: CGFloat = 28
     /// 降级提示行（caption2 Label）行高 + 与正文间距
@@ -838,12 +834,10 @@ struct TranslateInputPanelView: View {
             // Padding=0 + inset(10,10)，文字起点精确 = (10,10)，与占位
             // Text 的 padding(10) 逐像素对齐；文字天然顶格排版
             InputTextView(text: $viewModel.inputText, focused: $inputFocused)
-                // 右侧让出清空按钮的位置：按钮浮右上角画在文字之上，
-                // 原本首行长句一律压在按钮底下（尤其中文/长英文尤甚）。
-                // 这里用固定留白而不是 TextKit 的 exclusionPaths——后者
-                // 只绕开第一行，且容器坐标系依赖版本行为；固定留白可读、
-                // 结果可预期，视觉上与系统搜索框一致
-                .padding(.trailing, PanelMetrics.clearButtonGutter)
+                // 清空按钮浮右上角：文字避让由 NSTextView 内部的
+                // exclusionPaths 处理（只首行绕开按钮区，其余行铺满整宽）。
+                // 此前整列预留 26pt 右侧留白，每行文字到按钮都空一大块
+                // （用户反馈）；scrollView 因此占满输入框宽，滚动条天然贴右缘
                 .frame(height: 92)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
@@ -1036,14 +1030,10 @@ private struct InputTextView: NSViewRepresentable {
         scrollView.verticalScroller = SlimScroller(
             frame: NSRect(x: 0, y: 0, width: 8, height: 0)
         )
-        // scrollView 被外层 trailing padding（清空按钮 gutter）缩窄了
-        // PanelMetrics.clearButtonGutter，滚动条默认贴在缩窄后的右缘，
-        // 看起来"悬在文字中间"（用户反馈）。用负 right inset 把滚动条
-        // 外推贴回输入框背景框右缘（留 5pt 呼吸），top 让开清空按钮。
-        // 只影响 overlay scroller 位置，文字布局不变。
+        // scrollView 占满输入框宽，滚动条天然贴背景框右缘；
+        // top: 20 让开右上角浮着的清空按钮，滚动时从按钮下方开始
         scrollView.scrollerInsets = NSEdgeInsets(
-            top: 20, left: 0, bottom: 0,
-            right: -(PanelMetrics.clearButtonGutter - 5)
+            top: 20, left: 0, bottom: 0, right: 0
         )
 
         let textView = PlaceholderTextView()
@@ -1102,6 +1092,34 @@ private struct InputTextView: NSViewRepresentable {
 /// "输入内容 + 占位符"同时可见的重影（用户截图实证）。
 private final class PlaceholderTextView: NSTextView {
     var placeholder: String = ""
+
+    /// 右上角清空按钮的避让区（container 坐标，y=0 为顶部）：
+    /// 按钮浮在背景框右上（距边 8pt、宽高 13pt），换算到 container
+    /// （inset 10,10）后横跨右缘内外。宽 16pt / 高 12pt 只圈住按钮带，
+    /// 高度小于首行行高 → 仅首行绕开，其余行铺满整宽。
+    private let clearButtonZone = CGSize(width: 16, height: 12)
+
+    override func layout() {
+        super.layout()
+        updateClearButtonExclusion()
+    }
+
+    /// 用 exclusionPaths 而非整列留白：此前右侧整体缩窄 26pt，每行
+    /// 文字到清空按钮都空一大块（用户反馈）。exclusion 只影响首行。
+    private func updateClearButtonExclusion() {
+        guard let container = textContainer else { return }
+        let width = max(0, container.size.width)
+        let rect = CGRect(
+            x: width - clearButtonZone.width,
+            y: 0,
+            width: clearButtonZone.width,
+            height: clearButtonZone.height
+        )
+        // 值未变化时不重设，避免 layout 内触发布局失效的死循环
+        if container.exclusionPaths.first?.bounds != rect {
+            container.exclusionPaths = [NSBezierPath(rect: rect)]
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
