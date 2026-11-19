@@ -86,6 +86,10 @@ private enum PanelMetrics {
     /// 失败态内的固定开销：提示文案与「重试」按钮之间的间距 + small
     /// 按钮高（宁可略高：矮了会把按钮裁掉一角）
     static let failureButtonChrome: CGFloat = DS.Space.s2 + 26
+    /// 输入区右侧为清空按钮预留的宽度（按钮 13pt + 左右余量）。
+    /// scrollView 因此缩窄：滚动条要贴输入框右缘需用 scrollerInsets 外推
+    /// 同样距离（见 InputTextView）。
+    static let clearButtonGutter: CGFloat = 26
     /// 失败态提示是 Label（图标 + 文字），图标与间隔占掉的水平宽度
     static let failureIconWidth: CGFloat = 28
     /// 降级提示行（caption2 Label）行高 + 与正文间距
@@ -839,7 +843,7 @@ struct TranslateInputPanelView: View {
                 // 这里用固定留白而不是 TextKit 的 exclusionPaths——后者
                 // 只绕开第一行，且容器坐标系依赖版本行为；固定留白可读、
                 // 结果可预期，视觉上与系统搜索框一致
-                .padding(.trailing, Self.clearButtonGutter)
+                .padding(.trailing, PanelMetrics.clearButtonGutter)
                 .frame(height: 92)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
@@ -872,9 +876,6 @@ struct TranslateInputPanelView: View {
             }
         }
     }
-
-    /// 输入区右侧为清空按钮预留的宽度（按钮 16pt + 左右各留白）
-    private static let clearButtonGutter: CGFloat = 26
 
     // MARK: 提示行
 
@@ -1035,6 +1036,15 @@ private struct InputTextView: NSViewRepresentable {
         scrollView.verticalScroller = SlimScroller(
             frame: NSRect(x: 0, y: 0, width: 8, height: 0)
         )
+        // scrollView 被外层 trailing padding（清空按钮 gutter）缩窄了
+        // PanelMetrics.clearButtonGutter，滚动条默认贴在缩窄后的右缘，
+        // 看起来"悬在文字中间"（用户反馈）。用负 right inset 把滚动条
+        // 外推贴回输入框背景框右缘（留 5pt 呼吸），top 让开清空按钮。
+        // 只影响 overlay scroller 位置，文字布局不变。
+        scrollView.scrollerInsets = NSEdgeInsets(
+            top: 20, left: 0, bottom: 0,
+            right: -(PanelMetrics.clearButtonGutter - 5)
+        )
 
         let textView = PlaceholderTextView()
         textView.placeholder = "输入要翻译的文本…"
@@ -1113,7 +1123,8 @@ private final class PlaceholderTextView: NSTextView {
 // MARK: - 统一下拉组件
 
 /// 源语种 / 目标语种 / 引擎三处下拉共用的外观：
-/// 浅色胶囊底 + 细描边 + 可选前置图标 + 文字 + 箭头，悬停轻微提亮。
+/// 6pt 圆角小芯片（与输入框 8pt 圆角同族）+ 系统 quaternary 底（深浅色
+/// 模式都自然）+ 细描边 + 可选前置图标 + 文字 + 箭头，悬停叠层提亮。
 /// 之前三处各写一套（源实心胶囊、目标纯文字无底、引擎带 cpu 图标），
 /// 样式不统一且目标那处又因"不要背景色"反复改动——统一到本组件后
 /// 一处调整三处同步，观感一致。
@@ -1129,7 +1140,7 @@ private struct TranslateDropdown<Content: View>: View {
         Menu {
             content
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if let icon {
                     Image(systemName: icon)
                         .font(.system(size: 10, weight: .medium))
@@ -1138,19 +1149,23 @@ private struct TranslateDropdown<Content: View>: View {
                 Text(title)
                     .font(.caption.weight(.medium))
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
             .foregroundStyle(.primary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                Capsule().fill(Color.primary.opacity(hovering ? 0.10 : 0.055))
-            )
-            .overlay(
-                Capsule().strokeBorder(DS.hairline, lineWidth: 1)
-            )
-            .contentShape(Capsule())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                // quaternary 是系统分层底色，深浅色都合适；hover 再叠一层
+                shape.fill(.quaternary)
+                shape.fill(Color.primary.opacity(hovering ? 0.08 : 0))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .menuIndicator(.hidden)
         .fixedSize()
