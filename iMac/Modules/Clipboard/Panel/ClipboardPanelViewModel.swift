@@ -127,17 +127,29 @@ final class ClipboardPanelViewModel: ObservableObject {
         enter(plain: false)
     }
 
-    /// 回车：多选模式拼接粘贴；普通模式回贴当前条目
-    func enter(plain: Bool) {
+    /// 回车：多选模式拼接粘贴；普通模式回贴传入条目（键盘路径传 nil，
+    /// 用当前选中项）。点击路径必须显式带条目——列表异步刷新的瞬间
+    /// 下标会整体漂移（新条目插到最前，后面卡片下标 +1），用下标回贴
+    /// 会"点 A 贴 B"（用户反馈）。
+    func enter(plain: Bool, item: iMacClipboardItem? = nil) {
         if isMultiSelecting {
             let selected = multiSelection.compactMap { id in items.first { $0.id == id } }
             PasteService.pasteJoined(selected)
-        } else if let item = selectedItem {
-            PasteService.paste(item, plainTextOnly: plain, blobStore: blobStoreInstance)
+        } else if let target = item ?? selectedItem {
+            PasteService.paste(target, plainTextOnly: plain, blobStore: blobStoreInstance)
         } else {
             return
         }
         onDismiss?()
+    }
+
+    /// 把选中态同步到被点击的条目：按 id 在当前数组里找新下标。
+    /// 数组刷新（新条目插入/收藏重排）后渲染下标可能已漂移，高亮必须
+    /// 跟着 id 走而不是跟着旧下标走。
+    func syncSelection(to item: iMacClipboardItem) {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            selectedIndex = index
+        }
     }
 
     /// ⌘回车：仅复制不粘贴

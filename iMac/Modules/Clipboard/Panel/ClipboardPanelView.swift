@@ -294,8 +294,10 @@ struct iMacClipboardPanelView: View {
                                 )
                                 .id(item.id)
                                 .onTapGesture {
-                                    viewModel.selectedIndex = index
-                                    viewModel.enter(plain: false)
+                                    // 携带条目本身而非下标：列表异步刷新瞬间
+                                    // 下标可能漂移，下标回贴会"点 A 贴 B"
+                                    viewModel.syncSelection(to: item)
+                                    viewModel.enter(plain: false, item: item)
                                 }
                                 .contextMenu {
                                     Button("复制") { viewModel.copy(item: item) }
