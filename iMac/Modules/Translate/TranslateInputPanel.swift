@@ -1167,6 +1167,11 @@ private struct TranslateDropdown<Content: View>: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
+        // macOS 26（Tahoe）Liquid Glass：Menu 默认自带玻璃按钮底，包在
+        // 自定义芯片外面形成"框中框"（用户截图反馈）。显式声明按钮式菜单
+        // + plain 按钮样式，把系统外观完全剥掉，只留我们画的芯片。
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering = $0 }
