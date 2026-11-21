@@ -79,6 +79,14 @@ struct ProcessEntry: Identifiable, Hashable {
     var bundlePath: String? {
         isApp ? String(appKey.dropLast()) : nil
     }
+    /// 显示名替换副本（本地化名在品牌归并之后统一套用，其余字段原样）
+    func withDisplayName(_ newName: String) -> ProcessEntry {
+        ProcessEntry(
+            appKey: appKey, name: newName, executablePath: executablePath,
+            pids: pids, cpuPercent: cpuPercent, cpuSeconds: cpuSeconds,
+            memoryBytes: memoryBytes
+        )
+    }
 }
 
 /// 统一指标采集调度器：面板可见 2s / 后台 15s / 停用即停（性能需求 7.6）。
@@ -833,9 +841,19 @@ final class MetricsCollector: ObservableObject {
         // 二次归并（品牌级）：同产品族的独立可执行并入主组——如
         // zcode-cli / zcode-host-* / 裸名 ZCode 全并进 "ZCode"（.app 组）
         let branded = Self.brandTokenMerge(merged)
+        // 显示名本地化：放在品牌归并**之后**——归并依赖英文名做词边界
+        // 前缀匹配（WeChatAppEx 并入 WeChat），提前替换会拆散归并。
+        // WeChat.app 的中文显示名"微信"在 zh-Hans.lproj/InfoPlist.strings
+        // 里，Info.plist 原值是英文
+        let localized = branded.map { entry in
+            guard let bundlePath = entry.bundlePath else { return entry }
+            return entry.withDisplayName(
+                localizedAppName(bundlePath: bundlePath, fallback: entry.name)
+            )
+        }
         // 数据源截断：CPU 前 80 ∪ 内存前 80（排行都够用，数组有界）
-        let byCPU = branded.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
-        let byMem = branded.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
+        let byCPU = localized.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
+        let byMem = localized.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
         var seen = Set<String>()
         return (Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted }), newCPU)
     }
@@ -964,6 +982,70 @@ final class MetricsCollector: ObservableObject {
     nonisolated private static func appBundlePath(of executablePath: String) -> String? {
         guard let range = executablePath.range(of: ".app/") else { return nil }
         return String(executablePath[executablePath.startIndex..<range.upperBound]) // 含 .app/
+    }
+
+    // MARK: 应用本地化显示名
+
+    // fetchTopProcesses 在采样线程（非 MainActor），缓存用锁保护；
+    // 每个 bundle 只解析一次，避免每轮采样都做 plist 磁盘读取
+    nonisolated(unsafe) private static let localizedNameCacheLock = NSLock()
+    nonisolated(unsafe) private static var localizedNameCache: [String: String] = [:]
+
+    /// 应用 bundle 的本地化显示名：WeChat.app 的 Info.plist 写的是
+    /// "WeChat"，中文显示名"微信"在 zh-Hans.lproj/InfoPlist.strings 里。
+    /// 不能用 Bundle.localizedString——它按**进程**语言解析，iMac 自身
+    /// 声明英文时拿不到中文；这里按系统首选语言（Locale.preferredLanguages）
+    /// 匹配 bundle 的 lproj 直接读表。取不到回退 Info.plist 原值
+    /// （不少中文 app 直接在 plist 写中文名），再回退调用方给的 folder 名。
+    nonisolated static func localizedAppName(bundlePath: String, fallback: String) -> String {
+        localizedNameCacheLock.lock()
+        if let cached = localizedNameCache[bundlePath] {
+            localizedNameCacheLock.unlock()
+            return cached.isEmpty ? fallback : cached
+        }
+        localizedNameCacheLock.unlock()
+
+        var resolved = ""
+        if let bundle = Bundle(url: URL(fileURLWithPath: bundlePath)) {
+            let infoKeys = ["CFBundleDisplayName", "CFBundleName"]
+            // 系统首选语言 → bundle 内的本地化目录：先精确匹配
+            // （zh-Hant 用户命中 zh-Hant），再按语言码前缀兜底
+            // （zh-Hans-CN → zh-Hans）。forLocalization 要完整目录名，
+            // 不能只给语言码
+            let preferred = Locale.preferredLanguages
+            let available = bundle.localizations
+            let language = preferred.lazy
+                .compactMap { pref in
+                    available.first { $0.caseInsensitiveCompare(pref) == .orderedSame }
+                }
+                .first ?? preferred.lazy
+                .compactMap { pref -> String? in
+                    guard let code = Locale(identifier: pref).language.languageCode?.identifier else { return nil }
+                    return available.first { $0.hasPrefix(code) }
+                }
+                .first
+
+            if let language,
+               let stringsPath = bundle.path(
+                   forResource: "InfoPlist", ofType: "strings",
+                   inDirectory: nil, forLocalization: language
+               ),
+               let table = NSDictionary(contentsOfFile: stringsPath) as? [String: String] {
+                for key in infoKeys where resolved.isEmpty {
+                    resolved = table[key] ?? ""
+                }
+            }
+            for key in infoKeys where resolved.isEmpty {
+                resolved = (bundle.object(forInfoDictionaryKey: key) as? String) ?? ""
+            }
+            // ${PRODUCT_NAME} 之类占位符当没拿到
+            if resolved.hasPrefix("$") { resolved = "" }
+        }
+
+        localizedNameCacheLock.lock()
+        localizedNameCache[bundlePath] = resolved
+        localizedNameCacheLock.unlock()
+        return resolved.isEmpty ? fallback : resolved
     }
 }
 
