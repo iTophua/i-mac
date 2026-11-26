@@ -76,6 +76,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         }
     }
     @Published var isTimerPopoverActive: Bool = false
+    @Published var isPerAppVolumePopoverActive: Bool = false
     @Published var shouldRecheckHover: Bool = false
     @Published var isScrollGestureActive: Bool = false
     private var scrollGestureSuppressionTokens: Set<UUID> = []
@@ -287,6 +288,40 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 }
             }
             .store(in: &cancellables)
+
+        Publishers.MergeMany(
+            Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showCalendar, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showStandardMediaControls, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.autoHideInactiveNotchMediaPlayer, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showMirror, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.lyricsPanelWidth, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.lyricsPanelOffset, options: []).map { _ in () }.eraseToAnyPublisher(),
+            MusicManager.shared.$isPlaying.map { _ in () }.eraseToAnyPublisher(),
+            MusicManager.shared.$songTitle.map { _ in () }.eraseToAnyPublisher(),
+            MusicManager.shared.$artistName.map { _ in () }.eraseToAnyPublisher(),
+            WebcamManager.shared.$cameraAvailable.map { _ in () }.eraseToAnyPublisher()
+        )
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateSideLyricsNotchSizeIfNeeded()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func updateSideLyricsNotchSizeIfNeeded() {
+        guard notchState == .open, !Defaults[.enableMinimalisticUI] else { return }
+
+        let updatedTarget = calculateDynamicNotchSize()
+        guard notchSize != updatedTarget else { return }
+        withAnimation(.smooth) {
+            notchSize = updatedTarget
+        }
+        AppDelegate.shared?.ensureWindowSize(
+            addShadowPadding(to: updatedTarget, isMinimalistic: false),
+            animated: true,
+            force: false
+        )
     }
 
     private func handleMinimalisticTimerHeightChange() {
@@ -392,6 +427,11 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             return adjustedSize
         }
 
+        adjustedSize = inlineLyricsAdjustedNotchSize(
+            from: adjustedSize,
+            isHomeTabActive: coordinator.currentView == .home
+        )
+
         return statsAdjustedNotchSize(
             from: adjustedSize,
             isStatsTabActive: coordinator.currentView == .stats,
@@ -462,9 +502,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 NSApp.activate(ignoringOtherApps: true)
 
                 let alert = NSAlert()
-                alert.messageText = "Camera Access Required"
-                alert.informativeText = "Please allow camera access in System Settings."
-                alert.addButton(withTitle: "OK")
+                alert.messageText = String(localized: "Camera Access Required")
+                alert.informativeText = String(localized: "Please allow camera access in System Settings.")
+                alert.addButton(withTitle: String(localized: "OK"))
                 alert.runModal()
 
                 NSApp.setActivationPolicy(.accessory)

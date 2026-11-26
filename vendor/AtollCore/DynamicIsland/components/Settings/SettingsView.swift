@@ -816,6 +816,8 @@ struct SettingsView: View {
             // Live Activities
             SettingsSearchEntry(tab: .liveActivities, title: "Enable Screen Recording Detection", keywords: ["screen recording", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
             SettingsSearchEntry(tab: .liveActivities, title: "Show Recording Indicator", keywords: ["recording indicator", "red dot"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
+            SettingsSearchEntry(tab: .liveActivities, title: "Recording Controls", keywords: ["screen recording", "stop button", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Controls")),
+            SettingsSearchEntry(tab: .liveActivities, title: "Recording Hover Style", keywords: ["screen recording", "hover", "inline", "stop"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Hover Style")),
             SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus Detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
             SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
             SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
@@ -850,6 +852,9 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .devices, title: "Show battery percentage text in HUD", keywords: ["battery text"], highlightID: SettingsTab.devices.highlightID(for: "Show battery percentage text in HUD")),
             SettingsSearchEntry(tab: .devices, title: "Scroll device name in HUD", keywords: ["marquee", "device name"], highlightID: SettingsTab.devices.highlightID(for: "Scroll device name in HUD")),
             SettingsSearchEntry(tab: .devices, title: "Use 3D Bluetooth HUD icon", keywords: ["bluetooth", "3d", "animation", "mov"], highlightID: SettingsTab.devices.highlightID(for: "Use 3D Bluetooth HUD icon")),
+            SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
+            SettingsSearchEntry(tab: .devices, title: "Show app volume icon in the notch", keywords: ["per app volume", "icon", "notch", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Show app volume icon in the notch")),
+            SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
             SettingsSearchEntry(tab: .devices, title: "Color-coded battery display", keywords: ["color", "battery"], highlightID: SettingsTab.devices.highlightID(for: "Color-coded battery display")),
             SettingsSearchEntry(tab: .hudAndOSD, title: "Color-coded volume display", keywords: ["volume", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Color-coded volume display")),
             SettingsSearchEntry(tab: .hudAndOSD, title: "Smooth color transitions", keywords: ["gradient", "smooth"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Smooth color transitions")),
@@ -878,7 +883,12 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .media, title: "Music Source", keywords: ["media source", "controller"], highlightID: SettingsTab.media.highlightID(for: "Music Source")),
             SettingsSearchEntry(tab: .media, title: "Skip buttons", keywords: ["skip", "controls", "±10"], highlightID: SettingsTab.media.highlightID(for: "Skip buttons")),
             SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
-            SettingsSearchEntry(tab: .media, title: "Enable lyrics", keywords: ["lyrics", "song text"], highlightID: SettingsTab.media.highlightID(for: "Enable lyrics")),
+            SettingsSearchEntry(tab: .media, title: "Show lyrics", keywords: ["lyrics", "song text", "side panel", "calendar", "inline"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+            SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+            SettingsSearchEntry(tab: .media, title: "Keep lyrics under the closed notch", keywords: ["lyrics", "pin", "pinned", "closed notch", "always show"], highlightID: SettingsTab.media.highlightID(for: "Keep lyrics under the closed notch")),
+            SettingsSearchEntry(tab: .media, title: "Pinned lyric context", keywords: ["pinned lyrics", "lyric context", "lyrics lines", "closed notch", "lyrics height"], highlightID: SettingsTab.media.highlightID(for: "Pinned lyric context")),
+            SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
+            SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
             SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
             SettingsSearchEntry(tab: .media, title: "Auto-hide inactive notch media player", keywords: ["auto hide", "inactive", "placeholder", "notch media"], highlightID: SettingsTab.media.highlightID(for: "Auto-hide inactive notch media player")),
             SettingsSearchEntry(tab: .media, title: "Show Change Media Output control", keywords: ["airplay", "route picker", "media output"], highlightID: SettingsTab.media.highlightID(for: "Show Change Media Output control")),
@@ -932,10 +942,14 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .lockScreen, title: "Preview lock screen widgets", keywords: ["preview", "lock screen", "widgets"], highlightID: SettingsTab.lockScreen.highlightID(for: "Preview lock screen widgets")),
             SettingsSearchEntry(tab: .lockScreen, title: "Enable lock screen live activity", keywords: ["lock screen", "live activity"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable lock screen live activity")),
             SettingsSearchEntry(tab: .lockScreen, title: "Play lock/unlock sounds", keywords: ["chime", "sound"], highlightID: SettingsTab.lockScreen.highlightID(for: "Play lock/unlock sounds")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Live activity icon", keywords: ["lock", "fingerprint", "touch id", "unlock", "biometric", "icon style"], highlightID: SettingsTab.lockScreen.highlightID(for: "Live activity icon")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Siri detection speed", keywords: ["siri", "detection speed", "widgets", "hide"], highlightID: SettingsTab.lockScreen.highlightID(for: "Siri detection speed")),
             SettingsSearchEntry(tab: .lockScreen, title: "Material", keywords: ["glass", "frosted", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Material")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen media panel", keywords: ["media panel", "lock screen media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen media panel")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show media app icon", keywords: ["app icon", "media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show media app icon")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Always show volume control", keywords: ["volume", "slider", "lock screen", "media output", "accessibility"], highlightID: SettingsTab.lockScreen.highlightID(for: "Always show volume control")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Widget appearance", keywords: ["appearance", "theme", "dark", "light", "contrast", "wallpaper"], highlightID: SettingsTab.lockScreen.highlightID(for: "Widget appearance")),
             SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer")),
             SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface")),
@@ -982,6 +996,7 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .timer, title: "Solid colour", keywords: ["timer colour", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Solid colour")),
             SettingsSearchEntry(tab: .timer, title: "Progress style", keywords: ["progress", "bar", "ring"], highlightID: SettingsTab.timer.highlightID(for: "Progress style")),
             SettingsSearchEntry(tab: .timer, title: "Accent colour", keywords: ["accent", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Accent colour")),
+            SettingsSearchEntry(tab: .timer, title: "Show pause/stop controls in the notch", keywords: ["timer", "pause", "stop", "controls", "inline"], highlightID: SettingsTab.timer.highlightID(for: "Show pause/stop controls in the notch")),
 
             // Stats
 
@@ -2681,6 +2696,7 @@ private struct HUDSelectionCard<Preview: View>: View {
 }
 
 private struct DevicesSettingsView: View {
+    @Default(.enablePerAppVolume) private var enablePerAppVolume
     @Default(.progressBarStyle) var progressBarStyle
     @Default(.useBluetoothHUD3DIcon) private var useBluetoothHUD3DIcon
 
@@ -2694,6 +2710,28 @@ private struct DevicesSettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Defaults.Toggle(key: .enablePerAppVolume) {
+                    Text("Enable per-app volume")
+                }
+                .settingsHighlight(id: highlightID("Enable per-app volume"))
+
+                Defaults.Toggle(key: .showPerAppVolumeIcon) {
+                    Text("Show app volume icon in the notch")
+                }
+                .disabled(!enablePerAppVolume)
+                .settingsHighlight(id: highlightID("Show app volume icon in the notch"))
+
+                Button("Reset all app volumes") {
+                    PerAppVolumeManager.shared.resetAll()
+                }
+                .disabled(!enablePerAppVolume)
+                .settingsHighlight(id: highlightID("Reset all app volumes"))
+            } header: {
+                Text("App Volume")
+            } footer: {
+                Text("Gives each app its own volume and mute, independent of the system volume. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Atoll is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers.")
+            }
             Section {
                 Defaults.Toggle(key: .showBluetoothDeviceConnections) {
                     Text("Show Bluetooth device connections")
@@ -2947,6 +2985,14 @@ struct HUD: View {
 }
 
 struct Media: View {
+    @Default(.showCalendar) private var showCalendar
+    @Default(.enableLyrics) private var enableLyrics
+    @Default(.lyricHighlightStyle) private var lyricHighlightStyle
+    @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
+    @Default(.pinnedLyricContext) private var pinnedLyricContext
+    @Default(.lyricsPanelWidth) private var lyricsPanelWidth
+    @Default(.lyricsPanelOffset) private var lyricsPanelOffset
+    @Default(.showMediaOutputControl) private var showMediaOutputControl
     @Default(.waitInterval) var waitInterval
     @Default(.mediaController) var mediaController
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
@@ -3087,6 +3133,19 @@ struct Media: View {
                 Text("Applies the notch-style parallax effect to the lock screen media widget album art.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                // 与锁屏页是同一个设置键：它是锁屏行为，但依赖的「更改媒体输出」开关在媒体页
+                VStack(alignment: .leading, spacing: 6) {
+                    Defaults.Toggle(key: .alwaysShowLockScreenVolume) {
+                        Text("Always show volume control")
+                    }
+                    .disabled(!showMediaOutputControl)
+                    Text(showMediaOutputControl
+                         ? "Keeps a volume slider under the playback controls on the lock screen, instead of leaving it behind the output button. The volume keys move it while the Mac is locked, where the notch cannot draw. Also on the Lock Screen tab."
+                         : "Needs the \"Change Media Output\" control above, which the lock screen panel takes its volume slider from.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingsHighlight(id: highlightID("Always show volume control"))
             }
             if musicControlWindowEnabled {
                 Section {
@@ -3121,9 +3180,104 @@ struct Media: View {
                 Toggle("Show sneak peek on playback changes", isOn: $showSneakPeekOnTrackChange)
                     .disabled(!enableSneakPeek)
                 Defaults.Toggle(key: .enableLyrics) {
-                    Text("Enable lyrics")
+                    Text("Show lyrics")
                 }
-                .settingsHighlight(id: highlightID("Enable lyrics"))
+                .disabled(enableMinimalisticUI || !showStandardMediaControls)
+                .opacity(enableMinimalisticUI || !showStandardMediaControls ? 0.5 : 1)
+                .help(
+                    enableMinimalisticUI
+                        ? "Disable Minimalistic UI to show lyrics."
+                        : !showStandardMediaControls
+                            ? "Enable Dynamic Island media controls to show lyrics."
+                            : ""
+                )
+                .settingsHighlight(id: highlightID("Show lyrics"))
+
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
+                    // Caption inside the row rather than after it: a Form gives
+                    // every top-level view its own row and a divider, so the
+                    // explanation was being ruled off from the control it
+                    // explains and read as belonging to nothing.
+                    VStack(alignment: .leading, spacing: 6) {
+                        SettingsSegmentedPicker(
+                            "Highlight",
+                            selection: $lyricHighlightStyle,
+                            items: Array(LyricHighlightStyle.allCases)
+                        ) { $0.localizedName }
+
+                        Text(lyricHighlightStyle.explanation)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .settingsHighlight(id: highlightID("Lyric highlight"))
+                }
+
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
+                    Defaults.Toggle(key: .pinLyricsWhenClosed) {
+                        Text("Keep lyrics under the closed notch")
+                    }
+                    .settingsHighlight(id: highlightID("Keep lyrics under the closed notch"))
+
+                    SettingsSegmentedPicker(
+                        "Pinned lyric context",
+                        selection: $pinnedLyricContext,
+                        items: Array(PinnedLyricContext.allCases)
+                    ) { $0.localizedName }
+                    .disabled(!pinLyricsWhenClosed)
+                    .settingsHighlight(id: highlightID("Pinned lyric context"))
+
+
+                    Text("Shows timed lyrics below the closed notch with the selected context. Keeps the space during instrumental breaks; hides the words while a HUD is on screen. Can also be toggled from the pin on the lyrics panel.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text(
+                    showCalendar
+                        ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off to give them a full panel beside the player."
+                        : "Lyrics get their own panel beside the player. Turn the calendar on to move them under the artist name instead."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if enableMinimalisticUI {
+                    Text("Disable Minimalistic UI to use lyrics.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !showStandardMediaControls {
+                    Text("Enable Dynamic Island media controls to use lyrics.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if enableLyrics && !enableMinimalisticUI && !showCalendar && showStandardMediaControls {
+                    Slider(value: $lyricsPanelWidth, in: 180...420, step: 10) {
+                        HStack {
+                            Text("Side lyrics width")
+                            Spacer()
+                            Text("\(Int(lyricsPanelWidth)) px")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Side lyrics width"))
+
+                    Slider(value: $lyricsPanelOffset, in: -100...100, step: 1) {
+                        HStack {
+                            Text("Side lyrics horizontal offset")
+                            Spacer()
+                            Text("\(lyricsPanelOffset >= 0 ? "+" : "")\(Int(lyricsPanelOffset)) px")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Side lyrics horizontal offset"))
+
+                    Text("These controls apply when the calendar is disabled.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Defaults.Toggle(key: .showLiveCanvasInDynamicIsland) {
                     Text("Show live canvas in Dynamic Island")
                 }
@@ -3283,9 +3437,10 @@ struct Media: View {
     // Only show controller options that are available on this macOS version
     private var availableMediaControllers: [MediaControllerType] {
         if MusicManager.shared.isNowPlayingDeprecated {
-            return MediaControllerType.allCases.filter { $0 != .nowPlaying }
+            // TIDAL / Cider 的控制代码随上游同一批文件带入，但本机没有对应应用，不在音源里展示
+            return MediaControllerType.allCases.filter { $0 != .nowPlaying && !$0.isHiddenInSettings }
         } else {
-            return MediaControllerType.allCases
+            return MediaControllerType.allCases.filter { !$0.isHiddenInSettings }
         }
     }
 
@@ -4223,6 +4378,9 @@ private struct LocalSendSettingsSection: View {
 }
 
 struct LiveActivitiesSettings: View {
+    @Default(.showRecordingIndicator) var showRecordingIndicator
+    @Default(.recordingHoverStyle) var recordingHoverStyle
+    @Default(.recordingControlMode) var recordingControlMode
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @ObservedObject var recordingManager = ScreenRecordingManager.shared
     @ObservedObject var privacyManager = PrivacyIndicatorManager.shared
@@ -4251,6 +4409,33 @@ struct LiveActivitiesSettings: View {
                 }
                 .disabled(!enableScreenRecordingDetection)
                 .settingsHighlight(id: highlightID("Show Recording Indicator"))
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsSegmentedPicker(
+                        "Recording controls",
+                        selection: $recordingControlMode,
+                        items: Array(RecordingControlMode.allCases)
+                    ) { $0.title }
+
+                    Text("Indicator only keeps the recording live activity passive. With stop button enables native recording controls.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!enableScreenRecordingDetection)
+                .settingsHighlight(id: highlightID("Recording Controls"))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsSegmentedPicker(
+                        "Recording hover style",
+                        selection: $recordingHoverStyle,
+                        items: Array(RecordingHoverStyle.allCases)
+                    ) { $0.title }
+
+                    Text("Default uses the expanded recording HUD. Inline keeps the stop control inside the notch height.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!enableScreenRecordingDetection || !showRecordingIndicator || recordingControlMode != .withStopButton)
+                .settingsHighlight(id: highlightID("Recording Hover Style"))
 
                 if recordingManager.isMonitoring {
                     HStack {
@@ -5218,6 +5403,10 @@ struct Appearance: View {
 }
 
 struct LockScreenSettings: View {
+    @Default(.lockScreenLiveActivityIconStyle) private var lockScreenLiveActivityIconStyle
+    @Default(.siriResponsivenessMode) private var siriResponsivenessMode
+    @Default(.lockScreenWidgetAppearance) private var lockScreenWidgetAppearance
+    @Default(.showMediaOutputControl) private var showMediaOutputControl
     @ObservedObject private var calendarManager = CalendarManager.shared
     @ObservedObject private var previewManager = LockScreenWidgetPreviewManager.shared
     @Default(.lockScreenGlassStyle) private var lockScreenGlassStyle
@@ -5346,6 +5535,45 @@ struct LockScreenSettings: View {
                     Text("Enable lock screen live activity")
                 }
                 .settingsHighlight(id: highlightID("Enable lock screen live activity"))
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Live activity icon")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+
+                    HStack(spacing: 16) {
+                        Spacer(minLength: 0)
+                        LockScreenIconStyleCard(
+                            title: "Lock",
+                            systemImage: "lock.fill",
+                            isSelected: lockScreenLiveActivityIconStyle.showsLock
+                        ) {
+                            if lockScreenLiveActivityIconStyle.showsLock {
+                                if lockScreenLiveActivityIconStyle.showsFingerprint {
+                                    lockScreenLiveActivityIconStyle = .fingerprint
+                                }
+                            } else {
+                                lockScreenLiveActivityIconStyle = .both
+                            }
+                        }
+                        LockScreenIconStyleCard(
+                            title: "Fingerprint",
+                            systemImage: "touchid",
+                            isSelected: lockScreenLiveActivityIconStyle.showsFingerprint
+                        ) {
+                            if lockScreenLiveActivityIconStyle.showsFingerprint {
+                                if lockScreenLiveActivityIconStyle.showsLock {
+                                    lockScreenLiveActivityIconStyle = .lock
+                                }
+                            } else {
+                                lockScreenLiveActivityIconStyle = .both
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Live activity icon"))
+
                 Defaults.Toggle(key: .enableLockSounds) {
                     Text("Play lock/unlock sounds")
                 }
@@ -5353,7 +5581,24 @@ struct LockScreenSettings: View {
             } header: {
                 Text("Live Activity & Feedback")
             } footer: {
-                Text("Controls whether Dynamic Island mirrors lock/unlock events with its own live activity and audible chimes.")
+                Text("Select the lock, the fingerprint, or both icons. When the fingerprint is selected, the live activity stays open long enough to complete its unlock animation.")
+            }
+            Section {
+                Picker("Siri detection speed", selection: $siriResponsivenessMode) {
+                    ForEach(SiriResponsivenessMode.allCases) { mode in
+                        VStack(alignment: .leading) {
+                            Text(mode.displayName)
+                            Text(mode.description)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }.tag(mode)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Siri detection speed"))
+            } header: {
+                Text("Siri Detection")
+            } footer: {
+                Text("Higher speeds allow widgets to hide almost instantly when Siri is invoked, but may impact battery life when on battery power.")
             }
 
             Section {
@@ -5436,6 +5681,18 @@ struct LockScreenSettings: View {
                 }
                 .disabled(!enableLockScreenMediaWidget)
                 .settingsHighlight(id: highlightID("Show panel border"))
+                VStack(alignment: .leading, spacing: 6) {
+                    Defaults.Toggle(key: .alwaysShowLockScreenVolume) {
+                        Text("Always show volume control")
+                    }
+                    .disabled(!enableLockScreenMediaWidget || !showMediaOutputControl)
+                    Text(showMediaOutputControl
+                         ? "Keeps a volume slider under the playback controls on the lock screen, instead of leaving it behind the output button. The volume keys move it while the Mac is locked, where the notch cannot draw."
+                         : "Needs the \"Show Change Media Output control\" setting on the Media tab, which the lock screen panel takes its volume slider from.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingsHighlight(id: highlightID("Always show volume control"))
                 if lockScreenGlassCustomizationMode == .customLiquid {
                     Defaults.Toggle(key: .lockScreenMusicUsesEnhancedLiquidBorder) {
                         Text("Use enhanced liquid border")
@@ -5569,6 +5826,13 @@ struct LockScreenSettings: View {
                 .settingsHighlight(id: highlightID("Show lock screen weather"))
 
                 if enableLockScreenWeatherWidget {
+                    // 组件明暗外观（上游 #689）：整套状态组件按所选外观绘制，亮色壁纸下可读
+                    SettingsSegmentedPicker(
+                        "Widget appearance",
+                        selection: $lockScreenWidgetAppearance,
+                        items: Array(LockScreenWidgetAppearance.allCases)
+                    ) { $0.localizedName }
+
                     Picker("Layout", selection: $lockScreenWeatherWidgetStyle) {
                         ForEach(LockScreenWeatherWidgetStyle.allCases) { style in
                             Text(style.localizedName).tag(style)
@@ -5993,7 +6257,8 @@ private struct LockScreenPositioningControls: View {
     @Default(.lockScreenMusicPanelWidth) private var musicWidth
     @Default(.lockScreenTimerWidgetWidth) private var timerWidth
     private let offsetRange: ClosedRange<Double> = -160...160
-    private let musicWidthRange: ClosedRange<Double> = 320...Double(LockScreenMusicPanel.defaultCollapsedWidth)
+    // 上限高于默认值，面板仍可继续加宽（默认宽度已随上游调到 390）
+    private let musicWidthRange: ClosedRange<Double> = 320...460
     private let timerWidthRange: ClosedRange<Double> = 320...LockScreenTimerWidget.defaultWidth
 
     var body: some View {
@@ -6708,6 +6973,175 @@ func warningBadge(_ text: String, _ description: String) -> some View {
     }
 }
 
+/// A segmented control styled like the clipboard panel's tab switcher.
+///
+/// `Picker`'s segmented style paints the selection as a flat accent-coloured
+/// rectangle that snaps between segments with no transition, which looks
+/// nothing like the rest of the app. This is the same control the clipboard
+/// panel uses -- a soft track with one rounded selection shape that slides
+/// between segments -- so settings and panels match.
+struct SettingsSegmentedControl<Item: Hashable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    let label: (Item) -> String
+    /// Segments share the width equally instead of sizing to their text. Used
+    /// where the control is a tab bar rather than a row's right-hand control.
+    var fillsWidth: Bool = false
+
+    @Namespace private var selectionNamespace
+    @State private var hovered: Item?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                segment(for: item)
+            }
+        }
+        .padding(2)
+        .background {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        }
+        // Driven from the value, not only from `withAnimation` at the tap: a
+        // selection changed from anywhere else -- settings search switching
+        // segments, a Defaults write from another window -- should slide too,
+        // and inside a Form row the tap's transaction does not always reach
+        // the row's own content.
+        .animation(selectionAnimation, value: selection)
+    }
+
+    private var selectionAnimation: Animation { .spring(response: 0.32, dampingFraction: 0.82) }
+
+    @ViewBuilder
+    private func segment(for item: Item) -> some View {
+        let isSelected = selection == item
+        let isHovered = hovered == item
+
+        Button {
+            guard selection != item else { return }
+            withAnimation(selectionAnimation) { selection = item }
+        } label: {
+            Text(label(item))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: fillsWidth ? .infinity : nil)
+                .frame(height: 24)
+                .background {
+                    if isSelected {
+                        // The system accent colour, so the control follows
+                        // System Settings > Appearance the way the stock
+                        // segmented picker did.
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.accentColor)
+                            .matchedGeometryEffect(id: "selectedSegment", in: selectionNamespace)
+                    } else if isHovered {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: 0.12)) {
+                if inside {
+                    hovered = item
+                } else if hovered == item {
+                    hovered = nil
+                }
+            }
+        }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// A settings row whose control is a ``SettingsSegmentedControl``.
+///
+/// Drop-in for `Picker(title, selection:).pickerStyle(.segmented)`: label on
+/// the left, control on the right, same as every other row in the form.
+struct SettingsSegmentedPicker<Item: Hashable>: View {
+    let title: LocalizedStringKey
+    @Binding var selection: Item
+    let items: [Item]
+    let label: (Item) -> String
+
+    init(
+        _ title: LocalizedStringKey,
+        selection: Binding<Item>,
+        items: [Item],
+        label: @escaping (Item) -> String
+    ) {
+        self.title = title
+        self._selection = selection
+        self.items = items
+        self.label = label
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 8)
+            SettingsSegmentedControl(items: items, selection: $selection, label: label)
+        }
+    }
+}
+
+private struct LockScreenIconStyleCard: View {
+    let title: String
+    let systemImage: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(backgroundColor)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(borderColor, lineWidth: isSelected ? 2 : 1)
+                        }
+
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .frame(width: 72, height: 50)
+
+                Text(title)
+                    .font(.caption)
+                    .fontWeight(.medium)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isHovering = hovering
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var backgroundColor: Color {
+        if isSelected { return Color.accentColor.opacity(0.12) }
+        if isHovering { return Color.primary.opacity(0.05) }
+        return Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var borderColor: Color {
+        if isSelected { return Color.accentColor }
+        if isHovering { return Color.primary.opacity(0.1) }
+        return Color.clear
+    }
+}
+
 struct TimerSettings: View {
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
     @Default(.enableTimerFeature) var enableTimerFeature
@@ -6816,16 +7250,6 @@ struct TimerSettings: View {
             appearanceSection
             timerPresetsSection
             timerSoundSection
-        }
-        .onAppear {
-            if showsLabel {
-                controlWindowEnabled = false
-            }
-        }
-        .onChange(of: showsLabel) { _, show in
-            if show {
-                controlWindowEnabled = false
-            }
         }
     }
 
@@ -6963,9 +7387,9 @@ struct TimerSettings: View {
             Toggle("Show preset list in timer tab", isOn: $showTimerPresetsInNotchTab)
                 .settingsHighlight(id: highlightID("Show preset list in timer tab"))
 
-            Toggle("Show floating pause/stop controls", isOn: $controlWindowEnabled)
-                .disabled(showsLabel)
-                .help("These controls sit beside the notch while a timer runs. They require the timer name to stay hidden for spacing.")
+            Toggle("Show pause/stop controls in the notch", isOn: $controlWindowEnabled)
+                .help("Pause and stop buttons appear inline inside the notch while a timer runs.")
+                .settingsHighlight(id: highlightID("Show pause/stop controls in the notch"))
 
             Picker("Progress style", selection: $progressStyle) {
                 ForEach(TimerProgressStyle.allCases) { style in

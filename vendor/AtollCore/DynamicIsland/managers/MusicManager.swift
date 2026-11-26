@@ -601,6 +601,24 @@ class MusicManager: ObservableObject {
     @Published var avgColor: NSColor = .white
     @Published var secondaryColor: NSColor = .gray
     @Published var bundleIdentifier: String? = nil
+
+    var isAppleMusicActive: Bool { bundleIdentifier == "com.apple.Music" }
+    var isSpotifyActive: Bool { bundleIdentifier == SpotifyController.bundleIdentifier }
+    /// Whether favouriting applies to the playing source at all. Decides
+    /// whether the control is offered in settings and kept in the layout, so
+    /// it must not change with playback or connection state.
+    @MainActor
+    var activeSourceCanEverFavorite: Bool { activeController?.canEverFavorite ?? false }
+
+    /// Whether favouriting would work right now -- the app is playing, the
+    /// account is connected. Decides only whether the control is enabled.
+    @MainActor
+    var activeSourceSupportsFavoriting: Bool { activeController?.supportsFavoriting ?? false }
+
+    /// True when the playing source will show the favourited state but not
+    /// change it. The heart stays lit and stops taking clicks.
+    @MainActor
+    var activeSourceFavoritingIsReadOnly: Bool { activeController?.favoritingIsReadOnly ?? false }
     @Published var songDuration: TimeInterval = 0
     @Published var elapsedTime: TimeInterval = 0
     @Published var timestampDate: Date = .init()
@@ -608,6 +626,10 @@ class MusicManager: ObservableObject {
     @Published var isShuffled: Bool = false
     @Published var repeatMode: RepeatMode = .off
     @Published var isLiveStream: Bool = false
+    /// Spotify advertisements often have no artist, album, artwork, or track
+    /// identifier. Keeping this separate from `isLiveStream` lets the UI avoid
+    /// reserving song-only space (notably lyrics) for that short media item.
+    @Published private(set) var isAdvertisement: Bool = false
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @Published var usingAppIconForArtwork: Bool = false
     @Published private(set) var skipGesturePulse: SkipGesturePulse?
@@ -640,6 +662,23 @@ class MusicManager: ObservableObject {
     private var lyricsCacheOrder: [LyricsLookupKey] = []
     private var explicitLookupTask: Task<Void, Never>?
     private var explicitLookupKey: String?
+
+    // MARK: - Favourite current track
+    /// nil = unknown (the source cannot favourite, is not connected, or the
+    /// lookup is still running) — the control renders disabled.
+    @Published private(set) var isCurrentTrackLiked: Bool? = nil
+    /// Whether the playing source can favourite at all, so a view can hide the
+    /// control outright rather than show one that will never do anything.
+    @Published private(set) var canFavoriteCurrentTrack: Bool = false
+
+    private static let tidalModeRefreshInterval: TimeInterval = 2
+    private var lastTidalModeRefresh = Date.distantPast
+    private var tidalModeTask: Task<Void, Never>?
+    /// Identifies the track a lookup belongs to, so a result arriving after the
+    /// track changed is discarded.
+    private var likedLookupTrackID: String?
+    private var likedLookupTask: Task<Void, Never>?
+    private var likeToggleTask: Task<Void, Never>?
 
     /// Inserts lyrics with insertion-order eviction to keep the cache bounded.
     func storeLyricsInCache(_ lyrics: LyricsResolution, for key: LyricsLookupKey) {
@@ -809,6 +848,8 @@ class MusicManager: ObservableObject {
             newController = YouTubeMusicController()
         case .amazonMusic:
             newController = AmazonMusicController()
+        case .tidal:
+            newController = TidalController()
         case .cider:
             newController = CiderController()
         }
@@ -871,7 +912,19 @@ class MusicManager: ObservableObject {
     // MARK: - Update Methods
     @MainActor
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    private func updateFromPlaybackState(_ state: PlaybackState) {
+    func updateFromPlaybackState(_ state: PlaybackState) {
+        let advertisement = Self.isLikelyAdvertisement(state)
+        let advertisementChanged = advertisement != isAdvertisement
+        let advertisementStarted = advertisement && !isAdvertisement
+        if advertisement != isAdvertisement {
+            isAdvertisement = advertisement
+        }
+
+        if advertisementStarted {
+            discardLyrics()
+            dismissTransientMusicPreview()
+        }
+
         // Check for playback state changes (playing/paused)
         let eventIsPlaying = state.isPlaying
         let expectedState = optimisticPlaybackTransition.expectedState
@@ -983,9 +1036,9 @@ class MusicManager: ObservableObject {
             self.refreshExplicitFlag(for: state)
         }
 
-        // Duration-only updates can identify another recording.
+        // Duration-only updates can identify another recording or start/end an ad.
         let lyricsIdentityChanged = durationChanged && currentLyricsLookupContext()?.key != activeLyricsKey
-        if hasContentChange || lyricsIdentityChanged {
+        if hasContentChange || lyricsIdentityChanged || advertisementChanged {
             self.prepareLyricsForCurrentTrack()
         }
 
@@ -1000,12 +1053,15 @@ class MusicManager: ObservableObject {
             self.updateCurrentLyric(for: state.currentTime)
         }
 
-
         if playbackRateChanged {
             self.playbackRate = state.playbackRate
         }
         
-        if shuffleChanged {
+        // TIDAL reports neither on the media stream, so what arrives here is
+        // the default rather than the truth. Its own menu is the authority.
+        let sourceOwnsPlaybackModes = state.bundleIdentifier == TidalAccessibility.bundleIdentifier
+
+        if shuffleChanged && !sourceOwnsPlaybackModes {
             self.isShuffled = state.isShuffled
         }
 
@@ -1013,11 +1069,13 @@ class MusicManager: ObservableObject {
             self.bundleIdentifier = state.bundleIdentifier
         }
 
-        if repeatModeChanged {
+        if repeatModeChanged && !sourceOwnsPlaybackModes {
             self.repeatMode = state.repeatMode
         }
         
         updateLiveStreamState(with: state)
+        self.refreshLikedFlag(for: state)
+        self.refreshTidalPlaybackModes(for: state)
 
         // Guarded like every other assignment in this method, and for the same
         // reason. This is a published property that several views read, so an
@@ -1040,6 +1098,118 @@ class MusicManager: ObservableObject {
             startLyricSync()
         } else {
             stopLyricSync()
+        }
+    }
+
+    /// TIDAL is the one source whose shuffle and repeat never arrive on the
+    /// media stream -- it registers no command for either, so Media Remote has
+    /// nothing to report. The state has to be asked for instead, and asking
+    /// means reading TIDAL's menu, so it is paced rather than done on every
+    /// delivery.
+    @MainActor
+    private func refreshTidalPlaybackModes(for state: PlaybackState) {
+        guard state.bundleIdentifier == TidalAccessibility.bundleIdentifier,
+              TidalAccessibility.isAvailable else { return }
+
+        let now = Date()
+        guard now.timeIntervalSince(lastTidalModeRefresh) >= Self.tidalModeRefreshInterval else {
+            return
+        }
+        lastTidalModeRefresh = now
+
+        tidalModeTask?.cancel()
+        tidalModeTask = Task { [weak self] in
+            let shuffled = await TidalAccessibility.isShuffled()
+            let mode = await TidalAccessibility.repeatMode()
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard let self else { return }
+                if let shuffled, self.isShuffled != shuffled { self.isShuffled = shuffled }
+                if let mode, self.repeatMode != mode { self.repeatMode = mode }
+            }
+        }
+    }
+
+    @MainActor
+    private func refreshLikedFlag(for state: PlaybackState) {
+        // Favouriting is the playing source's own business: Music.app has a
+        // scriptable property, Spotify has the account the user connected.
+        // Ask whichever is playing rather than naming one of them here.
+        guard let controller = activeController, controller.supportsFavoriting else {
+            clearLikedState()
+            return
+        }
+
+        // Any change of track invalidates the answer. There is no id that means
+        // the same thing across every source, so the track's own identity is
+        // what a lookup is keyed on.
+        let trackKey = Self.favoriteTrackKey(for: state)
+        guard !trackKey.isEmpty else {
+            clearLikedState()
+            return
+        }
+
+        if !canFavoriteCurrentTrack { canFavoriteCurrentTrack = true }
+        guard likedLookupTrackID != trackKey else { return }
+
+        likedLookupTask?.cancel()
+        likeToggleTask?.cancel()
+        likedLookupTrackID = trackKey
+        isCurrentTrackLiked = nil
+
+        likedLookupTask = Task { [weak self] in
+            let favorited = await controller.isCurrentTrackFavorited()
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.likedLookupTrackID == trackKey else { return }
+                self.isCurrentTrackLiked = favorited
+            }
+        }
+    }
+
+    @MainActor
+    private func clearLikedState() {
+        likedLookupTask?.cancel()
+        likedLookupTask = nil
+        likedLookupTrackID = nil
+        if canFavoriteCurrentTrack { canFavoriteCurrentTrack = false }
+        if isCurrentTrackLiked != nil { isCurrentTrackLiked = nil }
+    }
+
+    /// Identity of the playing track, for deciding when a lookup is stale.
+    ///
+    /// Prefers whatever stable identifier the source gives; falls back to the
+    /// metadata, which is all a scripted app like Music.app offers.
+    private static func favoriteTrackKey(for state: PlaybackState) -> String {
+        if let identifier = state.contentIdentifier, !identifier.isEmpty { return identifier }
+        if let url = state.contentURL, !url.isEmpty { return url }
+        let parts = [state.title, state.artist, state.album].filter { !$0.isEmpty }
+        return parts.isEmpty ? "" : parts.joined(separator: "\u{1F}")
+    }
+
+    @MainActor
+    func toggleLike() {
+        guard let controller = activeController,
+              controller.supportsFavoriting,
+              !controller.favoritingIsReadOnly,
+              let trackKey = likedLookupTrackID,
+              let currentValue = isCurrentTrackLiked else { return }
+
+        // Shown as done straight away, then put back if the source refuses:
+        // scripting a running app and a network round trip are both slow
+        // enough that waiting would feel like the click missed.
+        let targetValue = !currentValue
+        isCurrentTrackLiked = targetValue
+
+        likeToggleTask?.cancel()
+        likeToggleTask = Task { [weak self] in
+            let success = await controller.setCurrentTrackFavorited(targetValue)
+            guard !Task.isCancelled, !success else { return }
+            await MainActor.run {
+                guard let self, self.likedLookupTrackID == trackKey else { return }
+                self.isCurrentTrackLiked = currentValue
+            }
         }
     }
 
@@ -1361,7 +1531,7 @@ class MusicManager: ObservableObject {
         let standardControlsEnabled = Defaults[.showStandardMediaControls]
         let minimalisticEnabled = Defaults[.enableMinimalisticUI]
 
-        guard standardControlsEnabled || minimalisticEnabled else { return }
+        guard !isAdvertisement, standardControlsEnabled || minimalisticEnabled else { return }
 
         if isPlaying && Defaults[.enableSneakPeek] {
             if Defaults[.sneakPeekStyles] == .standard {
@@ -1370,6 +1540,47 @@ class MusicManager: ObservableObject {
                 coordinator.toggleExpandingView(status: true, type: .music)
             }
         }
+    }
+
+    @MainActor
+    private func dismissTransientMusicPreview() {
+        if coordinator.sneakPeek.show, coordinator.sneakPeek.type == .music {
+            coordinator.toggleSneakPeek(status: false, type: .music)
+        }
+        if coordinator.expandingView.show, coordinator.expandingView.type == .music {
+            coordinator.toggleExpandingView(status: false, type: .music)
+        }
+    }
+
+    /// Media Remote does not expose an explicit "advertisement" bit. Spotify
+    /// does, however, identify ads with an `ad` URI when possible; older
+    /// clients instead publish a short titled item with none of the metadata a
+    /// song owns. Requiring the Spotify source and missing artwork keeps the
+    /// fallback narrow enough not to classify ordinary short tracks as ads.
+    static func isLikelyAdvertisement(_ state: PlaybackState) -> Bool {
+        guard state.bundleIdentifier.caseInsensitiveCompare(SpotifyController.bundleIdentifier)
+            == .orderedSame else { return false }
+
+        let identifiers = [state.contentIdentifier, state.contentURL]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        if identifiers.contains(where: {
+            $0.hasPrefix("spotify:ad:") || $0.contains("/ad/")
+        }) {
+            return true
+        }
+
+        func isMissing(_ value: String) -> Bool {
+            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return normalized.isEmpty || normalized == "unknown"
+        }
+
+        let hasPromoTitle = !isMissing(state.title)
+        let hasShortDuration = state.duration.isFinite && state.duration > 0 && state.duration <= 120
+        return hasPromoTitle
+            && hasShortDuration
+            && isMissing(state.artist)
+            && isMissing(state.album)
+            && state.artwork == nil
     }
 
     // MARK: - Public Methods for controlling playback
@@ -1591,6 +1802,11 @@ class MusicManager: ObservableObject {
         // still sent to LRCLIB on every track change, and nothing consumed the
         // reply. Stop before the request rather than after it.
         guard Defaults[.enableLyrics] else {
+            discardLyrics()
+            return
+        }
+
+        guard !isAdvertisement else {
             discardLyrics()
             return
         }
@@ -2053,7 +2269,7 @@ extension MusicManager {
             return spotifyGreen
         case .amazonMusic:
             return amazonOrange
-        case .cider:
+        case .tidal, .cider:
             return .accentColor
         case .nowPlaying:
             if let bundleIdentifier,
@@ -2074,6 +2290,8 @@ extension MusicManager {
             return spotifyGreen
         case AmazonMusicController.bundleIdentifier:
             return amazonOrange
+        case TidalController.bundleIdentifier:
+            return .accentColor
         case CiderController.bundleIdentifier:
             return .accentColor
         default:

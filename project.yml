@@ -92,6 +92,10 @@ targets:
       - path: vendor/AtollCore/mediaremote-adapter/mediaremote-adapter.pl
       - path: vendor/AtollCore/mediaremote-adapter/MediaRemoteAdapter.framework
         type: folder
+      # Lottie 动画资源（锁屏指纹解锁等）：以文件夹引用整体拷进 Resources，
+      # Lottie 的 LottieAnimation.named(_:) 默认就在 LottieAnimations/ 子目录下查找
+      - path: vendor/AtollCore/LottieAnimations
+        type: folder
     dependencies:
       - package: SwiftTerm
       - package: Defaults

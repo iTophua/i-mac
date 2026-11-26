@@ -42,6 +42,9 @@ struct DynamicIslandHeader: View {
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
     @Default(.showKeepAwakeHeaderToggle) var showKeepAwakeHeaderToggle
     @Default(.keepAwakeEnabled) var keepAwakeEnabled
+    @State private var showPerAppVolumePopover = false
+    @Default(.enablePerAppVolume) var enablePerAppVolume
+    @Default(.showPerAppVolumeIcon) var showPerAppVolumeIcon
 
     /// Point size per symbol, so the row reads as one size.
     ///
@@ -56,6 +59,9 @@ struct DynamicIslandHeader: View {
         "eyedropper": 14.3,
         "timer": 14.4,
         "gearshape": 14.2,
+        // Not solved against measured ink the way the others were: the three
+        // sliders stand slightly taller than `timer`, so this trims to match.
+        "slider.vertical.3": 13.8,
         "cup.and.saucer": 14.0,
         "cup.and.saucer.fill": 14.0
     ]
@@ -129,7 +135,7 @@ struct DynamicIslandHeader: View {
                                 ClipboardPanelManager.shared.toggleClipboardPanel()
                             case .popover:
                                 showClipboardPopover.toggle()
-                            case .separateTab:
+                            case .separateTab, .notchTab:
                                 coordinator.currentView = .notes
                             }
                         }) {
@@ -161,6 +167,35 @@ struct DynamicIslandHeader: View {
                         }
                     }
                     
+                    // Per-app 音量混音器（上游 #805）：按应用调音量/静音
+                    if enablePerAppVolume && showPerAppVolumeIcon {
+                        Button(action: {
+                            withAnimation(.smooth) {
+                                showPerAppVolumePopover.toggle()
+                            }
+                        }) {
+                            Capsule()
+                                .fill(.black)
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    headerGlyph("slider.vertical.3")
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .popover(isPresented: $showPerAppVolumePopover, arrowEdge: .bottom) {
+                            PerAppVolumePopover()
+                        }
+                        .onChange(of: showPerAppVolumePopover) { isActive in
+                            vm.isPerAppVolumePopoverActive = isActive
+
+                            if !isActive {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                    vm.shouldRecheckHover.toggle()
+                                }
+                            }
+                        }
+                    }
+
                     // 快捷开关：防休眠（取色器左侧；点亮 = 断言生效中）
                     if showKeepAwakeHeaderToggle {
                         Button {
@@ -318,6 +353,12 @@ struct DynamicIslandHeader: View {
         }
         .foregroundColor(.gray)
         .environmentObject(vm)
+        .onChange(of: enablePerAppVolume) { _, newValue in
+            if !newValue {
+                showPerAppVolumePopover = false
+                vm.isPerAppVolumePopoverActive = false
+            }
+        }
         .onChange(of: coordinator.shouldToggleClipboardPopover) { _ in
             // Only toggle if clipboard is enabled
             if Defaults[.enableClipboardManager] {
@@ -326,7 +367,7 @@ struct DynamicIslandHeader: View {
                     ClipboardPanelManager.shared.toggleClipboardPanel()
                 case .popover:
                     showClipboardPopover.toggle()
-                case .separateTab:
+                case .separateTab, .notchTab:
                     if coordinator.currentView == .notes {
                         coordinator.currentView = .home
                     } else {
