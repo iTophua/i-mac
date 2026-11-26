@@ -34599,6 +34599,16 @@
         }
       }
     },
+    "Connect to Wi-Fi, Ethernet, or Personal Hotspot.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请连接 Wi-Fi、以太网或个人热点。"
+          }
+        }
+      }
+    },
     "Connected": {
       "extractionState": "stale",
       "localizations": {
@@ -62303,6 +62313,16 @@
         }
       }
     },
+    "Hotspot connected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接个人热点"
+          }
+        }
+      }
+    },
     "Hours": {
       "localizations": {
         "ko": {
@@ -81440,6 +81460,16 @@
         }
       }
     },
+    "No Internet Connection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到 Internet"
+          }
+        }
+      }
+    },
     "No Logging": {
       "localizations": {
         "zh-Hans": {
@@ -90054,6 +90084,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "权限"
+          }
+        }
+      }
+    },
+    "Personal Hotspot": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人热点"
           }
         }
       }
@@ -111379,6 +111419,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示合并的隔空播放和输出设备"
+          }
+        }
+      }
+    },
+    "Show network status in the notch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在刘海显示网络状态提示"
           }
         }
       }
@@ -136336,6 +136386,16 @@
         }
       }
     },
+    "Wi-Fi Network": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi 网络"
+          }
+        }
+      }
+    },
     "Wi-Fi SSID": {
       "extractionState": "manual",
       "localizations": {
@@ -136343,6 +136403,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wi-Fi SSID"
+          }
+        }
+      }
+    },
+    "Wi-Fi connected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接 Wi-Fi"
           }
         }
       }

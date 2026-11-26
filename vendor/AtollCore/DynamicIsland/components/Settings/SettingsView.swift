@@ -802,6 +802,7 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .general, title: "Show on a specific display", keywords: ["preferred screen", "display picker"], highlightID: SettingsTab.general.highlightID(for: "Show on a specific display")),
             SettingsSearchEntry(tab: .general, title: "Automatically switch displays", keywords: ["auto switch", "displays"], highlightID: SettingsTab.general.highlightID(for: "Automatically switch displays")),
             SettingsSearchEntry(tab: .general, title: "Hide Dynamic Island during screenshots & recordings", keywords: ["privacy", "screenshot", "recording"], highlightID: SettingsTab.general.highlightID(for: "Hide Dynamic Island during screenshots & recordings")),
+            SettingsSearchEntry(tab: .general, title: "Show network status in the notch", keywords: ["network", "wifi", "wi-fi", "hotspot", "internet", "offline", "网络", "断网", "热点"], highlightID: SettingsTab.general.highlightID(for: "Show network status in the notch")),
             SettingsSearchEntry(tab: .general, title: "Enable gestures", keywords: ["gestures", "trackpad"], highlightID: SettingsTab.general.highlightID(for: "Enable gestures")),
             SettingsSearchEntry(tab: .general, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.general.highlightID(for: "Close gesture")),
             SettingsSearchEntry(tab: .general, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.general.highlightID(for: "Reverse swipe gestures")),
@@ -1235,6 +1236,11 @@ struct AtollGeneralSettings: View {
                     Text("Hide Dynamic Island during screenshots & recordings")
                 }
                 .settingsHighlight(id: highlightID("Hide Dynamic Island during screenshots & recordings"))
+                // iMac：上游没有开关（恒开）。提示显示期间会占用收起的刘海，这里给个总开关
+                Defaults.Toggle(key: .showNetworkStatusHUD) {
+                    Text("Show network status in the notch")
+                }
+                .settingsHighlight(id: highlightID("Show network status in the notch"))
             } header: {
                 Text("System features")
             }

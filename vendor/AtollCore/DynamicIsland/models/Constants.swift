@@ -972,6 +972,9 @@ extension Defaults.Keys {
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
     static let releaseName = Key<String>("releaseName", default: "Kaafu")
     static let hideDynamicIslandFromScreenCapture = Key<Bool>("hideDynamicIslandFromScreenCapture", default: false)
+    /// 网络连接提示 HUD（上游 #827）：断网、连上 Wi-Fi 或个人热点时在收起的刘海里弹出。
+    /// 上游没有开关、恒开；iMac 给出总开关，默认开（设置 › 通用 › 系统功能）
+    static let showNetworkStatusHUD = Key<Bool>("showNetworkStatusHUD", default: true)
     
         // MARK: Behavior
     static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)

@@ -52,6 +52,7 @@ struct ContentView: View {
     @ObservedObject var privacyManager = PrivacyIndicatorManager.shared
     @ObservedObject var doNotDisturbManager = DoNotDisturbManager.shared
     @ObservedObject var lockScreenManager = LockScreenManager.shared
+    @ObservedObject private var networkConnectivityManager = NetworkConnectivityManager.shared
     @ObservedObject private var menuBarLayout = MenuBarLayout.shared
     /// Width of the closed-notch content, measured so its left edge can be
     /// compared against the frontmost app's menus. Only the *size* is read --
@@ -109,6 +110,15 @@ struct ContentView: View {
     var dynamicNotchSize: CGSize {
         let baseSize = Defaults[.enableMinimalisticUI] ? minimalisticOpenNotchSize(isDynamicIslandMode: isDynamicIslandMode) : openNotchSize
 
+        if isConnectivityHUDVisible,
+           let connectivitySize = NetworkConnectivityHUDMetrics.size(
+               for: networkConnectivityManager.hudState,
+               closedNotchSize: vm.closedNotchSize,
+               effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
+           ) {
+            return connectivitySize
+        }
+        
         // When inline sneak peek is active in closed notch, use the wider inline width
         // so the outer maxWidth frame doesn't clip the expanded content
         let airPodsListeningModeSneakActive = vm.notchState == .closed
@@ -436,10 +446,17 @@ struct ContentView: View {
             && isNonNotchScreen
             && vm.notchState == .closed
             && !isSneakPeekVisibleOnCurrentScreen
+            && !isConnectivityHUDVisible
     }
 
-    /// 网络连接提示 HUD（上游 #827）未带入，相关分支恒不触发。
-    private var isConnectivityHUDVisible: Bool { false }
+    private var isConnectivityHUDVisible: Bool {
+        NetworkConnectivityHUDMetrics.isPresented(
+            state: networkConnectivityManager.hudState,
+            notchState: vm.notchState,
+            hideOnClosed: vm.hideOnClosed,
+            isLocked: lockScreenManager.isLocked
+        )
+    }
 
     /// Whether the fallback top-edge hover detector should run.
     /// This is only needed when the notch is fully hidden off-screen and
@@ -606,6 +623,19 @@ struct ContentView: View {
     /// Resolves the clip/content shape per-screen: pill on non-notch screens
     /// when dynamic island mode is active, standard notch shape otherwise.
     private var resolvedClipShape: AnyShape {
+        if isConnectivityHUDVisible {
+            if isDynamicIslandMode {
+                let radius: CGFloat = networkConnectivityManager.hudState == .noConnection ? 40 : 24
+                return AnyShape(DynamicIslandPillShape(cornerRadius: radius))
+            }
+            let bottomRadius: CGFloat = networkConnectivityManager.hudState == .noConnection ? 40 : 20
+            return AnyShape(
+                NotchShape(
+                    topCornerRadius: activeCornerRadiusInsets.closed.top,
+                    bottomCornerRadius: bottomRadius
+                )
+            )
+        }
         if let activeClosedRecordingSurfaceShape {
             return activeClosedRecordingSurfaceShape
         }
@@ -1025,7 +1055,13 @@ struct ContentView: View {
       func NotchLayout() -> some View {
           VStack(alignment: .leading) {
               VStack(alignment: .leading) {
-                  if coordinator.firstLaunch {
+                  if isConnectivityHUDVisible {
+                      NetworkConnectivityHUD(
+                          state: networkConnectivityManager.hudState,
+                          closedNotchSize: vm.closedNotchSize,
+                          effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
+                      )
+                  } else if coordinator.firstLaunch {
                       Spacer()
                       HelloAnimation().frame(width: 200, height: 80).onAppear(perform: {
                           vm.closeHello()
