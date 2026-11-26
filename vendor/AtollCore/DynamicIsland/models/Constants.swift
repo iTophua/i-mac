@@ -1060,7 +1060,9 @@ extension Defaults.Keys {
         static let localSendSelectedDeviceID = Key<String>("localSendSelectedDeviceID", default: "")
         static let localSendDevicePickerGlassMode = Key<LockScreenGlassCustomizationMode>("localSendDevicePickerGlassMode", default: .standard)
         static let localSendDevicePickerLiquidGlassVariant = Key<LiquidGlassVariant>("localSendDevicePickerLiquidGlassVariant", default: .v11)
-        static let copyOnDrag = Key<Bool>("copyOnDrag", default: false)
+        /// 默认开 = 拖出只复制。允许「移动」时，目标在同一卷上 Finder 默认直接挪走
+        /// 原文件，读起来像数据丢失（上游 9f74711 把默认改成了只复制）
+        static let copyOnDrag = Key<Bool>("copyOnDrag", default: true)
         static let autoRemoveShelfItems = Key<Bool>("autoRemoveShelfItems", default: false)
         static let expandedDragDetection = Key<Bool>("expandedDragDetection", default: true)
     

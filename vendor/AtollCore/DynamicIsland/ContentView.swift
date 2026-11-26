@@ -2291,7 +2291,12 @@ struct ContentView: View {
     }
 
     private func shouldPreventAutoClose() -> Bool {
-        coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed || SharingStateManager.shared.preventNotchClose || (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal)
+        coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed
+            // Dragging a shelf item out necessarily takes the cursor off the notch.
+            // Without this, the hover-exit timer closes the panel mid-drag, tearing
+            // down the NSView that is acting as the drag source and cancelling the
+            // session — an independent second cause of "drag-out doesn't work".
+            || ShelfSelectionModel.shared.isDragging || SharingStateManager.shared.preventNotchClose || (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal)
     }
     
     // Helper to prevent rapid haptic feedback

@@ -69,7 +69,10 @@ struct ShelfItemView: View {
                     onRightClick: viewModel.handleRightClick,
                     onClick: { event, nsview in
                         viewModel.handleClick(event: event, view: nsview)
-                    }
+                    },
+                    // 拖拽期间刘海被 isDragging 按住不关；本该发生的悬停退出已经过去，
+                    // 结束后重新判定一次，光标已离开的话面板才会收起
+                    onDragEnded: { vm.shouldRecheckHover.toggle() }
                 )
             } else {
                 Color.clear
@@ -191,6 +194,7 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
     @ViewBuilder let dragPreviewContent: () -> Content
     let onRightClick: (NSEvent, NSView) -> Void
     let onClick: (NSEvent, NSView) -> Void
+    let onDragEnded: () -> Void
     
     func makeNSView(context: Context) -> DraggableClickView {
         let view = DraggableClickView()
@@ -199,6 +203,7 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         view.dragPreviewImage = cachedPreviewImage ?? renderDragPreview()
         view.onRightClick = onRightClick
         view.onClick = onClick
+        view.onDragEnded = onDragEnded
         return view
     }
     
@@ -211,6 +216,7 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         }
         nsView.onRightClick = onRightClick
         nsView.onClick = onClick
+        nsView.onDragEnded = onDragEnded
     }
     
     private func renderDragPreview() -> NSImage {
@@ -232,10 +238,10 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         var dragPreviewImage: NSImage?
         var onRightClick: ((NSEvent, NSView) -> Void)?
         var onClick: ((NSEvent, NSView) -> Void)?
+        var onDragEnded: (() -> Void)?
 
         private var mouseDownEvent: NSEvent?
         private let dragThreshold: CGFloat = 3.0
-        private var draggedURLs: [URL] = []
         private var draggedItems: [ShelfItem] = []
         private var didStartDragSession = false
         
@@ -313,8 +319,8 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
             var draggingItems: [NSDraggingItem] = []
 
             for dragItem in itemsToDrag {
-                if let pasteboardItem = createPasteboardItem(for: dragItem) {
-                    let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+                if let writer = pasteboardWriter(for: dragItem) {
+                    let draggingItem = NSDraggingItem(pasteboardWriter: writer)
 
                     // Use the drag preview image
                     let image = dragPreviewImage ?? dragItem.icon
@@ -335,50 +341,38 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
             beginDraggingSession(with: draggingItems, event: event, source: self)
         }
         
-        private func createPasteboardItem(for item: ShelfItem) -> NSPasteboardItem? {
-            let pasteboardItem = NSPasteboardItem()
-
+        /// Zero blocking work: `resolvedFileURL` reads the path captured at drop
+        /// time, falling back to a plain synchronous bookmark resolve.
+        ///
+        /// This used to build an `NSPasteboardItem` by hand after a 5s
+        /// semaphore wait that always deadlocked, so it fell through to writing
+        /// `item.displayName` as plain text — which is why dropping onto Finder
+        /// or Mail produced text instead of the file. Handing AppKit the
+        /// `NSURL` instead declares `public.file-url`, `public.url`,
+        /// `public.url-name` and the legacy filenames binding in one go, which
+        /// is what Finder, Mail attachments and Slack uploads actually look for.
+        ///
+        /// Returning nil (rather than degrading to text) keeps an unresolvable
+        /// item out of the drag entirely.（上游 9f74711）
+        private func pasteboardWriter(for item: ShelfItem) -> NSPasteboardWriting? {
             switch item.kind {
             case .file:
-                // Resolve bookmark on background thread with timeout for drag initiation
-                let semaphore = DispatchSemaphore(value: 0)
-                var resolvedURL: URL?
-                Task.detached { [item] in
-                    resolvedURL = await ShelfStateViewModel.shared.resolveAndUpdateBookmarkAsync(for: item)
-                    semaphore.signal()
-                }
-                _ = semaphore.wait(timeout: .now() + 5.0)
-                
-                guard let url = resolvedURL else {
-                    pasteboardItem.setString(item.displayName, forType: .string)
-                    return pasteboardItem
-                }
-                
-                // Start accessing security-scoped resource and keep it active during drag
-                if url.startAccessingSecurityScopedResource() {
-                    draggedURLs.append(url)
-                    NSLog("🔐 Started security-scoped access for drag: \(url.path)")
-                }
-                
-                pasteboardItem.setString(url.absoluteString, forType: .fileURL)
-                pasteboardItem.setString(url.path, forType: .string)
-                return pasteboardItem
-
+                guard let url = item.resolvedFileURL else { return nil }
+                return url as NSURL
             case .text(let string):
-                pasteboardItem.setString(string, forType: .string)
-                return pasteboardItem
-
+                return string as NSString
             case .link(let url):
-                pasteboardItem.setString(url.absoluteString, forType: .URL)
-                pasteboardItem.setString(url.absoluteString, forType: .string)
-                return pasteboardItem
+                return url as NSURL
             }
         }
         
         // MARK: - NSDraggingSource
         
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            // When copyOnDrag is enabled, only allow copy operations
+            // Copy by default（copyOnDrag 默认开）. AppKit has no way to say "move is
+            // allowed but prefer copy" — the destination decides — and Finder
+            // moves by default whenever the target sits on the same volume. That
+            // silently relocated the user's original file.
             if Defaults[.copyOnDrag] {
                 return [.copy]
             }
@@ -401,13 +395,6 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             ShelfSelectionModel.shared.endDrag()
 
-            // Stop accessing security-scoped resources after drag completes
-            for url in draggedURLs {
-                url.stopAccessingSecurityScopedResource()
-                NSLog("🔐 Stopped security-scoped access after drag: \(url.path)")
-            }
-            draggedURLs.removeAll()
-
             // Auto-remove items from shelf if enabled and drag succeeded
             if Defaults[.autoRemoveShelfItems] && !operation.isEmpty {
                 for item in draggedItems {
@@ -415,6 +402,8 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
                 }
             }
             draggedItems.removeAll()
+
+            onDragEnded?()
         }
         
         func ignoreModifierKeys(for session: NSDraggingSession) -> Bool {
