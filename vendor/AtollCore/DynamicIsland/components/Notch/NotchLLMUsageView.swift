@@ -38,35 +38,51 @@ struct NotchLLMUsageView: View {
     @ViewBuilder
     private func card(for provider: ProviderID) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(provider.displayName).font(.headline)
+            Text(provider.displayName)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .layoutPriority(1)
             switch manager.results[provider] ?? .loading {
             case .loading:
                 ProgressView().controlSize(.small)
             case .failure(let reason):
                 Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             case .success(let snap):
-                success(snap)
+                success(snap, provider: provider)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
+        // 让每张卡片撑满面板给的高度，整行高度一致；不再靠写死的
+        // 220pt 面板高度兜底（那会让 LLM 页比其他页高、卡片内留白）
+        .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder
-    private func success(_ snap: UsageSnapshot) -> some View {
+    private func success(_ snap: UsageSnapshot, provider: ProviderID) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if snap.sessionLimit == nil && snap.weekLimit == nil {
-                window("Today", snap.today, prominent: true)
-                window("Week", snap.week)
-                window("Session", snap.session)
+                if provider != .cursor {
+                    window("Today", snap.today, prominent: true)
+                    window("Week", snap.week)
+                    window("Session", snap.session)
+                }
                 Text("quota unavailable").font(.caption2).foregroundStyle(.secondary.opacity(0.7))
             } else {
-                if let limit = snap.sessionLimit { quotaGauge("Session", limit) }
-                if let limit = snap.weekLimit { quotaGauge("Week", limit) }
-                VStack(alignment: .leading, spacing: 2) {
-                    window("Today", snap.today, compact: true)
-                    window("Week", snap.week, compact: true)
+                if provider == .cursor {
+                    // Cursor 的两个池是「Cursor 模型 / 其他模型」按计费周期百分比，
+                    // 不是 5 小时/周 会话窗口（上游 #663）
+                    if let limit = snap.sessionLimit { quotaGauge("Cursor Models", limit) }
+                    if let limit = snap.weekLimit { quotaGauge("Other Models", limit) }
+                } else {
+                    if let limit = snap.sessionLimit { quotaGauge("Session", limit) }
+                    if let limit = snap.weekLimit { quotaGauge("Week", limit) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        window("Today", snap.today, compact: true)
+                        window("Week", snap.week, compact: true)
+                    }
                 }
             }
         }
@@ -109,8 +125,12 @@ struct NotchLLMUsageView: View {
         guard let date else { return nil }
         let seconds = Int(date.timeIntervalSinceNow)
         guard seconds > 0 else { return nil }
+        let days = seconds / 86_400
         let hours = seconds / 3600
         let minutes = (seconds % 3600) / 60
+        if days > 0 {
+            return "resets in \(days)d \(hours % 24)h \(minutes)m"
+        }
         return hours > 0 ? "resets in \(hours)h \(minutes)m" : "resets in \(minutes)m"
     }
 
@@ -121,9 +141,26 @@ struct NotchLLMUsageView: View {
                 .font(.system(size: compact ? 11 : (prominent ? 17 : 13), weight: prominent ? .bold : .semibold, design: .rounded))
                 .monospacedDigit()
             Spacer(minLength: 4)
-            Text(totals.hasUnpricedModel ? money(totals.costUSD) + "+" : money(totals.costUSD))
+            Text(costLabel(totals))
                 .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                .help(costHelp(totals))
         }
+    }
+
+    /// Cost is an estimate computed from local token counts against the API price
+    /// table — not a subscription bill. When some models used have no entry in the
+    /// table we cannot price them: show "\(money)+" when a partial amount is known,
+    /// and an explicit "est. n/a" instead of a misleading "$0.00+" when nothing is.
+    private func costLabel(_ totals: UsageTotals) -> String {
+        guard totals.hasUnpricedModel else { return money(totals.costUSD) }
+        return totals.costUSD > 0 ? money(totals.costUSD) + "+" : "est. n/a"
+    }
+
+    private func costHelp(_ totals: UsageTotals) -> String {
+        if totals.hasUnpricedModel {
+            return "Estimated API-equivalent cost from local token counts (not your subscription bill). Some models used do not have usable pricing, so this is partial or unavailable."
+        }
+        return "Estimated API-equivalent cost from local token counts (cache reads and writes priced at the provider's cache rates), not your subscription bill."
     }
 
     private func tokens(_ n: Int) -> String {

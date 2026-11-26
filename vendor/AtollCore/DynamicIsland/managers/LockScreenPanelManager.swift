@@ -240,6 +240,27 @@ class LockScreenPanelManager {
         LockScreenTimerWidgetManager.shared.notifyMusicPanelFrameChanged(animated: animated)
     }
 
+    /// Re-presents the panel if it has gone while the screen is still locked.
+    ///
+    /// `hidePanel` clears the window's content view, so anything that hides the
+    /// panel mid-lock leaves it gone until the next lock — there is nothing that
+    /// brings it back. Rather than chase every route that can hide it, check that
+    /// what should be on screen still is, and restore it if not. `showPanel`
+    /// already returns early when the widget is switched off, so this cannot
+    /// resurrect a panel the user disabled.
+    func ensurePresentedWhileLocked() {
+        guard Defaults[.enableLockScreenMediaWidget] else { return }
+        guard LockScreenManager.shared.isLocked else { return }
+
+        let isMissing = panelWindow == nil
+            || panelWindow?.isVisible != true
+            || panelWindow?.contentView == nil
+        guard isMissing else { return }
+
+        print("[\(timestamp())] LockScreenPanelManager: panel missing while locked, re-presenting")
+        showPanel()
+    }
+
     func hidePanel() {
         print("[\(timestamp())] LockScreenPanelManager: hidePanel")
 

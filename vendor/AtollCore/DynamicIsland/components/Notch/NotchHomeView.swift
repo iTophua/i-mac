@@ -127,9 +127,10 @@ struct DynamicIslandArtworkSourceView: View {
 
     let cornerRadius: CGFloat
     let contentMode: ContentMode
+    var prefersVideo: Bool = true
 
     private var liveCanvasURL: URL? {
-        guard showLiveCanvasInDynamicIsland else { return nil }
+        guard showLiveCanvasInDynamicIsland, prefersVideo else { return nil }
         return musicManager.videoArtworkURL
     }
 
@@ -193,29 +194,38 @@ struct AlbumArtView: View {
     }
 
     private var albumArtBackground: some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .background(
-                DynamicIslandArtworkSourceView(
-                    cornerRadius: albumArtCornerRadius,
-                    contentMode: .fill
+        // 发光底是「封面换图时模糊一次」的缓存贴图（MusicManager.albumArtGlowTexture），
+        // 展开动画里只做缩放，不再对整块面板逐帧重新做高斯模糊（上游 #839）
+        GeometryReader { geo in
+            Color.clear
+                .background(
+                    Image(nsImage: musicManager.albumArtGlowTexture)
+                        .resizable()
+                        .aspectRatio(nil, contentMode: .fill)
                 )
-            )
-            .clipped()
-            .scaleEffect(x: 1.3, y: 1.4)
-            .rotationEffect(.degrees(92))
-            .blur(radius: 40)
-            .opacity(
-                usesLiveCanvasArtwork
-                    ? (musicManager.isPlaying ? 0.62 : 0.18)
-                    : (musicManager.isPlaying ? 0.5 : 0)
-            )
-            .shadow(
-                color: Color(nsColor: musicManager.avgColor).opacity(usesLiveCanvasArtwork ? 0.24 : 0.16),
-                radius: usesLiveCanvasArtwork ? 22 : 14,
-                x: 0,
-                y: 0
-            )
+                .mask(
+                    RadialGradient(
+                        gradient: Gradient(colors: [.white, .white.opacity(0.7), .clear]),
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: geo.size.width * 0.65
+                    )
+                )
+                .scaleEffect(x: 1.3, y: 1.4)
+                .rotationEffect(.degrees(92))
+                .opacity(
+                    usesLiveCanvasArtwork
+                        ? (musicManager.isPlaying ? 0.62 : 0.18)
+                        : (musicManager.isPlaying ? 0.5 : 0)
+                )
+                .shadow(
+                    color: Color(nsColor: musicManager.avgColor).opacity(usesLiveCanvasArtwork ? 0.24 : 0.16),
+                    radius: usesLiveCanvasArtwork ? 22 : 14,
+                    x: 0,
+                    y: 0
+                )
+        }
+        .aspectRatio(1, contentMode: .fit)
     }
 
     private var albumArtButton: some View {
@@ -377,7 +387,8 @@ struct MusicControlsView: View {
     }
 
     private var musicSlider: some View {
-        TimelineView(.animation(paused: isProgressTimelinePaused)) { timeline in
+        // 30fps 足够：一像素高的进度条在 120Hz 上重绘布局没有可见收益（上游 #839）
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isProgressTimelinePaused)) { timeline in
             MusicSliderView(
                 sliderValue: $sliderValue,
                 duration: $musicManager.songDuration,
@@ -691,6 +702,9 @@ struct NotchHomeView: View {
     @ObservedObject private var musicManager = MusicManager.shared
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
+    @Default(.showCalendar) private var showCalendar
+    @State private var showCalendarDeferred = false
+    @State private var calendarSyncGeneration = 0
     let albumArtNamespace: Namespace.ID
 
     /// Whether the music player should actively display (enabled AND has real content).
@@ -702,9 +716,29 @@ struct NotchHomeView: View {
         Group {
             if !coordinator.firstLaunch {
                 mainContent
+                    .onAppear {
+                        syncCalendarDeferred()
+                    }
+                    .onChange(of: showCalendar) { _, newValue in
+                        syncCalendarDeferred()
+                    }
             }
         }
-        .transition(.opacity.combined(with: .blurReplace))
+        .transition(.opacity)
+    }
+
+    private func syncCalendarDeferred() {
+        guard showCalendar else {
+            showCalendarDeferred = false
+            calendarSyncGeneration &+= 1
+            return
+        }
+        let generation = calendarSyncGeneration
+        DispatchQueue.main.async {
+            if generation == calendarSyncGeneration {
+                showCalendarDeferred = true
+            }
+        }
     }
 
     private var mainContent: some View {
@@ -725,7 +759,7 @@ struct NotchHomeView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 
-                if Defaults[.showCalendar] {
+                if showCalendar && showCalendarDeferred {
                     Group {
                         if shouldShowMusicPlayer {
                             CalendarView()
@@ -751,7 +785,6 @@ struct NotchHomeView: View {
             }
         }
         .transition(.opacity.animation(.smooth.speed(0.9))
-            .combined(with: .blurReplace.animation(.smooth.speed(0.9)))
             .combined(with: .move(edge: .top)))
         .blur(radius: vm.notchState == .closed ? 30 : 0)
         .padding(Defaults[.enableMinimalisticUI] ? 0 : 8) //Putting the main padding for home view here for consistency
@@ -891,18 +924,71 @@ struct MusicSliderView: View {
         }
     }
 
+    @ViewBuilder
     private var sliderCore: some View {
-        CustomSlider(
-            value: $sliderValue,
-            range: 0 ... duration,
-            color: sliderTint,
-            dragging: $dragging,
-            lastDragged: $lastDragged,
-            onValueChange: onValueChange,
-            restingTrackHeight: restingTrackHeight,
-            draggingTrackHeight: draggingTrackHeight
-        )
+        if hasUsableDuration {
+            CustomSlider(
+                value: $sliderValue,
+                range: 0 ... duration,
+                color: sliderTint,
+                dragging: $dragging,
+                lastDragged: $lastDragged,
+                onValueChange: onValueChange,
+                restingTrackHeight: restingTrackHeight,
+                draggingTrackHeight: draggingTrackHeight
+            )
+        } else {
+            // `0 ... duration` traps when the upper bound is below the lower
+            // one, so a negative duration crashes here before any of the
+            // formatting guards get a look at it. Here the track is inert: gray
+            // track plus a colored fill at the estimated position, so the bar is
+            // not an empty capsule while the real duration has not arrived yet.
+            // No seeking until hasUsableDuration becomes true.（上游 #762 + #839）
+            let elapsedOrLess = duration.isFinite && duration > 0 ? min(max(0, elapsedTime), duration) : max(0, elapsedTime.isFinite ? elapsedTime : 0)
+            let estimatedPosition: Double = {
+                guard isPlaying else { return elapsedOrLess }
+                let timeDifference = currentDate.timeIntervalSince(timestampDate)
+                let estimated = elapsedTime + (timeDifference * playbackRate)
+                guard estimated.isFinite else { return 0 }
+                return duration.isFinite && duration > 0 ? min(max(0, estimated), duration) : max(0, estimated)
+            }()
+            let surrogateDuration = max(1, estimatedPosition * 2, elapsedTime * 2)
+            let progress = surrogateDuration > 0 ? min(max(estimatedPosition / surrogateDuration, 0), 1) : 0
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                let trackHeight = restingTrackHeight
+                let filledWidth = max(1, width) * progress
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(.gray.opacity(0.3))
+                        .frame(height: trackHeight)
+                        .cornerRadius(trackHeight / 2)
+                        .transaction { $0.disablesAnimations = true }
+                    Rectangle()
+                        .fill(sliderTint)
+                        .frame(width: filledWidth, height: trackHeight)
+                        .cornerRadius(trackHeight / 2)
+                        .transaction { $0.disablesAnimations = true }
+                }
+            }
+            .frame(height: restingTrackHeight)
+        }
     }
+
+    /// Whether the reported duration is one a track could actually have.
+    ///
+    /// Senders do not always report a usable one — a live stream has none to
+    /// give, and some hand back a sentinel or an epoch timestamp instead. The
+    /// remaining-time label subtracts the position from it and formats the
+    /// result as hours, so an epoch came out on screen as `-1732919508:00:54`.
+    /// A day is well past any track and well short of any of those.
+    private var hasUsableDuration: Bool {
+        duration.isFinite && duration > 0 && duration <= 24 * 60 * 60
+    }
+
+    /// Shown in place of a time there is no sensible value for, rather than a
+    /// formatted impossibility.
+    private static let unknownTime = "--:--"
 
     private var sliderTint: Color {//
         switch Defaults[.sliderColor] {
@@ -922,12 +1008,21 @@ struct MusicSliderView: View {
     }
 
     private var trailingTimeText: String {
+        guard hasUsableDuration else { return Self.unknownTime }
+
         switch trailingLabel {
         case .duration:
             return timeString(from: duration)
         case .remaining:
-            let remaining = max(duration - sliderValue, 0)
-            return "-" + timeString(from: remaining)
+            // A position that is not a position cannot be subtracted from
+            // anything, and a negative one would inflate what is left rather
+            // than reduce it.
+            guard sliderValue.isFinite, sliderValue >= 0 else { return Self.unknownTime }
+
+            let remaining = timeString(from: max(duration - sliderValue, 0))
+            // The minus belongs to a time, not to the absence of one: prefixing
+            // it unconditionally turned --:-- into ---:--.
+            return remaining == Self.unknownTime ? remaining : "-" + remaining
         }
     }
 
@@ -940,6 +1035,12 @@ struct MusicSliderView: View {
     }
 
     func timeString(from seconds: Double) -> String {
+        // Int(_:) traps on a value too large to represent, and NaN has no
+        // meaning here either; neither belongs on screen as a time.
+        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else {
+            return Self.unknownTime
+        }
+
         let totalMinutes = Int(seconds) / 60
         let remainingSeconds = Int(seconds) % 60
         let hours = totalMinutes / 60
@@ -977,7 +1078,7 @@ struct CustomSlider: View {
             let rangeSpan = range.upperBound - range.lowerBound
 
             let progress = rangeSpan == .zero ? 0 : (value - range.lowerBound) / rangeSpan
-            let filledTrackWidth = min(max(progress, 0), 1) * width
+            let filledTrackWidth = min(max(progress, 0), 1) * max(1, width)
             
             let showScrubber = isHovering && enableRealTimeWaveform && enableWaveformScrubber
 
@@ -992,11 +1093,13 @@ struct CustomSlider: View {
                     )
                     .frame(height: trackHeight * 3.5)
                     .offset(y: trackHeight * 0.2)
+                    .transaction { $0.disablesAnimations = true }
                 } else {
                     Rectangle()
                         .fill(.gray.opacity(0.3))
                         .frame(height: trackHeight)
                         .cornerRadius(trackHeight / 2)
+                        .transaction { $0.disablesAnimations = true }
                 }
 
                 // Filled track
@@ -1005,6 +1108,7 @@ struct CustomSlider: View {
                         .fill(color)
                         .frame(width: filledTrackWidth, height: trackHeight)
                         .cornerRadius(trackHeight / 2)
+                        .transaction { $0.disablesAnimations = true }
                 }
             }
             .frame(height: max(restingTrackHeight, draggingTrackHeight), alignment: .bottom)
@@ -1038,7 +1142,7 @@ private struct MediaOutputPickerButton: View {
     @ObservedObject private var routeManager = AudioRouteManager.shared
     @StateObject private var volumeModel = MediaOutputVolumeViewModel()
     @State private var isPopoverPresented = false
-    @State private var isHoveringPopover = false
+    @State private var popoverToken = UUID()
     @EnvironmentObject private var vm: DynamicIslandViewModel
 
     var body: some View {
@@ -1053,27 +1157,20 @@ private struct MediaOutputPickerButton: View {
             MediaOutputSelectorPopover(
                 routeManager: routeManager,
                 volumeModel: volumeModel,
-                onHoverChanged: { hovering in
-                    isHoveringPopover = hovering
-                    updatePopoverActivity()
-                }
+                onHoverChanged: { _ in }
             ) {
                 isPopoverPresented = false
-                isHoveringPopover = false
                 updatePopoverActivity()
             }
         }
         .onAppear {
             routeManager.refreshDevices()
         }
-        .onChange(of: isPopoverPresented) { _, presented in
-            if !presented {
-                isHoveringPopover = false
-            }
+        .onChange(of: isPopoverPresented) { _, _ in
             updatePopoverActivity()
         }
         .onDisappear {
-            vm.isMediaOutputPopoverActive = false
+            vm.setMediaOutputPopoverActive(false, token: popoverToken)
         }
     }
 
@@ -1081,8 +1178,21 @@ private struct MediaOutputPickerButton: View {
         routeManager.activeDevice?.iconName ?? "speaker.wave.2"
     }
 
+    /// Reports whether this picker's popover is open, so the notch knows not to
+    /// auto-close while it is.
+    ///
+    /// Keyed by a token unique to this presenter: several pickers can exist at
+    /// once and the notch has to stay open while *any* of them is showing, so
+    /// the view model tracks a set of open popovers rather than one flag that
+    /// the second picker to close would clear on behalf of the first.
     private func updatePopoverActivity() {
-        vm.isMediaOutputPopoverActive = isPopoverPresented && isHoveringPopover
+        // Presentation alone, deliberately. Also requiring the pointer to be over
+        // the popover raced the notch's own hover tracking: the popover is a
+        // separate window, so moving into it reads as leaving the notch, and any
+        // moment before the popover reported the pointer let the auto-close timer
+        // shut the notch and take the popover with it. This is what the stats,
+        // timer and clipboard popovers already do.
+        vm.setMediaOutputPopoverActive(isPopoverPresented, token: popoverToken)
     }
 }
 
@@ -1090,7 +1200,7 @@ private struct AirPlayPickerButton: View {
     @ObservedObject private var musicManager = MusicManager.shared
     @ObservedObject private var airPlayManager = AppleMusicAirPlayManager.shared
     @State private var isPopoverPresented = false
-    @State private var isHoveringPopover = false
+    @State private var popoverToken = UUID()
     @EnvironmentObject private var vm: DynamicIslandViewModel
 
     private var isAppleMusicActive: Bool {
@@ -1108,13 +1218,9 @@ private struct AirPlayPickerButton: View {
         .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
             AirPlaySelectorPopover(
                 airPlayManager: airPlayManager,
-                onHoverChanged: { hovering in
-                    isHoveringPopover = hovering
-                    updatePopoverActivity()
-                }
+                onHoverChanged: { _ in }
             ) {
                 isPopoverPresented = false
-                isHoveringPopover = false
                 updatePopoverActivity()
             }
         }
@@ -1123,8 +1229,7 @@ private struct AirPlayPickerButton: View {
                 Task { await airPlayManager.refreshDevices() }
             }
         }
-        .onChange(of: isPopoverPresented) { _, presented in
-            if !presented { isHoveringPopover = false }
+        .onChange(of: isPopoverPresented) { _, _ in
             updatePopoverActivity()
         }
         .onChange(of: musicManager.bundleIdentifier) { _, newBundle in
@@ -1133,12 +1238,25 @@ private struct AirPlayPickerButton: View {
             }
         }
         .onDisappear {
-            vm.isMediaOutputPopoverActive = false
+            vm.setMediaOutputPopoverActive(false, token: popoverToken)
         }
     }
 
+    /// Reports whether this picker's popover is open, so the notch knows not to
+    /// auto-close while it is.
+    ///
+    /// Keyed by a token unique to this presenter: several pickers can exist at
+    /// once and the notch has to stay open while *any* of them is showing, so
+    /// the view model tracks a set of open popovers rather than one flag that
+    /// the second picker to close would clear on behalf of the first.
     private func updatePopoverActivity() {
-        vm.isMediaOutputPopoverActive = isPopoverPresented && isHoveringPopover
+        // Presentation alone, deliberately. Also requiring the pointer to be over
+        // the popover raced the notch's own hover tracking: the popover is a
+        // separate window, so moving into it reads as leaving the notch, and any
+        // moment before the popover reported the pointer let the auto-close timer
+        // shut the notch and take the popover with it. This is what the stats,
+        // timer and clipboard popovers already do.
+        vm.setMediaOutputPopoverActive(isPopoverPresented, token: popoverToken)
     }
 }
 
@@ -1402,7 +1520,17 @@ final class MediaOutputVolumeViewModel: ObservableObject {
             .store(in: &cancellables)
     }
 
+    /// How long the volume HUD stays suppressed after a change made from one of
+    /// our own controls. Refreshed on every change, so a drag holds it off until
+    /// shortly after the last movement.
+    private static let ownControlHUDSuppression: TimeInterval = 1.5
+
     func setVolume(_ value: Float) {
+        // The user is already looking at a volume control. Letting the change
+        // raise the notch's volume HUD puts a second slider on screen and swaps
+        // out the content this one is anchored to, tearing the popover down
+        // mid-drag -- which is why the slider could not be dragged at all.
+        HUDSuppressionCoordinator.shared.suppressVolumeHUD(for: Self.ownControlHUDSuppression)
         level = value
         if value > 0 {
             isMuted = false
@@ -1411,6 +1539,7 @@ final class MediaOutputVolumeViewModel: ObservableObject {
     }
 
     func toggleMute() {
+        HUDSuppressionCoordinator.shared.suppressVolumeHUD(for: Self.ownControlHUDSuppression)
         isMuted.toggle()
         controller.toggleMute()
     }

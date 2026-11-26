@@ -1167,7 +1167,11 @@ struct AtollGeneralSettings: View {
                 Defaults.Toggle(key: .showBatteryPercentInside) {
                     Text("Show battery percentage inside icon")
                 }
-                .disabled(!enableMinimalisticUI || !Defaults[.showMinimalisticBatteryIndicator])
+                // Draws inside whichever battery the notch is showing, so it is
+                // gated on there being one -- not on Minimalistic UI, which only
+                // decides which of the two gets drawn.
+                .disabled(!Defaults[.showBatteryIndicator]
+                    || (enableMinimalisticUI && !Defaults[.showMinimalisticBatteryIndicator]))
                 .settingsHighlight(id: highlightID("Show battery percentage inside icon"))
             } header: {
                 Text("UI Mode")
@@ -1891,6 +1895,52 @@ final class HUDPreviewViewModel: ObservableObject {
     }
 }
 
+/// Disables a control while the selected external display app is the one actually
+/// handling those keys.
+///
+/// Ownership is not the integration toggle on its own. `resolvedControlFlags()`
+/// hands the keys over only while integration is enabled *and* the provider is
+/// running, so quitting the provider gives them back to Atoll -- and a control
+/// gated on the toggle alone stays greyed out over a setting that has started
+/// working again.
+///
+/// A modifier rather than a computed property per view: it carries the
+/// observation of both providers with it, so a control re-enables the moment the
+/// provider quits without every settings view having to observe them itself.
+private struct ExternalKeyOwnershipModifier: ViewModifier {
+    @Default(.enableThirdPartyDDCIntegration) private var integrationEnabled
+    @Default(.thirdPartyDDCProvider) private var provider
+    @ObservedObject private var betterDisplayManager = BetterDisplayManager.shared
+    @ObservedObject private var lunarManager = LunarManager.shared
+
+    let message: String
+
+    private var providerRunning: Bool {
+        switch provider {
+        case .betterDisplay: return betterDisplayManager.isRunning
+        case .lunar: return lunarManager.isRunning
+        }
+    }
+
+    private var externalOwnsKeys: Bool {
+        integrationEnabled && providerRunning
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(externalOwnsKeys)
+            .help(externalOwnsKeys ? message : "")
+    }
+}
+
+extension View {
+    /// Greys this control out while the running external display app owns the
+    /// keys it configures.
+    func disabledWhileExternalAppOwnsKeys(_ message: String) -> some View {
+        modifier(ExternalKeyOwnershipModifier(message: message))
+    }
+}
+
 private struct HUDAndOSDSettingsView: View {
     @State private var selectedTab: Tab = {
         if Defaults[.enableSystemHUD] { return .hud }
@@ -2164,8 +2214,7 @@ private struct HUDAndOSDSettingsView: View {
                             Toggle("Volume HUD", isOn: $enableVolumeHUD)
                             Toggle("Brightness HUD", isOn: $enableBrightnessHUD)
                             Toggle("Keyboard Backlight HUD", isOn: $enableKeyboardBacklightHUD)
-                                .disabled(enableThirdPartyDDCIntegration)
-                                .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active — brightness keys are handled by the external app." : "")
+                                .disabledWhileExternalAppOwnsKeys("外部显示器应用运行期间已禁用——键盘背光键由该应用接管。")
                         } header: {
                             Text("Controls")
                         } footer: {
@@ -2285,8 +2334,7 @@ private struct HUDAndOSDSettingsView: View {
                             Toggle("Volume HUD", isOn: $enableVolumeHUD)
                             Toggle("Brightness HUD", isOn: $enableBrightnessHUD)
                             Toggle("Keyboard Backlight HUD", isOn: $enableKeyboardBacklightHUD)
-                                .disabled(enableThirdPartyDDCIntegration)
-                                .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active — brightness keys are handled by the external app." : "")
+                                .disabledWhileExternalAppOwnsKeys("外部显示器应用运行期间已禁用——键盘背光键由该应用接管。")
                         } header: {
                             Text("Controls")
                         } footer: {
@@ -2360,6 +2408,26 @@ private struct ExternalDisplayIntegrationsSection: View {
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.hudAndOSD.highlightID(for: title)
+    }
+
+    /// Whether the selected DDC provider is actually running.
+    private var ddcProviderRunning: Bool {
+        switch thirdPartyDDCProvider {
+        case .betterDisplay: return betterDisplayManager.isRunning
+        case .lunar: return lunarManager.isRunning
+        }
+    }
+
+    /// Mirrors `SystemHUDManager.resolvedControlFlags()`: ownership only transfers
+    /// while integration is enabled *and* the provider is running. When the
+    /// provider is quit, Atoll handles the keys again and the saved step sizes
+    /// apply, so the controls have to come back with it.（上游 9f64541）
+    private var externalOwnsBrightness: Bool {
+        enableThirdPartyDDCIntegration && ddcProviderRunning
+    }
+
+    private var externalOwnsVolume: Bool {
+        externalOwnsBrightness && enableExternalVolumeControlListener
     }
 
     private var providerStatusText: String {
@@ -2436,7 +2504,7 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Volume step"))
-                .disabled(enableExternalVolumeControlListener)
+                .disabled(externalOwnsVolume)
 
                 Stepper(value: $volumeFineStepPercent, in: 1...25) {
                     HStack {
@@ -2448,9 +2516,9 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Volume fine step"))
-                .disabled(enableExternalVolumeControlListener)
+                .disabled(externalOwnsVolume)
 
-                if enableExternalVolumeControlListener {
+                if externalOwnsVolume {
                     Text("Disabled while external display volume integration is active.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2466,7 +2534,7 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Brightness step"))
-                .disabled(enableThirdPartyDDCIntegration)
+                .disabled(externalOwnsBrightness)
 
                 Stepper(value: $brightnessFineStepPercent, in: 1...25) {
                     HStack {
@@ -2478,9 +2546,9 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Brightness fine step"))
-                .disabled(enableThirdPartyDDCIntegration)
+                .disabled(externalOwnsBrightness)
 
-                if enableThirdPartyDDCIntegration {
+                if externalOwnsBrightness {
                     Text("Disabled while external display brightness integration is active.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2767,8 +2835,7 @@ struct HUD: View {
                     Toggle("Volume HUD", isOn: $enableVolumeHUD)
                     Toggle("Brightness HUD", isOn: $enableBrightnessHUD)
                     Toggle("Keyboard Backlight HUD", isOn: $enableKeyboardBacklightHUD)
-                        .disabled(enableThirdPartyDDCIntegration)
-                        .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active \u{2014} brightness keys are handled by the external app." : "")
+                        .disabledWhileExternalAppOwnsKeys("外部显示器应用运行期间已禁用——键盘背光键由该应用接管。")
                 } header: {
                     Text("Controls")
                 } footer: {
@@ -3890,14 +3957,7 @@ private extension DevicesSettingsView {
                         .font(.system(size: 24, weight: .semibold))
                         .symbolRenderingMode(.hierarchical)
                 case .threeD:
-                    if let url = Bundle.main.url(
-                        forResource: BluetoothAudioDeviceType.airpods.inlineHUDAnimationBaseName,
-                        withExtension: "mov",
-                        subdirectory: "BluetoothHUDAnimations"
-                    ) ?? Bundle.main.url(
-                        forResource: BluetoothAudioDeviceType.airpods.inlineHUDAnimationBaseName,
-                        withExtension: "mov"
-                    ) {
+                    if let url = BluetoothAudioDeviceType.airpods.inlineHUDAnimationURL {
                         SettingsLoopingVideoIcon(url: url, size: CGSize(width: 28, height: 28))
                             .frame(width: 28, height: 28)
                     } else {
@@ -6034,9 +6094,10 @@ private struct LockScreenPositioningControls: View {
                 Spacer()
             }
 
-            Divider()
-                .padding(.vertical, 8)
-
+            // No Divider here: a Section lays each child out as its own row,
+            // and a Divider in a row draws across the row's axis -- a short
+            // vertical tick with an empty row's worth of space around it,
+            // sitting just above the separator the Form already draws.
             VStack(alignment: .leading, spacing: 16) {
                 widthSlider(
                     title: String(localized: "Media Panel Width"),
@@ -7629,8 +7690,7 @@ struct CustomOSDSettings: View {
                         .settingsHighlight(id: highlightID("Brightness OSD"))
                     Toggle("Keyboard Backlight OSD", isOn: $enableOSDKeyboardBacklight)
                         .settingsHighlight(id: highlightID("Keyboard Backlight OSD"))
-                        .disabled(enableThirdPartyDDCIntegration)
-                        .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active \u{2014} brightness keys are handled by the external app." : "")
+                        .disabledWhileExternalAppOwnsKeys("外部显示器应用运行期间已禁用——键盘背光键由该应用接管。")
                 } header: {
                     Text("Controls")
                 } footer: {
@@ -7943,14 +8003,10 @@ struct AppIconImage: View {
     var body: some View {
         Group {
             if let nsImage = resolvedIcon() {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
+                Image(nsImage: nsImage.fitted(toSide: size))
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
             } else if let assetFallback, let nsImage = NSImage(named: NSImage.Name(assetFallback)) {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
+                Image(nsImage: nsImage.fitted(toSide: size))
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
             } else {
                 Image(systemName: symbolFallback)
@@ -7986,9 +8042,7 @@ private struct QuickShareProviderIconImage: View {
     var body: some View {
         Group {
             if let imgData = provider.imageData, let nsImg = NSImage(data: imgData) {
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .scaledToFit()
+                Image(nsImage: nsImg.fitted(toSide: size))
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
             } else {
                 AppIconImage(
