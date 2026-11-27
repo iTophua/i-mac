@@ -288,7 +288,9 @@ struct DynamicIslandHeader: View {
                     
                     if Defaults[.settingsIconInNotch] {
                         Button(action: {
-                            SettingsWindowController.shared.showWindow()
+                            // iMac：岛内的设置入口直达「灵动岛」模块设置页（与其它模块面板一致），
+                            // 不只是打开设置中心
+                            ModuleSettingsShortcut.open(moduleID: "notch")
                         }) {
                             Capsule()
                                 .fill(.black)

@@ -841,7 +841,8 @@ struct ContentView: View {
             .sensoryFeedback(.alignment, trigger: haptics)
             .contextMenu {
                 Button("Settings") {
-                    SettingsWindowController.shared.showWindow()
+                    // iMac：岛内的设置入口直达「灵动岛」模块设置页
+                    ModuleSettingsShortcut.open(moduleID: "notch")
                 }
 //                Button("Edit") { // Doesnt work....
 //                    let dn = DynamicNotch(content: EditPanelView())
