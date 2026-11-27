@@ -1428,6 +1428,7 @@ private struct MediaOutputPickerButton: View {
                 isPopoverPresented = false
                 updatePopoverActivity()
             }
+            .notchPopoverStyle()
         }
         .onAppear {
             routeManager.refreshDevices()
@@ -1489,6 +1490,7 @@ private struct AirPlayPickerButton: View {
                 isPopoverPresented = false
                 updatePopoverActivity()
             }
+            .notchPopoverStyle()
         }
         .onAppear {
             if isAppleMusicActive {

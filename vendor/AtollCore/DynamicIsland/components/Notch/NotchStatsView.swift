@@ -253,6 +253,7 @@ struct NotchStatsView: View {
                         updateStatsPopoverState()
                     }
                 }
+                .notchPopoverStyle()
             }
             .transition(.asymmetric(
                 insertion: .scale.combined(with: .opacity).animation(.easeInOut(duration: 0.4)),

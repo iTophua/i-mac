@@ -226,6 +226,7 @@ struct FileShareView: View {
                             }
                         }
                         .onHover { hovering in vm.setAutoCloseSuppression(hovering, token: autoCloseToken) }
+                        .notchPopoverStyle()
                     }
                     .padding(.trailing, 8)
                     .padding(.top, 8)

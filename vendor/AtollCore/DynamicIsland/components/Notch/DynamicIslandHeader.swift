@@ -149,6 +149,7 @@ struct DynamicIslandHeader: View {
                         .buttonStyle(PlainButtonStyle())
                         .popover(isPresented: $showClipboardPopover, arrowEdge: .bottom) {
                             ClipboardPopover()
+                            .notchPopoverStyle()
                         }
                         .onChange(of: showClipboardPopover) { isActive in
                             vm.isClipboardPopoverActive = isActive
@@ -184,6 +185,7 @@ struct DynamicIslandHeader: View {
                         .buttonStyle(PlainButtonStyle())
                         .popover(isPresented: $showPerAppVolumePopover, arrowEdge: .bottom) {
                             PerAppVolumePopover()
+                            .notchPopoverStyle()
                         }
                         .onChange(of: showPerAppVolumePopover) { isActive in
                             vm.isPerAppVolumePopoverActive = isActive
@@ -242,6 +244,7 @@ struct DynamicIslandHeader: View {
                         .buttonStyle(PlainButtonStyle())
                         .popover(isPresented: $showColorPickerPopover, arrowEdge: .bottom) {
                             ColorPickerPopover()
+                            .notchPopoverStyle()
                         }
                         .onChange(of: showColorPickerPopover) { isActive in
                             vm.isColorPickerPopoverActive = isActive
@@ -271,6 +274,7 @@ struct DynamicIslandHeader: View {
                         .buttonStyle(PlainButtonStyle())
                         .popover(isPresented: $showTimerPopover, arrowEdge: .bottom) {
                             TimerPopover()
+                            .notchPopoverStyle()
                         }
                         .onChange(of: showTimerPopover) { isActive in
                             vm.isTimerPopoverActive = isActive

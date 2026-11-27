@@ -129,6 +129,7 @@ struct AirDropView: View {
                                     }
                                 }
                                 .padding()
+                                .notchPopoverStyle()
                             }
                             .padding(.trailing, 8)
                             .padding(.top, 8)

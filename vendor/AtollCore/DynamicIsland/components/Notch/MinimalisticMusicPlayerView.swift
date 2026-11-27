@@ -585,6 +585,7 @@ private struct MinimalisticReminderEventRow: View {
                             isHoveringDetailsPopover = false
                             updatePopoverActivity()
                         }
+                        .notchPopoverStyle()
                     }
                     .onChange(of: isDetailsPopoverPresented) { _, presented in
                         if !presented {
@@ -1129,6 +1130,7 @@ private struct MinimalisticReminderDetailsView: View {
                     isPopoverPresented = false
                     updateActivity()
                 }
+                .notchPopoverStyle()
             }
             .onChange(of: isPopoverPresented) { _, _ in
                 updateActivity()
@@ -1187,6 +1189,7 @@ private struct MinimalisticReminderDetailsView: View {
                     isPopoverPresented = false
                     updateActivity()
                 }
+                .notchPopoverStyle()
             }
             .onChange(of: isPopoverPresented) { _, _ in
                 updateActivity()

@@ -1041,6 +1041,7 @@ struct LockScreenMusicPanel: View {
                 onHoverChanged: { _ in },
                 dismiss: { isAirPlayPopoverPresented = false }
             )
+            .notchPopoverStyle()
         }
     }
 

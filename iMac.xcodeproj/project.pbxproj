@@ -478,6 +478,7 @@
 		E739E46BF52B610A480506C1 /* MediaSourceCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB63F7BDBEA8621ED8D8880C /* MediaSourceCapabilities.swift */; };
 		E74F98B3532BCB460F05EF2D /* CustomOSDView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 764FAB71323F1B575644E67E /* CustomOSDView.swift */; };
 		E84AED583EC22D079FDF9C94 /* ColorPickerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 279BED6B3166BD480E975EA9 /* ColorPickerPanel.swift */; };
+		EA78FB4D9BB902A1D4FC6B43 /* NotchPopoverStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C653233E1AB91A497D60E4F /* NotchPopoverStyle.swift */; };
 		EA94D086319D50BE2C3E7C0F /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4CB5B9C5FF5CD9AD097B13 /* ClipboardPanel.swift */; };
 		EC1737B2F772C53DC88E13A7 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 0EE43699296B0EE160303555 /* InfoPlist.strings */; };
 		ED04BC113F31B61A3E94278A /* LLMClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54CB251DF2A62B5AD9A3F816 /* LLMClient.swift */; };
@@ -643,6 +644,7 @@
 		39CFDF8891B2AB77050682A0 /* MusicControllerSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicControllerSelectionView.swift; sourceTree = "<group>"; };
 		3A37832CF241884C1DC98BAF /* AlbumArtFlipModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArtFlipModifier.swift; sourceTree = "<group>"; };
 		3B89D03D126A7FA237E31200 /* LyricsMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsMetadata.swift; sourceTree = "<group>"; };
+		3C653233E1AB91A497D60E4F /* NotchPopoverStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPopoverStyle.swift; sourceTree = "<group>"; };
 		3C9318ADDF4F9433A6CD8CFA /* SensorError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorError.swift; sourceTree = "<group>"; };
 		3CEACE9DD422508EFCAA4946 /* ScrollCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollCaptureEngine.swift; sourceTree = "<group>"; };
 		3D62E2F52ECBAC5A10676931 /* SpotifyAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyAuthManager.swift; sourceTree = "<group>"; };
@@ -2295,6 +2297,7 @@
 				17105F5C393D0C8FEECC26CB /* NotchHomeView.swift */,
 				B70196821E67C999C73123BA /* NotchLLMUsageView.swift */,
 				C53F8605E1279A863641F9A7 /* NotchNotesView.swift */,
+				3C653233E1AB91A497D60E4F /* NotchPopoverStyle.swift */,
 				9D0628E94B955617E8B7B4E9 /* NotchShape.swift */,
 				31DEB97B24C98A12E74F1816 /* NotchShelfView.swift */,
 				CB9881B7DD3824939B8E344B /* NotchStatsView.swift */,
@@ -2748,6 +2751,7 @@
 				7EDD177B78AC73FB696E83D6 /* NotchLLMUsageView.swift in Sources */,
 				5B692A971CA43E7F35A91BD1 /* NotchModule.swift in Sources */,
 				3806B181B61BCD50908FCA93 /* NotchNotesView.swift in Sources */,
+				EA78FB4D9BB902A1D4FC6B43 /* NotchPopoverStyle.swift in Sources */,
 				C6DF5AE15F58323D39D7D8C4 /* NotchShape.swift in Sources */,
 				F7E0D2BEBA5C1D860240CF5B /* NotchShelfView.swift in Sources */,
 				1BC4117784CFFBAC463C294D /* NotchSpaceManager.swift in Sources */,

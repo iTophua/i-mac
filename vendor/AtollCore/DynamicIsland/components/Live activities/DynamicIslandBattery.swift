@@ -456,6 +456,7 @@ struct DynamicIslandBatteryView: View {
             .onHover { hovering in
                 isHoveringPopover = hovering
             }
+            .notchPopoverStyle()
         }
         .onChange(of: showPopupMenu) { _, _ in
             updateBatteryPopoverActiveState()
