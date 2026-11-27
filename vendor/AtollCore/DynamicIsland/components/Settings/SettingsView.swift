@@ -2265,10 +2265,18 @@ private struct HUDAndOSDSettingsView: View {
 
             switch selectedTab {
             case .hud:
-                HUD()
+                // iMac：控制项与「步长 / 外接屏集成」放进同一个表单，整页一条滚动条
+                // （原先上下各一个 Form、各自滚动）
+                Form {
+                    HUD(embedded: true)
+                    ExternalDisplayIntegrationsSection(embedded: true)
+                }
             case .osd:
                 if #available(macOS 15.0, *) {
-                    CustomOSDSettings()
+                    Form {
+                        CustomOSDSettings(embedded: true)
+                        ExternalDisplayIntegrationsSection(embedded: true)
+                    }
                 } else {
                     VStack(spacing: 16) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -2404,6 +2412,9 @@ private struct HUDAndOSDSettingsView: View {
                     } header: {
                         Text("Dimensions")
                     }
+
+                    // iMac：并入同一个表单，整页一条滚动条
+                    ExternalDisplayIntegrationsSection(embedded: true)
                 }
 
             case .circular:
@@ -2470,11 +2481,11 @@ private struct HUDAndOSDSettingsView: View {
                     } header: {
                         Text("Dimensions")
                     }
+
+                    // iMac：并入同一个表单，整页一条滚动条
+                    ExternalDisplayIntegrationsSection(embedded: true)
                 }
             }
-
-            // Third-party display integrations (shared across all HUD variants)
-            ExternalDisplayIntegrationsSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(paneBackgroundColor)
@@ -2586,8 +2597,21 @@ private struct ExternalDisplayIntegrationsSection: View {
         }
     }
 
+    /// iMac：嵌入外层表单时只输出分组（由外层 Form 统一滚动），独立使用时自带表单
+    var embedded = false
+
     var body: some View {
-        Form {
+        if embedded {
+            sections
+        } else {
+            Form {
+                sections
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
             Section {
                 Stepper(value: $volumeStepPercent, in: 1...25) {
                     HStack {
@@ -2718,7 +2742,6 @@ private struct ExternalDisplayIntegrationsSection: View {
                         .font(.caption)
                 }
             }
-        }
     }
 }
 
@@ -2932,8 +2955,32 @@ struct HUD: View {
         progressBarStyle == .segmented
     }
 
+    /// iMac：嵌入外层表单时只输出分组（由外层 Form 统一滚动），独立使用时自带表单
+    var embedded = false
+
     var body: some View {
-        Form {
+        Group {
+            if embedded {
+                sections
+            } else {
+                Form {
+                    sections
+                }
+            }
+        }
+        .navigationTitle("Controls")
+        .onAppear {
+            accessibilityPermission.refreshStatus()
+        }
+        .onChange(of: accessibilityPermission.isAuthorized) { _, granted in
+            if !granted {
+                enableSystemHUD = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
             if !hasAccessibilityPermission && !enableThirdPartyDDCIntegration {
                 Section {
                     SettingsPermissionCallout(
@@ -3051,16 +3098,6 @@ struct HUD: View {
                     Text("Appearance")
                 }
             }
-        }
-        .navigationTitle("Controls")
-        .onAppear {
-            accessibilityPermission.refreshStatus()
-        }
-        .onChange(of: accessibilityPermission.isAuthorized) { _, granted in
-            if !granted {
-                enableSystemHUD = false
-            }
-        }
     }
 }
 
@@ -8175,8 +8212,36 @@ struct CustomOSDSettings: View {
         )
     }
 
+    /// iMac：嵌入外层表单时只输出分组（由外层 Form 统一滚动），独立使用时自带表单
+    var embedded = false
+
     var body: some View {
-        Form {
+        Group {
+            if embedded {
+                sections
+            } else {
+                Form {
+                    sections
+                }
+            }
+        }
+        .navigationTitle("Custom OSD")
+        .onAppear {
+            accessibilityPermission.refreshStatus()
+            if #unavailable(macOS 26.0), osdMaterial == .liquid {
+                osdMaterial = .frosted
+                osdLiquidGlassCustomizationMode = .standard
+            }
+        }
+        .onChange(of: accessibilityPermission.isAuthorized) { _, granted in
+            if !granted {
+                enableCustomOSD = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
             if !hasAccessibilityPermission && !enableThirdPartyDDCIntegration {
                 Section {
                     SettingsPermissionCallout(
@@ -8316,20 +8381,6 @@ struct CustomOSDSettings: View {
                         .font(.caption)
                 }
             }
-        }
-        .navigationTitle("Custom OSD")
-        .onAppear {
-            accessibilityPermission.refreshStatus()
-            if #unavailable(macOS 26.0), osdMaterial == .liquid {
-                osdMaterial = .frosted
-                osdLiquidGlassCustomizationMode = .standard
-            }
-        }
-        .onChange(of: accessibilityPermission.isAuthorized) { _, granted in
-            if !granted {
-                enableCustomOSD = false
-            }
-        }
     }
 }
 
