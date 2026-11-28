@@ -49,12 +49,32 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     /// rect 为全局坐标（AppKit）；nil = 整个主屏
     func start(rect: CGRect?) async throws {
-        guard phase == .idle else { return }
+        // 不在 idle 却正常返回会让调用方以为已在录（假指示器）；改成抛错
+        guard phase == .idle else { throw RecorderError.busy }
         phase = .requesting
+        do {
+            try await beginSession(rect: rect)
+            phase = .recording
+            startTimer()
+        } catch {
+            // 启动中途失败必须回到 idle 并放掉半成品：此前任何一步抛错都停在
+            // .requesting——流/写入器/麦克风还活着，「影片」里留一个 0 字节文件，
+            // 之后每次录屏都直接返回（假指示器），停止时才报「没有进行中的录制」
+            await abortSession()
+            throw error
+        }
+    }
 
+    private func beginSession(rect: CGRect?) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            phase = .idle
+
+        // 选区所在屏（nil = 主屏）。此前恒取 displays.first（主屏）：副屏上框选，
+        // 录的是主屏同一位置的内容，sourceRect 还可能越界
+        let screen = rect.flatMap { region in
+            (NSScreen.screens ?? []).first(where: { $0.frame.contains(region) })
+        } ?? NSScreen.screens.first ?? NSScreen.main
+        guard let screen,
+              let display = content.displays.first(where: { $0.displayID == CaptureEngine.displayID(for: screen) }) else {
             throw RecorderError.noDisplay
         }
 
@@ -65,15 +85,19 @@ final class ScreenRecorder: NSObject, ObservableObject {
             .appendingPathComponent("iMac 录屏 \(formatter.string(from: Date())).mp4")
         outputURL = url
 
+        // 成图按选区所在屏的原生像素（Retina=2x、外接 1x 屏=1x）；H.264 要求宽高
+        // 为偶数（奇数会让写入器启动即失败，帧被静默丢弃）
+        let scaleFactor = max(1, screen.backingScaleFactor)
+        let captureRect = rect?.intersection(screen.frame) ?? screen.frame
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Self.evenDimension(captureRect.width * scaleFactor),
+            AVVideoHeightKey: Self.evenDimension(captureRect.height * scaleFactor),
+        ]
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         self.writer = writer
 
         // 视频输入（H.264 兼容性最好）
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int((rect?.width ?? CGFloat(display.width)) * 2),
-            AVVideoHeightKey: Int((rect?.height ?? CGFloat(display.height)) * 2),
-        ]
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = true
         writer.add(videoInput)
@@ -92,24 +116,17 @@ final class ScreenRecorder: NSObject, ObservableObject {
             systemAudioInput = audioInput
         }
 
-        // SCStream 配置（区域 = 点坐标裁剪）
+        // SCStream 配置（区域 = 点坐标裁剪）。sourceRect 是**所录显示器内**、
+        // 左上原点的点坐标：x = 选区相对该屏左缘，y = 选区上缘到该屏顶的距离
         let configuration = SCStreamConfiguration()
-        if let rect {
-            // AppKit → CoreGraphics（左上原点）
-            let mainFrame = NSScreen.screens.first?.frame ?? .zero
-            let sourceRect = CGRect(
-                x: rect.minX - display.frame.minX,
-                y: display.frame.maxY - (rect.maxY) + (mainFrame.maxY - display.frame.maxY),
-                width: rect.width,
-                height: rect.height
-            )
-            configuration.sourceRect = sourceRect
-            configuration.width = Int(rect.width * 2)
-            configuration.height = Int(rect.height * 2)
-        } else {
-            configuration.width = display.width * 2
-            configuration.height = display.height * 2
-        }
+        configuration.sourceRect = CGRect(
+            x: captureRect.minX - screen.frame.minX,
+            y: screen.frame.maxY - captureRect.maxY,
+            width: captureRect.width,
+            height: captureRect.height
+        )
+        configuration.width = Self.evenDimension(captureRect.width * scaleFactor)
+        configuration.height = Self.evenDimension(captureRect.height * scaleFactor)
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         configuration.queueDepth = 6
         configuration.capturesAudio = captureSystemAudio
@@ -121,7 +138,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
             excludingWindows: []
         )
 
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(
             self,
             type: .screen,
@@ -142,17 +159,52 @@ final class ScreenRecorder: NSObject, ObservableObject {
         }
 
         writer.startWriting()
-        sessionStartTime = CMTime.invalid
+        guard writer.status == .writing else {
+            throw RecorderError.writeFailed(writer.error?.localizedDescription)
+        }
+        // 每次录制都从「尚未开会话」起算（handle 以它判断首帧）
+        sessionStartTime = nil
         try await stream.startCapture()
+    }
 
-        phase = .recording
-        startTimer()
+    /// 启动失败后的清场：停流、取消写入、删半成品文件、状态回 idle
+    private func abortSession() async {
+        stopTimer()
+        if let stream {
+            try? await stream.stopCapture()
+            try? stream.removeStreamOutput(self, type: .screen)
+            try? stream.removeStreamOutput(self, type: .audio)
+        }
+        self.stream = nil
+        if writer?.status == .writing {
+            writer?.cancelWriting()
+        }
+        writer = nil
+        videoInput = nil
+        systemAudioInput = nil
+        if let micFile {
+            try? FileManager.default.removeItem(at: micFile.url)
+        }
+        micFile = nil
+        stopMicrophone()
+        if let outputURL {
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+        outputURL = nil
+        sessionStartTime = nil
+        phase = .idle
+    }
+
+    /// H.264 要求偶数尺寸
+    private static func evenDimension(_ value: CGFloat) -> Int {
+        max(2, Int(value.rounded()) / 2 * 2)
     }
 
     // MARK: - 停止
 
     /// 停止并完成写入；返回录屏文件 URL
     func stop() async throws -> URL {
+        // 流被系统提前结束（delegate 已通知）时状态仍是 .recording，照常收尾
         guard phase == .recording, let stream, let writer else {
             phase = .idle
             throw RecorderError.notRecording
@@ -160,7 +212,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         phase = .idle
         stopTimer()
 
-        try await stream.stopCapture()
+        try? await stream.stopCapture()
         try? stream.removeStreamOutput(self, type: .screen)
         if captureSystemAudio {
             try? stream.removeStreamOutput(self, type: .audio)
@@ -183,7 +235,19 @@ final class ScreenRecorder: NSObject, ObservableObject {
         videoInput = nil
         systemAudioInput = nil
 
-        guard let finalURL else { throw RecorderError.notRecording }
+        // 写入器中途失败（一帧都没进来也会走这里）时帧是被静默丢弃的——不拦
+        // 就会把一个空/坏文件当「录制完成」交给用户
+        guard let finalURL, writer.status == .completed else {
+            if let finalURL {
+                try? FileManager.default.removeItem(at: finalURL)
+            }
+            throw RecorderError.writeFailed(writer.error?.localizedDescription)
+        }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: finalURL.path)
+        guard (attributes?[.size] as? NSNumber)?.intValue ?? 0 > 0 else {
+            try? FileManager.default.removeItem(at: finalURL)
+            throw RecorderError.writeFailed("没有写入任何画面")
+        }
 
         // 麦克风合并
         if let micFile, captureMicrophone {
@@ -240,7 +304,10 @@ final class ScreenRecorder: NSObject, ObservableObject {
         let micAsset = AVURLAsset(url: trackURL)
         let composition = AVMutableComposition()
 
-        for (mediaType, asset) in [AVMediaType.video: mainAsset, .audio: mainAsset, .audio: micAsset] {
+        // 按「视频 / 系统音 / 麦克风」逐条拷贝。此前写成字典字面量
+        // [.video: main, .audio: main, .audio: mic]——重复的 .audio 键让麦克风
+        // 顶掉系统音轨，系统音频永远不会被并进去
+        for (mediaType, asset) in [(AVMediaType.video, mainAsset), (.audio, mainAsset), (.audio, micAsset)] {
             let tracks = try await asset.loadTracks(withMediaType: mediaType)
             for track in tracks {
                 guard let compositionTrack = composition.addMutableTrack(
@@ -330,16 +397,39 @@ final class ScreenRecorder: NSObject, ObservableObject {
     enum RecorderError: LocalizedError {
         case noDisplay
         case notRecording
+        case busy
         case exportFailed
         case invalidTrimRange
+        case writeFailed(String?)
 
         var errorDescription: String? {
             switch self {
             case .noDisplay: return "未找到可录制的显示器"
             case .notRecording: return "没有进行中的录制"
+            case .busy: return "已有录制正在进行"
             case .exportFailed: return "导出失败"
             case .invalidTrimRange: return "无效的裁剪区间"
+            case .writeFailed(let reason): return "录像写入失败\(reason.map { "：\($0)" } ?? "")"
             }
+        }
+    }
+}
+
+// MARK: - SCStreamDelegate（流被提前结束）
+
+extension ScreenRecorder: SCStreamDelegate {
+    /// 流被系统结束（显示器休眠/拔出/分辨率切换、授权被收回）。不处理的话计时器
+    /// 照走，停止时才拿到一个被截断的文件且毫无提示——按「停止」收尾并告知
+    nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Task { @MainActor in
+            RecordingController.shared.streamStopped(message: error.localizedDescription)
+        }
+    }
+
+    /// 用户从系统的录制指示器里点了停止
+    nonisolated func stream(_ stream: SCStream, userDidStopStream: SCStream) {
+        Task { @MainActor in
+            RecordingController.shared.streamStopped(message: nil)
         }
     }
 }

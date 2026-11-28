@@ -94,6 +94,9 @@ final class ScrollCaptureController: ObservableObject {
             // 一圈矩形系统阴影
             panel.hasShadow = false
             panel.isReleasedWhenClosed = false
+            // 控制浮窗不进画面：长截图是抓屏幕合成画面，选区盖到屏幕右上角时
+            // 它会被拍进每一帧
+            panel.sharingType = .none
             panel.contentView = NSHostingView(rootView: ScrollCaptureControlView(controller: self))
             self.panel = panel
         }

@@ -36,7 +36,20 @@ final class RecordingController: ObservableObject {
     }
 
     func stop() {
+        finishRecording(interruption: nil)
+    }
+
+    /// 流被系统/用户提前结束（ScreenRecorder 的 delegate 转来）：计时器不会
+    /// 自己停，这里按「停止」收尾，已录内容照常进处理窗并说明是中断
+    func streamStopped(message: String?) {
+        guard ScreenRecorder.shared.phase == .recording else { return }
+        finishRecording(interruption: message)
+    }
+
+    private func finishRecording(interruption: String?) {
         hideIndicator()
+        // 手点「停止」与系统结束流可能前后脚各到一次：只收尾一次
+        guard ScreenRecorder.shared.phase == .recording else { return }
         Task {
             do {
                 let url = try await ScreenRecorder.shared.stop()
@@ -44,6 +57,8 @@ final class RecordingController: ObservableObject {
                 pendingDuration = 0
                 trimStart = 0
                 trimEnd = 0
+                // 上一段的「已取消/裁剪失败」不带进下一段的处理窗
+                savedMessage = interruption.map { "录制中断：\($0)。已录到的部分如下" }
                 // 读取时长
                 if let duration = try? await AVURLAsset(url: url).load(.duration).seconds {
                     pendingDuration = duration
@@ -51,6 +66,7 @@ final class RecordingController: ObservableObject {
                 }
                 showSheet()
             } catch {
+                pendingURL = nil
                 let alert = NSAlert()
                 alert.messageText = "录制结束出错"
                 alert.informativeText = error.localizedDescription
@@ -90,6 +106,9 @@ final class RecordingController: ObservableObject {
             panel.hasShadow = false
             panel.isReleasedWhenClosed = false
             panel.isMovableByWindowBackground = true
+            // 指示器不进画面：录屏是抓显示器合成画面，录区盖到屏幕左上角
+            //（最大化窗口很常见）时它会被烧进录像
+            panel.sharingType = .none
             panel.contentView = NSHostingView(rootView: RecordingIndicatorView())
             self.panel = panel
         }
@@ -139,22 +158,37 @@ final class RecordingController: ObservableObject {
 
     // MARK: - sheet 动作
 
+    /// 「影片」目录（录像的落盘处，也是保存面板的起点）
+    private static var moviesDirectory: URL? {
+        FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+    }
+
     func saveWithoutTrim() {
         guard let url = pendingURL else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = url.lastPathComponent
-        panel.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+        panel.directoryURL = Self.moviesDirectory
         guard panel.runModal() == .OK, let destination = panel.url else {
             // 用户取消：保留在影片目录
+            pendingURL = nil
             sheetWindow?.orderOut(nil)
-            savedMessage = nil
             return
         }
-        try? FileManager.default.removeItem(at: destination)
-        try? FileManager.default.copyItem(at: url, to: destination)
-        try? FileManager.default.removeItem(at: url)
-        savedMessage = "已保存：\(destination.lastPathComponent)"
+        // 录像本来就写在「影片」目录、面板也开在同一个目录：接受默认位置时
+        // 目标 === 源文件，什么都不能动。此前先删目标（=删掉录像本身）再拷贝，
+        // 拷贝静默失败，却提示「已保存」——默认路径必丢录像
+        if destination.standardizedFileURL != url.standardizedFileURL {
+            do {
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: url, to: destination)
+            } catch {
+                savedMessage = "保存失败：\(error.localizedDescription)"
+                NSSound.beep()
+                return // 处理窗留着，可重试或丢弃
+            }
+        }
+        pendingURL = nil
         sheetWindow?.orderOut(nil)
     }
 
@@ -164,29 +198,32 @@ final class RecordingController: ObservableObject {
         let start = trimStart
         let end = trimEnd
         Task {
+            defer { processing = false }
+            // 原文件留到裁剪件落盘成功之后再删：此前先删原文件再弹保存面板，
+            // 用户取消 = 原件没了、裁剪件留在临时目录，两头落空
+            let trimmed = FileManager.default.temporaryDirectory
+                .appendingPathComponent("imac-trim-\(UUID().uuidString).mp4")
             do {
-                let destination = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("imac-trim-\(UUID().uuidString).mp4")
-                try await ScreenRecorder.trim(source: url, startSeconds: start, endSeconds: end, to: destination)
-                try? FileManager.default.removeItem(at: url)
-                // 保存面板
+                try await ScreenRecorder.trim(source: url, startSeconds: start, endSeconds: end, to: trimmed)
                 let savePanel = NSSavePanel()
                 savePanel.allowedContentTypes = [.mpeg4Movie]
-                savePanel.nameFieldStringValue = "iMac 录屏（裁剪）.mp4"
-                savePanel.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
-                if savePanel.runModal() == .OK, let target = savePanel.url {
-                    try? FileManager.default.removeItem(at: target)
-                    try? FileManager.default.moveItem(at: destination, to: target)
-                }
-                await MainActor.run {
-                    processing = false
+                savePanel.nameFieldStringValue = url.deletingPathExtension().lastPathComponent + "（裁剪）.mp4"
+                savePanel.directoryURL = Self.moviesDirectory
+                guard savePanel.runModal() == .OK, let target = savePanel.url else {
+                    // 取消保存：原文件保留在影片目录，裁剪临时件清掉
+                    try? FileManager.default.removeItem(at: trimmed)
+                    pendingURL = nil
                     sheetWindow?.orderOut(nil)
+                    return
                 }
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: trimmed, to: target)
+                try? FileManager.default.removeItem(at: url)
+                pendingURL = nil
+                sheetWindow?.orderOut(nil)
             } catch {
-                await MainActor.run {
-                    processing = false
-                    savedMessage = "裁剪失败：\(error.localizedDescription)"
-                }
+                try? FileManager.default.removeItem(at: trimmed)
+                savedMessage = "裁剪失败：\(error.localizedDescription)"
             }
         }
     }
