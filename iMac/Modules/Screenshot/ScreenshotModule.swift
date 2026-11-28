@@ -626,45 +626,53 @@ final class ScreenshotModule: AppModule {
     /// - 未设置目录：弹目录选择，选中后记住（下次自动）；取消 = 放弃本次落盘
     /// - 「每次询问」模式：每张弹 NSSavePanel
     /// - 复制 + 蜂鸣仅在实际写出文件后给出（取消无副作用，图仍可在历史面板找回）
+    /// 目的地先定，PNG 编码只在入库的后台队列做一次，同一份字节写文件 + 进剪贴板。
+    /// 此前主线程先同步走一遍 TIFF→PNG（大图几百 ms，保存面板弹出前先卡一下），
+    /// 入库时又编码一次
     private func quickSave(image: NSImage) {
-        ShotHistoryStore.shared.recordAsync(image)
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else {
-            NSSound.beep()
-            return
-        }
+        // 保存/目录选择面板都是模态的，而此刻选区遮罩还盖在 screenSaver 层
+        //（成功交付是先回调后收场）——不先收掉，面板会被整体挡住
+        selectionController.dismissOverlays()
         let defaults = UserDefaults.standard
         // 键不存在时 bool(forKey:) 返回 false，与「默认每次询问」不符 → 显式回落
         let askEveryTime = defaults.object(forKey: "screenshot.saveAskEveryTime") as? Bool ?? true
+        let destination: URL?
         if askEveryTime {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.png]
             panel.nameFieldStringValue = "截图 \(Self.timestamp()).png"
             panel.directoryURL = Self.resolvedSaveDirectory
             NSApp.activate(ignoringOtherApps: true)
-            guard panel.runModal() == .OK, let url = panel.url else {
+            destination = panel.runModal() == .OK ? panel.url : nil
+            if destination == nil {
                 shotLog("quickSave：询问模式用户取消")
-                return
             }
-            writeQuickSave(png: png, rep: rep, to: url)
-            return
-        }
-        let configured = defaults.string(forKey: "screenshot.saveDirectory") ?? ""
-        var directory = Self.resolvedSaveDirectory
-        if configured.isEmpty {
-            guard let picked = ScreenshotSettingsView.presentDirectoryChooser() else {
-                shotLog("quickSave：首次目录选择被取消，放弃落盘（图已入历史）")
-                return
+        } else {
+            let configured = defaults.string(forKey: "screenshot.saveDirectory") ?? ""
+            if configured.isEmpty {
+                guard let picked = ScreenshotSettingsView.presentDirectoryChooser() else {
+                    shotLog("quickSave：首次目录选择被取消，放弃落盘（图已入历史）")
+                    ShotHistoryStore.shared.recordAsync(image)
+                    return
+                }
+                defaults.set(picked.path, forKey: "screenshot.saveDirectory")
             }
-            defaults.set(picked.path, forKey: "screenshot.saveDirectory")
-            directory = picked
+            destination = Self.resolvedSaveDirectory.appendingPathComponent("截图 \(Self.timestamp()).png")
         }
-        writeQuickSave(png: png, rep: rep, to: directory.appendingPathComponent("截图 \(Self.timestamp()).png"))
+        // 取消也入历史（图仍可在历史面板找回），只是不落盘、不动剪贴板
+        ShotHistoryStore.shared.recordAsync(image) { [weak self] pngData in
+            guard let destination else { return }
+            self?.writeQuickSave(png: pngData, image: image, to: destination)
+        }
     }
 
-    /// 写出 PNG + 双风味剪贴板 + 完成蜂鸣（失败蜂鸣示警）
-    private func writeQuickSave(png: Data, rep: NSBitmapImageRep, to url: URL) {
+    /// 写出 PNG + 双风味剪贴板 + 完成蜂鸣（失败蜂鸣示警）。
+    /// 入库 completion 回在主线程，携带后台编好的 PNG 字节
+    private func writeQuickSave(png: Data?, image: NSImage, to url: URL) {
+        guard let png else {
+            NSSound.beep()
+            return
+        }
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true
@@ -672,12 +680,13 @@ final class ScreenshotModule: AppModule {
             try png.write(to: url)
             // 双风味直写（与编辑器 copyAction 同约定）：PNG 字节优先
             //（微信/企微取 PNG 风味的字节级所见即所得）+ TIFF（NSImage 兼容）。
-            // 此前 writeObjects([image]) 只产出 TIFF 风味
+            // TIFF 取自身 rep：tiffRepresentation 在本进程会被在屏 2x 窗口重栅格化
+            let tiff = (image.representations.first as? NSBitmapImageRep)?.tiffRepresentation
             ClipboardMonitor.shared.performProgrammaticWrite {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.setData(png, forType: .png)
-                if let tiff = rep.tiffRepresentation {
+                if let tiff {
                     pasteboard.setData(tiff, forType: .tiff)
                 }
             }

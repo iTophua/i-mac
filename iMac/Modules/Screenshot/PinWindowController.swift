@@ -24,14 +24,26 @@ import SwiftUI
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
-    /// ⌘Q 不透传给 app —— 只关闭本贴图（macshot 同款语义）
+    /// ⌘Q 不透传给 app —— 只关闭本贴图（macshot 同款语义）。
+    /// ⌘C / ⌘S 是右键菜单里标了的快捷键，此前只显示不生效
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.keyCode == 12, // VK_ANSI_Q
-           event.modifierFlags.contains(.command) {
-            (contentView as? PinView)?.onClose?()
-            return true
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard modifiers == .command, let view = contentView as? PinView else {
+            return super.performKeyEquivalent(with: event)
         }
-        return super.performKeyEquivalent(with: event)
+        switch event.keyCode {
+        case 12: // VK_ANSI_Q
+            view.onClose?()
+            return true
+        case 8: // VK_ANSI_C
+            view.onCopy?()
+            return true
+        case 1: // VK_ANSI_S
+            view.onSaveAs?()
+            return true
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
     }
 }
 
@@ -62,7 +74,15 @@ final class PinWindowController {
         let screen = (NSScreen.screens ?? []).first { $0.frame.contains(screenPoint) }
             ?? (NSScreen.screens ?? []).first { $0.frame.contains(NSEvent.mouseLocation) }
             ?? NSScreen.main
-        var size = preferredSize ?? image.size
+        // preferredSize 只在纵横比与图片一致时采用：编辑器 ⌘P 传的是选区点尺寸
+        //（1x 降采样导出的成图点尺寸与选区不同，要靠它贴出 1:1）；美化导出 /
+        // 长截图的成图比选区大，硬套选区尺寸会把贴图缩到「100%」标签以下，
+        // 还与下面的 contentAspectRatio（按图片比例）互相打架
+        var size = image.size
+        if let preferredSize, preferredSize.width > 0, preferredSize.height > 0, image.size.height > 0,
+           abs(preferredSize.width / preferredSize.height - image.size.width / image.size.height) < 0.01 {
+            size = preferredSize
+        }
         if let visible = screen?.visibleFrame {
             let fit = min(1, visible.width / size.width, visible.height / size.height)
             size = CGSize(width: size.width * fit, height: size.height * fit)
@@ -201,26 +221,34 @@ final class PinWindowController {
         }
     }
 
-    /// 另存为 PNG（保存面板浮层置顶可点；入历史与保存一致）
+    /// 另存为 PNG（保存面板浮层置顶可点）。贴图进历史发生在钉出来的那一刻
+    /// （编辑器 ⌘P / 历史面板贴图），这里不再重复入库——此前每存一次就多一条
+    /// 相同的历史记录
     func saveImageAs() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         panel.nameFieldStringValue = "贴图 \(formatter.string(from: Date())).png"
-        panel.directoryURL = ShotHistoryStore.directory
+        // 默认目录与编辑器 ⌘S / 快速保存一致。此前指向历史缓存的隐藏目录
+        // （~/Library/Application Support/iMac/ShotHistory），一确认就存了进去
+        panel.directoryURL = ScreenshotModule.resolvedSaveDirectory
         // 贴图面板在 floating 层，保存面板必须同层否则被压在下面点不到
         panel.level = .floating
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if let tiff = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            do {
-                try png.write(to: url)
-                ShotHistoryStore.shared.recordAsync(image)
-            } catch {
-                NSSound.beep()
-            }
+        // 像素优先取自身 rep：tiffRepresentation 在本进程会被在屏 2x 窗口重栅格化
+        let rep = (image.representations.first as? NSBitmapImageRep)
+            ?? image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }
+        guard let rep, let png = rep.representation(using: .png, properties: [:]) else {
+            NSSound.beep()
+            return
+        }
+        do {
+            // 面板确认过「替换」后目标仍在，直接写会因「文件已存在」失败
+            try? FileManager.default.removeItem(at: url)
+            try png.write(to: url)
+        } catch {
+            NSSound.beep()
         }
     }
 }

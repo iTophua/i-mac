@@ -200,8 +200,19 @@ struct ShotHistoryView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = "截图 \(Self.fileFormatter.string(from: item.date)).png"
+        // 默认目录与其它保存入口一致（此前不开到截图目录）
+        panel.directoryURL = ScreenshotModule.resolvedSaveDirectory
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? FileManager.default.copyItem(at: item.fileURL, to: url)
+        do {
+            // 面板确认过「替换」后目标仍在，copyItem 会因「文件已存在」失败——
+            // 此前 try? 吞掉，同一张存两次到同一位置什么都没发生、也没有提示
+            try? FileManager.default.removeItem(at: url)
+            try FileManager.default.copyItem(at: item.fileURL, to: url)
+        } catch {
+            NSSound.beep()
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
     }
 
     static let dateFormatter: DateFormatter = {

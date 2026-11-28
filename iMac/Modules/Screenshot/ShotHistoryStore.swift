@@ -35,8 +35,8 @@ final class ShotHistoryStore: ObservableObject {
     /// 与缩略图生成全在后台队列，完成后主线程更新 items/持久化——
     /// 此前复制/保存/贴图在**主线程**同步编码写盘，点击后 UI 冻结
     /// 0.5~1s（"复制按钮点击有延时"的根因）。
-    /// completion 在**后台线程**回调（携带原图 PNG 数据），调用方可用
-    /// 它接着入库剪贴板历史，不再重复编码。
+    /// completion 在**主线程**回调（携带原图 PNG 数据），调用方可直接用
+    /// 这份字节写文件/进剪贴板历史，不再重复编码。
     @discardableResult
     func recordAsync(_ image: NSImage, completion: ((Data?) -> Void)? = nil) -> UUID? {
         // 像素优先取自身 rep（编辑器导出图 rep 即原生像素）；

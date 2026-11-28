@@ -528,6 +528,15 @@ final class SelectionController {
         selectionState = nil
     }
 
+    /// 不经编辑器的出口（快速保存）在 completion 里弹模态面板之前调用。
+    /// 成功交付是「先 completion、后收场」（编辑器要原地接管遮罩窗口），
+    /// 所以 completion 执行期间遮罩还盖在 screenSaver 层——正常层级的保存
+    /// 面板 / 目录选择面板会被整体挡住，看似没反应。幂等，随后 deliver 里的
+    /// finishSession 再跑一次是空操作
+    func dismissOverlays() {
+        finishSession()
+    }
+
     /// 撤掉本会话的全部事件监控与点击待定状态（取消/确认收场共用；
     /// 监控逐个成对安装，遗漏一个就会泄漏到其他模块的事件流里）
     private func removeEventMonitors() {
