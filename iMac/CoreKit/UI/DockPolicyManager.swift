@@ -22,6 +22,13 @@ final class DockPolicyManager {
 
     var isDockVisible: Bool { consumers > 0 }
 
+    /// 外部临时切过激活策略（截图编辑器开编辑期间切 .regular）之后的还原口：
+    /// 按当前宿主计数回到应有形态——直接写 .accessory 会在设置/终端窗口
+    /// 还开着时把 Dock 图标一并藏掉
+    func restore() {
+        apply()
+    }
+
     private func apply() {
         let target: NSApplication.ActivationPolicy = consumers > 0 ? .regular : .accessory
         guard NSApp.activationPolicy() != target else { return }

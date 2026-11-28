@@ -127,6 +127,10 @@ final class SelectionController {
     }
 
     private var overlayWindows: [NSWindow] = []
+    /// 在途会话的结果回调：cancel 时以 .cancelled 结清。此前只有 Esc/右键
+    /// 自己调回调——新会话顶掉旧会话（连按热键）、停用模块时旧回调永不触发：
+    /// 插件取图的 Promise 悬空、启动台面板留在隐藏态、截图翻译的续体泄漏
+    private var pendingCompletion: ((Result<CapturedShot, SelectionError>) -> Void)?
     private var keyMonitor: Any?
     private var keyUpMonitor: Any?
     /// 滚轮 = 检测层级调整（元素链逐层缩放）。本地监控而非视图层
@@ -159,9 +163,11 @@ final class SelectionController {
     /// 应用不实现 AX 时静默降级回窗口级，用户无感知）
     private let elementDetector = ElementDetector()
 
-    /// 开始选区；结果回调主线程
+    /// 开始选区；结果回调主线程。在途会话被新会话顶掉、或被模块停用/兜底
+    /// 取消时，旧会话的回调也会以 .cancelled 结清（见 cancel）
     func begin(completion: @escaping (Result<CapturedShot, SelectionError>) -> Void) {
         cancel()
+        pendingCompletion = completion
         CaptureEngine.warmUp()
         gatherWindowHits()
 
@@ -201,6 +207,8 @@ final class SelectionController {
                 completion(result)
                 return
             }
+            // 结果在此交付，回调自此结清：随后的 finishSession 不会再触发它
+            pendingCompletion = nil
             if case .success = result {
                 completion(result)
                 self.finishSession()
@@ -218,10 +226,9 @@ final class SelectionController {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             switch event.keyCode {
-            case 53: // VK.escape → 取消整个选区会话
+            case 53: // VK.escape → 取消整个选区会话（cancel 负责以 .cancelled 结清回调）
                 shotLog("sel esc：取消会话 gen=\(sessionGeneration)")
                 self.cancel()
-                completion(.failure(.cancelled))
                 return nil
             case 49: // VK.space：
                 // 拖动选区中按住 = 平移选区（不重定大小，设计工具惯例）；
@@ -260,7 +267,6 @@ final class SelectionController {
             guard let self else { return event }
             shotLog("sel 右键：取消会话 gen=\(sessionGeneration)")
             self.cancel()
-            completion(.failure(.cancelled))
             return nil
         }
         // 左键点击语义（点下即锁定）：mouseDown 快照检测框，松手按锁定框
@@ -500,10 +506,15 @@ final class SelectionController {
         generation += 1
         overlaysKeyed = false
         removeEventMonitors()
-        overlayWindows.forEach { $0.orderOut(nil) }
+        overlayWindows.forEach { $0.teardownCaptureWindow() }
         overlayWindows.removeAll()
         elementDetector.endSession()
         selectionState = nil
+        // 在途回调以取消结清（Esc/右键/被新会话顶掉/停用模块同一条路）
+        if let completion = pendingCompletion {
+            pendingCompletion = nil
+            completion(.failure(.cancelled))
+        }
     }
 
     /// 会话收场：撤键盘监控、收遮罩窗口、清状态。
@@ -511,7 +522,7 @@ final class SelectionController {
     private func finishSession() {
         overlaysKeyed = false
         removeEventMonitors()
-        overlayWindows.forEach { $0.orderOut(nil) }
+        overlayWindows.forEach { $0.teardownCaptureWindow() }
         overlayWindows.removeAll()
         elementDetector.endSession()
         selectionState = nil
@@ -929,6 +940,8 @@ final class SelectionOverlayWindow: NSPanel {
         hidesOnDeactivate = false
         ignoresMouseEvents = false
         acceptsMouseMovedEvents = true
+        // 保持 false：收场走 teardownCaptureWindow（摘 contentView → 下一拍
+        // close），窗口随强引用归零析构；ARC 下设 true 会被 close() 多释放
         isReleasedWhenClosed = false
         // 上屏禁用系统出场动画（macshot issue #205 的教训）：默认动画在
         // "减少动态效果"下是缩放入场，会让遮罩首帧与真实屏幕错位
