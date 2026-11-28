@@ -121,7 +121,8 @@ final class ScrollCaptureController: ObservableObject {
             panel.isReleasedWhenClosed = false
             // 控制浮窗不进画面：SCK 抓帧本来就排除本 app 的窗口，这里兜住 CLI 抓帧
             panel.sharingType = .none
-            panel.contentView = NSHostingView(rootView: ScrollCaptureControlView(controller: self))
+            // EditorHostingView：首击不被「激活 app」吞掉（完成/取消点一下就得响应）
+            panel.contentView = EditorHostingView(rootView: ScrollCaptureControlView(controller: self))
             self.panel = panel
         }
         // 放到不压住选区的角上——用户要把鼠标放在选区内容上滚动。四个角依次试，
@@ -168,11 +169,17 @@ private struct ScrollCaptureControlView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Group {
+            ZStack {
                 if let image = controller.previewImage {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
+                    // 卡片 = 图片本身：按图片纵横比适配、描边贴着图，四角跟着图裁圆。
+                    // 此前是「固定纵横比的卡片 + 图在里面等比适配」——首帧多是横图，
+                    // 上下留出两条空白，图自己的四角就是直角（用户报「预览区卡片四角直角」）
+                    RoundedPreviewImageView(image: image)
+                        .aspectRatio(image.size.width / max(image.size.height, 1), contentMode: .fit)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.control)
+                                .strokeBorder(DS.hairline)
+                        )
                 } else {
                     RoundedRectangle(cornerRadius: DS.Radius.control)
                         .fill(Color.primary.opacity(0.05))
@@ -183,11 +190,6 @@ private struct ScrollCaptureControlView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.control))
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.control)
-                    .strokeBorder(DS.hairline)
-            )
 
             Text(hint)
                 .font(.caption2)
@@ -227,5 +229,51 @@ private struct ScrollCaptureControlView: View {
         case .backAbove:
             "滚到已拼接内容的上方了，往下滚动即可"
         }
+    }
+}
+
+/// 预览图：等比适配居中，圆角裁剪。不靠 SwiftUI 的 clipShape（本宿主环境裁不住
+/// 图片），也不靠 CALayer 的 cornerRadius（SwiftUI 代管图层，属性落了也不生效）
+/// ——直接走 CoreGraphics：CGContext.clip() + CGContext.draw，探针实测才裁得住
+private struct RoundedPreviewImageView: NSViewRepresentable {
+    let image: NSImage
+
+    func makeNSView(context: Context) -> RoundedPreviewCanvas {
+        RoundedPreviewCanvas()
+    }
+
+    func updateNSView(_ view: RoundedPreviewCanvas, context: Context) {
+        if view.image !== image {
+            view.image = image
+        }
+    }
+}
+
+private final class RoundedPreviewCanvas: NSView {
+    var image: NSImage? {
+        didSet { needsDisplay = true }
+    }
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, bounds.width > 0, bounds.height > 0,
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let context = NSGraphicsContext.current?.cgContext
+        else { return }
+        let scale = min(bounds.width / CGFloat(cg.width), bounds.height / CGFloat(cg.height))
+        let fitted = CGSize(width: CGFloat(cg.width) * scale, height: CGFloat(cg.height) * scale)
+        let rect = NSRect(
+            x: (bounds.width - fitted.width) / 2,
+            y: (bounds.height - fitted.height) / 2,
+            width: fitted.width,
+            height: fitted.height
+        )
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: bounds, cornerWidth: DS.Radius.control, cornerHeight: DS.Radius.control, transform: nil))
+        context.clip()
+        context.interpolationQuality = .high
+        context.draw(cg, in: rect)
+        context.restoreGState()
     }
 }
