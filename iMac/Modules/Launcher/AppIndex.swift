@@ -8,13 +8,13 @@ final class AppIndex: ObservableObject {
 
     struct Entry: Identifiable, Hashable {
         var id: String { bundleID }
+        /// 显示名：按用户语言取，和 Finder / 程序坞一致（WeChat.app → 微信）
         let name: String
         let bundleID: String
         let url: URL
-        let pinyinFull: String
-        let pinyinInitials: String
-        /// 英文缩写（"DeepSeek Harness" → "dsh"），中文名通常为空
-        let acronym: String
+        /// 可搜索的各个名字：显示名打头，其后是 plist 里的其它名字与文件夹名
+        /// （WeChat.app → [微信, WeChat]）——中英两个名字都得搜得到
+        let searchNames: [LauncherSearchName]
 
         static func == (lhs: Entry, rhs: Entry) -> Bool { lhs.bundleID == rhs.bundleID }
         func hash(into hasher: inout Hasher) { hasher.combine(bundleID) }
@@ -24,6 +24,8 @@ final class AppIndex: ObservableObject {
 
     private static let scanDirectories = [
         "/Applications",
+        // 用户级安装位置（部分工具默认装到这里）
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path,
         "/System/Applications",
         "/System/Applications/Utilities",
         "/Applications/Utilities",
@@ -124,18 +126,15 @@ final class AppIndex: ObservableObject {
                       seen.insert(bundleID).inserted
                 else { continue }
 
-                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                    ?? child.deletingPathExtension().lastPathComponent
+                let names = AppDisplayName.allNames(bundlePath: child.path)
+                guard let name = names.first else { continue }
 
                 apps.append(
                     Entry(
                         name: name,
                         bundleID: bundleID,
                         url: child,
-                        pinyinFull: PinyinConverter.fullPinyin(name),
-                        pinyinInitials: PinyinConverter.initials(name),
-                        acronym: PinyinConverter.acronym(name)
+                        searchNames: names.map(LauncherSearchName.init)
                     )
                 )
             }
@@ -176,8 +175,27 @@ final class AppIndex: ObservableObject {
         rebuildDebounceTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
+            // 目录变了 = 可能有 app 装了新版本。图标按 bundleID 缓存，不清的话
+            // 换了图标的 app 在启动台里一直是旧图标（iMac 常驻，等不到重启）
+            Self.iconCache.removeAllObjects()
             self?.rebuild()
         }
+    }
+}
+
+/// 一个名字及其搜索形态（应用条目与命令/插件条目共用）
+struct LauncherSearchName: Hashable {
+    let text: String
+    let pinyinFull: String
+    let pinyinInitials: String
+    /// 英文缩写（"DeepSeek Harness" → "dsh"），中文名通常为空
+    let acronym: String
+
+    init(text: String) {
+        self.text = text
+        pinyinFull = PinyinConverter.fullPinyin(text)
+        pinyinInitials = PinyinConverter.initials(text)
+        acronym = PinyinConverter.acronym(text)
     }
 }
 

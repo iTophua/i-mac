@@ -146,19 +146,26 @@ final class LauncherViewModel: ObservableObject {
 
         appIndex.$entries
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+            .sink { [weak self] _ in self?.refreshForBackgroundChange() }
             .store(in: &cancellables)
 
         registry.$commands
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+            .sink { [weak self] _ in self?.refreshForBackgroundChange() }
             .store(in: &cancellables)
 
         // 插件变化 → 搜索结果跟随。订阅 objectWillChange 而非 $plugins：
         // 单插件启停只动 UserDefaults 标志、不改列表，也要让结果刷新
         PluginStore.shared.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+            .sink { [weak self] _ in self?.refreshForBackgroundChange() }
+            .store(in: &cancellables)
+
+        // 文件结果是异步到的：Spotlight 查完把命中写进 results，得有人叫
+        // 列表重排——不然只有再敲一个字符时才会带出上一次查询的结果
+        fileSearch.$results
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshForBackgroundChange() }
             .store(in: &cancellables)
 
         refresh()
@@ -216,6 +223,22 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func refresh() {
+        rebuildResults(rerunFileSearch: true)
+    }
+
+    /// 后台变化后的重排：Spotlight 查询不重发（文件结果到达本身就会走到这里，
+    /// 重发就成了自己触发自己的循环），选中项按 id 跟着原来那条走——
+    /// 文件结果比按键晚到几百毫秒，那时用户可能已经用方向键挪过选中
+    private func refreshForBackgroundChange() {
+        guard activePlugin == nil else { return }
+        let previousID = selectedItem?.id
+        rebuildResults(rerunFileSearch: false)
+        if let previousID, let index = results.firstIndex(where: { $0.id == previousID }) {
+            selectedIndex = index
+        }
+    }
+
+    private func rebuildResults(rerunFileSearch: Bool) {
         // 插件态不跑搜索（结果区被插件页面顶替，输入由 runner 转发）
         guard activePlugin == nil else { return }
         let trimmed = query.trimmingCharacters(in: .whitespaces)
@@ -224,12 +247,14 @@ final class LauncherViewModel: ObservableObject {
             // 键盘域 = 当前界面可见项：默认态只有最近使用网格；
             // 展开态是全部应用 + 插件 + 命令分区
             results = expandedMode ? (allAppItems + pluginItems + commandItems) : recentItems
+            selectedIndex = min(selectedIndex, max(results.count - 1, 0))
         } else {
-            fileSearch.search(trimmed)
+            if rerunFileSearch {
+                fileSearch.search(trimmed)
+            }
             results = search(trimmed.lowercased())
             selectedIndex = 0 // 新搜索：从头选起
         }
-        selectedIndex = min(selectedIndex, max(results.count - 1, 0))
     }
 
     // MARK: - 搜索与打分
@@ -242,14 +267,10 @@ final class LauncherViewModel: ObservableObject {
         var scored: [Scored] = []
 
         for entry in appIndex.entries {
-            let base = matchScore(
-                query: query,
-                name: entry.name,
-                pinyinFull: entry.pinyinFull,
-                pinyinInitials: entry.pinyinInitials,
-                acronym: entry.acronym,
-                keywords: []
-            )
+            // 一个应用可能有中英两个名字（微信 / WeChat），任一名字命中即可
+            let base = entry.searchNames
+                .map { matchScore(query: query, name: $0, keywords: []) }
+                .max() ?? 0
             // 有查询时必须真实匹配（frecency 只做排序加权，不能把 0 匹配的
             // 最近使用 app 混进结果——否则搜「qq」会带出 IDEA/Xcode）
             guard query.isEmpty || base > 0 else { continue }
@@ -257,20 +278,15 @@ final class LauncherViewModel: ObservableObject {
         }
 
         for command in commands.commands {
-            let base = matchScore(
-                query: query,
-                name: command.title,
-                pinyinFull: PinyinConverter.fullPinyin(command.title),
-                pinyinInitials: PinyinConverter.initials(command.title),
-                acronym: PinyinConverter.acronym(command.title),
-                keywords: command.keywords
-            )
+            let base = matchScore(query: query, name: searchName(for: command.title), keywords: command.keywords)
             guard query.isEmpty || base > 0 else { continue }
             scored.append(Scored(item: .command(command), score: base))
         }
 
-        // 文件结果（Spotlight，固定次级权重）
-        for hit in fileSearch.results {
+        // 文件结果（Spotlight，固定次级权重）。Spotlight 是异步的，results
+        // 里可能还是上一次查询的命中——只留名字里确实含当前查询词的
+        for hit in fileSearch.results
+        where hit.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
             scored.append(Scored(item: .file(hit), score: 45))
         }
 
@@ -287,10 +303,7 @@ final class LauncherViewModel: ObservableObject {
                 }
                 let base = matchScore(
                     query: query,
-                    name: plugin.name,
-                    pinyinFull: PinyinConverter.fullPinyin(plugin.name),
-                    pinyinInitials: PinyinConverter.initials(plugin.name),
-                    acronym: PinyinConverter.acronym(plugin.name),
+                    name: searchName(for: plugin.name),
                     keywords: plugin.manifest.keywords
                 )
                 guard base > 0 else { continue }
@@ -342,6 +355,25 @@ final class LauncherViewModel: ObservableObject {
         return nil
     }
 
+    /// 命令标题 / 插件名的搜索形态，按原文缓存：标题是有限集合，而每次按键
+    /// 都要对全部条目各做三遍 CFStringTransform（80 条命令约 3.7ms）
+    private var searchNameCache: [String: LauncherSearchName] = [:]
+
+    private func searchName(for text: String) -> LauncherSearchName {
+        if let cached = searchNameCache[text] { return cached }
+        // 标题理论上都是固定文案；万一有条目拿不断变化的文字当标题，
+        // 缓存也不至于无限涨
+        if searchNameCache.count > 2000 { searchNameCache.removeAll() }
+        let name = LauncherSearchName(text: text)
+        searchNameCache[text] = name
+        return name
+    }
+
+    private func matchScore(query: String, name: LauncherSearchName, keywords: [String]) -> Double {
+        matchScore(query: query, name: name.text, pinyinFull: name.pinyinFull,
+                   pinyinInitials: name.pinyinInitials, acronym: name.acronym, keywords: keywords)
+    }
+
     private func matchScore(
         query: String,
         name: String,
@@ -369,6 +401,14 @@ final class LauncherViewModel: ObservableObject {
 
         if pinyinFull.contains(query) {
             score = max(score, 55) // weixin → 微信
+        }
+
+        // 英文名按序子串（≥3 字符，忽略空格）：vscode → Visual Studio Code、
+        // gchrome → Google Chrome。排在最低一档——宁可多给一条候选，也不能
+        // 压过正经的名字命中；两字符的查询几乎谁都能命中，不做
+        if query.count >= 3,
+           Self.isSubsequence(query, of: lowerName.replacingOccurrences(of: " ", with: "")) {
+            score = max(score, 35)
         }
 
         // 英文缩写：dsh → DeepSeek Harness、idbl → iDBLink。词首字母只取到
@@ -431,10 +471,15 @@ final class LauncherViewModel: ObservableObject {
             frecency.record(id: entry.bundleID)
             let configuration = NSWorkspace.OpenConfiguration()
             Task {
-                _ = try? await NSWorkspace.shared.openApplication(
-                    at: entry.url,
-                    configuration: configuration
-                )
+                do {
+                    _ = try await NSWorkspace.shared.openApplication(
+                        at: entry.url,
+                        configuration: configuration
+                    )
+                } catch {
+                    // 面板此时已经收起：不吭声的话就是「按了回车什么都没发生」
+                    Self.showOpenError(name: entry.name, reason: error.localizedDescription)
+                }
             }
         case .command(let command):
             command.action()
@@ -442,11 +487,11 @@ final class LauncherViewModel: ObservableObject {
             // 不能走下面的 onDismiss（否则刚进去就被关掉）
             if activePlugin != nil { return }
         case .file(let hit):
-            NSWorkspace.shared.open(URL(fileURLWithPath: hit.path))
+            if !NSWorkspace.shared.open(URL(fileURLWithPath: hit.path)) {
+                Self.showOpenError(name: hit.name, reason: "文件可能已被移走，或没有能打开它的应用。")
+            }
         case .webSearch(let text):
-            if let encoded = text.addingPercentEncoding(
-                withAllowedCharacters: CharacterSet.urlQueryAllowed
-            ), let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
+            if let url = Self.webSearchURL(for: text) {
                 NSWorkspace.shared.open(url)
             }
         case .plugin(let plugin, let keyword, let payload):
@@ -455,6 +500,73 @@ final class LauncherViewModel: ObservableObject {
             return
         }
         onDismiss?()
+    }
+
+    /// 点击卡片：选中态同步到被点的那条，再打开。下标按 id 现找——列表是
+    /// 异步刷新的，卡片闭包里捕获的旧下标可能已经指向别的条目
+    func openItemFromTap(_ item: Item) {
+        if let index = results.firstIndex(where: { $0.id == item.id }) {
+            selectedIndex = index
+        }
+        openItem(item)
+    }
+
+    /// 网页搜索链接。查询词要按「一个完整的查询参数」转义：直接拼
+    /// urlQueryAllowed 的结果不行——`+`、`&` 原样留着，搜「c++」会被
+    /// 搜索引擎当成空格，搜「a&b」会被拆成两个参数
+    static func webSearchURL(for text: String) -> URL? {
+        var components = URLComponents(string: "https://www.google.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: text)]
+        // URLComponents 把「+」当成查询串里的合法字符原样留着（`&` 它会处理），
+        // 而表单语义里 + 就是空格——搜「c++」得再补一刀
+        if let encoded = components?.percentEncodedQuery {
+            components?.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+        }
+        return components?.url
+    }
+
+    /// 打开失败的提示。菜单栏 app 不在前台，得先把自己拉到前台，弹窗才看得见
+    private static func showOpenError(name: String, reason: String) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "无法打开「\(name)」"
+        alert.informativeText = reason
+        alert.alertStyle = .informational
+        alert.runModal()
+    }
+
+    /// 应用是否正在运行（右键菜单据此决定要不要给「退出」）
+    static func isAppRunning(bundleID: String) -> Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleID }
+    }
+
+    /// 右键「退出」：等同 ⌘Q，应用照常有机会询问是否保存
+    static func quitApp(bundleID: String) {
+        NSWorkspace.shared.runningApplications
+            .first { $0.bundleIdentifier == bundleID }?
+            .terminate()
+    }
+
+    /// 「显示简介」：Finder 的简介窗口没有公开 API，只能走 AppleScript（首次
+    /// 会弹一次「控制 Finder」的授权）。AppleScript 是同步调用，放后台线程，
+    /// 免得 Finder 响应慢时卡住主线程；没成功就退回在 Finder 中显示
+    static func showInfoInFinder(_ url: URL) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var opened = false
+            autoreleasepool {
+                let escaped = url.path
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                let source = "tell application \"Finder\"\nopen information window of (POSIX file \"\(escaped)\" as alias)\nend tell"
+                var error: NSDictionary?
+                opened = NSAppleScript(source: source)?.executeAndReturnError(&error) != nil
+            }
+            if !opened {
+                DispatchQueue.main.async {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            }
+        }
     }
 
     // MARK: - 插件态（uTools 式：输入条保留为 query 源，结果区换插件页）

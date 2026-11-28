@@ -140,6 +140,7 @@
 		3E887D46F32AD3DBFF4C3A4C /* RulerTimerPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5FD8994715B7CFC2B7A5EE /* RulerTimerPicker.swift */; };
 		3F0C1C849946F45CA8CF6B5B /* MonitorModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A51320905570C703FDE4B2E /* MonitorModule.swift */; };
 		3F5D20F25BF77AD88766548C /* TimerPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = E96E371E0FC82BC07951AE8E /* TimerPreset.swift */; };
+		411DB9F7DA0A815D59D396F7 /* AppDisplayName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545229264BCB3F933D4B1CCF /* AppDisplayName.swift */; };
 		4147F9811384E59CE3920F3D /* ShortcutConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31AA47A8E4B03D89856340CC /* ShortcutConstants.swift */; };
 		41CDE241D567B2D4DF07BC53 /* SystemCareModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A439F0E55AB7C488ED4D28EE /* SystemCareModule.swift */; };
 		42C897A15F02DD9EDDE37A19 /* Collections in Frameworks */ = {isa = PBXBuildFile; productRef = DB8EF4549B0B628A6E31C24A /* Collections */; };
@@ -690,6 +691,7 @@
 		52EA9145135558263D4FD7DF /* DynamicIslandApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicIslandApp.swift; sourceTree = "<group>"; };
 		53918FD24999AEF66372BF74 /* NetEaseLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetEaseLyrics.swift; sourceTree = "<group>"; };
 		5400DD3241012E7B98712D2C /* unlock.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = unlock.mp3; sourceTree = "<group>"; };
+		545229264BCB3F933D4B1CCF /* AppDisplayName.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDisplayName.swift; sourceTree = "<group>"; };
 		54642D7986825E622D1DB305 /* ShelfDropService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfDropService.swift; sourceTree = "<group>"; };
 		54A7B9769EBD30A24319A083 /* ConditionalModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionalModifier.swift; sourceTree = "<group>"; };
 		54C95EE307ADC2648A1EFF81 /* SpotifyLibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyLibraryManager.swift; sourceTree = "<group>"; };
@@ -1905,6 +1907,7 @@
 		B695FE48C25BD0E446BF75D4 /* System */ = {
 			isa = PBXGroup;
 			children = (
+				545229264BCB3F933D4B1CCF /* AppDisplayName.swift */,
 				2FFD58DC8F38827A61F600EA /* CaffeineManager.swift */,
 			);
 			path = System;
@@ -2477,6 +2480,7 @@
 				CAA9D42E2B1F9595D5BCEAE6 /* AnnotationCanvas.swift in Sources */,
 				F7A0A0D016E635597C293CB9 /* AnnotationExporter.swift in Sources */,
 				81ED6928CF93235E952184A8 /* AnnotationModels.swift in Sources */,
+				411DB9F7DA0A815D59D396F7 /* AppDisplayName.swift in Sources */,
 				8FAC30B2C5355CA568157DAC /* AppIcons.swift in Sources */,
 				7A06EE091BCC0228AD3E9D32 /* AppIndex.swift in Sources */,
 				55A3FB40ECA1A473D73739FD /* AppModule.swift in Sources */,

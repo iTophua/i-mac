@@ -74,7 +74,12 @@ struct LauncherPanelView: View {
             expanded = false
         }
         .onChange(of: viewModel.resetToken) { _, _ in
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+            // 呼出时的复位不做动画：窗口按默认态尺寸摆好后面板才出现，收拢
+            // 动画只会在小一号的窗口里裁掉一截。onChange 里改状态不一定继承
+            // 模块侧的事务，这里自己禁一遍
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
                 expanded = false
             }
             notifyLayoutChange()
@@ -205,10 +210,7 @@ struct LauncherPanelView: View {
                         isSelected: index == viewModel.selectedIndex,
                         highlight: viewModel.query
                     )
-                        .onTapGesture {
-                            viewModel.selectedIndex = index
-                            viewModel.openSelected()
-                        }
+                        .onTapGesture { viewModel.openItemFromTap(item) }
                         .contextMenu { itemContextMenu(item, index: index) }
                 }
             }
@@ -325,12 +327,7 @@ struct LauncherPanelView: View {
                     isSelected: viewModel.selectedItem?.id == item.id,
                     highlight: viewModel.query
                 )
-                .onTapGesture {
-                    if let index = viewModel.results.firstIndex(where: { $0.id == item.id }) {
-                        viewModel.selectedIndex = index
-                    }
-                    viewModel.openItem(item)
-                }
+                .onTapGesture { viewModel.openItemFromTap(item) }
                 .contextMenu { itemContextMenu(item, index: nil) }
             }
         }
@@ -384,10 +381,7 @@ struct LauncherPanelView: View {
                                     highlight: viewModel.query
                                 )
                                     .id(item.id)
-                                    .onTapGesture {
-                                        viewModel.selectedIndex = index
-                                        viewModel.openSelected()
-                                    }
+                                    .onTapGesture { viewModel.openItemFromTap(item) }
                                     .contextMenu { itemContextMenu(item, index: index) }
                             }
                         }
@@ -408,17 +402,26 @@ struct LauncherPanelView: View {
     @ViewBuilder
     private func itemContextMenu(_ item: LauncherViewModel.Item, index: Int?) -> some View {
         if case .app(let entry) = item {
+            // 需求：卡片不带运行角标，退出走右键菜单——只对正在运行的应用显示
+            if LauncherViewModel.isAppRunning(bundleID: entry.bundleID) {
+                Button("退出「\(entry.name)」") {
+                    LauncherViewModel.quitApp(bundleID: entry.bundleID)
+                }
+            }
             Button("在 Finder 中显示") {
                 if let index { viewModel.selectedIndex = index }
                 NSWorkspace.shared.activateFileViewerSelecting([entry.url])
             }
             Button("显示简介") {
-                NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                LauncherViewModel.showInfoInFinder(entry.url)
             }
         }
         if case .file(let hit) = item {
             Button("在 Finder 中显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: hit.path)])
+            }
+            Button("显示简介") {
+                LauncherViewModel.showInfoInFinder(URL(fileURLWithPath: hit.path))
             }
             Button("拷贝路径") {
                 ClipboardMonitor.shared.performProgrammaticWrite {
@@ -439,7 +442,7 @@ struct LauncherPanelView: View {
                 HintRow(pairs: [
                     ("⏎", "发送给插件"),
                     ("esc", "返回启动台"),
-                    ("⌥Space", "关闭"),
+                    (LauncherModule.hotkeyDisplayString, "关闭"),
                 ])
             } else {
                 HintRow(pairs: [

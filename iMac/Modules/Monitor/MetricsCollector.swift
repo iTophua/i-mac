@@ -986,66 +986,11 @@ final class MetricsCollector: ObservableObject {
 
     // MARK: 应用本地化显示名
 
-    // fetchTopProcesses 在采样线程（非 MainActor），缓存用锁保护；
-    // 每个 bundle 只解析一次，避免每轮采样都做 plist 磁盘读取
-    nonisolated(unsafe) private static let localizedNameCacheLock = NSLock()
-    nonisolated(unsafe) private static var localizedNameCache: [String: String] = [:]
-
-    /// 应用 bundle 的本地化显示名：WeChat.app 的 Info.plist 写的是
-    /// "WeChat"，中文显示名"微信"在 zh-Hans.lproj/InfoPlist.strings 里。
-    /// 不能用 Bundle.localizedString——它按**进程**语言解析，iMac 自身
-    /// 声明英文时拿不到中文；这里按系统首选语言（Locale.preferredLanguages）
-    /// 匹配 bundle 的 lproj 直接读表。取不到回退 Info.plist 原值
-    /// （不少中文 app 直接在 plist 写中文名），再回退调用方给的 folder 名。
+    /// 应用 bundle 的本地化显示名（WeChat.app → "微信"）：按系统首选语言取，
+    /// 和 Finder 一致。实现与缓存在 AppDisplayName——启动台的应用索引
+    /// 用的是同一份，别在这里再写一遍
     nonisolated static func localizedAppName(bundlePath: String, fallback: String) -> String {
-        localizedNameCacheLock.lock()
-        if let cached = localizedNameCache[bundlePath] {
-            localizedNameCacheLock.unlock()
-            return cached.isEmpty ? fallback : cached
-        }
-        localizedNameCacheLock.unlock()
-
-        var resolved = ""
-        if let bundle = Bundle(url: URL(fileURLWithPath: bundlePath)) {
-            let infoKeys = ["CFBundleDisplayName", "CFBundleName"]
-            // 系统首选语言 → bundle 内的本地化目录：先精确匹配
-            // （zh-Hant 用户命中 zh-Hant），再按语言码前缀兜底
-            // （zh-Hans-CN → zh-Hans）。forLocalization 要完整目录名，
-            // 不能只给语言码
-            let preferred = Locale.preferredLanguages
-            let available = bundle.localizations
-            let language = preferred.lazy
-                .compactMap { pref in
-                    available.first { $0.caseInsensitiveCompare(pref) == .orderedSame }
-                }
-                .first ?? preferred.lazy
-                .compactMap { pref -> String? in
-                    guard let code = Locale(identifier: pref).language.languageCode?.identifier else { return nil }
-                    return available.first { $0.hasPrefix(code) }
-                }
-                .first
-
-            if let language,
-               let stringsPath = bundle.path(
-                   forResource: "InfoPlist", ofType: "strings",
-                   inDirectory: nil, forLocalization: language
-               ),
-               let table = NSDictionary(contentsOfFile: stringsPath) as? [String: String] {
-                for key in infoKeys where resolved.isEmpty {
-                    resolved = table[key] ?? ""
-                }
-            }
-            for key in infoKeys where resolved.isEmpty {
-                resolved = (bundle.object(forInfoDictionaryKey: key) as? String) ?? ""
-            }
-            // ${PRODUCT_NAME} 之类占位符当没拿到
-            if resolved.hasPrefix("$") { resolved = "" }
-        }
-
-        localizedNameCacheLock.lock()
-        localizedNameCache[bundlePath] = resolved
-        localizedNameCacheLock.unlock()
-        return resolved.isEmpty ? fallback : resolved
+        AppDisplayName.localized(bundlePath: bundlePath, fallback: fallback)
     }
 }
 

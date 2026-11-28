@@ -15,13 +15,30 @@ final class LauncherModule: AppModule {
     private var panel: NSPanel?
     private var viewModel: LauncherViewModel?
     private let appIndex = AppIndex.shared
+    /// 默认态（两行最近使用、无搜索词）的面板尺寸。呼出时按它算居中位置，
+    /// 见 show()
+    private var defaultPanelSize: CGSize?
+    /// 收起动画的会话令牌：hide 里 0.17s 后的 orderOut 只在令牌未变时执行。
+    /// 这期间面板若被重新呼出，show 已换掉令牌——迟到的 orderOut 会把刚
+    /// 呼出的面板又收掉
+    private var hideToken = UUID()
 
     private init() {}
+
+    /// 当前生效的呼出快捷键（可改键），如 "⌥Space"。菜单、面板提示都用它，
+    /// 别把默认键位写死
+    static var hotkeyDisplayString: String {
+        Self.defaultToggleCombo.displayString
+    }
+
+    private static var defaultToggleCombo: KeyCombo {
+        KeyCombo(keyCode: VK.space, modifiers: [.option])
+    }
 
     func activate() {
         appIndex.start()
         hotkeyID = HotkeyCenter.shared.register(
-            HotkeyCenter.resolveCombo(key: "launcher.toggle", default: KeyCombo(keyCode: VK.space, modifiers: [.option]))
+            HotkeyCenter.resolveCombo(key: "launcher.toggle", default: Self.defaultToggleCombo)
         ) { [weak self] in
             self?.toggle()
         }
@@ -43,7 +60,7 @@ final class LauncherModule: AppModule {
             Form {
                 ModuleHotkeySection(moduleID: "launcher", entries: ModuleHotkeys.entries(for: "launcher"))
                 Section("使用说明") {
-                    Text("⌥空格呼出；默认显示 2 行最近使用，悬停底栏展开全部（可滚动），输入即搜索（支持拼音/首字母/文件/命令/网页）。")
+                    Text("用上方的快捷键呼出；默认显示 2 行最近使用，悬停底栏展开全部（可滚动），输入即搜索（支持拼音/首字母/文件/命令/网页）。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -55,7 +72,7 @@ final class LauncherModule: AppModule {
 
     func menuItems() -> [NSMenuItem] {
         let item = NSMenuItem(
-            title: "打开启动台  ⌥Space",
+            title: "打开启动台  \(Self.hotkeyDisplayString)",
             action: #selector(toggleFromMenu),
             keyEquivalent: ""
         )
@@ -74,6 +91,8 @@ final class LauncherModule: AppModule {
     }
 
     func show() {
+        // 作废进行中的收起（见 hideToken）
+        hideToken = UUID()
         if panel == nil {
             let viewModel = LauncherViewModel(appIndex: appIndex)
             viewModel.onDismiss = { [weak self] in
@@ -123,9 +142,13 @@ final class LauncherModule: AppModule {
                            max(visible.maxY - panel.frame.height - 8, visible.minY + 20))
             panel.setFrameOrigin(origin)
         } else if let screen = ScreenPicker.preferred() {
-            // 普通呼出：屏幕上部 1/3 居中
+            // 普通呼出：屏幕上部 1/3 居中。位置按「默认态」的尺寸算——此刻
+            // 面板内容还是上次关闭时的样子（展开 / 搜索 / 插件态），照它量
+            // 尺寸就会按那个高度居中，随后内容收回两行，面板却比默认位置
+            // 高出一截：上次怎么关的，这次就弹在哪
             let frame = screen.visibleFrame
-            let size = panel?.contentView?.fittingSize ?? CGSize(width: 680, height: 420)
+            let size = defaultPanelSize ?? panel?.contentView?.fittingSize
+                ?? CGSize(width: 680, height: 420)
             let x = frame.midX - size.width / 2
             let y = frame.maxY - frame.height / 3 - size.height / 2
             panel?.setFrame(NSRect(origin: CGPoint(x: x, y: max(y, frame.minY + 40)), size: size), display: false)
@@ -136,8 +159,14 @@ final class LauncherModule: AppModule {
         // **唯一例外**：恢复插件态——会话仍在，原样恢复（插件、当前
         // 工具、输入都保持），符合"隐藏不是退出"
         if !restoringPlugin {
-            viewModel?.resetForAppearance()
-            viewModel?.resetToken += 1 // 每次打开重置为默认收起态
+            // 复位不带动画：面板此刻还是透明的，窗口已按默认态尺寸摆好——
+            // 内容带动画从展开态收拢的话，会在小一号的窗口里先被裁掉一截
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                viewModel?.resetForAppearance()
+                viewModel?.resetToken += 1 // 每次打开重置为默认收起态
+            }
         }
         viewModel?.initialMouseLocation = NSEvent.mouseLocation
         // 每次呼出都把焦点交还搜索框（恢复插件态时焦点可能还在 WebView）
@@ -172,6 +201,11 @@ final class LauncherModule: AppModule {
         guard let panel, let hosting = panel.contentView as? NSHostingView<LauncherPanelView>,
               panel.isVisible else { return }
         let fitting = hosting.fittingSize
+        // 面板处在默认态时顺手记下它的尺寸，下次呼出按这个尺寸算居中位置
+        if let viewModel, viewModel.activePlugin == nil, !viewModel.expandedMode,
+           viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty {
+            defaultPanelSize = fitting
+        }
         guard abs(fitting.height - panel.frame.height) > 1,
               fitting.height > 100, fitting.height < 900 else { return }
         let newFrame = NSRect(
@@ -203,12 +237,15 @@ final class LauncherModule: AppModule {
             context.duration = 0.16
             panel?.animator().alphaValue = 0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) {
+        let token = UUID()
+        hideToken = token
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
+            // 这 0.17s 内面板已被重新呼出：show 已换掉令牌，收起作废
+            guard let self, self.hideToken == token else { return }
             panel?.orderOut(nil)
             panel?.alphaValue = 1
             // 隐藏 ≠ 退出插件：会话与页面状态保留（下次呼出原样恢复），
             // 仅暂停开发态文件监听，避免隐藏期间每 1.5s 空转。
-            // 若这 0.17s 内面板已被重新呼出则什么都不做
             if panel?.isVisible != true {
                 PluginRuntime.shared.setPanelVisible(false)
             }
