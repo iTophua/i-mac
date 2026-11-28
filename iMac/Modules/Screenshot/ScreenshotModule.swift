@@ -403,9 +403,12 @@ final class ScreenshotModule: AppModule {
             NSEvent.removeMonitor(gapEscMonitor)
             self.gapEscMonitor = nil
         }
+        // 没有编辑器时什么都不动：新会话开始都会调用这里，不能顺手去还原
+        // 激活策略（别的模块临时切到 .regular 的窗口可能还开着）
+        guard let window = editorWindow else { return }
         // 取词浮层是编辑器的子窗口，先关掉，不等下一拍随宿主视图收场
         LiveTextPanelController.shared.dismiss()
-        editorWindow?.teardownCaptureWindow()
+        window.teardownCaptureWindow()
         editorWindow = nil
         DockPolicyManager.shared.restore()
     }
