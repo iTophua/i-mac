@@ -28,9 +28,15 @@ final class ScrollCaptureController: ObservableObject {
         showPanel()
 
         Task {
+            // 注入的一步滚动量折成帧像素行（抓帧是原生像素，Retina = 点 × 2），
+            // 引擎只在候选同分时用它取舍
+            let screen = (NSScreen.screens ?? []).first { $0.frame.contains(rect) }
+            let scale = max(1, screen?.backingScaleFactor ?? 2)
+            let expectedStepPx = Int(CGFloat(ScrollCaptureEngine.Config().scrollPixels) * scale)
             do {
                 let image = try await ScrollCaptureEngine.run(
                     rect: rect,
+                    expectedStepPx: expectedStepPx,
                     stopRequested: { [weak self] in
                         guard let self else { return true }
                         return self.stopRequested || !self.running

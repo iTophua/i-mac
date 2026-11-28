@@ -121,6 +121,8 @@ final class ScreenshotModule: AppModule {
     /// → 强制收窗。现场证据（旧日志）：存在"遮罩持 key 但键盘监控已拆"
     /// 的残留态——Esc 全哑、点击只激活窗口，用户只能点按钮逃脱
     private var zombieGuard: Any?
+    /// 屏幕参数变化（拔插/改排列/改分辨率）→ 抓帧的显示器枚举缓存失效
+    private var screenParamsObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -140,6 +142,13 @@ final class ScreenshotModule: AppModule {
             window.teardownCaptureWindow()
             self.selectionController.cancel()
             return nil
+        }
+        screenParamsObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            CaptureEngine.invalidateDisplayCache()
         }
         // 冻结管道预热：启动数秒后后台抓一帧丢弃（SCK 首抓冷启动在
         // 启动期焐掉，首次热键的冻结帧与稳态同速）；不阻塞启动
@@ -233,6 +242,10 @@ final class ScreenshotModule: AppModule {
             NSEvent.removeMonitor(zombieGuard)
         }
         zombieGuard = nil
+        if let screenParamsObserver {
+            NotificationCenter.default.removeObserver(screenParamsObserver)
+        }
+        screenParamsObserver = nil
         if let hotkeyID {
             HotkeyCenter.shared.unregister(hotkeyID)
         }

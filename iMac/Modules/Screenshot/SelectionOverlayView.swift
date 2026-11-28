@@ -337,26 +337,43 @@ struct SelectionOverlayView: View {
 
     /// 信息条：局部坐标 + 中心像素 RGB hex
     private func loupeInfo(cropped: CGImage) -> String {
-        let color: String
-        if let cfData = cropped.dataProvider?.data {
-            let data = cfData as Data
-            let bpr = cropped.bytesPerRow, bpp = cropped.bitsPerPixel / 8
-            let cx = min(cropped.width / 2, cropped.width - 1)
-            let cy = min(cropped.height / 2, cropped.height - 1)
-            let i = cy * bpr + cx * bpp
-            if i + 2 < data.count {
-                let r = data[i], g = data[i + 1], b = data[i + 2]
-                color = String(format: "#%02X%02X%02X", r, g, b)
-            } else {
-                color = "#——"
-            }
-        } else {
-            color = "#——"
-        }
+        let color = Self.centerPixelHex(of: cropped)
         guard let mouse = state.mousePoint else { return color }
         let x = Int(mouse.x - screen.frame.minX)
         let y = Int(screen.frame.maxY - mouse.y)
         return "(\(x), \(y)) · \(color)"
+    }
+
+    /// 中心像素颜色：把正中央那 1×1 像素画进 1×1 的 RGBA 上下文再读——像素格式
+    /// （RGBA）与取样位置都由自己定，不经任何缩放/滤镜。此前直接按字节下标读
+    /// 裁剪图的 dataProvider：屏幕帧多为 BGRA 字节序（红蓝互换），而且裁剪图
+    /// 与原图共用数据缓冲，按裁剪图自己的宽高算下标读到的其实是原图左上角
+    /// 附近的像素
+    private static func centerPixelHex(of image: CGImage) -> String {
+        guard image.width > 0, image.height > 0,
+              let center = image.cropping(
+                to: CGRect(
+                    x: (image.width - 1) / 2,
+                    y: (image.height - 1) / 2,
+                    width: 1,
+                    height: 1
+                )
+              ),
+              let context = CGContext(
+                data: nil,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return "#——" }
+        context.interpolationQuality = .none
+        context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let data = context.data else { return "#——" }
+        let pixel = data.bindMemory(to: UInt8.self, capacity: 4)
+        return String(format: "#%02X%02X%02X", pixel[0], pixel[1], pixel[2])
     }
 
     /// 放大镜取景十字线（盒内贯穿，黑晕白芯）

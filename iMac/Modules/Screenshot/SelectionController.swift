@@ -821,9 +821,10 @@ final class SelectionController {
         return friendly ?? nil
     }
 
-    /// 命中检测：包含点的最上层窗口
+    /// 命中检测：包含点的最上层窗口。此前把窗口框内缩 4pt 再判——贴着窗口
+    /// 边缘 4pt 内悬停谁都不命中，落回工作区检测框（跨相邻窗口时闪一下）
     func windowHit(at point: NSPoint) -> WindowHit? {
-        windowHits.first { $0.frame.insetBy(dx: 4, dy: 4).contains(point) }
+        windowHits.first { $0.frame.contains(point) }
     }
 
     /// 选区边缘磁吸：把接近窗口边缘（≤ 阈值）的选区边吸到窗口边上

@@ -78,6 +78,13 @@ enum CaptureEngine {
         ownSCApp = applications.first { $0.bundleIdentifier == bid }
     }
 
+    /// 显示器枚举缓存失效。列表此前 进程存活期间只枚举一次：拔插/改排列后
+    /// 新屏不在表里、旧屏 frame 过期，依赖它的实时抓取会取错屏
+    static func invalidateDisplayCache() {
+        sharedDisplays = []
+        ownSCApp = nil
+    }
+
     static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
         // NSNumber 只能桥接 Int 等；as? UInt32 恒 nil
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int)
@@ -167,7 +174,6 @@ enum CaptureEngine {
         frozenFrames: [CGDirectDisplayID: NSImage]
     ) -> CGImage? {
         guard !frozenFrames.isEmpty else { return nil }
-        let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
         for screen in NSScreen.screens ?? [] {
             guard screen.frame.contains(rect),
                   let displayID = displayID(for: screen),
@@ -175,10 +181,13 @@ enum CaptureEngine {
                   let cg = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
             let scaleX = CGFloat(cg.width) / screen.frame.width
             let scaleY = CGFloat(cg.height) / screen.frame.height
-            // AppKit rect（左下原点）→ 冻结帧图像坐标（CG 左上原点、屏内）
+            // AppKit rect（左下原点）→ 冻结帧图像坐标（CG 左上原点、屏内）：
+            // 距屏顶的距离 = 该屏 frame.maxY − rect.maxY。此前写成
+            // mainMaxY − rect.maxY − screen.frame.minY，只在 minY = 0 的主屏上
+            // 碰巧相等——副屏（与主屏不等高 / 上下摆放）上整体偏出一截
             let crop = CGRect(
                 x: (rect.minX - screen.frame.minX) * scaleX,
-                y: (mainMaxY - rect.maxY - screen.frame.minY) * scaleY,
+                y: (screen.frame.maxY - rect.maxY) * scaleY,
                 width: rect.width * scaleX,
                 height: rect.height * scaleY
             ).integral
@@ -191,10 +200,16 @@ enum CaptureEngine {
     private static func streamSetup(
         for rect: CGRect
     ) -> (SCContentFilter, SCStreamConfiguration)? {
-        // 预热的 shareable content 里找覆盖选区的 display
-        guard let display = sharedDisplays.first(where: { $0.frame.intersects(rect) }) else {
-            return nil
-        }
+        // 选区所在屏（AppKit 坐标）→ 同一块屏的 SCDisplay。此前直接拿 AppKit
+        // 的 rect 去 intersects SCDisplay.frame（CG 全局坐标、左上原点）——两套
+        // 坐标只在主屏上碰巧重合，上下摆放的副屏永远匹配不到，实时抓取直接
+        // 退化到 screencapture CLI
+        let screen = (NSScreen.screens ?? []).first { $0.frame.contains(rect) }
+            ?? dominantScreen(for: rect)?.1
+            ?? NSScreen.screens.first
+        guard let screen, let displayID = displayID(for: screen),
+              let display = sharedDisplays.first(where: { $0.displayID == displayID })
+        else { return nil }
         // 排除本进程：遮罩压暗/检测框已即时亮起，不排除会把自己的 UI
         // 烧进冻结帧（双重压暗）。注意代价：本 app 自己的悬浮面板
         // （监控 HUD 等）也不会出现在截图里
@@ -215,9 +230,7 @@ enum CaptureEngine {
         // 屏点铺满、导出按像素裁剪都依赖它。曾用 SCDisplay.width/frame.width
         // 计算——SCDisplay 宽高与 frame 同为逻辑单位（实测 1512/1512），
         // 在 @2x 屏上得到 1x 帧，整幅画面与全部导出发虚、分辨率减半。
-        let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(rect) }
-            ?? NSScreen.main
-        let scale = max(1, screen?.backingScaleFactor ?? 1)
+        let scale = max(1, screen.backingScaleFactor)
         let config = SCStreamConfiguration()
         config.width = Int((rect.width * scale).rounded())
         config.height = Int((rect.height * scale).rounded())
