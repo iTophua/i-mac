@@ -50,8 +50,11 @@ extension ScreenshotEditorView {
             // 长截图 / 录屏：截图热键一个入口覆盖两个功能——选区（可先在编辑器里
             // 调整）确定后从这里发起，不必另记入口
             toolGroup {
-                toolbarIcon("arrow.up.arrow.down", help: "长截图 · 自动滚动拼接当前区域，拼完回到编辑器") {
+                toolbarButton(help: "长截图 · 自动滚动拼接当前区域，拼完回到编辑器") {
                     scrollCaptureAction()
+                } label: {
+                    // 自绘：SF Symbols 里没有合用的「竖向选框 + 下箭头」（见 LongScreenshotIcon）
+                    LongScreenshotIcon()
                 }
                 toolbarIcon("record.circle", help: "录屏 · 录制当前区域（含系统声音）") {
                     recordAction()
@@ -142,9 +145,22 @@ extension ScreenshotEditorView {
     }
 
     private func toolbarIcon(_ icon: String, help: String, disabled: Bool = false, tint: Color = .primary, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        toolbarButton(help: help, disabled: disabled, tint: tint, action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13))
+        }
+    }
+
+    /// 工具栏按钮的公共部分（着色 / 命中区 / hover 提示）；图标由调用方给
+    private func toolbarButton<Label: View>(
+        help: String,
+        disabled: Bool = false,
+        tint: Color = .primary,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
                 .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
                 // 命中区 32×30（原 26×24 太小易点偏；40×34 又让图标间距
                 // 视觉过宽——取中），图标居中
@@ -319,5 +335,55 @@ struct ChevronFramePreference: PreferenceKey {
 
     static func reduce(value: inout [AnnotationViewModel.Tool: CGRect], nextValue: () -> [AnnotationViewModel.Tool: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
+
+/// 「长截图」图标（自绘）：竖向选框 + 向下的箭头，选框下半截是虚线——画面还在
+/// 往下续。SF Symbols 里没有合用的：arrow.down.square 是方的，挨着「保存」读作
+/// 下载；arrow.up.arrow.down 读作排序/滚动条；doc 系列读作文档。
+/// 造型按 16×16 画、线宽 1.3，和 13pt 的 SF Symbol 一个粗细；颜色跟随前景色
+struct LongScreenshotIcon: View {
+    /// 造型边长（点）。16 时线宽 1.3
+    var side: CGFloat = 16
+
+    var body: some View {
+        let k = side / 16
+        let paths = Self.paths(scale: k)
+        let solid = StrokeStyle(lineWidth: 1.3 * k, lineCap: .round, lineJoin: .round)
+        let dashed = StrokeStyle(lineWidth: 1.3 * k, lineCap: .round, lineJoin: .round, dash: [1.7 * k, 1.5 * k])
+        ZStack {
+            paths.top.stroke(style: solid)
+            paths.bottom.stroke(style: dashed)
+            paths.arrow.stroke(style: solid)
+        }
+        .frame(width: side, height: side)
+        .accessibilityLabel("长截图")
+    }
+
+    /// 三段笔画（按 16×16 的造型坐标，乘 k 缩放）
+    private static func paths(scale k: CGFloat) -> (top: Path, bottom: Path, arrow: Path) {
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+        // 选框：x 3.25…12.75、y 1.25…14.75，圆角 2；上下两段在 y = 10.5 接上
+        var top = Path()
+        top.move(to: p(3.25, 10.5))
+        top.addLine(to: p(3.25, 3.25))
+        top.addQuadCurve(to: p(5.25, 1.25), control: p(3.25, 1.25))
+        top.addLine(to: p(11.0, 1.25))
+        top.addQuadCurve(to: p(12.75, 3.25), control: p(12.75, 1.25))
+        top.addLine(to: p(12.75, 10.5))
+        var bottom = Path()
+        bottom.move(to: p(12.75, 10.5))
+        bottom.addLine(to: p(12.75, 12.75))
+        bottom.addQuadCurve(to: p(11.0, 14.75), control: p(12.75, 14.75))
+        bottom.addLine(to: p(5.25, 14.75))
+        bottom.addQuadCurve(to: p(3.25, 12.75), control: p(3.25, 14.75))
+        bottom.addLine(to: p(3.25, 10.5))
+        var arrow = Path()
+        arrow.move(to: p(8, 5.2))
+        arrow.addLine(to: p(8, 11.2))
+        arrow.move(to: p(5.7, 8.9))
+        arrow.addLine(to: p(8, 11.2))
+        arrow.addLine(to: p(10.3, 8.9))
+        return (top, bottom, arrow)
     }
 }

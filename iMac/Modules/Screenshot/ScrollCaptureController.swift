@@ -255,8 +255,12 @@ private struct ScrollCaptureControlView: View {
     var body: some View {
         VStack(spacing: DS.Space.s2) {
             HStack {
-                Label("长截图", systemImage: "arrow.up.arrow.down")
-                    .font(.caption.bold())
+                HStack(spacing: 4) {
+                    // 与编辑器工具栏同一个图标（见 LongScreenshotIcon）
+                    LongScreenshotIcon(side: 13)
+                    Text("长截图")
+                }
+                .font(.caption.bold())
                 Spacer()
                 Text("\(controller.frameCount) 帧")
                     .font(.caption.monospacedDigit())
