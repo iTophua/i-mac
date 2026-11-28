@@ -8,6 +8,8 @@ final class RecordingController: ObservableObject {
     static let shared = RecordingController()
 
     private var panel: NSPanel?
+    /// 录制期间常驻在录区四周的边框
+    private let regionBorder = RecordingRegionBorder()
     @ObservedObject private var recorder = ScreenRecorder.shared
 
     /// 停止后的处理 sheet 状态
@@ -25,7 +27,10 @@ final class RecordingController: ObservableObject {
         Task {
             do {
                 try await ScreenRecorder.shared.start(rect: rect)
-                showIndicator()
+                if let rect {
+                    regionBorder.show(for: rect)
+                }
+                showIndicator(for: rect)
             } catch {
                 let alert = NSAlert()
                 alert.messageText = "无法开始录制"
@@ -48,6 +53,7 @@ final class RecordingController: ObservableObject {
 
     private func finishRecording(interruption: String?) {
         hideIndicator()
+        regionBorder.hide()
         // 手点「停止」与系统结束流可能前后脚各到一次：只收尾一次
         guard ScreenRecorder.shared.phase == .recording else { return }
         Task {
@@ -75,24 +81,18 @@ final class RecordingController: ObservableObject {
         }
     }
 
-    // MARK: - 录制指示器（悬浮小胶囊：红点+计时+停止）
+    // MARK: - 录制指示器（小胶囊：红点+计时+停止，挂在录区正中间）
 
-    private func showIndicator() {
+    /// 指示器挂在录区正中间，尽量小、不挡操作；真挡住了可以拖走
+    /// （isMovableByWindowBackground）。整屏录制时挂在该屏正中间
+    private func showIndicator(for rect: CGRect?) {
         if panel == nil {
-            // 窗口 = 原 150×40 各向 +12（四周各留 margin）：内容的
-            // panelChrome 自绘投影被无边框窗口按矩形裁剪，零余量时投影
-            // 全被切成硬边，hasShadow 还额外补了一圈矩形系统阴影 ——
-            // 改用 .compact 小投影并留余量（启动台同款做法）。
-            // 内容是 intrinsic 宽度的胶囊（横向不铺满、居中），加窗口宽
-            // 度不改视觉宽度；纵向本来就接近撑满，窗口必须整体长高一档
+            // 窗口 = 内容理想尺寸 + 四周各 DS.compactShadow.margin：内容的
+            // panelChrome 自绘投影被无边框窗口按矩形裁剪，零余量时投影全被
+            // 切成硬边（启动台同款做法）。尺寸在挂上内容后按 fittingSize 收齐
             let margin = DS.compactShadow.margin
             let panel = NSPanel(
-                contentRect: NSRect(
-                    x: 0,
-                    y: 0,
-                    width: 150 + margin * 2,
-                    height: 40 + margin * 2
-                ),
+                contentRect: NSRect(x: 0, y: 0, width: 120 + margin * 2, height: 40 + margin * 2),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -106,20 +106,18 @@ final class RecordingController: ObservableObject {
             panel.hasShadow = false
             panel.isReleasedWhenClosed = false
             panel.isMovableByWindowBackground = true
-            // 指示器不进画面：录屏是抓显示器合成画面，录区盖到屏幕左上角
-            //（最大化窗口很常见）时它会被烧进录像
+            // 指示器不进画面（sharingType = .none）：录屏是抓显示器合成画面
             panel.sharingType = .none
-            panel.contentView = NSHostingView(rootView: RecordingIndicatorView())
+            let hosting = NSHostingView(rootView: RecordingIndicatorView())
+            panel.contentView = hosting
+            panel.setContentSize(hosting.fittingSize)
             self.panel = panel
         }
-        if let screen = ScreenPicker.preferred() {
-            let visible = screen.visibleFrame
-            // 内容在窗口里居中：窗口各向 +12 ⇒ origin 左/下各移 6 才保持
-            // 内容视觉位置不变
-            let inset = DS.compactShadow.margin
-            panel?.setFrameOrigin(NSPoint(
-                x: visible.minX + 20 - inset,
-                y: visible.maxY - 60 - inset
+        if let target = rect ?? ScreenPicker.preferred()?.frame, let panel {
+            let size = panel.frame.size
+            panel.setFrameOrigin(NSPoint(
+                x: target.midX - size.width / 2,
+                y: target.midY - size.height / 2
             ))
         }
         panel?.orderFrontRegardless()
@@ -237,34 +235,98 @@ final class RecordingController: ObservableObject {
     }
 }
 
-/// 录制指示器（红点 + 计时 + 停止按钮）
+/// 录制区域边框：录制期间一直描在选区四周，标明正在录的范围。
+/// 不响应鼠标（录区内的内容照常操作）、不抢 key、不进画面（sharingType = .none）
+@MainActor
+private final class RecordingRegionBorder {
+    private var panel: NSPanel?
+
+    func show(for rect: CGRect) {
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+        // 窗口比录区各边宽 3pt：边线整条画在录区**外侧**，不压内容
+        panel.setFrame(rect.insetBy(dx: -3, dy: -3), display: false)
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        panel.sharingType = .none
+        panel.animationBehavior = .none
+        panel.contentView = RecordingBorderView()
+        return panel
+    }
+}
+
+/// 边框自绘：外圈半透明深色晕 + 内圈红——深浅背景上都看得清
+private final class RecordingBorderView: NSView {
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let halo = NSBezierPath(
+            roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 3, yRadius: 3
+        )
+        halo.lineWidth = 3
+        NSColor.black.withAlphaComponent(0.35).setStroke()
+        halo.stroke()
+
+        let line = NSBezierPath(
+            roundedRect: bounds.insetBy(dx: 1.25, dy: 1.25), xRadius: 3, yRadius: 3
+        )
+        line.lineWidth = 2
+        NSColor.systemRed.setStroke()
+        line.stroke()
+    }
+}
+
+/// 录制指示器（小胶囊：红点 + 计时 + 停止，约 78×22）
 struct RecordingIndicatorView: View {
     @ObservedObject var recorder = ScreenRecorder.shared
 
     var body: some View {
-        HStack(spacing: DS.Space.s2) {
+        HStack(spacing: 5) {
             Circle()
                 .fill(.red)
-                .frame(width: 9, height: 9)
+                .frame(width: 6, height: 6)
                 .opacity(0.5 + 0.5 * sin(Date().timeIntervalSince1970 * 3)) // 呼吸
             Text(timeString(recorder.elapsed))
-                .font(.callout.monospacedDigit())
+                .font(.caption2.monospacedDigit())
+            // 图标很小，命中区给到 20×18——胶囊再小也不能不好点停止
             Button {
                 RecordingController.shared.stop()
             } label: {
                 Image(systemName: "stop.fill")
-                    .font(.caption)
+                    .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .frame(width: 20, height: 18)
                     .background(Capsule().fill(.red))
             }
             .buttonStyle(.plain)
+            .help("停止录制")
         }
-        .padding(.horizontal, DS.Space.s3)
-        .padding(.vertical, DS.Space.s2)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
         // 投影余量：无边框窗口裁掉一切出界绘制，紧凑投影需要四周各
-        // DS.compactShadow.margin 才不被切边（窗口 contentRect 已同步 +12）
+        // DS.compactShadow.margin 才不被切边（窗口尺寸按它收齐）
         .padding(DS.compactShadow.margin)
         .panelChrome(.compact)
     }
