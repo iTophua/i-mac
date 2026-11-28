@@ -19,7 +19,9 @@ extension ScreenshotEditorView {
                     ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
                         HStack(spacing: 0) {
                             toolButton(tool)
-                            if propertyContextTool == tool, tool != .mosaic, tool != .blur {
+                            // 马赛克/模糊也要有 ▸：面板里有「强度」一行，此前这两个
+                            // 工具不显示入口，强度永远调不到
+                            if propertyContextTool == tool {
                                 toolStyleChevron(for: tool)
                             }
                         }
@@ -47,7 +49,7 @@ extension ScreenshotEditorView {
 
             // 动作组（纯图标，hover 即时提示；复制在最末=最高频动作）
             toolGroup {
-                toolbarIcon("square.and.arrow.down", help: "保存为 PNG (⌘S)") {
+                toolbarIcon("square.and.arrow.down", help: "保存（PNG / JPEG）(⌘S)") {
                     saveAction()
                 }
                 toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {

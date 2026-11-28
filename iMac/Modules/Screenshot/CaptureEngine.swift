@@ -78,7 +78,7 @@ enum CaptureEngine {
         ownSCApp = applications.first { $0.bundleIdentifier == bid }
     }
 
-    /// 显示器枚举缓存失效。列表此前 进程存活期间只枚举一次：拔插/改排列后
+    /// 显示器枚举缓存失效。此前进程存活期间只枚举一次：拔插/改排列后
     /// 新屏不在表里、旧屏 frame 过期，依赖它的实时抓取会取错屏
     static func invalidateDisplayCache() {
         sharedDisplays = []

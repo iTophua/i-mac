@@ -6,15 +6,6 @@ import SwiftUI
 // 主体见 ScreenshotEditorView.swift；标注数据模型见 AnnotationModels.swift。
 
 extension ScreenshotEditorView {
-    /// 冻结帧像素密度（像素/点；预览线宽/字号换算）。CGImage 换算走
-    /// 会话级缓存（frozenCGCache）——这里被每个标注每帧调用，不缓存
-    /// 等于每帧做 N 次整屏 NSImage→CGImage 转换
-    var previewPixelScale: CGFloat {
-        guard let cg = frozenCGCache.image(for: frozenImage),
-              frozenFrame.width > 0 else { return 1 }
-        return CGFloat(cg.width) / frozenFrame.width
-    }
-
     /// 标注层：全部标注 + 拖拽中的草稿 + 选中/hover 包围框
     func annotationLayer(geometry: GeometryProxy) -> some View {
         Canvas { context, size in
@@ -184,7 +175,10 @@ extension ScreenshotEditorView {
         )
         let color = Color(nsColor: annotation.color)
         let fillColor = annotation.fillColor.map { Color(nsColor: $0) }
-        let lineWidth = max(1.5, annotation.lineWidth / previewPixelScale)
+        // 线宽/字号与导出同公式、同单位（点）。导出上下文的用户空间是点（实测
+        // CTM 缩放 = 像素/点），此前预览把线宽、字号除以「像素/点」——Retina 屏上
+        // 画布里的线只有导出的一半粗，文字提交后缩成一半大，序号圆点比命中框小
+        let lineWidth = max(2, annotation.lineWidth)
         let dash = annotation.lineStyle.dash(for: lineWidth)
 
         switch annotation.kind {
@@ -204,8 +198,9 @@ extension ScreenshotEditorView {
 
         case .arrow:
             // C1 三种箭头样式：单线 / 双头 / 粗旗（banner：尾部加粗渐缩实心体）
-            let head = CGPoint(x: rect.maxX, y: rect.maxY)
-            let tail = CGPoint(x: rect.minX, y: rect.minY)
+            let endpoints = annotation.lineEndpoints
+            let head = CGPoint(x: endpoints.head.x * canvasSize.width, y: endpoints.head.y * canvasSize.height)
+            let tail = CGPoint(x: endpoints.tail.x * canvasSize.width, y: endpoints.tail.y * canvasSize.height)
             switch annotation.arrowStyle {
             case .single:
                 var path = Path()
@@ -234,9 +229,10 @@ extension ScreenshotEditorView {
             }
 
         case .line:
+            let endpoints = annotation.lineEndpoints
             var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.move(to: CGPoint(x: endpoints.tail.x * canvasSize.width, y: endpoints.tail.y * canvasSize.height))
+            path.addLine(to: CGPoint(x: endpoints.head.x * canvasSize.width, y: endpoints.head.y * canvasSize.height))
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: dash))
 
         case .pen(let points):
@@ -252,7 +248,7 @@ extension ScreenshotEditorView {
             // 字号 = lineWidth×5（导出同公式）；fillColor = 色块+白字，否则纯色字；
             // stroked = 8 向偏移描边；C2 富样式（粗/斜/下划线/删除线）。
             // 多行按 \n 逐行绘制以支持左/中/右对齐（与导出 paragraph 对齐一致）
-            let fontSize = max(11, annotation.lineWidth * 5 / previewPixelScale)
+            let fontSize = max(13, annotation.lineWidth * 5)
             let pad: CGFloat = 7
             if let fillColor {
                 let box = Path(roundedRect: rect, cornerRadius: 5)
@@ -309,7 +305,7 @@ extension ScreenshotEditorView {
             context.fill(Path(ellipseIn: circle), with: .color(color))
             context.draw(
                 Text(annotation.numberStyle.format(number))
-                    .font(.system(size: diameter * 0.5, weight: .bold))
+                    .font(.system(size: diameter * 0.55, weight: .bold)) // 与导出同比例
                     .foregroundColor(.white),
                 at: CGPoint(x: circle.midX, y: circle.midY)
             )
@@ -355,7 +351,7 @@ extension ScreenshotEditorView {
         width: CGFloat
     ) {
         let angle = atan2(head.y - tail.y, head.x - tail.x)
-        let length = max(8, width * 3.5)
+        let length = max(12, width * 4) // 与导出同公式
         var path = Path()
         path.move(to: head)
         path.addLine(to: CGPoint(x: head.x - length * cos(angle - .pi / 6), y: head.y - length * sin(angle - .pi / 6)))
@@ -399,15 +395,18 @@ extension ScreenshotEditorView {
                 height: annotation.rect.height * regionRect.height
             )
         )
-        effectCache.store(image: tile, key: key)
+        // 拖拽中的草稿不入缓存：每一帧的裁剪区都不同，整块高分辨率瓦片会把
+        // 缓存撑到几百 MB 后才被「超 400 条全清」连已提交的一起清掉
+        if viewModel.draftAnnotation?.id != annotation.id {
+            effectCache.store(image: tile, key: key)
+        }
         return tile
     }
 }
 
 /// 冻结帧的 CGImage 换算缓存盒（引用类型，见 EffectTileCache 同款理由：
 /// Canvas 渲染闭包内懒填充，不触碰 SwiftUI state）。编辑器会话内
-/// frozenImage 不变，整场只换算一次；previewPixelScale（每标注每帧）
-/// 与效果瓦片裁剪共用。仅主线程访问
+/// frozenImage 不变，整场只换算一次；效果瓦片裁剪共用。仅主线程访问
 final class FrozenCGCache {
     private var cached: CGImage?
 

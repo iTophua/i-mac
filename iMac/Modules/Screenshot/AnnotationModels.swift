@@ -156,8 +156,24 @@ struct Annotation: Identifiable, Equatable {
     var textAlign: TextAlign = .leading
     /// 序号格式（C3）
     var numberStyle: NumberStyle = .numeric
+    /// 箭头/直线的两端（归一化，左上原点；箭头 startPoint = 尾、endPoint = 头）。
+    /// nil = 退回「包围盒左上 → 右下」的对角线。此前只存包围盒：不管朝哪个方向
+    /// 拖，箭头永远指向右下；命中检测查的还是另一条对角线，只有中点附近点得中
+    var startPoint: CGPoint? = nil
+    var endPoint: CGPoint? = nil
 
     static func == (lhs: Annotation, rhs: Annotation) -> Bool { lhs.id == rhs.id }
+}
+
+extension Annotation {
+    /// 箭头/直线的尾、头（归一化，左上原点）。没有端点记录时取包围盒
+    /// 左上 → 右下的对角线——预览、导出、命中检测三处共用，不会再各画各的
+    var lineEndpoints: (tail: CGPoint, head: CGPoint) {
+        if let startPoint, let endPoint {
+            return (startPoint, endPoint)
+        }
+        return (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY))
+    }
 }
 
 /// 标注编辑器视图模型
@@ -366,10 +382,11 @@ final class AnnotationViewModel: ObservableObject {
         }
         switch annotation.kind {
         case .arrow, .line:
-            // 端点：start=(minX,maxY) head=(maxX,minY)（归一化左上语义）
-            let a = CGPoint(x: annotation.rect.minX, y: annotation.rect.maxY)
-            let b = CGPoint(x: annotation.rect.maxX, y: annotation.rect.minY)
-            return distanceToSegment(point, a, b) < 0.012
+            // 沿箭头本体的线段判定。此前查的是包围盒的另一条对角线（把导出端
+            // AppKit 坐标的公式照搬到了左上原点的归一化坐标）——斜向箭头只有
+            // 中点附近点得中，两个空着的角反而算命中
+            let endpoints = annotation.lineEndpoints
+            return distanceToSegment(point, endpoints.tail, endpoints.head) < 0.012
         case .pen(let points):
             guard points.count > 1 else {
                 return annotation.rect.insetBy(dx: -0.01, dy: -0.01).contains(point)
@@ -426,6 +443,15 @@ final class AnnotationViewModel: ObservableObject {
                         y: (oldRect.minY + $0.y * oldH - newRect.minY) / newH
                     )
                 })
+            }
+            // 箭头/直线端点随包围盒一起迁移
+            a.startPoint = a.startPoint.map {
+                CGPoint(x: (oldRect.minX + $0.x * oldW - newRect.minX) / newW,
+                        y: (oldRect.minY + $0.y * oldH - newRect.minY) / newH)
+            }
+            a.endPoint = a.endPoint.map {
+                CGPoint(x: (oldRect.minX + $0.x * oldW - newRect.minX) / newW,
+                        y: (oldRect.minY + $0.y * oldH - newRect.minY) / newH)
             }
             annotations[i] = a
         }
@@ -655,16 +681,20 @@ final class AnnotationViewModel: ObservableObject {
 
         let newRect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
 
-        if case .pen(let points) = annotation.kind {
-            let sx = original.width > 0 ? newRect.width / original.width : 1
-            let sy = original.height > 0 ? newRect.height / original.height : 1
-            annotation.kind = .pen(points.map {
-                CGPoint(
-                    x: newRect.minX + ($0.x - original.minX) * sx,
-                    y: newRect.minY + ($0.y - original.minY) * sy
-                )
-            })
+        let sx = original.width > 0 ? newRect.width / original.width : 1
+        let sy = original.height > 0 ? newRect.height / original.height : 1
+        let remap = { (point: CGPoint) in
+            CGPoint(
+                x: newRect.minX + (point.x - original.minX) * sx,
+                y: newRect.minY + (point.y - original.minY) * sy
+            )
         }
+        if case .pen(let points) = annotation.kind {
+            annotation.kind = .pen(points.map(remap))
+        }
+        // 箭头/直线端点随包围盒等比缩放（整边拉伸时箭头方向跟着变）
+        annotation.startPoint = annotation.startPoint.map(remap)
+        annotation.endPoint = annotation.endPoint.map(remap)
         annotation.rect = newRect
         annotations[index] = annotation
     }
@@ -697,6 +727,8 @@ final class AnnotationViewModel: ObservableObject {
             points = points.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
             annotation.kind = .pen(points)
         }
+        annotation.startPoint = annotation.startPoint.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
+        annotation.endPoint = annotation.endPoint.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
         annotations[index] = annotation
     }
     /// 下一个序号（默认自动递增；面板可改，实现"从任意数字开始标"）
@@ -774,16 +806,20 @@ final class AnnotationViewModel: ObservableObject {
     /// 样式取当前工具的独立快照（按工具隔离）
     func beginDraft(at point: CGPoint) {
         guard let tool = currentTool else { return }
-        selectedID = nil
-        draftStart = point
         let style = style(for: tool)
         let kind: AnnotationKind
         switch tool {
         case .pen: kind = .pen([point])
         case .text: kind = .text("")
-        case .number: kind = .number(nextNumber)
-        default: kind = shapeKind(for: tool)
+        default:
+            // 序号 / Emoji 是「点一下放置」：按下拖动不起草稿。此前拖一下（≥1pt）
+            // 会落一个用工具色画的矩形，或一个命中框只有几像素大的序号
+            guard let shape = shapeKind(for: tool) else { return }
+            kind = shape
         }
+        // 状态在确定要起草稿之后再动（上面提前 return 时不能留下 draftStart）
+        selectedID = nil
+        draftStart = point
         draftAnnotation = Annotation(
             kind: kind,
             color: style.color,
@@ -802,7 +838,8 @@ final class AnnotationViewModel: ObservableObject {
         )
     }
 
-    private func shapeKind(for tool: Tool) -> AnnotationKind {
+    /// 拖拽落笔的标注类型；点放型（序号 / Emoji）与选择模式返回 nil
+    private func shapeKind(for tool: Tool) -> AnnotationKind? {
         switch tool {
         case .rectangle: return .rectangle
         case .ellipse: return .ellipse
@@ -811,8 +848,14 @@ final class AnnotationViewModel: ObservableObject {
         case .mosaic: return .mosaic
         case .blur: return .blur
         case .spotlight: return .spotlight
-        default: return .rectangle
+        default: return nil
         }
+    }
+
+    /// 收掉拖拽中的草稿（不提交）：文字工具拖出落点后由视图调用
+    func cancelDraft() {
+        draftAnnotation = nil
+        draftStart = nil
     }
 
     /// 拖拽更新
@@ -856,6 +899,8 @@ final class AnnotationViewModel: ObservableObject {
                         width: abs(length * cos(snapped)),
                         height: abs(length * sin(snapped))
                     )
+                    draft.startPoint = start
+                    draft.endPoint = CGPoint(x: start.x + length * cos(snapped), y: start.y + length * sin(snapped))
                     draftAnnotation = draft
                     return
                 }
@@ -868,6 +913,11 @@ final class AnnotationViewModel: ObservableObject {
                 width: abs(point.x - start.x),
                 height: abs(point.y - start.y)
             )
+            // 箭头/直线记下真正的起止点（包围盒丢了方向）
+            if draft.kind == .arrow || draft.kind == .line {
+                draft.startPoint = start
+                draft.endPoint = point
+            }
         }
         draftAnnotation = draft
     }
@@ -890,7 +940,13 @@ final class AnnotationViewModel: ObservableObject {
             commit(draft)
             return true
         }
-        guard draft.rect.width > 0.005, draft.rect.height > 0.005 else { return false }
+        // 箭头/直线是一维的，只看长度：此前宽高都要 > 0.5%——水平/垂直箭头
+        // （⇧ 锁 0°/90° 画出来的一定是）一律被当成误触丢掉
+        if draft.kind == .arrow || draft.kind == .line {
+            guard max(draft.rect.width, draft.rect.height) > 0.005 else { return false }
+        } else {
+            guard draft.rect.width > 0.005, draft.rect.height > 0.005 else { return false }
+        }
         commit(draft)
         return true
     }
@@ -989,7 +1045,14 @@ final class AnnotationViewModel: ObservableObject {
                 ),
                 fillColor: style.fillColor,
                 lineStyle: .solid,
-                stroked: style.stroked
+                stroked: style.stroked,
+                // 文字工具的粗体/斜体/下划线/删除线/对齐要带进标注。此前漏传：
+                // 输入框里按工具样式显示，提交后回到默认——面板上刚设的开关随即熄灭
+                textBold: style.textBold,
+                textItalic: style.textItalic,
+                textUnderline: style.textUnderline,
+                textStrikethrough: style.textStrikethrough,
+                textAlign: style.textAlign
             )
         )
     }

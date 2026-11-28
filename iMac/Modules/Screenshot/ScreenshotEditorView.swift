@@ -72,6 +72,9 @@ struct ScreenshotEditorView: View {
     /// 双击编辑中的文字标注 id（nil = 新建输入）；确认时更新而非新建
     @State private var editingTextID: UUID?
     @FocusState private var textFocused: Bool
+    /// 样式面板「下一个」序号输入框是否持有键盘焦点（键盘监控据此让行，
+    /// 不靠 firstResponder 判断——点回画布后字段编辑器可能仍是 firstResponder）
+    @FocusState var numberFieldFocused: Bool
     /// 完成动作防重入：复制/保存/贴图任一开始即置位——双击按钮或
     /// 按钮+⌘↩ 连发时只执行一次（此前每次点击都全套重活+重复入库，
     /// 卡顿中连点还会"点了没反应"）
@@ -267,14 +270,16 @@ struct ScreenshotEditorView: View {
             // "开美化后内容不可见"）。外矩形=导出卡片（方形，beautified()
             // 的成图就是矩形卡片）、内洞圆角=图片圆角，所见即导出
             if beautifyOn {
-                let pad = beautifyPadding + (beautifyShadow ? 6 : 0)
+                // 边距与渐变方向跟导出一致：导出（beautified）的阴影余量是 20pt、
+                // 渐变用 draw(angle: 90)（自下而上），此前预览画的是对角渐变 + 6pt
+                let pad = beautifyPadding + (beautifyShadow ? 20 : 0)
                 let preset = Self.beautifyGradients[min(max(beautifyGradient, 0), Self.beautifyGradients.count - 1)]
                 BeautifyPreviewRing(innerSize: regionRect.size, innerRadius: beautifyRadius)
                     .fill(
                         LinearGradient(
                             colors: preset.colors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            startPoint: .bottom,
+                            endPoint: .top
                         ),
                         style: FillStyle(eoFill: true)
                     )
@@ -431,8 +436,19 @@ struct ScreenshotEditorView: View {
                     }
                     return event
                 }
-                let cmd = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
-                let noMod = event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
+                let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                let cmd = flags == .command
+                let cmdShift = flags == [.command, .shift]
+                let noMod = flags.isEmpty
+                // 焦点在文本控件里：Return、⌫、⌘C 归文本编辑。样式面板的「下一个」
+                // 数字框——此前改完数字按回车会直接复制并退出截图，⌘C 同样，⌫
+                // 删掉的是选中的序号标注；画布文字输入框里的 ⌘C 此前也是复制整张
+                // 截图，选中的文字复制不了
+                // Esc 不在其中：焦点在数字框里按 Esc 仍按原语义退出/取消，不被字段吃掉
+                if event.keyCode != 53,
+                   numberFieldFocused || (textInput != nil && cmd && event.keyCode == 8) {
+                    return event
+                }
                 // B4 工具字母快捷键（无修饰、非文字输入；macshot 惯例键位）：
                 // R矩形 O椭圆 A箭头 L直线 P画笔 T文字 N序号 M马赛克 B模糊 S选择
                 if noMod, textInput == nil {
@@ -446,7 +462,16 @@ struct ScreenshotEditorView: View {
                     }
                 }
                 switch event.keyCode {
+                case 6 where cmd && textInput == nil: // ⌘Z 撤销（工具栏提示里标了，此前没接）
+                    viewModel.undo()
+                    return nil
+                case 6 where cmdShift && textInput == nil: // ⇧⌘Z 重做
+                    viewModel.redo()
+                    return nil
                 case 43 where cmd: // ⌘, 直达截图设置
+                    // 先退出截图：编辑器盖满全屏且在 screenSaver 层，设置窗口开在
+                    // 它后面看不见、点不着，还会把键盘焦点抢走（之后 Esc/⌘S 全哑）
+                    onDismiss()
                     ModuleSettingsShortcut.open(moduleID: "screenshot")
                     return nil
                 case 1 where cmd: // ⌘S 保存
@@ -847,7 +872,13 @@ struct ScreenshotEditorView: View {
                         if endRegionResizeAndNotify() { return }
                         guard viewModel.currentTool != nil, !draggedAnnotation else { return }
                         if viewModel.currentTool == .text {
-                            openTextInput(at: viewModel.draftStart)
+                            // 先把拖拽起的草稿收掉再在起笔处开输入框。此前不收：
+                            // draftStart 一直留着，之后每次拖动都接着旧草稿画、
+                            // 把输入框开在上一次的位置，已有标注也拖不动；
+                            // 草稿 .text("") 还会以色块形式留在画布上
+                            let anchor = viewModel.draftStart
+                            viewModel.cancelDraft()
+                            openTextInput(at: anchor)
                         } else {
                             // 工具常驻（Snipaste 式）：画完不回选择模式——连续
                             // 画同款标注不必重选工具；要改标注直接点它
@@ -864,6 +895,15 @@ struct ScreenshotEditorView: View {
                     .onEnded { value in
                         guard !ocrActive else { return }
                         let normalized = normalize(value.location, in: geometry.size)
+                        // 双击再编辑的输入框开着、当前又不是文字工具：点别处 = 确认
+                        //（提示语写的就是「⌘Enter 或点击空白确认」）。此前只有文字
+                        // 工具分支会提交，别的工具下点空白只是取消选中，这次修改
+                        // 随后还会被 Esc 丢掉。点在正在编辑的文字上不算「点别处」
+                        if viewModel.currentTool != .text, textInput != nil,
+                           viewModel.annotations.first(where: { $0.id == editingTextID })?.rect.contains(normalized) != true {
+                            commitTextInput()
+                            return
+                        }
                         if viewModel.currentTool == .text {
                             if textInput != nil {
                                 // 单击（有输入中文字）= 仅确认（双击才"确认并下一个"）
@@ -1063,9 +1103,15 @@ struct ScreenshotEditorView: View {
         }
         // clamp 在窗口（屏）内：只收越界边，不缩合法框
         let screenSwift = CGRect(origin: windowSwiftOrigin, size: windowSwiftSize)
-        if rect.minX < screenSwift.minX { rect.origin.x = screenSwift.minX }
+        if rect.minX < screenSwift.minX {
+            rect.size.width = rect.maxX - screenSwift.minX // 左/上边越界：不能只挪原点，否则对边跟着外扩
+            rect.origin.x = screenSwift.minX
+        }
         if rect.maxX > screenSwift.maxX { rect.size.width = screenSwift.maxX - rect.minX }
-        if rect.minY < screenSwift.minY { rect.origin.y = screenSwift.minY }
+        if rect.minY < screenSwift.minY {
+            rect.size.height = rect.maxY - screenSwift.minY
+            rect.origin.y = screenSwift.minY
+        }
         if rect.maxY > screenSwift.maxY { rect.size.height = screenSwift.maxY - rect.minY }
         guard rect.width >= minSide, rect.height >= minSide else { return }
         guard abs(rect.minX - regionRect.minX) > 0.5
@@ -1320,9 +1366,13 @@ struct ScreenshotEditorView: View {
                     .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5)
             }
             .focused($textFocused)
+            // 左上角对齐落点（.position 给的是中心）：提交后的文字从落点起排，
+            // 输入框也该从那儿开始。此前把落点直接当中心——输入框比落点偏左约
+            // 110pt、偏上约 27pt，文字一提交就往右下跳；双击重编辑时框也压不住原文字
             .position(
-                x: min(max(110, position.x * geometrySize.width), geometrySize.width - 110),
-                y: min(position.y * geometrySize.height, geometrySize.height - (fontSize + 34) / 2)
+                x: min(max(114, position.x * geometrySize.width + 112), geometrySize.width - 114),
+                y: min(position.y * geometrySize.height + 1 + (fontSize + 38) / 2,
+                      geometrySize.height - (fontSize + 38) / 2)
             )
     }
 

@@ -118,10 +118,10 @@ enum AnnotationExporter {
             context.setLineDash(phase: 0, lengths: [])
 
         case .arrow:
-            // 预览 Canvas 坐标（左上原点）里是从 rect 左上画到右下；
-            // 换到 AppKit 坐标后对应 (minX, maxY) → (maxX, minY)
-            let start = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
-            let head = CGPoint(x: pixelRect.maxX, y: pixelRect.minY)
+            // 端点（归一化、左上原点）→ AppKit 坐标（左下原点，y 翻转）
+            let endpoints = annotation.lineEndpoints
+            let start = CGPoint(x: endpoints.tail.x * imageSize.width, y: (1 - endpoints.tail.y) * imageSize.height)
+            let head = CGPoint(x: endpoints.head.x * imageSize.width, y: (1 - endpoints.head.y) * imageSize.height)
             // C1 三种箭头样式：单线 / 双头 / 粗旗
             switch annotation.arrowStyle {
             case .single:
@@ -159,8 +159,9 @@ enum AnnotationExporter {
             }
 
         case .line:
-            let start = CGPoint(x: pixelRect.minX, y: pixelRect.maxY)
-            let end = CGPoint(x: pixelRect.maxX, y: pixelRect.minY)
+            let endpoints = annotation.lineEndpoints
+            let start = CGPoint(x: endpoints.tail.x * imageSize.width, y: (1 - endpoints.tail.y) * imageSize.height)
+            let end = CGPoint(x: endpoints.head.x * imageSize.width, y: (1 - endpoints.head.y) * imageSize.height)
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
             context.setLineCap(.round)

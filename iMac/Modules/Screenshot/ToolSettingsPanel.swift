@@ -199,6 +199,7 @@ extension ScreenshotEditorView {
                 .multilineTextAlignment(.center)
                 .font(.system(size: 12, design: .monospaced))
                 .frame(width: 54)
+                .focused($numberFieldFocused)
                 Stepper(
                     "",
                     value: Binding(

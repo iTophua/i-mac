@@ -22,7 +22,17 @@ extension ScreenshotEditorView {
         // D3 Retina 1x 降采样（设置页开关）：按选区所在屏缩放因子把
         // @2x 成图缩到 1x（分享场景文件更小）
         if UserDefaults.standard.bool(forKey: "screenshot.exportDownscale1x") {
-            let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(regionRect) }
+            // regionRect 是 SwiftUI 全局坐标（左上原点），NSScreen.frame 是 AppKit
+            //（左下原点）——先翻 y 再找所在屏。此前直接比，只有主屏和左右并排
+            // 的副屏碰巧对得上，上下摆放时找不到屏（不降采样）或找错屏
+            let mainMaxY = (NSScreen.screens ?? []).first?.frame.maxY ?? 0
+            let appKitRect = CGRect(
+                x: regionRect.minX,
+                y: mainMaxY - regionRect.maxY,
+                width: regionRect.width,
+                height: regionRect.height
+            )
+            let screen = (NSScreen.screens ?? []).first { $0.frame.intersects(appKitRect) }
             let scale = max(1, screen?.backingScaleFactor ?? 1)
             if scale > 1 {
                 image = Self.downscaled(image, by: scale) ?? image
@@ -219,19 +229,21 @@ extension ScreenshotEditorView {
                 NSSound.beep()
             }
         }
-        // 历史 + 剪贴板历史：后台编码入库（recordAsync 完成时回调后台
-        // 线程；ClipboardStore 自带串行队列，线程安全）
+        // 历史 + 剪贴板历史：recordAsync 完成时回调的是**主线程**，这里的
+        // SHA-256 与 SQLite 写入放到后台——编辑器刚退出时再卡一下主线程不值
         ShotHistoryStore.shared.recordAsync(image) { pngData in
             guard let pngData else { return }
-            let draft = ClipboardDraft(
-                type: .image,
-                text: "",
-                imageData: pngData,
-                rtfData: nil,
-                contentHash: ContentHasher.hash(pngData),
-                sizeBytes: Int64(pngData.count)
-            )
-            _ = ClipboardStore.shared.insert(draft, sourceApp: "com.itophua.imac.screenshot")
+            DispatchQueue.global(qos: .utility).async {
+                let draft = ClipboardDraft(
+                    type: .image,
+                    text: "",
+                    imageData: pngData,
+                    rtfData: nil,
+                    contentHash: ContentHasher.hash(pngData),
+                    sizeBytes: Int64(pngData.count)
+                )
+                _ = ClipboardStore.shared.insert(draft, sourceApp: "com.itophua.imac.screenshot")
+            }
         }
         shotLog("copyAction 提交完成，退出编辑器")
         onDismiss()
@@ -337,6 +349,9 @@ extension ScreenshotEditorView {
             ocrRunning = false
         }
         LiveTextPanelController.shared.onTranslate = { text in
+            // 翻译面板在 floating 层，开在盖满全屏的编辑器后面看不见、还抢走键盘
+            // 焦点——取完词要翻译，就先结束这次截图
+            onDismiss()
             TranslateInputController.shared.show(withText: text)
         }
         LiveTextPanelController.shared.onDismiss = {

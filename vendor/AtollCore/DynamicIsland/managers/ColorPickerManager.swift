@@ -23,11 +23,15 @@ import Defaults
 
 // MARK: - NSColor Extensions from Solid
 extension NSColor {
+    // iMac：目录色（systemRed 等）与灰度色（black/white）直接取 redComponent 会抛
+    // NSInvalidArgumentException（macOS 27 实测）。截图标注的样式持久化拿它存
+    // 调色板颜色——默认色就是 .systemRed，一调样式就闪退。先转到 sRGB 再取分量
     var hexString: String {
-        let red = Int((redComponent * 255).rounded())
-        let green = Int((greenComponent * 255).rounded())
-        let blue = Int((blueComponent * 255).rounded())
-        let alpha = Int((alphaComponent * 255).rounded())
+        let color = usingColorSpace(.sRGB) ?? self
+        let red = Int((color.redComponent * 255).rounded())
+        let green = Int((color.greenComponent * 255).rounded())
+        let blue = Int((color.blueComponent * 255).rounded())
+        let alpha = Int((color.alphaComponent * 255).rounded())
 
         if alpha == 255 {
             return String(format: "%02x%02x%02x", red, green, blue)
