@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if DEBUG
+import AVFoundation
+#endif
 
 /// 编辑器窗口（macshot 架构）：NSPanel + .nonactivatingPanel——窗口
 /// 成为 key 接收键盘（Esc/快捷键/文字输入经响应链进 app），不抢前一个
@@ -161,6 +164,27 @@ final class ScreenshotModule: AppModule {
         PermissionManager.shared.screenCaptureEffectivenessProbe = {
             await CaptureEngine.probeScreenCaptureEffective()
         }
+        #if DEBUG
+        // 开发自测通道：imac://screenshot.debugrecord —— 录主屏 3 秒后自动停止，每一步
+        // 结果写进 shotLog（/tmp/imac_shot_dbg.log），录出来的文件随即删除。排查录屏
+        // 链路用，发布构建里没有
+        let debugCommands: [(String, String, () -> Void)] = [
+            ("screenshot.debugrecord", "录屏自检（引擎）", { Self.debugRecordSmokeTest(region: false) }),
+            // 走完整控制流程：边框 + 停止胶囊 + 完成窗（2.5 秒后自动丢弃收窗）
+            ("screenshot.debugrecordregion", "录屏自检（区域全流程）", { Self.debugRecordSmokeTest(region: true) }),
+        ]
+        for (id, title, action) in debugCommands {
+            CommandRegistry.shared.register(
+                CommandRegistry.Command(
+                    id: id,
+                    title: title,
+                    subtitle: "截图模块 · 开发自测",
+                    symbolName: "record.circle",
+                    keywords: ["debugrecord", "录屏自检"]
+                ) { action() }
+            )
+        }
+        #endif
         hotkeyID = HotkeyCenter.shared.register(
             HotkeyCenter.resolveCombo(key: "screenshot.start", default: KeyCombo(keyCode: VK.a, modifiers: [.command, .shift]))
         ) { [weak self] in
@@ -267,7 +291,67 @@ final class ScreenshotModule: AppModule {
         CommandRegistry.shared.unregister(id: "screenshot.history")
         CommandRegistry.shared.unregister(id: "screenshot.record")
         CommandRegistry.shared.unregister(id: "screenshot.scroll")
+        #if DEBUG
+        CommandRegistry.shared.unregister(id: "screenshot.debugrecord")
+        CommandRegistry.shared.unregister(id: "screenshot.debugrecordregion")
+        #endif
     }
+
+    #if DEBUG
+    static func debugRecordSmokeTest(region: Bool) {
+        Task { @MainActor in
+            if region {
+                // 主屏正中 600×400，走真实控制流程；有副屏时（环境变量 IMAC_DEBUG_LAST_SCREEN=1）用最后一块屏
+                let screens = NSScreen.screens
+                let useLast = ProcessInfo.processInfo.environment["IMAC_DEBUG_LAST_SCREEN"] == "1" && screens.count > 1
+                guard let screen = useLast ? screens.last : screens.first else { return }
+                shotLog("录屏自检：所用屏 frame=\(screen.frame) scale=\(screen.backingScaleFactor) id=\(CaptureEngine.displayID(for: screen).map(String.init) ?? "nil")")
+                let rect = CGRect(x: screen.frame.midX - 300, y: screen.frame.midY - 200, width: 600, height: 400)
+                shotLog("录屏自检：区域全流程开始 rect=\(rect)")
+                RecordingController.shared.start(rect: rect)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                shotLog("录屏自检：调用停止 phase=\(ScreenRecorder.shared.phase)")
+                RecordingController.shared.stop()
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                let pendingName = RecordingController.shared.pendingURL?.lastPathComponent ?? "nil"
+                shotLog("录屏自检：处理窗状态 pendingURL=\(pendingName)")
+                // 「裁剪并保存」的第一步（导出）也走一遍
+                if let url = RecordingController.shared.pendingURL {
+                    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("imac-debug-trim.mp4")
+                    try? FileManager.default.removeItem(at: temp)
+                    do {
+                        try await ScreenRecorder.trim(source: url, startSeconds: 0.5, endSeconds: 1.5, to: temp)
+                        let size = (try? FileManager.default.attributesOfItem(atPath: temp.path)[.size] as? NSNumber)?.intValue ?? -1
+                        shotLog("录屏自检：裁剪导出成功 \(size) 字节")
+                        try? FileManager.default.removeItem(at: temp)
+                    } catch {
+                        shotLog("录屏自检：裁剪导出失败 \(error.localizedDescription)")
+                    }
+                }
+                RecordingController.shared.discard()
+                shotLog("录屏自检：已丢弃并收窗")
+                return
+            }
+            shotLog("录屏自检：开始（主屏整屏，3 秒）")
+            do {
+                try await ScreenRecorder.shared.start(rect: nil)
+            } catch {
+                shotLog("录屏自检：start 失败 \(error.localizedDescription)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            do {
+                let url = try await ScreenRecorder.shared.stop()
+                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? -1
+                let duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? -1
+                shotLog("录屏自检：stop 成功 \(size) 字节 时长=\(String(format: "%.2f", duration))s（文件随即删除）")
+                try? FileManager.default.removeItem(at: url)
+            } catch {
+                shotLog("录屏自检：stop 失败 \(error.localizedDescription)")
+            }
+        }
+    }
+    #endif
 
     var settingsView: AnyView? {
         AnyView(ScreenshotSettingsView())

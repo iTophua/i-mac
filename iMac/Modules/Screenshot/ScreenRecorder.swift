@@ -39,6 +39,12 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     private var timer: Timer?
     private var sessionStartTime: CMTime?
+    /// 流已被系统/用户结束（delegate 通知过）：之后 stop() 不再等 stopCapture
+    private var streamEnded = false
+    /// 诊断：首帧/写入器异常只记一次，收到的视频帧计数
+    private var loggedFirstFrame = false
+    private var loggedWriterFailure = false
+    private var receivedVideoFrames = 0
     private let outputQueue = DispatchQueue(label: "imac.recorder.output")
 
     private override init() {
@@ -52,14 +58,23 @@ final class ScreenRecorder: NSObject, ObservableObject {
         // 不在 idle 却正常返回会让调用方以为已在录（假指示器）；改成抛错
         guard phase == .idle else { throw RecorderError.busy }
         phase = .requesting
+        let rectText: String
+        if let rect {
+            rectText = "\(Int(rect.width))×\(Int(rect.height))@\(Int(rect.minX)),\(Int(rect.minY))"
+        } else {
+            rectText = "整屏"
+        }
+        shotLog("录屏：start rect=\(rectText)")
         do {
             try await beginSession(rect: rect)
             phase = .recording
             startTimer()
+            shotLog("录屏：已开始 输出=\(outputURL?.lastPathComponent ?? "?")")
         } catch {
             // 启动中途失败必须回到 idle 并放掉半成品：此前任何一步抛错都停在
             // .requesting——流/写入器/麦克风还活着，「影片」里留一个 0 字节文件，
             // 之后每次录屏都直接返回（假指示器），停止时才报「没有进行中的录制」
+            shotLog("录屏：启动失败 \(error.localizedDescription)（已清场）")
             await abortSession()
             throw error
         }
@@ -132,6 +147,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         configuration.capturesAudio = captureSystemAudio
         configuration.sampleRate = 44_100
         configuration.channelCount = 2
+        shotLog("录屏：屏=\(Int(screen.frame.width))×\(Int(screen.frame.height)) scale=\(scaleFactor) display=\(display.displayID) 成图=\(configuration.width)×\(configuration.height) sourceRect=\(configuration.sourceRect)")
 
         let filter = SCContentFilter(
             display: display,
@@ -176,6 +192,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
             try? stream.removeStreamOutput(self, type: .audio)
         }
         self.stream = nil
+        streamEnded = false
         if writer?.status == .writing {
             writer?.cancelWriting()
         }
@@ -192,7 +209,16 @@ final class ScreenRecorder: NSObject, ObservableObject {
         }
         outputURL = nil
         sessionStartTime = nil
+        loggedFirstFrame = false
+        loggedWriterFailure = false
+        receivedVideoFrames = 0
+        streamEnded = false
         phase = .idle
+    }
+
+    /// delegate 通知流已结束（主线程）
+    func noteStreamEnded() {
+        streamEnded = true
     }
 
     /// H.264 要求偶数尺寸
@@ -212,12 +238,23 @@ final class ScreenRecorder: NSObject, ObservableObject {
         phase = .idle
         stopTimer()
 
-        try? await stream.stopCapture()
+        // 流已经被系统/用户停掉时再调 stopCapture，完成回调可能永远不来——整条收尾
+        // 链（完成写入 → 出处理窗）就卡死，录像因为没有收尾信息也打不开。
+        // 即使还在跑也加超时：最多等 1.5 秒，等不到就直接收尾写入器
+        if !streamEnded {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { try? await stream.stopCapture() }
+                group.addTask { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+                _ = await group.next()
+                group.cancelAll()
+            }
+        }
         try? stream.removeStreamOutput(self, type: .screen)
         if captureSystemAudio {
             try? stream.removeStreamOutput(self, type: .audio)
         }
         self.stream = nil
+        streamEnded = false
 
         videoInput?.markAsFinished()
         systemAudioInput?.markAsFinished()
@@ -234,9 +271,12 @@ final class ScreenRecorder: NSObject, ObservableObject {
         self.writer = nil
         videoInput = nil
         systemAudioInput = nil
+        loggedFirstFrame = false
+        loggedWriterFailure = false
 
         // 写入器中途失败（一帧都没进来也会走这里）时帧是被静默丢弃的——不拦
         // 就会把一个空/坏文件当「录制完成」交给用户
+        shotLog("录屏：stop 收到视频帧=\(receivedVideoFrames) writer=\(writer.status.rawValue) error=\(writer.error.map { "\($0)" } ?? "nil")")
         guard let finalURL, writer.status == .completed else {
             if let finalURL {
                 try? FileManager.default.removeItem(at: finalURL)
@@ -421,14 +461,18 @@ extension ScreenRecorder: SCStreamDelegate {
     /// 流被系统结束（显示器休眠/拔出/分辨率切换、授权被收回）。不处理的话计时器
     /// 照走，停止时才拿到一个被截断的文件且毫无提示——按「停止」收尾并告知
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+        shotLog("录屏：流被系统结束 \(error.localizedDescription)")
         Task { @MainActor in
+            Self.shared.noteStreamEnded()
             RecordingController.shared.streamStopped(message: error.localizedDescription)
         }
     }
 
     /// 用户从系统的录制指示器里点了停止
     nonisolated func stream(_ stream: SCStream, userDidStopStream: SCStream) {
+        shotLog("录屏：用户从系统指示器停止")
         Task { @MainActor in
+            Self.shared.noteStreamEnded()
             RecordingController.shared.streamStopped(message: nil)
         }
     }
@@ -449,7 +493,21 @@ extension ScreenRecorder: SCStreamOutput {
     }
 
     private func handle(sampleBuffer: CMSampleBuffer, type: SCStreamOutputType) {
-        guard let writer, writer.status == .writing else { return }
+        guard let writer else { return }
+        if writer.status != .writing {
+            if !loggedWriterFailure {
+                loggedWriterFailure = true
+                shotLog("录屏：写入器状态=\(writer.status.rawValue) error=\(writer.error.map { "\($0)" } ?? "nil")（后续帧丢弃）")
+            }
+            return
+        }
+        if type == .screen {
+            receivedVideoFrames += 1
+            if !loggedFirstFrame {
+                loggedFirstFrame = true
+                shotLog("录屏：首帧到达")
+            }
+        }
 
         switch type {
         case .screen:

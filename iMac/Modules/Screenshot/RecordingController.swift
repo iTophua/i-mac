@@ -32,6 +32,7 @@ final class RecordingController: ObservableObject {
                 }
                 showIndicator(for: rect)
             } catch {
+                shotLog("录屏：无法开始 \(error.localizedDescription)")
                 let alert = NSAlert()
                 alert.messageText = "无法开始录制"
                 alert.informativeText = error.localizedDescription
@@ -70,8 +71,10 @@ final class RecordingController: ObservableObject {
                     pendingDuration = duration
                     trimEnd = duration
                 }
+                shotLog("录屏：完成 \(url.lastPathComponent) 时长=\(String(format: "%.1f", pendingDuration))s")
                 showSheet()
             } catch {
+                shotLog("录屏：结束出错 \(error.localizedDescription)")
                 pendingURL = nil
                 let alert = NSAlert()
                 alert.messageText = "录制结束出错"
@@ -83,16 +86,14 @@ final class RecordingController: ObservableObject {
 
     // MARK: - 录制指示器（小胶囊：红点+计时+停止，挂在录区正中间）
 
-    /// 指示器挂在录区正中间，尽量小、不挡操作；真挡住了可以拖走
-    /// （isMovableByWindowBackground）。整屏录制时挂在该屏正中间
+    /// 指示器骑在录区**顶边正中**（一半在录区外），尽量小、不挡录区里的操作；
+    /// 真挡住了可以拖走（按住拖动）。录区顶边贴着菜单栏时
+    /// 整体落到录区内侧；整屏录制挂在该屏顶部正中
     private func showIndicator(for rect: CGRect?) {
         if panel == nil {
-            // 窗口 = 内容理想尺寸 + 四周各 DS.compactShadow.margin：内容的
-            // panelChrome 自绘投影被无边框窗口按矩形裁剪，零余量时投影全被
-            // 切成硬边（启动台同款做法）。尺寸在挂上内容后按 fittingSize 收齐
-            let margin = DS.compactShadow.margin
+            // 窗口按内容的理想尺寸收齐（胶囊不画投影、不留透明余量）
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 120 + margin * 2, height: 40 + margin * 2),
+                contentRect: NSRect(x: 0, y: 0, width: 100, height: 30),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -105,20 +106,27 @@ final class RecordingController: ObservableObject {
             // 投影交给 panelChrome(.compact) 自绘，窗口阴影关闭避免叠加
             panel.hasShadow = false
             panel.isReleasedWhenClosed = false
-            panel.isMovableByWindowBackground = true
+            // 不用 isMovableByWindowBackground：它会把胶囊背景上的点击当成拖窗口，
+            // 点停止键旁边一点就只是把胶囊拖走。整颗胶囊 = 停止（点一下即停），
+            // 按住拖动才挪位置，见 RecordingIndicatorView
+            panel.isMovableByWindowBackground = false
             // 指示器不进画面（sharingType = .none）：录屏是抓显示器合成画面
             panel.sharingType = .none
-            let hosting = NSHostingView(rootView: RecordingIndicatorView())
+            // 用 EditorHostingView（acceptsFirstMouse = true）：不激活 app 的面板里，
+            // 第一击可能被系统当成「激活 app」吞掉——停止键点一下没反应就是这个
+            let hosting = EditorHostingView(rootView: RecordingIndicatorView())
             panel.contentView = hosting
             panel.setContentSize(hosting.fittingSize)
             self.panel = panel
         }
         if let target = rect ?? ScreenPicker.preferred()?.frame, let panel {
             let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(
-                x: target.midX - size.width / 2,
-                y: target.midY - size.height / 2
-            ))
+            let anchor = NSPoint(x: target.midX, y: target.midY)
+            let visible = (NSScreen.screens ?? []).first { $0.frame.contains(anchor) }?.visibleFrame ?? target
+            var origin = NSPoint(x: target.midX - size.width / 2, y: target.maxY - size.height / 2)
+            origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - size.width - 4)
+            origin.y = min(origin.y, visible.maxY - 4)
+            panel.setFrameOrigin(origin)
         }
         panel?.orderFrontRegardless()
     }
@@ -298,9 +306,13 @@ private final class RecordingBorderView: NSView {
     }
 }
 
-/// 录制指示器（小胶囊：红点 + 计时 + 停止，约 78×22）
+/// 录制指示器（小胶囊：红点 + 计时 + 停止，约 78×22）。
+/// 深色半透明底 + 白字，不靠投影也能在深浅背景上看清——面板 chrome 的投影是按
+/// 视图的矩形边界画的，这种小尺寸下四角会露出一圈方角（用户实测）
 struct RecordingIndicatorView: View {
     @ObservedObject var recorder = ScreenRecorder.shared
+    /// 拖动起手时的窗口位置（第一次 onChanged 时记）
+    @State private var dragOrigin: CGPoint?
 
     var body: some View {
         HStack(spacing: 5) {
@@ -310,25 +322,41 @@ struct RecordingIndicatorView: View {
                 .opacity(0.5 + 0.5 * sin(Date().timeIntervalSince1970 * 3)) // 呼吸
             Text(timeString(recorder.elapsed))
                 .font(.caption2.monospacedDigit())
-            // 图标很小，命中区给到 20×18——胶囊再小也不能不好点停止
-            Button {
-                RecordingController.shared.stop()
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 20, height: 18)
-                    .background(Capsule().fill(.red))
-            }
-            .buttonStyle(.plain)
-            .help("停止录制")
+                .foregroundStyle(.white)
+            Image(systemName: "stop.fill")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 18)
+                .background(Capsule().fill(.red))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        // 投影余量：无边框窗口裁掉一切出界绘制，紧凑投影需要四周各
-        // DS.compactShadow.margin 才不被切边（窗口尺寸按它收齐）
-        .padding(DS.compactShadow.margin)
-        .panelChrome(.compact)
+        .background(Capsule().fill(.black.opacity(0.72)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+        .contentShape(Capsule())
+        .fixedSize()
+        // 整颗胶囊都是停止键：胶囊只有 78×22，停止图标本身 20×18 太小，点偏一点
+        // 就落空（胶囊再小也不能不好点停止）
+        .onTapGesture {
+            shotLog("录屏：点击胶囊停止")
+            RecordingController.shared.stop()
+        }
+        // 按住拖动才挪位置（位移 ≥3pt 才算拖动，否则算点击）
+        .gesture(
+            DragGesture(minimumDistance: 3)
+                .onChanged { value in
+                    guard let window = NSApp.windows.first(where: { $0.contentView is NSHostingView<RecordingIndicatorView> }) else { return }
+                    if dragOrigin == nil { dragOrigin = window.frame.origin }
+                    guard let dragOrigin else { return }
+                    // SwiftUI 的位移 y 向下，AppKit 窗口原点 y 向上
+                    window.setFrameOrigin(NSPoint(
+                        x: dragOrigin.x + value.translation.width,
+                        y: dragOrigin.y - value.translation.height
+                    ))
+                }
+                .onEnded { _ in dragOrigin = nil }
+        )
+        .help("点击停止录制 · 按住可拖动")
     }
 
     private func timeString(_ interval: TimeInterval) -> String {
