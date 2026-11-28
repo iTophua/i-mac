@@ -2,117 +2,190 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// 滚动长截图引擎：
-/// 合成滚轮事件 → screencapture 抓帧 → 逐行签名重叠匹配拼接。
-/// 比手动匀速滚动稳定（iShot/Xnip 的痛点）：滚动速度由我们自己控制。
+/// 滚动长截图引擎（手动滚动、自动拼接）：
+/// 轮询抓取选区 → 画面停稳后与上一张已拼接的帧做逐行签名重叠匹配 → 追加。
+///
+/// 此前是「合成滚轮事件自己滚」：注入的滚动在目标页面上没生效时，第二帧与
+/// 第一帧相同，被当成「已到页底」在一秒内收场（用户实测）。而且这本来就不是
+/// 用户预期的用法——长截图工具的惯例是用户自己滚动，工具负责拼。
 enum ScrollCaptureEngine {
     struct Config {
-        /// 每步滚动像素（点；约 8 行）
-        var scrollPixels: Int32 = 120
-        /// 滚动后等待渲染时间
-        var settleInterval: UInt32 = 300_000 // µs
-        /// 最大帧数（安全上限）
-        var maxFrames = 40
-        /// 两帧之间的最小重叠（**帧像素行**）。低于它视为已到页面底部
+        /// 轮询间隔（µs）。越短越不容易在两次抓取之间滚过头（留不下足够的重叠）；
+        /// 连续两轮相同即视为「画面停稳」
+        var pollInterval: UInt32 = 100_000
+        /// 最多拼接的帧数（安全上限）
+        var maxFrames = 60
+        /// 两帧之间的最小重叠（**帧像素行**）。低于它说明滚过头，对不上
         var minOverlapPx = 160
+        /// 单次长截图的时长上限（安全阀，用户忘了点完成）
+        var maxDuration: TimeInterval = 600
     }
 
     enum CaptureError: LocalizedError {
         case noFrames
-        case notEnoughOverlap
 
         var errorDescription: String? {
             switch self {
-            case .noFrames: return "未捕获到任何帧"
-            case .notEnoughOverlap: return "帧间无法匹配（内容滚动过快或无滚动效果）"
+            case .noFrames: return "未能抓取到选区画面"
             }
+        }
+    }
+
+    /// 拼接状态（控制浮窗的提示用）
+    enum Status {
+        /// 等待/正在滚动
+        case scrolling
+        /// 停稳的这一帧与已拼接的内容对不上（滚太快、中间断了，或页面内容变了）
+        case misaligned
+        /// 停稳的这一帧在已拼接内容的**上方**（滚回去了），往下滚即可继续
+        case backAbove
+    }
+
+    /// 停止标记：引擎跑在后台，控制器的 stop/cancel 在主线程——不读 MainActor 状态，
+    /// 用一把锁
+    final class StopFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+
+        var isSet: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return stopped
+        }
+
+        func set() {
+            lock.lock()
+            stopped = true
+            lock.unlock()
+        }
+
+        func reset() {
+            lock.lock()
+            stopped = false
+            lock.unlock()
         }
     }
 
     // MARK: - 主流程
 
-    /// 执行长截图：滚一步抓一帧直到 stopRequested 为真、到页底或到上限。
-    /// 只要拼出过 ≥2 帧就一直交付已有内容（中途抓不到/对不上 = 到底了）。
-    /// - expectedStepPx: 我们注入的那一步滚动量折成的帧像素行（点 × 屏幕缩放），
-    ///   只用于同分候选间的取舍
-    /// progress 回调（主线程）：拼接中的预览图 + 帧序号。
+    /// 执行长截图，直到 stopFlag 置位、帧数/时长到上限。只要抓到过一帧就交付
+    /// 已拼内容。progress / status 回调在主线程。
+    ///
+    /// 每一轮抓取，只要和已拼接的最后一帧不同就试配一次：滚动途中抓到的帧
+    /// 如果对得上就直接接上（慢速滚动不用停顿也能拼上）；对不上先不管，
+    /// 等画面停稳（连续几轮抓取相同）还没对上才提示用户滚回一点。
+    /// - capture: 抓帧来源，默认实时抓屏；测试时注入合成帧序列
     static func run(
         rect: CGRect,
-        expectedStepPx: Int?,
         config: Config = Config(),
-        stopRequested: @escaping () -> Bool,
-        progress: @escaping (NSImage, Int) -> Void
+        stopFlag: StopFlag,
+        capture: ((CGRect) async -> CGImage?)? = nil,
+        progress: @escaping (NSImage, Int) -> Void,
+        status: @escaping (Status) -> Void
     ) async throws -> NSImage {
+        let captureFrame: (CGRect) async -> CGImage? = capture ?? Self.captureFrame
         var frames: [CGImage] = []
         var offsets: [Int] = [] // 每帧在长图中的 y 位置（帧像素行）
-        var lastSignature: [[UInt32]]?
+        // 最后一张已拼接的帧 / 上一轮抓取 / 最近一张对不上的停稳帧 的行签名
+        var stitchedSignature: [[UInt32]]?
+        var previousCapture: [[UInt32]]?
+        var lastUnmatched: [[UInt32]]?
+        var sameStreak = 0 // 连续几轮抓取与上一轮相同（≥ 2 = 画面停稳）
+        var failures = 0
+        let started = Date()
 
-        while frames.count < config.maxFrames && !stopRequested() {
-            guard let frame = captureFrame(rect: rect) else {
-                if frames.isEmpty { throw CaptureError.noFrames }
-                break
-            }
-            guard let signature = rowSignatures(of: frame) else {
-                if frames.isEmpty { throw CaptureError.noFrames }
-                break
-            }
-            if let previous = lastSignature {
-                // 帧尺寸变了（窗口被改大小）= 没法再拼
-                guard signature.count == previous.count else { break }
-                // 画面没动 = 已到页底
-                guard !isSameFrame(previous: previous, next: signature),
-                      let offset = matchOffset(
-                        previous: previous, next: signature,
-                        minOverlap: config.minOverlapPx, expected: expectedStepPx
-                      )
-                else {
-                    if frames.isEmpty { throw CaptureError.notEnoughOverlap }
+        while !stopFlag.isSet,
+              frames.count < config.maxFrames,
+              Date().timeIntervalSince(started) < config.maxDuration {
+            if let frame = await captureFrame(rect),
+               let signature = rowSignatures(of: frame),
+               stitchedSignature == nil || signature.count == stitchedSignature?.count {
+                failures = 0
+                let sameAsPrevious = sameSignature(previous: previousCapture, next: signature)
+                sameStreak = sameAsPrevious ? sameStreak + 1 : 1
+
+                if let stitched = stitchedSignature {
+                    if isSameFrame(previous: stitched, next: signature) {
+                        // 回到了已拼接的位置：清掉「对不上」提示
+                        if lastUnmatched != nil {
+                            lastUnmatched = nil
+                            report(status, .scrolling)
+                        }
+                    } else if !sameSignature(previous: lastUnmatched, next: signature) {
+                        if let offset = matchOffset(
+                            previous: stitched, next: signature,
+                            minOverlap: config.minOverlapPx, expected: nil
+                        ) {
+                            frames.append(frame)
+                            offsets.append(offsets[offsets.count - 1] + offset)
+                            stitchedSignature = signature
+                            lastUnmatched = nil
+                            report(status, .scrolling)
+                            let snapshotFrames = frames
+                            let snapshotOffsets = offsets
+                            let preview = compose(frames: snapshotFrames, offsets: snapshotOffsets)
+                            let count = snapshotFrames.count
+                            await MainActor.run { progress(preview, count) }
+                        } else if sameStreak >= 2 {
+                            // 画面停稳了还对不上才提示：是滚到了已拼内容的上方（往回滚了），
+                            // 还是滚过头中间断了一段
+                            let above = matchOffset(
+                                previous: signature, next: stitched,
+                                minOverlap: config.minOverlapPx, expected: nil
+                            ) != nil
+                            lastUnmatched = signature
+                            report(status, above ? .backAbove : .misaligned)
+                        }
+                    }
+                } else {
+                    frames.append(frame)
+                    offsets.append(0)
+                    stitchedSignature = signature
+                    let snapshotFrames = frames
+                    let snapshotOffsets = offsets
+                    let preview = compose(frames: snapshotFrames, offsets: snapshotOffsets)
+                    let count = snapshotFrames.count
+                    await MainActor.run { progress(preview, count) }
+                }
+                previousCapture = signature
+            } else {
+                // 抓取失败 / 选区尺寸变了：稍后重试；一直抓不到再放弃
+                failures += 1
+                if failures > 50 {
+                    if frames.isEmpty { throw CaptureError.noFrames }
                     break
                 }
-                frames.append(frame)
-                offsets.append(offsets[offsets.count - 1] + offset)
-            } else {
-                frames.append(frame)
-                offsets.append(0)
-            }
-            lastSignature = signature
-
-            // 进度回调（主线程，预览；捕获不可变副本）
-            let snapshotFrames = frames
-            let snapshotOffsets = offsets
-            let preview = compose(frames: snapshotFrames, offsets: snapshotOffsets)
-            let count = snapshotFrames.count
-            await MainActor.run {
-                progress(preview, count)
             }
 
-            // 注入滚动
-            scroll(pixels: config.scrollPixels)
-            try? await Task.sleep(nanoseconds: UInt64(config.settleInterval) * 1000)
+            try? await Task.sleep(nanoseconds: UInt64(config.pollInterval) * 1000)
         }
 
         guard !frames.isEmpty else { throw CaptureError.noFrames }
         return compose(frames: frames, offsets: offsets)
     }
 
-    // MARK: - 滚动注入
-
-    private static func scroll(pixels: Int32) {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        guard let event = CGEvent(
-            scrollWheelEvent2Source: source,
-            units: .pixel,
-            wheelCount: 1,
-            wheel1: -pixels, // 负 = 向下
-            wheel2: 0,
-            wheel3: 0
-        ) else { return }
-        event.post(tap: .cghidEventTap)
+    private static func report(_ status: @escaping (Status) -> Void, _ value: Status) {
+        DispatchQueue.main.async { status(value) }
     }
 
-    // MARK: - 抓帧（screencapture CLI，区域）
+    /// 两份行签名是否表示同一画面（nil = 没有）
+    private static func sameSignature(previous a: [[UInt32]]?, next b: [[UInt32]]) -> Bool {
+        guard let a, a.count == b.count else { return false }
+        return isSameFrame(previous: a, next: b)
+    }
 
-    private static func captureFrame(rect: CGRect) -> CGImage? {
+    // MARK: - 抓帧
+
+    /// 选区实时单帧（原生像素）。首选 ScreenCaptureKit 一次性抓取（异步、几十毫秒，
+    /// 且不包含本 app 的窗口——控制浮窗不会被拍进去），抓不到退 screencapture CLI
+    private static func captureFrame(rect: CGRect) async -> CGImage? {
+        if let image = await CaptureEngine.captureRegion(rect: rect) {
+            return image
+        }
+        return captureFrameCLI(rect: rect)
+    }
+
+    private static func captureFrameCLI(rect: CGRect) -> CGImage? {
         guard let mainFrame = NSScreen.screens.first?.frame else { return nil }
         let topY = mainFrame.maxY - (rect.origin.y + rect.height)
         let rectText = "\(Int(rect.minX)),\(Int(topY)),\(Int(rect.width)),\(Int(rect.height))"
@@ -198,7 +271,7 @@ enum ScrollCaptureEngine {
         return highest - lowest <= 30
     }
 
-    /// 画面没动（已到页底时注入滚动无效，下一帧与上一帧相同）
+    /// 画面没动（两张的采样行几乎全部相同）
     private static func isSameFrame(previous: [[UInt32]], next: [[UInt32]]) -> Bool {
         let height = min(previous.count, next.count)
         guard height > 0 else { return false }
@@ -258,7 +331,6 @@ enum ScrollCaptureEngine {
                 expectedCompared = compared
             }
             let score = Double(matched) / Double(max(compared, 1))
-            // 同分时偏向「我们注入的那一步滚动量」：整段留白处哪个偏移都像匹配上；
             // 对上了实际内容的候选优先于只对上纯色行的候选（重叠越短，纯色行靠
             // 概率也能凑出高分）
             let bonus = matchedContent >= 3 ? 0.5 : 0
@@ -274,9 +346,9 @@ enum ScrollCaptureEngine {
 
         guard bestScore >= 0.8 else { return nil }
         if bestMatched >= 3 { return bestOffset }
-        // 没对上任何有内容的行：只有「注入量那个偏移上」重叠区本来就几乎全是纯色
-        //（整段留白）时，才拿注入的滚动量当答案——别的偏移上碰巧全是纯色不算数
-        //（重叠一短，靠概率也能凑出来）；有内容却对不上 = 滚过头/换了页面，不硬拼
+        // 没对上任何有内容的行：只有重叠区本来就几乎全是纯色（整段留白）时，
+        // 才拿注入的滚动量当答案——别的偏移上碰巧全是纯色不算数；有内容却
+        // 对不上 = 滚过头/换了页面，不硬拼
         guard let expected, expectedContent >= 0, expectedContent * 20 <= expectedCompared else { return nil }
         return expected
     }

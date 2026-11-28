@@ -337,8 +337,9 @@ final class ScreenshotModule: AppModule {
             completion(nil)
             return
         }
-        // 编辑器还开着：先收掉（防止编辑器+遮罩叠加）
+        // 编辑器还开着、长截图还在进行：先收掉（防止编辑器+遮罩叠加）
         dismissEditor()
+        ScrollCaptureController.shared.cancel()
         // 面板是自家庄窗口，CG 冻结路径不排除本 app——不藏会拍进画面
         LauncherModule.shared.setPanelVisibleForCapture(false)
         selectionController.begin { result in
@@ -368,8 +369,9 @@ final class ScreenshotModule: AppModule {
         }
         // 授权在运行中完成的：macOS 要求重启才生效，弹窗一键重启
         guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
-        // 编辑器还开着：先收掉（防止新旧编辑器+遮罩叠加）
+        // 编辑器还开着、长截图还在进行：都先收掉（防止新旧编辑器+遮罩叠加）
         dismissEditor()
+        ScrollCaptureController.shared.cancel()
         // 历史窗口不隐藏不挪层（截图全程保持原样；见
         // ShotHistoryPanelController 头注释——隐藏/恢复逻辑正是沉底来源）
         // 选区遮罩的收场由 SelectionController 在确认/取消时统一完成
@@ -523,6 +525,12 @@ final class ScreenshotModule: AppModule {
                     NSEvent.removeMonitor(monitor)
                     self?.gapEscMonitor = nil
                 }
+            },
+            onScrollCapture: { [weak self] rect in
+                self?.scrollCapture(rect: rect)
+            },
+            onRecord: { rect in
+                RecordingController.shared.start(rect: rect)
             }
         )
         let hosting = EditorHostingView(rootView: contentView)
@@ -598,6 +606,7 @@ final class ScreenshotModule: AppModule {
         }
         guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         dismissEditor()
+        ScrollCaptureController.shared.cancel()
         selectionController.begin { [weak self] result in
             guard let self else { return }
             switch result {
@@ -724,7 +733,7 @@ final class ScreenshotModule: AppModule {
         showHistory()
     }
 
-    // MARK: - 滚动长截图（复用步骤1+2 选区）
+    // MARK: - 滚动长截图（命令/菜单入口：先选区；编辑器工具栏直接给当前选区）
 
     func startScrollCapture() {
         guard PermissionManager.shared.ensure([.screenRecording]) else {
@@ -733,6 +742,7 @@ final class ScreenshotModule: AppModule {
         }
         guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         dismissEditor()
+        ScrollCaptureController.shared.cancel()
         selectionController.begin { [weak self] result in
             guard let self else { return }
             switch result {
@@ -740,10 +750,16 @@ final class ScreenshotModule: AppModule {
                 self.reportCaptureFailure(error)
             case .success(let shot):
                 // 遮罩已由 SelectionController 确认时收场（拼接内容不带遮罩）
-                ScrollCaptureController.shared.start(rect: shot.rect) { finalImage in
-                    self.openEditor(shot: Self.longShotRect(image: finalImage, selection: shot.rect))
-                }
+                self.scrollCapture(rect: shot.rect)
             }
+        }
+    }
+
+    /// 对已确定的选区做滚动长截图：用户自己滚动页面，引擎自动拼接；拼好的长图
+    /// 再进编辑器（按成图点尺寸给 rect，见 longShotRect）
+    private func scrollCapture(rect: CGRect) {
+        ScrollCaptureController.shared.start(rect: rect) { [weak self] finalImage in
+            self?.openEditor(shot: Self.longShotRect(image: finalImage, selection: rect))
         }
     }
 
@@ -789,6 +805,7 @@ final class ScreenshotModule: AppModule {
         }
         guard PermissionManager.shared.gateScreenRecordingEffectiveness() else { return }
         dismissEditor()
+        ScrollCaptureController.shared.cancel()
         selectionController.begin { [weak self] result in
             guard let self else { return }
             switch result {

@@ -168,6 +168,16 @@ enum CaptureEngine {
         return image
     }
 
+    /// 选区实时单帧：只走 ScreenCaptureKit 一次性抓取（不裁冻结帧、不走 CLI
+    /// 兜底，也不做刘海填充），长截图轮询用——几十毫秒一帧，且不包含本 app
+    /// 的窗口（控制浮窗不会被拍进去）。抓不到返回 nil，由调用方重试或兜底
+    static func captureRegion(rect: CGRect) async -> CGImage? {
+        guard let (filter, config) = streamSetup(for: rect),
+              let captured = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        else { return nil }
+        return colorMatched(captured, rect: rect)
+    }
+
     /// 从冻结帧裁剪选区（选区完全在某屏内时可用；否则返回 nil 走实时抓取）
     private static func frozenCrop(
         rect: CGRect,

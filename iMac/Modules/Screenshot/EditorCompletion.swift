@@ -361,6 +361,39 @@ extension ScreenshotEditorView {
         LiveTextPanelController.shared.show(image: image, screenRect: screenRect, above: window)
     }
 
+    // MARK: - 从编辑器发起长截图 / 录屏
+
+    /// 当前选区（SwiftUI 全局、左上原点）→ AppKit 全局（左下原点）
+    private var regionRectAppKit: CGRect {
+        let mainMaxY = (NSScreen.screens ?? []).first?.frame.maxY ?? 0
+        return CGRect(
+            x: regionRect.minX,
+            y: mainMaxY - regionRect.maxY,
+            width: regionRect.width,
+            height: regionRect.height
+        )
+    }
+
+    /// 长截图：当前选区就是要滚动拼接的区域（可先在编辑器里拖/拉调好）。
+    /// 先结束这次截图——编辑器盖满全屏，不收掉就抓不到页面；标注不保留，
+    /// 拼好的长图再进编辑器
+    func scrollCaptureAction() {
+        guard !isCompleting else { return }
+        isCompleting = true
+        let rect = regionRectAppKit
+        onDismiss()
+        onScrollCapture?(rect)
+    }
+
+    /// 录屏：录制当前选区（含系统声音）。同样先结束这次截图
+    func recordAction() {
+        guard !isCompleting else { return }
+        isCompleting = true
+        let rect = regionRectAppKit
+        onDismiss()
+        onRecord?(rect)
+    }
+
     /// 退出图内取词态（关闭浮层，保留截图编辑器与已有标注）
     func exitOCRAction() {
         LiveTextPanelController.shared.dismiss()

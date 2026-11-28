@@ -128,6 +128,10 @@ struct ScreenshotEditorView: View {
     /// 键盘监控就绪回调：模块用它撤掉"编辑器出现前"的临时 Esc 监控
     /// （覆盖选区确认→onAppear 之间的空窗，期间 Esc 也能退出）
     var onKeyboardReady: (() -> Void)? = nil
+    /// 从编辑器发起长截图 / 录屏（截图热键一个入口覆盖两个功能）。
+    /// 参数 = 当前选区，AppKit 全局坐标（左下原点）
+    var onScrollCapture: ((CGRect) -> Void)? = nil
+    var onRecord: ((CGRect) -> Void)? = nil
 
     /// 工具栏中心（窗口坐标，y 向下）。Snipaste 式贴选区右下角，且**不遮选区
     /// 内容**，按优先级找位置：

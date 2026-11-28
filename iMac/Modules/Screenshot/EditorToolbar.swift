@@ -47,6 +47,19 @@ extension ScreenshotEditorView {
 
             groupDivider
 
+            // 长截图 / 录屏：截图热键一个入口覆盖两个功能——选区（可先在编辑器里
+            // 调整）确定后从这里发起，不必另记入口
+            toolGroup {
+                toolbarIcon("arrow.down.doc", help: "长截图 · 滚动拼接当前区域，拼完回到编辑器") {
+                    scrollCaptureAction()
+                }
+                toolbarIcon("record.circle", help: "录屏 · 录制当前区域（含系统声音）") {
+                    recordAction()
+                }
+            }
+
+            groupDivider
+
             // 动作组（纯图标，hover 即时提示；复制在最末=最高频动作）
             toolGroup {
                 toolbarIcon("square.and.arrow.down", help: "保存（PNG / JPEG）(⌘S)") {
