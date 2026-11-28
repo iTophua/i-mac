@@ -172,6 +172,10 @@ final class ScreenshotModule: AppModule {
             ("screenshot.debugrecord", "录屏自检（引擎）", { Self.debugRecordSmokeTest(region: false) }),
             // 走完整控制流程：边框 + 停止胶囊 + 完成窗（2.5 秒后自动丢弃收窗）
             ("screenshot.debugrecordregion", "录屏自检（区域全流程）", { Self.debugRecordSmokeTest(region: true) }),
+            // 长截图自动滚动自检：对 defaults 里指定的矩形（debug.scrollRect = "x,y,w,h"，
+            // AppKit 坐标，须是**别的进程**的窗口——本 app 的窗口抓不到）走引擎 +
+            // 真实滚轮注入，不弹浮窗/编辑器，结果写日志后丢弃
+            ("screenshot.debugscroll", "长截图自检（自动滚动）", { Self.debugScrollSmokeTest() }),
         ]
         for (id, title, action) in debugCommands {
             CommandRegistry.shared.register(
@@ -294,10 +298,52 @@ final class ScreenshotModule: AppModule {
         #if DEBUG
         CommandRegistry.shared.unregister(id: "screenshot.debugrecord")
         CommandRegistry.shared.unregister(id: "screenshot.debugrecordregion")
+        CommandRegistry.shared.unregister(id: "screenshot.debugscroll")
         #endif
     }
 
     #if DEBUG
+    /// 长截图自动滚动自检（见命令注册处）。光标会被挪到目标矩形中间几秒
+    static func debugScrollSmokeTest() {
+        let raw = UserDefaults.standard.string(forKey: "debug.scrollRect") ?? ""
+        let parts = raw.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 4 else {
+            shotLog("长截图自检：debug.scrollRect 没设成 x,y,w,h（\(raw)）")
+            return
+        }
+        let rect = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+        Task { @MainActor in
+            let granted = PermissionManager.checkAccessibility()
+            shotLog("长截图自检：开始 rect=\(raw) 辅助功能=\(granted)")
+            guard granted else {
+                shotLog("长截图自检：没有辅助功能授权，发不了滚轮事件")
+                return
+            }
+            let scroller = ScrollScroller(rect: rect)
+            let stopFlag = ScrollCaptureEngine.StopFlag()
+            var config = ScrollCaptureEngine.Config()
+            config.maxDuration = 12
+            let started = Date()
+            do {
+                let image = try await ScrollCaptureEngine.run(
+                    rect: rect, config: config, stopFlag: stopFlag,
+                    scroll: { points in await scroller.scroll(by: points) },
+                    progress: { _, count in shotLog("长截图自检：进度 \(count) 帧") },
+                    status: { value in shotLog("长截图自检：状态 \(value)") }
+                )
+                shotLog("长截图自检：完成 \(Int(image.size.width))×\(Int(image.size.height))px 用时 \(String(format: "%.1f", Date().timeIntervalSince(started)))s（结果丢弃）")
+                if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    try? FileManager.default.createDirectory(atPath: "/tmp/imac-scroll-debug", withIntermediateDirectories: true)
+                    try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: "/tmp/imac-scroll-debug/selftest.png"))
+                }
+            } catch {
+                shotLog("长截图自检：失败 \(error.localizedDescription)")
+            }
+            scroller.restoreCursor()
+        }
+    }
+
     static func debugRecordSmokeTest(region: Bool) {
         Task { @MainActor in
             if region {
@@ -314,7 +360,7 @@ final class ScreenshotModule: AppModule {
                 RecordingController.shared.stop()
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 let pendingName = RecordingController.shared.pendingURL?.lastPathComponent ?? "nil"
-                shotLog("录屏自检：处理窗状态 pendingURL=\(pendingName)")
+                shotLog("录屏自检：处理窗状态 pendingURL=\(pendingName) 说明=\(RecordingController.shared.savedMessage ?? "无")")
                 // 「裁剪并保存」的第一步（导出）也走一遍
                 if let url = RecordingController.shared.pendingURL {
                     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("imac-debug-trim.mp4")
@@ -341,10 +387,11 @@ final class ScreenshotModule: AppModule {
             }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             do {
-                let url = try await ScreenRecorder.shared.stop()
+                let recording = try await ScreenRecorder.shared.stop()
+                let url = recording.url
                 let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? -1
                 let duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? -1
-                shotLog("录屏自检：stop 成功 \(size) 字节 时长=\(String(format: "%.2f", duration))s（文件随即删除）")
+                shotLog("录屏自检：stop 成功 \(size) 字节 时长=\(String(format: "%.2f", duration))s 说明=\(recording.note ?? "无")（文件随即删除）")
                 try? FileManager.default.removeItem(at: url)
             } catch {
                 shotLog("录屏自检：stop 失败 \(error.localizedDescription)")
@@ -479,6 +526,28 @@ final class ScreenshotModule: AppModule {
 
     // MARK: - 步骤3+4+5：编辑器（工具栏自动出现 → 工具标注 → 完成退出）
 
+    /// 编辑器画布的位置（AppKit 全局坐标）。原大放得下就原位原样（1:1 还原，见
+    /// openEditor）；放不下的（贴图重开、长截图的长图）等比缩小，以选区为中心摆，
+    /// 并收回可视区——顶部让开菜单栏，底部给工具栏留出一行（它优先摆在选区下方
+    /// 外侧，才不会压住画面）。此前仍按原 rect 的原点摆缩小后的画布，长图顶部
+    /// 整段跑到屏幕外：用户拖上下沿裁剪时，框选的根本不是看到的那一段
+    static func canvasRect(for rect: CGRect, fitScale: CGFloat, on screen: NSScreen) -> CGRect {
+        guard fitScale < 1 else { return rect }
+        let visible = screen.visibleFrame
+        let top = visible.maxY - 8
+        let bottom = max(visible.minY, screen.frame.minY + 86) + 8
+        let scale = min(
+            fitScale,
+            (visible.width - 16) / max(rect.width, 1),
+            max(60, top - bottom) / max(rect.height, 1)
+        )
+        let size = CGSize(width: max(60, rect.width * scale), height: max(60, rect.height * scale))
+        var origin = CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+        origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - 8 - size.width)
+        origin.y = min(max(origin.y, bottom), top - size.height)
+        return CGRect(origin: origin, size: size)
+    }
+
     /// 收掉当前编辑器并还原 app 形态。所有「编辑器还开着」的出口统一走这里：
     /// 完成/退出（onDismiss）、空窗期 Esc、开始新会话（截图/快速保存/插件取图/
     /// 录屏/长截图）、停用模块。只 orderOut 不够——窗口要真正释放（见
@@ -540,13 +609,17 @@ final class ScreenshotModule: AppModule {
             shotLog("editor 新建窗口（无选区会话可接管）")
         }
 
-        // 画布初始显示 rect（SwiftUI 全局左上原点）：原选区位置
+        // 画布初始显示 rect（SwiftUI 全局左上原点）：原选区位置；缩小显示的
+        // 以选区为中心摆，并收回可视区——此前仍用原 rect 的原点摆缩小后的
+        // 画布，长图的顶部整段跑到屏幕外（用户拖上下沿裁剪时框选的根本不是
+        // 看到的那一段）
         let mainMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        let canvas = Self.canvasRect(for: shot.rect, fitScale: fitScale, on: screen)
         let initialCanvas = CGRect(
-            x: shot.rect.minX,
-            y: mainMaxY - shot.rect.maxY,
-            width: shot.rect.width * fitScale,
-            height: shot.rect.height * fitScale
+            x: canvas.minX,
+            y: mainMaxY - canvas.maxY,
+            width: canvas.width,
+            height: canvas.height
         )
         // 窗口在 SwiftUI 全局坐标的原点（窗口=屏 frame，恒定不动）
         let windowSwiftOrigin = CGPoint(
@@ -847,32 +920,17 @@ final class ScreenshotModule: AppModule {
         }
     }
 
-    /// 长截图成图进编辑器时的 rect：拼接图远高于原选区，尺寸必须按成图的
-    /// **点尺寸**（像素 ÷ 选区所在屏缩放）给——此前沿用原选区 rect，整张长图
-    /// 被压扁塞进原选区框里。openEditor 会按屏等比缩小放不下的部分，这里让
-    /// 缩小后的画布以选区中心为中心、整体留在屏内（贴着选区顶边摆会被屏底截掉）
+    /// 长截图成图进编辑器时的 rect：按成图的**点尺寸**（像素 ÷ 选区所在屏缩放）、
+    /// 以选区为中心。尺寸远大于选区，放不进屏——由 openEditor 等比缩小并收回
+    /// 可视区内（见 fitCanvas）
     static func longShotRect(image: NSImage, selection: CGRect) -> SelectionController.CapturedShot {
         let screen = (NSScreen.screens ?? []).first { $0.frame.contains(selection) }
-            ?? ScreenPicker.preferred()
         let scale = max(1, screen?.backingScaleFactor ?? 2)
         let size = CGSize(width: image.size.width / scale, height: image.size.height / scale)
-        guard let screen, size.width > 0, size.height > 0 else {
-            return SelectionController.CapturedShot(image: image, rect: CGRect(origin: selection.origin, size: size))
-        }
-        let fit = min(1, screen.frame.width / size.width, screen.frame.height / size.height)
-        let fitted = CGSize(width: size.width * fit, height: size.height * fit)
-        let center = CGPoint(
-            x: min(max(selection.midX, screen.frame.minX + fitted.width / 2), screen.frame.maxX - fitted.width / 2),
-            y: min(max(selection.midY, screen.frame.minY + fitted.height / 2), screen.frame.maxY - fitted.height / 2)
-        )
+        let center = CGPoint(x: selection.midX, y: selection.midY)
         return SelectionController.CapturedShot(
             image: image,
-            rect: CGRect(
-                x: center.x - size.width / 2,
-                y: center.y - size.height / 2,
-                width: size.width,
-                height: size.height
-            )
+            rect: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
         )
     }
 

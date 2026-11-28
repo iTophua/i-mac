@@ -9,7 +9,7 @@ final class RecordingController: ObservableObject {
 
     private var panel: NSPanel?
     /// 录制期间常驻在录区四周的边框
-    private let regionBorder = RecordingRegionBorder()
+    private let regionBorder = CaptureRegionBorder(color: .systemRed)
     @ObservedObject private var recorder = ScreenRecorder.shared
 
     /// 停止后的处理 sheet 状态
@@ -59,13 +59,22 @@ final class RecordingController: ObservableObject {
         guard ScreenRecorder.shared.phase == .recording else { return }
         Task {
             do {
-                let url = try await ScreenRecorder.shared.stop()
+                let recording = try await ScreenRecorder.shared.stop()
+                let url = recording.url
                 pendingURL = url
                 pendingDuration = 0
                 trimStart = 0
                 trimEnd = 0
-                // 上一段的「已取消/裁剪失败」不带进下一段的处理窗
-                savedMessage = interruption.map { "录制中断：\($0)。已录到的部分如下" }
+                // 上一段的「已取消/裁剪失败」不带进下一段的处理窗。流被中断、
+                // 录制中途写入出错（只剩后半段）都在这里说明
+                var notes = [String]()
+                if let interruption {
+                    notes.append("录制中断：\(interruption)。已录到的部分如下")
+                }
+                if let note = recording.note {
+                    notes.append(note)
+                }
+                savedMessage = notes.first
                 // 读取时长
                 if let duration = try? await AVURLAsset(url: url).load(.duration).seconds {
                     pendingDuration = duration
@@ -240,69 +249,6 @@ final class RecordingController: ObservableObject {
         }
         pendingURL = nil
         sheetWindow?.orderOut(nil)
-    }
-}
-
-/// 录制区域边框：录制期间一直描在选区四周，标明正在录的范围。
-/// 不响应鼠标（录区内的内容照常操作）、不抢 key、不进画面（sharingType = .none）
-@MainActor
-private final class RecordingRegionBorder {
-    private var panel: NSPanel?
-
-    func show(for rect: CGRect) {
-        let panel = self.panel ?? makePanel()
-        self.panel = panel
-        // 窗口比录区各边宽 3pt：边线整条画在录区**外侧**，不压内容
-        panel.setFrame(rect.insetBy(dx: -3, dy: -3), display: false)
-        panel.orderFrontRegardless()
-    }
-
-    func hide() {
-        panel?.orderOut(nil)
-    }
-
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(
-            contentRect: .zero,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.isReleasedWhenClosed = false
-        panel.sharingType = .none
-        panel.animationBehavior = .none
-        panel.contentView = RecordingBorderView()
-        return panel
-    }
-}
-
-/// 边框自绘：外圈半透明深色晕 + 内圈红——深浅背景上都看得清
-private final class RecordingBorderView: NSView {
-    override var isOpaque: Bool { false }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let halo = NSBezierPath(
-            roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 3, yRadius: 3
-        )
-        halo.lineWidth = 3
-        NSColor.black.withAlphaComponent(0.35).setStroke()
-        halo.stroke()
-
-        let line = NSBezierPath(
-            roundedRect: bounds.insetBy(dx: 1.25, dy: 1.25), xRadius: 3, yRadius: 3
-        )
-        line.lineWidth = 2
-        NSColor.systemRed.setStroke()
-        line.stroke()
     }
 }
 

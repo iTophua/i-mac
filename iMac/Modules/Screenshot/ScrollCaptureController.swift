@@ -1,16 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// 长截图控制浮窗：用户自己滚动页面，引擎自动拼接；实时预览 + 帧数 + 完成/取消。
-/// 完成后把长图交给调用方（进编辑器）。
+/// 长截图控制浮窗 + 会话编排：自动滚动（默认）或手动滚动，引擎拼接；实时预览 +
+/// 帧数 + 完成/取消。完成后把长图交给调用方（进编辑器）。
 @MainActor
 final class ScrollCaptureController: ObservableObject {
     static let shared = ScrollCaptureController()
 
     private var panel: NSPanel?
+    /// 滚动期间常驻在选区四周的边框（录屏是红色，这里用蓝色区分）
+    private let regionBorder = CaptureRegionBorder(color: .systemBlue)
     @Published private(set) var previewImage: NSImage?
     @Published private(set) var frameCount = 0
     @Published private(set) var status: ScrollCaptureEngine.Status = .scrolling
+    /// 自动滚动是否可用（往系统里发合成滚轮事件需要「辅助功能」授权）
+    @Published private(set) var autoAvailable = false
     @Published private(set) var running = false
 
     /// 本轮的停止标记（每轮一个新对象：被顶掉的旧轮次拿着自己那个已置位的标记
@@ -18,6 +22,9 @@ final class ScrollCaptureController: ObservableObject {
     private var stopFlag = ScrollCaptureEngine.StopFlag()
     /// 会话代次：被新一轮顶掉的旧轮次，收尾时结果作废
     private var generation = 0
+    private var scroller: ScrollScroller?
+    /// Esc = 完成（浮窗是不激活 app 的面板，拿不到键盘焦点，走事件监听）
+    private var escMonitors: [Any] = []
 
     private init() {}
 
@@ -37,7 +44,15 @@ final class ScrollCaptureController: ObservableObject {
         frameCount = 0
         previewImage = nil
         status = .scrolling
+        // 自动滚动要往系统里发合成滚轮事件，需要「辅助功能」授权；没有就申请一次，
+        // 这次先走手动（用户自己滚）
+        autoAvailable = PermissionManager.shared.ensure([.accessibility])
+        let scroller = autoAvailable ? ScrollScroller(rect: rect) : nil
+        self.scroller = scroller
+        regionBorder.show(for: rect)
         showPanel(avoiding: rect)
+        installEscMonitor()
+        shotLog("长截图：开始 rect=\(Int(rect.width))×\(Int(rect.height)) 自动=\(autoAvailable)")
 
         Task {
             let outcome: Result<NSImage, Error>
@@ -45,12 +60,14 @@ final class ScrollCaptureController: ObservableObject {
                 let image = try await ScrollCaptureEngine.run(
                     rect: rect,
                     stopFlag: stopFlag,
-                    progress: { [weak self] preview, count in
-                        self?.previewImage = preview
-                        self?.frameCount = count
+                    scroll: scroller.map { scroller in { points in await scroller.scroll(by: points) } },
+                    progress: { preview, count in
+                        // 单例，常驻：这里直接持强引用（外面 Task 里的 self 也是强引用）
+                        self.previewImage = preview
+                        self.frameCount = count
                     },
-                    status: { [weak self] value in
-                        self?.status = value
+                    status: { value in
+                        self.status = value
                     }
                 )
                 outcome = .success(image)
@@ -62,8 +79,10 @@ final class ScrollCaptureController: ObservableObject {
             finish()
             switch outcome {
             case .success(let image):
+                shotLog("长截图：完成 \(Int(image.size.width))×\(Int(image.size.height))px \(frameCount) 帧")
                 onDone(image)
             case .failure(let error):
+                shotLog("长截图：失败 \(error.localizedDescription)")
                 let alert = NSAlert()
                 alert.messageText = "长截图失败"
                 alert.informativeText = error.localizedDescription
@@ -72,7 +91,7 @@ final class ScrollCaptureController: ObservableObject {
         }
     }
 
-    /// 完成：停止拼接，交付已有内容
+    /// 完成：停止拼接，交付已有内容（到底自动收尾 / 用户点完成 / Esc）
     func stop() {
         stopFlag.set()
     }
@@ -83,30 +102,57 @@ final class ScrollCaptureController: ObservableObject {
         generation += 1
         running = false
         stopFlag.set()
-        hidePanel()
+        finish()
     }
 
     private func finish() {
         hidePanel()
+        regionBorder.hide()
+        removeEscMonitor()
+        scroller?.restoreCursor()
+        scroller = nil
         running = false
+    }
+
+    // MARK: - 键盘
+
+    private func installEscMonitor() {
+        removeEscMonitor()
+        let handler: (NSEvent) -> NSEvent? = { event in
+            guard event.keyCode == 53 else { return event }
+            shotLog("长截图：Esc 完成")
+            ScrollCaptureController.shared.stop()
+            return nil
+        }
+        escMonitors = [
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: handler),
+            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+                if event.keyCode == 53 {
+                    shotLog("长截图：Esc 完成")
+                    Task { @MainActor in ScrollCaptureController.shared.stop() }
+                }
+            },
+        ].compactMap { $0 }
+    }
+
+    private func removeEscMonitor() {
+        for monitor in escMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        escMonitors = []
     }
 
     // MARK: - 控制浮窗
 
     private func showPanel(avoiding rect: CGRect) {
         if panel == nil {
-            // 窗口 = 内容尺寸 + 四周投影余量（各 DS.compactShadow.margin）：
-            // panelChrome 的自绘投影由窗口矩形裁剪，窗口紧贴内容时投影被切成
-            // 一圈硬边（启动台 LauncherPanelView 同款做法）
-            let margin = DS.compactShadow.margin
+            // 窗口 = 内容尺寸，不留透明余量；投影交给系统窗口阴影（按窗口形状
+            // 画在窗口外）。此前留 margin 余量 + 视图自绘投影：自绘投影被窗口
+            // 矩形裁剪，四个圆角外填满被切的投影，看上去就是四个直角（用户报
+            // 「预览浮窗直角」）
             let content = ScrollCaptureControlView.contentSize
             let panel = NSPanel(
-                contentRect: NSRect(
-                    x: 0,
-                    y: 0,
-                    width: content.width + margin * 2,
-                    height: content.height + margin * 2
-                ),
+                contentRect: NSRect(origin: .zero, size: content),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -116,8 +162,7 @@ final class ScrollCaptureController: ObservableObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            // 投影交给 panelChrome(.compact) 自绘，窗口阴影关闭避免叠加
-            panel.hasShadow = false
+            panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             // 控制浮窗不进画面：SCK 抓帧本来就排除本 app 的窗口，这里兜住 CLI 抓帧
             panel.sharingType = .none
@@ -125,7 +170,7 @@ final class ScrollCaptureController: ObservableObject {
             panel.contentView = EditorHostingView(rootView: ScrollCaptureControlView(controller: self))
             self.panel = panel
         }
-        // 放到不压住选区的角上——用户要把鼠标放在选区内容上滚动。四个角依次试，
+        // 放到不压住选区的角上（选区里的页面要留给光标去滚）。四个角依次试，
         // 都压住（选区几乎占满屏）就放右上
         if let screen = (NSScreen.screens ?? []).first(where: { $0.frame.contains(rect) }) ?? ScreenPicker.preferred() {
             let visible = screen.visibleFrame
@@ -150,10 +195,59 @@ final class ScrollCaptureController: ObservableObject {
     }
 }
 
+/// 自动滚动的执行器：把光标挪到选区中间，发合成滚轮事件——目标窗口 = 光标下的
+/// 那个，和真人滚动同一条路（直接发给进程的话，各家应用对「滚给谁」的处理
+/// 不一样）。每一步都先确认光标还在原处：被用户挪走了就交还控制权（返回 false）
+@MainActor
+final class ScrollScroller {
+    /// 选区正中（AppKit 全局坐标）
+    private let anchor: CGPoint
+    /// 开始时光标所在的位置，结束后放回去
+    private let originalLocation: CGPoint
+    private var warped = false
+    private let source = CGEventSource(stateID: .combinedSessionState)
+
+    init(rect: CGRect) {
+        anchor = CGPoint(x: rect.midX, y: rect.midY)
+        originalLocation = NSEvent.mouseLocation
+    }
+
+    /// 滚一步（点，正值 = 往下翻）。返回 false = 鼠标被用户挪走了
+    func scroll(by points: CGFloat) async -> Bool {
+        // 光标不在我们放的位置 = 用户在用鼠标，不再跟用户抢
+        if warped, hypot(NSEvent.mouseLocation.x - anchor.x, NSEvent.mouseLocation.y - anchor.y) > 12 { return false }
+        warped = true
+        warp(to: anchor)
+        // 一串小步滚动更像真人：平滑滚动、懒加载都跟得上，也不容易一步滚过头
+        let chunks = max(1, Int((abs(points) / 160).rounded(.up)))
+        let each = points / CGFloat(chunks)
+        for _ in 0..<chunks {
+            guard let event = CGEvent(
+                scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1,
+                wheel1: Int32((-each).rounded()), wheel2: 0, wheel3: 0
+            ) else { return true }
+            event.post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 12_000_000)
+        }
+        return true
+    }
+
+    /// 把光标放回原处（没接管过就不动）
+    func restoreCursor() {
+        guard warped else { return }
+        warp(to: originalLocation)
+    }
+
+    private func warp(to appKitPoint: CGPoint) {
+        // CoreGraphics 的全局坐标原点在主屏左上、y 向下
+        let mainMaxY = (NSScreen.screens ?? []).first?.frame.maxY ?? 0
+        CGWarpMouseCursorPosition(CGPoint(x: appKitPoint.x, y: mainMaxY - appKitPoint.y))
+    }
+}
+
 /// 控制浮窗视图：预览 + 帧数 + 状态提示 + 完成/取消
 private struct ScrollCaptureControlView: View {
-    /// 内容尺寸（固定）。窗口 = 本尺寸 + 四周各 DS.compactShadow.margin
-    /// 的投影余量，见 ScrollCaptureController.showPanel
+    /// 内容尺寸（固定），也是窗口尺寸，见 ScrollCaptureController.showPanel
     static let contentSize = CGSize(width: 220, height: 356)
 
     @ObservedObject var controller: ScrollCaptureController
@@ -161,7 +255,7 @@ private struct ScrollCaptureControlView: View {
     var body: some View {
         VStack(spacing: DS.Space.s2) {
             HStack {
-                Label("长截图", systemImage: "arrow.down.doc")
+                Label("长截图", systemImage: "arrow.up.arrow.down")
                     .font(.caption.bold())
                 Spacer()
                 Text("\(controller.frameCount) 帧")
@@ -214,20 +308,24 @@ private struct ScrollCaptureControlView: View {
         }
         .padding(DS.Space.s3)
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
-        // 投影余量：无边框窗口裁掉一切出界绘制，紧凑投影需要四周各
-        // DS.compactShadow.margin 才不被切边（窗口 contentRect 已同步）
-        .padding(DS.compactShadow.margin)
-        .panelChrome(.compact)
+        // 投影走宿主窗口的系统阴影：视图自绘的投影会被无边框窗口裁成直角
+        .panelChrome(.host)
     }
 
     private var hint: String {
         switch controller.status {
-        case .scrolling:
-            controller.frameCount <= 1 ? "滚动选区里的页面，自动拼接" : "继续滚动，拼完点「完成」"
         case .misaligned:
-            "内容接不上：滚太快了，往回滚一点再慢慢往下"
+            "内容接不上了：往回滚一点再慢慢往下，或点「完成」"
         case .backAbove:
             "滚到已拼接内容的上方了，往下滚动即可"
+        case .autoInactive:
+            "这个页面没响应自动滚动：手动往下滚，拼完点「完成」"
+        case .autoStopped:
+            "已停止自动滚动：可以手动往下滚，拼完点「完成」"
+        case .scrolling:
+            controller.autoAvailable
+                ? "自动滚动中 · 到底自动结束，可随时点「完成」"
+                : "自动滚动需要「辅助功能」权限，可先手动滚动；拼完点「完成」"
         }
     }
 }

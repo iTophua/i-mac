@@ -85,12 +85,24 @@ extension ScreenshotEditorView {
         } else {
             base = frozenImage
         }
-        return AnnotationExporter.render(
+        let rendered = AnnotationExporter.render(
             base: base,
             annotations: viewModel.annotations,
             cornerRadius: preRadius,
             basePixelSize: basePixels
         )
+        // 画布是缩小显示的（长截图的长图放不进屏）：标注照画布的比例画（所见即
+        // 所得），但成图的点尺寸要还原成「像素 ÷ 屏缩放」——否则 1714px 宽的图
+        // 顶着 564pt 的尺寸，按点显示的应用里只有该有的一半多一点大
+        let displayScale = (NSScreen.screens ?? []).first { $0.frame.intersects(regionRectAppKit) }?.backingScaleFactor ?? 2
+        if let cropped = basePixels, abs(scaleX - displayScale) > 0.01 {
+            let natural = CGSize(width: cropped.width / displayScale, height: cropped.height / displayScale)
+            rendered.size = natural
+            for representation in rendered.representations {
+                representation.size = natural
+            }
+        }
+        return rendered
     }
 
     /// 导出用成图：美化开 → 渐变背景 + 边距 + 圆角 + 阴影合成（D1）。
