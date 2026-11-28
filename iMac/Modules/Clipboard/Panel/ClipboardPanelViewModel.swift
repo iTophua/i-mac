@@ -35,9 +35,13 @@ final class ClipboardPanelViewModel: ObservableObject {
     private let monitor: ClipboardMonitor
     private var cancellables: Set<AnyCancellable> = []
     private var reloadTask: Task<Void, Never>?
-    /// 打开面板后的首次载入只定位一次（见 applyReload）；面板每次打开都
-    /// 新建 ViewModel，这个标志随实例生命周期走
+    /// 打开面板后的首次载入只定位一次（见 applyReload）；`panelWillOpen()`
+    /// 每次打开时复位。视图树常驻（关闭只是 orderOut），ViewModel 不随面板
+    /// 重建，这个标志不能指望实例生命周期
     private var didFocusLatestOnOpen = false
+    /// 变化时让卡片带滚到选中项。打开面板定位到最新一条时下标可能没变
+    /// （上次关面板就停在那），只盯 selectedIndex 的 onChange 不会滚
+    @Published private(set) var scrollToSelectionToken = 0
 
     init(store: ClipboardStore = .shared, monitor: ClipboardMonitor = .shared) {
         self.store = store
@@ -55,19 +59,29 @@ final class ClipboardPanelViewModel: ObservableObject {
         }
         .store(in: &cancellables)
 
-        // 面板开着时新复制进来的内容实时刷新列表
+        // 面板开着时新复制进来的内容实时刷新列表；选中项跟着原来那条走
         monitor.$capturedCount
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.reload()
+                self?.reload(followSelection: true)
             }
             .store(in: &cancellables)
     }
 
     // MARK: - 查询
 
-    func reload() {
+    /// 面板每次打开时由模块调用：定位到最新一条。视图树常驻（关闭只是
+    /// orderOut），ViewModel 不随面板重建，这件事不能指望实例生命周期
+    func panelWillOpen() {
+        didFocusLatestOnOpen = false
+        reload()
+    }
+
+    /// - Parameter followSelection: 列表因新内容入史而刷新时，选中项按 id 跟着
+    ///   原来那条走——新条目插在最前，按下标留着会亮到相邻的卡上。收藏/删除
+    ///   触发的刷新不跟：那条挪去收藏区了，留在原位才好接着处理相邻的卡片
+    func reload(followSelection: Bool = false) {
         reloadTask?.cancel()
         let filter = ClipboardStore.QueryFilter(
             type: typeFilter,
@@ -81,11 +95,12 @@ final class ClipboardPanelViewModel: ObservableObject {
                 store.fetch(filter)
             }.value
             guard !Task.isCancelled else { return }
-            self?.applyReload(result)
+            self?.applyReload(result, followSelection: followSelection)
         }
     }
 
-    private func applyReload(_ result: [iMacClipboardItem]) {
+    private func applyReload(_ result: [iMacClipboardItem], followSelection: Bool) {
+        let previousID = selectedItem?.id
         items = result
         if !didFocusLatestOnOpen {
             // 打开面板定位到最新一条：列表是「收藏置顶 + 最新在前」，不定位
@@ -93,6 +108,10 @@ final class ClipboardPanelViewModel: ObservableObject {
             didFocusLatestOnOpen = true
             let target = result.firstIndex(where: { !$0.pinned }) ?? 0
             selectedIndex = min(target, max(result.count - 1, 0))
+            scrollToSelectionToken += 1
+        } else if followSelection, let previousID,
+                  let index = result.firstIndex(where: { $0.id == previousID }) {
+            selectedIndex = index
         } else {
             selectedIndex = min(selectedIndex, max(result.count - 1, 0))
         }
@@ -134,14 +153,38 @@ final class ClipboardPanelViewModel: ObservableObject {
     func enter(plain: Bool, item: iMacClipboardItem? = nil) {
         if isMultiSelecting {
             let selected = multiSelection.compactMap { id in items.first { $0.id == id } }
-            PasteService.pasteJoined(selected)
+            guard PasteService.writeJoined(selected) else {
+                showToast("选中的条目里没有可拼接的文本或链接")
+                return
+            }
         } else if let target = item ?? selectedItem {
-            PasteService.paste(target, plainTextOnly: plain, blobStore: blobStoreInstance)
+            guard PasteService.copy(target, plainTextOnly: plain, blobStore: blobStoreInstance) else {
+                showToast("这条内容的数据已不在，无法回贴")
+                return
+            }
         } else {
             return
         }
+        finishPaste()
+    }
+
+    /// 内容写进剪贴板之后的收尾：有辅助功能权限就登记合成 ⌘V 并关面板；
+    /// 没有权限合成不了，面板留着（关了提示就看不见），顺带拉起系统授权引导
+    private func finishPaste() {
+        guard PasteService.canSynthesizePaste else {
+            showToast("没有辅助功能权限，无法自动粘贴；内容已复制，可手动 ⌘V")
+            // 系统授权引导只拉一次：没授权之前每次回贴都弹就成了纠缠
+            if !Self.didRequestPastePermission {
+                Self.didRequestPastePermission = true
+                PermissionManager.shared.requestAccessibility()
+            }
+            return
+        }
+        PasteService.requestSynthesizedPaste()
         onDismiss?()
     }
+
+    private static var didRequestPastePermission = false
 
     /// 把选中态同步到被点击的条目：按 id 在当前数组里找新下标。
     /// 数组刷新（新条目插入/收藏重排）后渲染下标可能已漂移，高亮必须
@@ -155,16 +198,21 @@ final class ClipboardPanelViewModel: ObservableObject {
     /// ⌘回车：仅复制不粘贴
     func copyOnly() {
         guard let item = selectedItem else { return }
-        PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance)
+        guard PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance) else {
+            showToast("这条内容的数据已不在，无法复制")
+            return
+        }
         onDismiss?()
     }
 
     /// 指定条目的复制（右键菜单用，与当前选中无关）
     func copy(item: iMacClipboardItem) {
-        PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance)
+        if !PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance) {
+            showToast("这条内容的数据已不在，无法复制")
+        }
     }
 
-    /// Space：切换当前条目的多选状态
+    /// Tab：切换当前条目的多选状态
     func toggleMultiSelect() {
         guard let item = selectedItem else { return }
         if let offset = multiSelection.firstIndex(of: item.id) {
@@ -177,9 +225,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     /// 删除键：搜索词为空时删除当前条目，否则让输入框正常退格
     func deleteSelectedIfSearchEmpty() -> Bool {
         guard searchText.isEmpty, let item = selectedItem else { return false }
-        store.delete(id: item.id)
-        multiSelection.removeAll { $0 == item.id }
-        reload()
+        delete(item: item)
         return true
     }
 
@@ -196,6 +242,12 @@ final class ClipboardPanelViewModel: ObservableObject {
     }
 
     func delete(item: iMacClipboardItem) {
+        // 收藏条目受保护：清空、过期、容量清理都不会动它，单条删除同样不删。
+        // 以前这里是静默无效（点了没反应），得把原因说出来
+        guard !item.pinned else {
+            showToast("收藏的条目先取消收藏才能删除")
+            return
+        }
         store.delete(id: item.id)
         multiSelection.removeAll { $0 == item.id }
         reload()
@@ -226,15 +278,21 @@ final class ClipboardPanelViewModel: ObservableObject {
         ocrStatuses[item.id] = .running
         Task { [weak self] in
             guard let self else { return }
-            let text: String? = await Task.detached(priority: .utility) { () -> String? in
-                guard let path = item.imagePath,
-                      let data = ClipboardBlobStore.shared.load(path) else { return nil }
-                return await OCRService.recognizeText(in: data)
-            }.value
-            guard let text, !text.isEmpty else {
-                self.ocrStatuses[item.id] = nil
-                self.showToast("未能识别出文字")
-                return
+            // 入史时的自动识别可能已经出结果了（列表里的 item 是载入时的
+            // 快照）——先回库取一次，有就直接用，不重跑
+            let stored = store.item(id: item.id)?.ocrText ?? ""
+            let text: String
+            if !stored.isEmpty {
+                text = stored
+            } else {
+                guard let recognized = await ClipboardOCRProcessor.recognizeText(imagePath: item.imagePath),
+                      !recognized.isEmpty
+                else {
+                    self.ocrStatuses[item.id] = nil
+                    self.showToast("未能识别出文字")
+                    return
+                }
+                text = recognized
             }
             ClipboardMonitor.shared.performProgrammaticWrite {
                 let pasteboard = NSPasteboard.general

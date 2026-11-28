@@ -20,13 +20,6 @@ struct iMacClipboardPanelView: View {
     @State private var clearArmed = false
     @State private var clearArmToken = 0
 
-    /// 便捷入口：模块传入关闭回调，内部自建 ViewModel
-    init(onClose: (() -> Void)? = nil) {
-        let vm = ClipboardPanelViewModel()
-        vm.onDismiss = onClose
-        self.viewModel = vm
-    }
-
     init(viewModel: ClipboardPanelViewModel) {
         self.viewModel = viewModel
     }
@@ -301,10 +294,7 @@ struct iMacClipboardPanelView: View {
                                 }
                                 .contextMenu {
                                     Button("复制") { viewModel.copy(item: item) }
-                                    Button("粘贴为纯文本") {
-                                        PasteService.paste(item, plainTextOnly: true, blobStore: .shared)
-                                        viewModel.onDismiss?()
-                                    }
+                                    Button("粘贴为纯文本") { viewModel.enter(plain: true, item: item) }
                                     if item.type == .image {
                                         Button("识别文字并复制（OCR）") { viewModel.runOCR(for: item) }
                                     }
@@ -320,15 +310,23 @@ struct iMacClipboardPanelView: View {
                         .padding(.vertical, 14)
                     }
                     .onChange(of: viewModel.selectedIndex) { _, newIndex in
-                        guard viewModel.items.indices.contains(newIndex) else { return }
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            proxy.scrollTo(viewModel.items[newIndex].id, anchor: .center)
-                        }
+                        scrollToSelection(proxy, index: newIndex)
+                    }
+                    .onChange(of: viewModel.scrollToSelectionToken) { _, _ in
+                        scrollToSelection(proxy, index: viewModel.selectedIndex)
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 把选中项滚到卡片带中间（越界时不动：列表刷新的瞬间下标可能已经不存在）
+    private func scrollToSelection(_ proxy: ScrollViewProxy, index: Int) {
+        guard viewModel.items.indices.contains(index) else { return }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            proxy.scrollTo(viewModel.items[index].id, anchor: .center)
+        }
     }
 
     // MARK: - 底部：键盘提示
@@ -539,7 +537,7 @@ struct ClipCardView: View {
                         .foregroundStyle(.secondary)
                 }
                 if item.sourceApp != nil {
-                    iMacClipboardSourceIcon(bundleID: item.sourceApp)
+                    ClipboardSourceIcon(bundleID: item.sourceApp)
                         .frame(width: 13, height: 13)
                 }
                 RelativeTimeText(date: item.copiedAt)
@@ -559,10 +557,12 @@ struct ClipCardView: View {
         switch item.type {
         case .text:
             // 预览按 charWrapped 插了零宽空格，搜索词同样过一遍 charWrapped：
-            // 两边都带零宽空格，命中范围才能在同一条文本上对齐
+            // 两边都带零宽空格，命中范围才能在同一条文本上对齐。
+            // 只取开头一段——卡片显示不到那么多，长文本逐字符插值很贵
+            // （截断长度见 ClipPreview.maxPreviewCharacters）
             Text(
                 highlightedText(
-                    Self.charWrapped(item.text ?? ""),
+                    Self.charWrapped(ClipPreview.preview(of: item.text ?? "")),
                     query: Self.charWrapped(highlight),
                     base: .system(size: 14)
                 )
@@ -573,7 +573,7 @@ struct ClipCardView: View {
                 .truncationMode(.tail)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .help(item.text ?? "")
+                .help(ClipPreview.tooltip(of: item.text ?? ""))
         case .url:
             let url = item.text ?? ""
             VStack(alignment: .leading, spacing: 5) {
@@ -602,7 +602,7 @@ struct ClipCardView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .help(item.text ?? "")
+            .help(ClipPreview.tooltip(of: item.text ?? ""))
         default:
             EmptyView()
         }
@@ -636,7 +636,11 @@ struct ClipCardView: View {
             ) {
                 onPin?(item)
             }
-            miniButton(icon: "trash", tip: "删除", tint: .primary) {
+            miniButton(
+                icon: "trash",
+                tip: item.pinned ? "已收藏 · 先取消收藏才能删除" : "删除",
+                tint: .primary
+            ) {
                 onDelete?(item)
             }
         }
@@ -674,7 +678,7 @@ struct ClipCardView: View {
                     .font(.system(size: 10).monospacedDigit())
             }
             if item.sourceApp != nil {
-                iMacClipboardSourceIcon(bundleID: item.sourceApp)
+                ClipboardSourceIcon(bundleID: item.sourceApp)
                     .frame(width: 13, height: 13)
             }
             RelativeTimeText(date: item.copiedAt)
@@ -727,6 +731,7 @@ private struct RelativeTimeText: View {
 
 private struct CardImage: View {
     let item: iMacClipboardItem
+    @Environment(\.displayScale) private var displayScale
     @State private var image: NSImage?
 
     /// 卡内图片缓存：原先无 countLimit，且缓存的是**原始分辨率**位图
@@ -740,10 +745,9 @@ private struct CardImage: View {
         return cache
     }()
 
-    /// 降采样目标：卡面 pt × 2（Retina），即显示所需的最大精度
-    private static let maxPixelSize: CGFloat = max(
-        ClipCardView.cardWidth, ClipCardView.cardHeight
-    ) * 2
+    /// 卡面尺寸（pt）。缩略图该出多大，按它和所在屏幕的倍率算——
+    /// 铺满卡片的两个边都要够，见 ClipPreview.thumbnailMaxPixelSize
+    private static let cardSize = CGSize(width: ClipCardView.cardWidth, height: ClipCardView.cardHeight)
 
     var body: some View {
         ZStack {
@@ -767,12 +771,13 @@ private struct CardImage: View {
             }
             let hash = item.contentHash
             let path = item.imagePath
-            let maxPixel = Self.maxPixelSize
+            let card = Self.cardSize
+            let scale = displayScale
             let loaded: NSImage? = await Task.detached(priority: .utility) {
                 guard let path, let data = ClipboardBlobStore.shared.load(path) else { return nil }
                 // ImageIO 缩略图：只读需要的像素，不把整张大图解码进内存
                 //（NSImage(data:) 会完整解码原图）
-                return Self.downsampledImage(from: data, maxPixelSize: maxPixel)
+                return Self.downsampledImage(from: data, card: card, scale: scale)
                     ?? NSImage(data: data)
             }.value
             if let loaded {
@@ -783,11 +788,29 @@ private struct CardImage: View {
         }
     }
 
-    /// 用 CGImageSource 直接生成缩略图：按最长边约束到 maxPixelSize，
-    /// 保留朝向 Transform；失败返回 nil 由调用方退化到整图解码。
+    /// 用 CGImageSource 直接生成缩略图：目标边长按「铺满卡片不放大」算
+    /// （ClipPreview.thumbnailMaxPixelSize），保留朝向 Transform；失败返回 nil
+    /// 由调用方退化到整图解码。
     /// nonisolated：在 detached 任务里调用，且只碰 ImageIO，无关主线程状态
-    nonisolated private static func downsampledImage(from data: Data, maxPixelSize: CGFloat) -> NSImage? {
+    nonisolated private static func downsampledImage(from data: Data, card: CGSize, scale: CGFloat) -> NSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        // 只读文件头拿原始宽高，不解码位图
+        var pixelWidth: CGFloat = 0
+        var pixelHeight: CGFloat = 0
+        var orientation: UInt32 = 1
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+            pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+            orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        }
+        // 朝向 5~8 = 旋转 90°/270°（手机照片），下面的 WithTransform 会转正，
+        // 宽高比对调过来再算
+        if (5...8).contains(orientation) {
+            swap(&pixelWidth, &pixelHeight)
+        }
+        let maxPixelSize = ClipPreview.thumbnailMaxPixelSize(
+            imageWidth: pixelWidth, imageHeight: pixelHeight, card: card, scale: scale
+        )
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -802,34 +825,6 @@ private struct CardImage: View {
             return nil
         }
         return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-    }
-}
-
-// MARK: - 来源 app 图标
-
-struct iMacClipboardSourceIcon: View {
-    let bundleID: String?
-    @State private var icon: NSImage?
-
-    var body: some View {
-        Group {
-            if let icon {
-                Image(nsImage: icon).resizable().scaledToFit()
-            } else {
-                Image(systemName: "app")
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .task(id: bundleID) {
-            guard let bundleID, !bundleID.isEmpty else { return }
-            let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
-                guard let url = NSWorkspace.shared.urlForApplication(
-                    withBundleIdentifier: bundleID
-                ) else { return nil }
-                return NSWorkspace.shared.icon(forFile: url.path)
-            }.value
-            icon = loaded
-        }
     }
 }
 

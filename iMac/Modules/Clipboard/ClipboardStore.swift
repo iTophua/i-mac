@@ -24,7 +24,8 @@ final class ClipboardStore {
             withIntermediateDirectories: true
         )
         let dbPath = support.appendingPathComponent("iMac/clipboard.sqlite").path
-        self.database = (try? SQLiteDatabase(path: dbPath))
+        self.database = database
+            ?? (try? SQLiteDatabase(path: dbPath))
             ?? (try! SQLiteDatabase(path: NSTemporaryDirectory() + "iMac-clipboard-fallback.sqlite"))
         self.blobStore = blobStore ?? ClipboardBlobStore.shared
         // 设置持久化（ClipboardSettingsView 写 @AppStorage，此处启动时读取）
@@ -40,10 +41,7 @@ final class ClipboardStore {
 
     /// 手动触发治理（设置页"立即清理"按钮）
     func trimNow() {
-        queue.sync {
-            enforceExpiry()
-            enforceLimits()
-        }
+        queue.sync { enforceLimits() }
     }
 
     // MARK: - Schema
@@ -106,11 +104,15 @@ final class ClipboardStore {
                 }
 
                 if let existingID {
+                    // 这次复制没带的附件（纯文本再复制没有 RTF / 图片落盘失败）
+                    // 保留条目原有的：'' 不是 NULL，COALESCE 拦不住，要先 NULLIF
                     try database.run(
                         """
                         UPDATE clipboard_items
-                        SET copied_at = ?, copy_count = copy_count + 1, source_app = ?,
-                            image_path = COALESCE(?, image_path), rich_path = COALESCE(?, rich_path)
+                        SET copied_at = ?, copy_count = copy_count + 1,
+                            source_app = COALESCE(NULLIF(?, ''), source_app),
+                            image_path = COALESCE(NULLIF(?, ''), image_path),
+                            rich_path = COALESCE(NULLIF(?, ''), rich_path)
                         WHERE id = ?
                         """,
                         [.real(Date().timeIntervalSince1970), .text(sourceApp ?? ""), .text(imagePath ?? ""), .text(richPath ?? ""), .int(existingID)]
@@ -144,7 +146,8 @@ final class ClipboardStore {
         }
     }
 
-    /// 更新 OCR 文本（WP6 调用）
+    /// 更新 OCR 文本（WP6 调用）。没识别出文字也要写空串：`ocr_text IS NOT NULL`
+    /// 表示这张图识别过，再次入史时不必重跑
     func updateOCR(id: Int64, text: String) {
         queue.sync {
             try? database.run(
@@ -231,7 +234,12 @@ final class ClipboardStore {
         )
     }
 
+    /// 过期 + 容量治理，每次入库后跑。过期清理原先只在启动和设置页
+    /// 「立即清理」时跑——菜单栏 app 常驻，几周不重启的话过期条目就一直
+    /// 留着；copied_at 有索引，没有过期行时只是一次空扫
     private func enforceLimits() {
+        enforceExpiry()
+
         // 条数上限：删最旧的未收藏条目
         var excess: Int64 = 0
         try? database.query(
@@ -357,6 +365,7 @@ final class ClipboardStore {
             copyCount: Int(row.int("copy_count") ?? 1),
             pinned: (row.int("pinned") ?? 0) == 1,
             ocrText: row.string("ocr_text").flatMap { $0.isEmpty ? nil : $0 },
+            ocrAttempted: row.string("ocr_text") != nil,
             sizeBytes: row.int("size_bytes") ?? 0
         )
     }

@@ -17,8 +17,18 @@ final class ClipboardOCRProcessor {
 
         Task.detached(priority: .utility) { [weak self] in
             defer { self?.pending.withLock { $0.remove(id) } }
-            await Self.serial.process(id: id, imagePath: imagePath)
+            let text = await Self.serial.recognize(imagePath: imagePath)
+            // 没文字也写空串：行里 ocr_text 是 NULL 还是空串，下次入史时
+            // 据此判断这张图识别过没有
+            ClipboardStore.shared.updateOCR(id: id, text: text ?? "")
         }
+    }
+
+    /// 面板里手动「识别文字并复制」用：与入史时的自动识别共用下面那条串行队列，
+    /// 不另起并发的 Vision 管线
+    static func recognizeText(imagePath: String?) async -> String? {
+        guard let imagePath else { return nil }
+        return await serial.recognize(imagePath: imagePath)
     }
 
     /// 串行执行器：Vision 管线一次只跑一条。accurate 模式在 retina 整屏
@@ -26,10 +36,9 @@ final class ClipboardOCRProcessor {
     /// 一个并发管线——连续截图/复制图片时进程被顶到 GB 级峰值。
     /// 串行把峰值钉在单管线上限；识别本身几百毫秒，排队无感
     private actor Serial {
-        func process(id: Int64, imagePath: String) async {
-            guard let data = ClipboardBlobStore.shared.load(imagePath) else { return }
-            guard let text = await OCRService.recognizeText(in: data) else { return }
-            ClipboardStore.shared.updateOCR(id: id, text: text)
+        func recognize(imagePath: String) async -> String? {
+            guard let data = ClipboardBlobStore.shared.load(imagePath) else { return nil }
+            return await OCRService.recognizeText(in: data)
         }
     }
 

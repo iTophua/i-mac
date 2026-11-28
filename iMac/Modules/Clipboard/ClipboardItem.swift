@@ -50,11 +50,55 @@ struct iMacClipboardItem: Identifiable, Hashable {
     var pinned: Bool
     /// 图片 OCR 识别文本（WP6 填充）
     var ocrText: String?
+    /// 这张图是否识别过（没文字的图识别完 ocr_text 为空串）。没有它，
+    /// 同一张图每被重新复制一次都会白跑一遍 OCR
+    var ocrAttempted = false
     var sizeBytes: Int64
 
     /// 搜索用的合并文本
     var searchableText: String {
         [text ?? "", ocrText ?? ""].joined(separator: "\n")
+    }
+}
+
+/// 卡片预览的纯计算（不依赖视图，便于单测）
+enum ClipPreview {
+    /// 正文预览最多取这么多字符：卡片 6 行、每行二三十个字，再多也显示不到。
+    /// 不截断的话，复制过一段 1MB 的代码/日志，卡片每次重绘（悬停进出、
+    /// 选中切换）都要把全文逐字符插一遍零宽空格，单次约 30ms
+    static let maxPreviewCharacters = 1000
+    /// 悬停提示最多显示这么多字符（其余靠回贴取全文）
+    static let maxTooltipCharacters = 500
+    /// 缩略图最长边的上限：极端长宽比（长截图）按「铺满卡片」算出来的
+    /// 目标边长可以到几千像素，解码后几十 MB，钉死在这个量级
+    static let thumbnailCeiling: CGFloat = 2048
+
+    static func preview(of text: String) -> String {
+        String(text.prefix(maxPreviewCharacters))
+    }
+
+    static func tooltip(of text: String) -> String {
+        // 先用字节数粗筛（原生字符串 O(1)）：500 个字符至多 2000 字节，
+        // 没超过就不用为了数字符把全文走一遍
+        guard text.utf8.count > maxTooltipCharacters * 4 else { return text }
+        return String(text.prefix(maxTooltipCharacters)) + "…"
+    }
+
+    /// 缩略图最长边取多大，铺满卡片（aspect-fill）时才不用放大：缩略图的
+    /// 两条边都得不小于卡片的像素边。只按「卡面长边 × 倍率」出图的话，
+    /// 16:9 的截图是 552×310，铺进 552×392 的卡面要放大 1.26 倍，发糊。
+    /// 结果不超过原图边长（小图不放大）与 `thumbnailCeiling`。
+    static func thumbnailMaxPixelSize(imageWidth w: CGFloat, imageHeight h: CGFloat,
+                                      card: CGSize, scale: CGFloat) -> CGFloat {
+        // 倍率拿不到时按 Retina 算
+        let scale = scale > 0 ? scale : 2
+        guard w > 0, h > 0 else { return max(card.width, card.height) * scale }
+        let aspect = w / h
+        let needWidth = card.width * scale
+        let needHeight = card.height * scale
+        let needed = aspect >= 1 ? max(needWidth, needHeight * aspect) : max(needHeight, needWidth / aspect)
+        // 向上取整：缩略图边长是整数像素，696×391 这种差一像素的还得再放大
+        return min(needed.rounded(.up), max(w, h), thumbnailCeiling)
     }
 }
 
@@ -91,6 +135,14 @@ struct ClipboardSourceIcon: View {
     let bundleID: String?
     @State private var icon: NSImage?
 
+    /// bundleID → 图标。卡片带里同一来源的卡片很多，懒加载的卡片滚出
+    /// 视野再滚回来 @State 就重置了，不缓存就反复去 LaunchServices 取
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+
     var body: some View {
         Group {
             if let icon {
@@ -102,13 +154,18 @@ struct ClipboardSourceIcon: View {
         }
         .task(id: bundleID) {
             guard let bundleID, !bundleID.isEmpty else { return }
+            if let cached = Self.cache.object(forKey: bundleID as NSString) {
+                icon = cached
+                return
+            }
             let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
-                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
+                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
                 return NSWorkspace.shared.icon(forFile: url.path)
             }.value
+            if let loaded {
+                Self.cache.setObject(loaded, forKey: bundleID as NSString)
+            }
             icon = loaded
         }
     }
-
-    private var bundleId: String { bundleID ?? "" }
 }

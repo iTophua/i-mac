@@ -11,33 +11,33 @@ enum PasteService {
     /// 不能用固定延迟：面板收起动画期间仍是 key 窗口，合成事件会落进搜索框。
     private static var pendingSynthesis = false
 
-    /// 回贴：写剪贴板，并登记「面板关闭后合成 ⌘V」。返回是否成功。
-    @discardableResult
-    static func paste(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) -> Bool {
-        write(item, plainTextOnly: plainTextOnly, blobStore: blobStore)
+    /// 能否合成 ⌘V（需要辅助功能权限）。回贴前先问：没有权限时不关面板，
+    /// 提示才看得见
+    static var canSynthesizePaste: Bool { AXIsProcessTrusted() }
+
+    /// 登记一次回贴请求（内容已写进剪贴板之后调用），面板完全关闭后合成 ⌘V
+    static func requestSynthesizedPaste() {
         pendingSynthesis = true
-        return true
     }
 
-    /// 仅复制（不合成粘贴）
-    static func copy(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) {
+    /// 仅复制（不合成粘贴）。返回 false = 条目的数据已不在，剪贴板没动
+    @discardableResult
+    static func copy(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) -> Bool {
         write(item, plainTextOnly: plainTextOnly, blobStore: blobStore)
     }
 
-    /// 批量拼接回贴：多条文本按选择顺序换行拼接
+    /// 批量拼接：多条文本按选择顺序换行拼接写进剪贴板。
+    /// 返回 false = 选中的条目里没有可拼接的文本（全是图片），剪贴板没动
     @discardableResult
-    static func pasteJoined(_ items: [iMacClipboardItem]) -> Bool {
+    static func writeJoined(_ items: [iMacClipboardItem]) -> Bool {
         let joined = items
             .compactMap(\.text)
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
         guard !joined.isEmpty else { return false }
-        ClipboardMonitor.shared.performProgrammaticWrite {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
+        performWrite { pasteboard in
             pasteboard.setString(joined, forType: .string)
         }
-        pendingSynthesis = true
         return true
     }
 
@@ -59,45 +59,67 @@ enum PasteService {
 
     // MARK: - 写入
 
-    private static func write(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) {
+    /// 程序化写入：先清空再写。每个分支都先把要写的数据备齐、确认拿得到，
+    /// 才动剪贴板——条目的图片文件丢了之类的情况不清空用户当前复制的内容
+    private static func performWrite(_ body: (NSPasteboard) -> Void) {
         ClipboardMonitor.shared.performProgrammaticWrite {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
-            switch item.type {
-            case .text:
-                // 富文本优先（接收方自选类型），纯文本模式只给 string
-                if !plainTextOnly,
-                   let richPath = item.richPath,
-                   let rtfData = blobStore.load(richPath) {
+            body(pasteboard)
+        }
+    }
+
+    /// 把条目写回剪贴板。返回 false = 没有可写的内容，剪贴板保持原样
+    @discardableResult
+    private static func write(_ item: iMacClipboardItem, plainTextOnly: Bool, blobStore: ClipboardBlobStore) -> Bool {
+        switch item.type {
+        case .text:
+            // 富文本优先（接收方自选类型），纯文本模式只给 string
+            guard let text = item.text, !text.isEmpty else { return false }
+            let rtfData = plainTextOnly ? nil : item.richPath.flatMap { blobStore.load($0) }
+            performWrite { pasteboard in
+                if let rtfData {
                     pasteboard.setData(rtfData, forType: .rtf)
                 }
-                pasteboard.setString(item.text ?? "", forType: .string)
-            case .url:
-                pasteboard.setString(item.text ?? "", forType: .string)
-                if let url = URL(string: item.text ?? "") {
+                pasteboard.setString(text, forType: .string)
+            }
+        case .url:
+            guard let text = item.text else { return false }
+            let url = URL(string: text)
+            performWrite { pasteboard in
+                pasteboard.setString(text, forType: .string)
+                if let url {
                     pasteboard.writeObjects([url as NSURL])
                 }
-            case .color:
-                if let hex = item.text, let color = color(fromHex: hex) {
+            }
+        case .color:
+            guard let hex = item.text else { return false }
+            let color = color(fromHex: hex)
+            performWrite { pasteboard in
+                if let color {
                     pasteboard.writeObjects([color])
                 } else {
-                    pasteboard.setString(item.text ?? "", forType: .string)
-                }
-            case .image:
-                if let imagePath = item.imagePath,
-                   let data = blobStore.load(imagePath),
-                   let image = NSImage(data: data) {
-                    pasteboard.writeObjects([image])
-                }
-            case .files:
-                let urls = (item.text ?? "")
-                    .split(separator: "\n")
-                    .compactMap { URL(fileURLWithPath: String($0)) as NSURL }
-                if !urls.isEmpty {
-                    pasteboard.writeObjects(urls)
+                    pasteboard.setString(hex, forType: .string)
                 }
             }
+        case .image:
+            guard let imagePath = item.imagePath,
+                  let data = blobStore.load(imagePath),
+                  let image = NSImage(data: data)
+            else { return false }
+            performWrite { pasteboard in
+                pasteboard.writeObjects([image])
+            }
+        case .files:
+            let urls = (item.text ?? "")
+                .split(separator: "\n")
+                .compactMap { URL(fileURLWithPath: String($0)) as NSURL }
+            guard !urls.isEmpty else { return false }
+            performWrite { pasteboard in
+                pasteboard.writeObjects(urls)
+            }
         }
+        return true
     }
 
     private static func color(fromHex hex: String) -> NSColor? {

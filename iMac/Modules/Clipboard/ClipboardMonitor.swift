@@ -7,8 +7,12 @@ import Foundation
 final class ClipboardMonitor: ObservableObject {
     static let shared = ClipboardMonitor()
 
+    /// 暂停记录的持久化键：隐身模式是用户明确要的状态，重启后悄悄恢复记录
+    /// 等于背着用户失效，所以落盘
+    private static let pausedDefaultsKey = "clipboard.recordingPaused"
+
     /// 隐身模式（暂停记录）
-    @Published private(set) var isPaused = false
+    @Published private(set) var isPaused = UserDefaults.standard.bool(forKey: ClipboardMonitor.pausedDefaultsKey)
     /// 当前历史总数（面板展示用）
     @Published private(set) var capturedCount = 0
 
@@ -44,6 +48,7 @@ final class ClipboardMonitor: ObservableObject {
 
     func setPaused(_ paused: Bool) {
         isPaused = paused
+        UserDefaults.standard.set(paused, forKey: Self.pausedDefaultsKey)
     }
 
     /// 面板「清空历史」这类直接改库的操作之后，同步刷新总数（轮询只盯
@@ -107,10 +112,11 @@ final class ClipboardMonitor: ObservableObject {
         workQueue.async { [weak self] in
             guard let self, let draft = Self.readDraft(from: pasteboard) else { return }
             let (rowID, _) = self.store.insert(draft, sourceApp: sourceBundle)
-            // 图片条目异步 OCR（识别文本进搜索索引）
-            if draft.type == .image, rowID > 0 {
-                let imagePath = self.store.item(id: rowID)?.imagePath
-                ClipboardOCRProcessor.shared.process(id: rowID, imagePath: imagePath)
+            // 图片条目异步 OCR（识别文本进搜索索引）。同一张图再次入史是合并，
+            // 已经识别过的不再跑——没文字的图识别完没有 ocr_text，靠 ocrAttempted 区分
+            if draft.type == .image, rowID > 0,
+               let item = self.store.item(id: rowID), !item.ocrAttempted {
+                ClipboardOCRProcessor.shared.process(id: rowID, imagePath: item.imagePath)
             }
             let total = self.store.totalCount()
             Task { @MainActor in

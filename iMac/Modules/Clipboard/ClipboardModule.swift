@@ -18,6 +18,9 @@ final class ClipboardModule: AppModule {
 
     private var hotkeyID: UInt32?
     private var drawer: BottomDrawerController?
+    /// 面板的 ViewModel。面板视图树常驻（关闭只是 orderOut），ViewModel 只建
+    /// 一次——每次打开都要做的「定位到最新一条」得从这里显式通知它
+    private var panelViewModel: ClipboardPanelViewModel?
     private let monitor = ClipboardMonitor.shared
     /// 打开面板时的前台 app：回贴时把焦点还原给它，⌘V 才能落到光标处
     private var lastFrontApp: NSRunningApplication?
@@ -96,17 +99,20 @@ final class ClipboardModule: AppModule {
 
     func togglePanel() {
         if drawer == nil {
+            let viewModel = ClipboardPanelViewModel()
+            panelViewModel = viewModel
             let hosting = NSHostingView(
-                rootView: iMacClipboardPanelView(onClose: { [weak self] in
-                    // 面板完全关闭（orderOut）后：还原打开前的前台 app 焦点，
-                    // 再合成 ⌘V 落到光标处；仅复制（⌘⏎）无回贴请求，为空操作
-                    guard let self else { return }
-                    let target = self.lastFrontApp
-                    self.drawer?.hide {
-                        PasteService.synthesizeCommandVIfPending(restoringFocusTo: target)
-                    }
-                })
+                rootView: iMacClipboardPanelView(viewModel: viewModel)
             )
+            viewModel.onDismiss = { [weak self] in
+                // 面板完全关闭（orderOut）后：还原打开前的前台 app 焦点，
+                // 再合成 ⌘V 落到光标处；仅复制（⌘⏎）无回贴请求，为空操作
+                guard let self else { return }
+                let target = self.lastFrontApp
+                self.drawer?.hide {
+                    PasteService.synthesizeCommandVIfPending(restoringFocusTo: target)
+                }
+            }
             hosting.autoresizingMask = [.width, .height]
             // 横排大卡带：宽面板（可视约 4 张卡 + 滚动）
             drawer = BottomDrawerController(content: hosting, widthFraction: 0.88, height: 316)
@@ -115,6 +121,7 @@ final class ClipboardModule: AppModule {
         }
         if drawer?.isVisible != true {
             lastFrontApp = NSWorkspace.shared.frontmostApplication
+            panelViewModel?.panelWillOpen()
         }
         drawer?.toggle()
     }
