@@ -34,7 +34,30 @@ final class TerminalSessionsViewModel: ObservableObject {
     }
 
     @Published private(set) var sessions: [Session] = []
-    @Published var selectedID: UUID?
+    @Published var selectedID: UUID? {
+        // 查找条跟着当前标签走：换了标签就换搜索目标（关键词留着，重新搜一遍）
+        didSet {
+            if isSearching, oldValue != selectedID {
+                retargetSearch()
+            }
+        }
+    }
+    /// ⌘F 查找（按容器）：关键词、当前位置 / 总数；搜索目标另记一个格子 id
+    @Published var isSearching = false
+    @Published var searchText = "" {
+        didSet { scheduleSearch() }
+    }
+    @Published private(set) var searchIndex = 0
+    @Published private(set) var searchTotal = 0
+    /// 变一下就把焦点送回查找输入框（⌘F 在查找条已开着时按下的情形）
+    @Published private(set) var searchFocusToken = 0
+    private var searchPaneID: UUID?
+    private var searchTask: Task<Void, Never>?
+    /// 关键词改了但还没搜
+    private var searchDirty = false
+    private var lastSearchQuery = ""
+    /// 「关掉查找条后把焦点还给终端」的凭证：期间又打开就不还
+    private var searchFocusTicket = UUID()
     /// 已启动 shell 的 pane（惰性启动：视图首次挂载时才 startProcess，
     /// 见 startProcessIfNeeded）
     private(set) var startedPaneIDs: Set<UUID> = []
@@ -134,6 +157,7 @@ final class TerminalSessionsViewModel: ObservableObject {
             pane.view.process?.terminate()
             sessions[index].panes.remove(at: paneIndex)
             sessions[index].layout = .single
+            searchTargetRemoved(pane.id)
             focusCurrent()
             return
         }
@@ -148,8 +172,10 @@ final class TerminalSessionsViewModel: ObservableObject {
         if session.panes.count > 1 {
             view.process?.terminate()
             if let paneIndex = sessions[index].panes.firstIndex(where: { $0.view === view }) {
+                let removedID = sessions[index].panes[paneIndex].id
                 sessions[index].panes.remove(at: paneIndex)
                 sessions[index].layout = .single
+                searchTargetRemoved(removedID)
             }
             selectedID = session.id
             focusCurrent()
@@ -229,6 +255,158 @@ final class TerminalSessionsViewModel: ObservableObject {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         sessions[index].title = String(cleaned.prefix(24))
+    }
+
+    // MARK: - 查找（⌘F）
+
+    /// 当前搜索目标：用户在查找条开着时点进了当前标签的另一格，就以那一格为准；
+    /// 否则是记录的那一格
+    private var searchPaneView: LocalProcessTerminalView? {
+        if let focused = focusedPaneView(),
+           let session = currentSession,
+           let pane = session.panes.first(where: { $0.view === focused }) {
+            searchPaneID = pane.id
+            return focused
+        }
+        return sessions.flatMap(\.panes).first { $0.id == searchPaneID }?.view
+    }
+
+    /// 「第几处 / 共几处」，给查找条显示
+    var searchSummary: String {
+        guard !searchText.isEmpty else { return "" }
+        if searchTotal == 0 { return "无结果" }
+        return searchTotal >= Self.searchCountLimit ? "\(searchIndex)/\(Self.searchCountLimit)+" : "\(searchIndex)/\(searchTotal)"
+    }
+
+    /// 计数上限：超过就显示「1000+」，不去数完
+    static let searchCountLimit = 1000
+
+    func beginSearch() {
+        guard let session = currentSession else { return }
+        let focused = focusedPaneView()
+        guard let target = session.panes.first(where: { $0.view === focused }) ?? session.panes.first else { return }
+        if isSearching {
+            searchFocusToken &+= 1 // 已开着：焦点回输入框
+            return
+        }
+        searchFocusTicket = UUID() // 作废「关掉后把焦点还给终端」的待办
+        searchPaneID = target.id
+        // 选区是一段单行短文本就拿它当关键词（macOS 查找惯例），否则沿用上次的关键词
+        if let selected = target.view.getSelection(), !selected.isEmpty, !selected.contains("\n"), selected.count <= 200 {
+            searchText = selected
+        } else if !lastSearchQuery.isEmpty {
+            searchText = lastSearchQuery
+        }
+        isSearching = true
+        scheduleSearch()
+    }
+
+    /// Esc / 关闭按钮：清掉高亮，焦点还给终端
+    func endSearch() {
+        guard isSearching else { return }
+        isSearching = false
+        searchTask?.cancel()
+        searchTask = nil
+        lastSearchQuery = searchText
+        searchPaneView?.clearSearch()
+        searchIndex = 0
+        searchTotal = 0
+        // 等查找条的输入框从视图树里撤掉再把焦点交给终端；这期间查找条又被打开
+        // （或焦点去了别处）就不抢
+        let view = searchPaneView
+        searchFocusTicket = UUID()
+        let ticket = searchFocusTicket
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak view] in
+            guard let self, !self.isSearching, self.searchFocusTicket == ticket else { return }
+            view?.window?.makeFirstResponder(view)
+        }
+    }
+
+    /// ⌘G / Enter：下一处
+    func findNext() { stepSearch(forward: true) }
+
+    /// ⇧⌘G / ⇧Enter：上一处
+    func findPrevious() { stepSearch(forward: false) }
+
+    private func stepSearch(forward: Bool) {
+        guard isSearching, let view = searchPaneView else { return }
+        let term = searchText
+        guard !term.isEmpty else { return }
+        // 关键词刚改、防抖还没到点：这一下按的是「从头搜新关键词」，不是从旧位置接着走
+        if searchDirty {
+            searchTask?.cancel()
+            searchTask = nil
+            runViewportSearch()
+            return
+        }
+        let options = Self.searchOptions(for: term)
+        let found = forward ? view.findNext(term, options: options) : view.findPrevious(term, options: options)
+        updateSearchSummary(term, options, found: found)
+    }
+
+    /// 换了标签 / 目标格被关：目标换成当前标签的第一格，关键词非空就重新搜
+    private func retargetSearch() {
+        guard isSearching else { return }
+        searchPaneID = currentSession?.panes.first?.id
+        if !searchText.isEmpty {
+            searchTask?.cancel()
+            searchTask = nil
+            runViewportSearch()
+        }
+    }
+
+    private func searchTargetRemoved(_ paneID: UUID) {
+        if searchPaneID == paneID {
+            retargetSearch()
+        }
+    }
+
+    /// 关键词变了：停顿一小会儿再搜。一万行缓冲里搜不到的词要全量扫一遍（约 80ms），
+    /// 每敲一个字母都同步跑会卡输入
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        searchDirty = true
+        guard isSearching else { return }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled, let self, self.isSearching else { return }
+            self.runViewportSearch()
+        }
+    }
+
+    /// 从可视区顶部起找（SwiftTerm 的 findNext 没有选区时从回滚缓冲第一行找，
+    /// 一敲字母视图就被拽到几千行之前）
+    private func runViewportSearch() {
+        searchDirty = false
+        let term = searchText
+        guard let view = searchPaneView else { return }
+        guard !term.isEmpty else {
+            view.clearSearch()
+            searchIndex = 0
+            searchTotal = 0
+            return
+        }
+        let options = Self.searchOptions(for: term)
+        let found = view.findNextFromViewport(term, options: options)
+        updateSearchSummary(term, options, found: found)
+    }
+
+    private func updateSearchSummary(_ term: String, _ options: SearchOptions, found: Bool) {
+        guard found, let view = searchPaneView else {
+            // 没找到就是 0 处，不必再扫一遍缓冲去数
+            searchIndex = 0
+            searchTotal = 0
+            return
+        }
+        let summary = view.searchMatchSummary(term, options: options, limit: Self.searchCountLimit)
+        searchIndex = summary.index
+        searchTotal = summary.total
+    }
+
+    /// 大小写智能判断：关键词里有大写字母才区分大小写（查 ERROR 不想被 error 淹没，
+    /// 查 error 两种都要）
+    static func searchOptions(for term: String) -> SearchOptions {
+        SearchOptions(caseSensitive: term.contains { $0.isUppercase })
     }
 
     /// 向当前会话输入（SSH 直连/命令注入用）：键盘焦点所在的格子，没有焦点则首个格子。
@@ -363,6 +541,7 @@ final class TerminalSessionsViewModel: ObservableObject {
         let font = Self.resolvedFont()
         let meta = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
         let scrollback = resolvedScrollback
+        AppTerminalView.copyOnSelect = UserDefaults.standard.bool(forKey: "terminal.copyOnSelect")
         for viewModel in TerminalKeysMonitor.liveViewModels {
             for session in viewModel.sessions {
                 for pane in session.panes {
@@ -458,8 +637,50 @@ final class TerminalSessionRegistry {
     }
 }
 
+/// 终端里的复制统一出口（⌘C、右键拷贝、选中即复制）：剪贴板模块启用时走它的入史
+/// 通道，来源记 iMac——抽屉是不激活面板，靠轮询取到的「前台 app」会是别的程序；
+/// 隐身模式下那边会自己跳过入史。剪贴板模块没启用就只写剪贴板
+@MainActor
+enum TerminalCopy {
+    static func copy(_ text: String) {
+        guard !text.isEmpty else { return }
+        let write = {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
+        if ModuleRegistry.shared.isEnabled("clipboard") {
+            ClipboardMonitor.shared.performUserCopy(write)
+        } else {
+            write()
+        }
+    }
+}
+
 /// 接管右键的终端视图：弹出剪贴板 + 会话管理菜单（SwiftTerm 自身无右键菜单）
 final class AppTerminalView: LocalProcessTerminalView {
+    /// 选中即复制（设置项 terminal.copyOnSelect，默认关）；设置页改动经 applySettings 推过来
+    static var copyOnSelect = UserDefaults.standard.bool(forKey: "terminal.copyOnSelect")
+
+    /// 按下时的选区文本。松开时选区原样没变，说明这次点击没有产生新选区（比如鼠标
+    /// 上报模式下的普通点击不会清旧选区），不复制
+    private var selectionOnMouseDown: String?
+
+    override func mouseDown(with event: NSEvent) {
+        selectionOnMouseDown = selectionActive ? getSelection() : nil
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        // 松开时选区还在、而且是新的：拖选、双击选词、三击选行、Shift 扩选都算。
+        // 查找命中的选区是程序设的，不经过鼠标，不会被这里拷走
+        guard Self.copyOnSelect, selectionActive,
+              let text = getSelection(), text != selectionOnMouseDown
+        else { return }
+        TerminalCopy.copy(text)
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         MainActor.assumeIsolated {
             // 右键不扰动选中；把焦点拿到本格，后续 ⌘W/⌘C 作用对象明确
@@ -487,7 +708,9 @@ enum TerminalContextMenu {
         }
 
         addItem("拷贝", key: "c", enabled: view.selectionActive) { [weak view] in
-            view?.copy(view)
+            if let text = view?.getSelection() {
+                TerminalCopy.copy(text)
+            }
         }
         addItem("粘贴", key: "v") { [weak view] in
             view?.paste(view)
@@ -654,18 +877,47 @@ final class TerminalKeysMonitor {
             event.window?.close()
             return nil
         }
-        // ⌘C 拷贝选中（无选中不动作、不误清剪贴板）；⌘V 粘贴。
-        // 焦点格按事件自己的窗口找：抽屉是不激活面板，NSApp.keyWindow 未必是它
+        // ⌘C 拷贝选中；⌘V 粘贴。焦点格按事件自己的窗口找：抽屉是不激活面板，
+        // NSApp.keyWindow 未必是它。焦点在终端格里时 ⌘C 没选中也不放行
+        // （不会当 Ctrl-C，也不误清剪贴板）；焦点在别处（查找条的输入框）
+        // 就原样放行，让那边能拷贝 / 粘贴
         if flags == .command, key == "c" {
-            if let view = viewModel.focusedPaneView(in: window), view.selectionActive {
-                view.copy(view)
+            if let view = viewModel.focusedPaneView(in: window) {
+                if view.selectionActive, let text = view.getSelection() {
+                    TerminalCopy.copy(text)
+                }
+                return nil
             }
-            return nil
+            return event
         }
         if flags == .command, key == "v" {
             if let view = viewModel.focusedPaneView(in: window) {
                 view.paste(view)
+                return nil
             }
+            return event
+        }
+        // ⌘F 查找；查找条开着时 ⌘G / ⇧⌘G 下一处 / 上一处，Esc 关闭
+        // （焦点在输入框里还是在终端里都一样）
+        if flags == .command, key == "f" {
+            viewModel.beginSearch()
+            return nil
+        }
+        guard viewModel.isSearching else { return event }
+        if flags == .command, key == "g" {
+            viewModel.findNext()
+            return nil
+        }
+        if flags == [.command, .shift], key == "g" {
+            viewModel.findPrevious()
+            return nil
+        }
+        if event.keyCode == 53 {
+            // 输入法正在组词（拼音候选窗开着）：这个 Esc 是给输入法的，不关查找条
+            if let editor = window?.firstResponder as? NSTextView, editor.hasMarkedText() {
+                return event
+            }
+            viewModel.endSearch()
             return nil
         }
         return event
@@ -728,6 +980,9 @@ struct TerminalTabsView: View {
     private var tabBar: some View {
         HStack(spacing: DS.Space.s2) {
             tabStrip
+            if viewModel.isSearching {
+                TerminalFindBar(viewModel: viewModel)
+            }
             barControls
         }
         .padding(.horizontal, DS.Space.s3)
@@ -787,12 +1042,15 @@ struct TerminalTabsView: View {
         if onDetach != nil || onDetachCurrent != nil {
             HStack(spacing: DS.Space.s2) {
                 // 隐藏键位动态读当前注册值：热键可在设置里改，写死文案
-                // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）
-                Text("⌘T 新建 · ⌘←→ 切换 · ⌘D 分屏 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
-                    .font(.caption2)
-                    .foregroundStyle(Color.white.opacity(0.32))
-                    .lineLimit(1)
-                    .fixedSize()
+                // 会与实际不符（用户改成 ⌃` 后仍提示 ⌥⇧Space，按了没反应）。
+                // 查找条开着时让位给它
+                if !viewModel.isSearching {
+                    Text("⌘T 新建 · ⌘N 窗口 · ⌘←→ 切换 · ⌘D 分屏 · ⌘F 搜索 · ⌘W 关闭 · \(hideHotkeyDisplay) 隐藏")
+                        .font(.caption2)
+                        .foregroundStyle(Color.white.opacity(0.32))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 // 转独立窗口两个直出按钮（菜单要多一步展开，常用动作不值得；
                 // 且 borderlessButton 菜单样式在新系统上渲染异常导致按钮不可见）
                 if let onDetach {
@@ -902,6 +1160,60 @@ struct TerminalTabsView: View {
         .contentShape(Capsule())
         .onTapGesture { viewModel.select(session.id) }
         .animation(.easeInOut(duration: 0.12), value: viewModel.selectedID)
+    }
+}
+
+/// ⌘F 查找条：借标签栏右侧提示文案的位置——不另起浮层，也不挤占终端区
+/// （终端一变高行列就重排，正在跑的程序会被 resize）
+private struct TerminalFindBar: View {
+    @ObservedObject var viewModel: TerminalSessionsViewModel
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        HStack(spacing: DS.Space.s2) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.55))
+            TextField("搜索", text: $viewModel.searchText)
+                .textFieldStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.white)
+                .focused($fieldFocused)
+                .frame(width: 150)
+                .onSubmit {
+                    if NSEvent.modifierFlags.contains(.shift) {
+                        viewModel.findPrevious()
+                    } else {
+                        viewModel.findNext()
+                    }
+                }
+            Text(viewModel.searchSummary)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(viewModel.searchSummary == "无结果" ? Color.orange : Color.white.opacity(0.55))
+                .frame(width: 44, alignment: .trailing)
+            findButton("chevron.up", "上一处（⇧⌘G）") { viewModel.findPrevious() }
+            findButton("chevron.down", "下一处（⌘G）") { viewModel.findNext() }
+            findButton("xmark", "关闭（Esc）") { viewModel.endSearch() }
+        }
+        .padding(.horizontal, DS.Space.s2)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08))
+        )
+        .onAppear { fieldFocused = true }
+        .onChange(of: viewModel.searchFocusToken) { _, _ in fieldFocused = true }
+    }
+
+    private func findButton(_ symbol: String, _ tip: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tip)
     }
 }
 

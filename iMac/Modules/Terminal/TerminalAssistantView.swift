@@ -206,6 +206,7 @@ struct TerminalSettingsView: View {
     @AppStorage("terminal.fontSize") private var fontSize = 13.0
     @AppStorage("terminal.scrollback") private var scrollback = 10000.0
     @AppStorage("terminal.optionAsMeta") private var optionAsMeta = false
+    @AppStorage("terminal.copyOnSelect") private var copyOnSelect = false
     @State private var hosts: [SSHHost] = []
     @State private var editingHost: SSHHost?
     @State private var showEditor = false
@@ -229,6 +230,13 @@ struct TerminalSettingsView: View {
                     .onChange(of: scrollback) { _, _ in applySettings() }
                 Toggle("Option 作为 Meta 键", isOn: $optionAsMeta)
                     .onChange(of: optionAsMeta) { _, _ in applySettings() }
+                Toggle("选中即复制", isOn: $copyOnSelect)
+                    .onChange(of: copyOnSelect) { _, _ in applySettings() }
+                if copyOnSelect {
+                    Text("松开鼠标就把选中的内容拷贝到剪贴板（拖选、双击选词、三击选行都会），会覆盖剪贴板原有内容")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("AI 命令助手") {
@@ -295,7 +303,7 @@ struct TerminalSettingsView: View {
         }
     }
 
-    /// 把字号 / 回滚 / Option-Meta 推给已存在的终端视图（原先只在建会话时读一次）
+    /// 把字号 / 回滚 / Option-Meta / 选中即复制推给已存在的终端视图（原先只在建会话时读一次）
     private func applySettings() {
         TerminalSessionsViewModel.applySettings()
     }

@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import SwiftTerm
 import SwiftUI
 
@@ -60,12 +61,14 @@ final class TerminalModule: NSObject, AppModule {
         #if DEBUG
         // 自检通道（发布构建里没有）：imac://terminal-debugtoggle（抽屉开合）/
         // terminal-debugwindow（最近一个普通窗口开合）/ terminal-debugdetach（抽屉整体
-        // 转窗口）/ terminal-debugstate（抽屉状态打到日志，用 log show 读）
+        // 转窗口）/ terminal-debugstate（抽屉状态打到日志）/ terminal-debugfind
+        // （让 shell 打几行输出、开查找条搜一处、落一张抽屉内容快照）
         for (id, title, action) in [
             ("terminal.debugtoggle", "终端抽屉自检", { [weak self] in self?.toggleDrawer() }),
             ("terminal.debugwindow", "终端窗口自检", { [weak self] in self?.debugToggleWindow() }),
             ("terminal.debugdetach", "终端抽屉转窗口自检", { [weak self] in self?.detachDrawer() }),
             ("terminal.debugstate", "终端状态自检", { [weak self] in self?.debugLogState() }),
+            ("terminal.debugfind", "终端查找条自检", { [weak self] in self?.debugExerciseFind() }),
         ] {
             CommandRegistry.shared.register(
                 CommandRegistry.Command(
@@ -358,7 +361,12 @@ final class TerminalModule: NSObject, AppModule {
         let frame = panel.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "-"
         let responder = panel?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
         let focused = drawerSessions.focusedPaneIndex(in: panel).map(String.init) ?? "nil"
-        let line = "[terminal-debug] drawerVisible=\((panel?.isVisible ?? false) ? 1 : 0) frame=\(frame) isKey=\((panel?.isKeyWindow ?? false) ? 1 : 0) keyWindowIsDrawer=\(panel != nil && NSApp.keyWindow === panel ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) firstResponder=\(responder) focusedPane=\(focused) startedPanes=\(drawerSessions.startedPaneIDs.count) oldDrawerAlive=\(debugOldDrawer != nil ? 1 : 0) oldPanelAlive=\(debugOldPanel != nil ? 1 : 0) windowCount=\(NSApp.windows.count)"
+        var searching = ""
+        if drawerSessions.isSearching {
+            let selection = drawerSessions.currentView?.getSelection() ?? "nil"
+            searching = " term=\(drawerSessions.searchText) summary=\(drawerSessions.searchIndex)/\(drawerSessions.searchTotal) selection=\(selection)"
+        }
+        let line = "[terminal-debug] drawerVisible=\((panel?.isVisible ?? false) ? 1 : 0) frame=\(frame) isKey=\((panel?.isKeyWindow ?? false) ? 1 : 0) keyWindowIsDrawer=\(panel != nil && NSApp.keyWindow === panel ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) firstResponder=\(responder) focusedPane=\(focused) startedPanes=\(drawerSessions.startedPaneIDs.count) oldDrawerAlive=\(debugOldDrawer != nil ? 1 : 0) oldPanelAlive=\(debugOldPanel != nil ? 1 : 0) windowCount=\(NSApp.windows.count) searching=\(drawerSessions.isSearching ? 1 : 0)\(searching)"
         NSLog("[iMac]%@", line)
         if let path = UserDefaults.standard.string(forKey: "terminal.debugStateLog"),
            let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8) {
@@ -369,6 +377,56 @@ final class TerminalModule: NSObject, AppModule {
             } else {
                 FileManager.default.createFile(atPath: path, contents: data)
             }
+        }
+        #endif
+    }
+
+    /// 让抽屉里的 shell 打几行带关键词的输出，开查找条搜到第二处，落一张抽屉内容快照。
+    /// 启动参数：-terminal.debugFindTerm 关键词、-terminal.debugSnapshotPath 输出路径
+    private func debugExerciseFind() {
+        #if DEBUG
+        showDrawer()
+        let term = UserDefaults.standard.string(forKey: "terminal.debugFindTerm") ?? "error"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, let view = self.drawerSessions.currentView else { return }
+            view.send(txt: "printf '\\033[2J\\033[H'; printf '%s\\n' 'alpha line' 'beta line' '\(term) one' 'gamma line' 'delta line' '\(term) two' 'epsilon line'\n")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                self.drawerSessions.beginSearch()
+                self.drawerSessions.searchText = term
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    self.drawerSessions.findNext()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        self.debugLogState()
+                        self.debugSnapshot()
+                    }
+                }
+            }
+        }
+        #endif
+    }
+
+    /// 写抽屉窗口的真实画面。cacheDisplay 画得出 SwiftUI 和选区，却画不出终端文字
+    /// （实测，原因没深究），所以走 ScreenCaptureKit 截自己的窗口（需要本 app 已有录屏权限）
+    private func debugSnapshot() {
+        #if DEBUG
+        guard let path = UserDefaults.standard.string(forKey: "terminal.debugSnapshotPath"),
+              let panel = drawer?.panel, panel.isVisible
+        else { return }
+        let windowID = CGWindowID(panel.windowNumber)
+        let size = panel.frame.size
+        let scale = panel.backingScaleFactor
+        Task { @MainActor in
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+                  let window = content.windows.first(where: { $0.windowID == windowID })
+            else { return }
+            let configuration = SCStreamConfiguration()
+            configuration.width = Int(size.width * scale)
+            configuration.height = Int(size.height * scale)
+            guard let image = try? await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration
+            ) else { return }
+            let rep = NSBitmapImageRep(cgImage: image)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         }
         #endif
     }

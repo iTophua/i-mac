@@ -71,6 +71,34 @@ extension TerminalView {
         return false
     }
 
+    /// 从可视区顶部起找（新开一轮搜索 / 关键词变了时用），而不是 `findNext` 的
+    /// 「没有选区就从回滚缓冲第一行找」——那会把视图拽到几千行之前最早的一处匹配。
+    /// 可视区里没有时继续往下、再绕回滚动缓冲顶部；之后的 `findNext` 照常从这一处接着走。
+    @discardableResult
+    public func findNextFromViewport (_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
+        let resultRow: Int? = withTerminal { terminal in
+            guard let search = search, let selection = selection, !term.isEmpty else {
+                return nil
+            }
+            // 引擎按「上一次选区」起步：搜索词没变从选区末尾起找、变了从选区起点起找。
+            // 两端都设成可视区左上角，两种情况都从这里开始
+            let anchor = Position(col: 0, row: terminal.displayBuffer.yDisp)
+            search.updateLastSelection(SearchSelection(start: anchor, end: anchor))
+            if let result = search.findNext(term: term, options: options) {
+                return applySearchResultLocked(result, selection: selection)
+            }
+            selection.selectNone()
+            return nil
+        }
+        if let resultRow {
+            if scrollToResult {
+                scrollToReveal(row: resultRow)
+            }
+            return true
+        }
+        return false
+    }
+
 
     /// Position of the current match among all matches for `term`: a 1-based
     /// `index` (0 when there is no current match) and the `total` match count
