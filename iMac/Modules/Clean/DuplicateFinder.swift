@@ -180,7 +180,11 @@ final class DuplicateFinder: ObservableObject {
         config: DuplicateScanConfig,
         progress: (String, Int64) -> Void
     ) async -> (groups: [DuplicateGroup], timedOut: Bool) {
+        #if DEBUG
         let home = Self.homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
+        #else
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        #endif
         let deadline = Date().addingTimeInterval(Config.deadline)
         var timedOut = false
 
