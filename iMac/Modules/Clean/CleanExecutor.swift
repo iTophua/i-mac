@@ -1,12 +1,6 @@
 import AppKit
 import Foundation
 
-/// 清理来源（历史记录区分手动 / 每周自动）
-enum CleanSource: String {
-    case manual = "手动"
-    case auto = "自动"
-}
-
 /// 「移入废纸篓」的唯一出口（清理执行器、卸载器共用）。
 ///
 /// 按 SDK 头文件的约定：回调里的 newURLs 只包含**成功**移入的文件，
@@ -56,8 +50,9 @@ enum CleanExecutor {
         let finding: CleanFinding
     }
 
-    /// 清理所选条目，返回执行结果（并写入清理历史）
-    static func clean(_ findings: [CleanFinding], source: CleanSource = .manual) async -> CleanResult {
+    /// 清理所选条目，返回执行结果（并写入清理历史）。
+    /// 这是全模块唯一的删除入口，调用方必须是用户在清理中心确认过的那一批
+    static func clean(_ findings: [CleanFinding]) async -> CleanResult {
         var result = CleanResult()
         var handledIDs = Set<UUID>()
 
@@ -121,7 +116,7 @@ enum CleanExecutor {
             }
         }
 
-        recordHistory(result, findings: findings.filter { handledIDs.contains($0.id) }, source: source)
+        recordHistory(result, findings: findings.filter { handledIDs.contains($0.id) })
         return result
     }
 
@@ -175,8 +170,7 @@ enum CleanExecutor {
 
     private static func recordHistory(
         _ result: CleanResult,
-        findings: [CleanFinding],
-        source: CleanSource
+        findings: [CleanFinding]
     ) {
         guard result.freedBytes > 0 || result.deletedCount > 0 else { return }
         var breakdown: [String: Int64] = [:]
@@ -188,7 +182,6 @@ enum CleanExecutor {
             freedBytes: result.freedBytes,
             deletedCount: result.deletedCount,
             failedCount: result.failedCount,
-            isAuto: source == .auto,
             breakdown: breakdown
         )
         Task { @MainActor in
