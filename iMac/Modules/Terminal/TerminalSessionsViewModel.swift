@@ -13,9 +13,16 @@ final class TerminalSessionsViewModel: ObservableObject {
         case stacked    // ⇧⌘D 上下
     }
 
+    /// shell 已退出（exit / 被 kill）：格子停在最后一屏，等用户重开或关闭
+    enum PaneState: Equatable {
+        case running
+        case exited(Int32?)
+    }
+
     struct Pane: Identifiable {
         let id = UUID()
         let view: LocalProcessTerminalView
+        var state: PaneState = .running
     }
 
     struct Session: Identifiable {
@@ -30,9 +37,11 @@ final class TerminalSessionsViewModel: ObservableObject {
     @Published var selectedID: UUID?
     /// 已启动 shell 的 pane（惰性启动：视图首次挂载时才 startProcess，
     /// 见 startProcessIfNeeded）
-    private var startedPaneIDs: Set<UUID> = []
-    /// shell 启动前收到的注入命令（SSH 直连/助手插入），启动后按序补发
-    private var pendingCommands: [String] = []
+    private(set) var startedPaneIDs: Set<UUID> = []
+    /// shell 启动前收到的注入命令（SSH 直连/助手插入），按目标格子排队，该格的 shell
+    /// 起来后按序补发。此前是整个 VM 一条队列，补发时发给「当时的当前标签」——
+    /// 排队后切一下标签，ssh 命令就打进别的终端里了
+    private var pendingCommands: [UUID: [String]] = [:]
 
     var currentSession: Session? {
         sessions.first { $0.id == selectedID }
@@ -88,10 +97,11 @@ final class TerminalSessionsViewModel: ObservableObject {
         focusCurrent()
     }
 
-    /// 焦点 pane（first responder 命中检测）
-    func focusedPaneIndex() -> Int? {
+    /// 焦点 pane（first responder 命中检测）。默认看 key 窗口；键盘命令把事件
+    /// 自己的窗口传进来——抽屉是不激活面板，不依赖 NSApp.keyWindow 是否指向它
+    func focusedPaneIndex(in window: NSWindow? = nil) -> Int? {
         guard let session = currentSession else { return nil }
-        let responder = NSApp.keyWindow?.firstResponder
+        let responder = (window ?? NSApp.keyWindow)?.firstResponder
         guard let view = responder as? NSView else { return 0 }
         return session.panes.firstIndex { pane in
             view === pane.view || view.isDescendant(of: pane.view)
@@ -99,8 +109,8 @@ final class TerminalSessionsViewModel: ObservableObject {
     }
 
     /// 键盘焦点所在的终端视图（跨标签；⌘C/⌘V 剪贴板路由用）
-    func focusedPaneView() -> LocalProcessTerminalView? {
-        guard let responder = NSApp.keyWindow?.firstResponder as? NSView else { return nil }
+    func focusedPaneView(in window: NSWindow? = nil) -> LocalProcessTerminalView? {
+        guard let responder = (window ?? NSApp.keyWindow)?.firstResponder as? NSView else { return nil }
         for session in sessions {
             for pane in session.panes
             where pane.view === responder || responder.isDescendant(of: pane.view) {
@@ -116,10 +126,10 @@ final class TerminalSessionsViewModel: ObservableObject {
     }
 
     /// ⌘W：分屏时关焦点格，单格时关标签
-    func closeCurrent() {
+    func closeCurrent(in window: NSWindow? = nil) {
         guard let index = currentIndex else { return }
         if sessions[index].panes.count > 1 {
-            let paneIndex = focusedPaneIndex() ?? sessions[index].panes.count - 1
+            let paneIndex = focusedPaneIndex(in: window) ?? sessions[index].panes.count - 1
             let pane = sessions[index].panes[paneIndex]
             pane.view.process?.terminate()
             sessions[index].panes.remove(at: paneIndex)
@@ -221,17 +231,18 @@ final class TerminalSessionsViewModel: ObservableObject {
         sessions[index].title = String(cleaned.prefix(24))
     }
 
-    /// 向当前会话首个 pane 输入（SSH 直连/命令注入用）。
-    /// shell 是挂载时惰性启动的——若此刻还没启动，先排队，启动后补发
+    /// 向当前会话输入（SSH 直连/命令注入用）：键盘焦点所在的格子，没有焦点则首个格子。
+    /// shell 是挂载时惰性启动的——若这一格还没启动，先给它排队，启动后补发
     func send(txt: String) {
         if currentSession == nil {
             newSession()
         }
-        guard let pane = currentSession?.panes.first else { return }
+        guard let session = currentSession else { return }
+        let pane = session.panes.first { $0.view === focusedPaneView() } ?? session.panes[0]
         if startedPaneIDs.contains(pane.id) {
             pane.view.send(txt: txt)
         } else {
-            pendingCommands.append(txt)
+            pendingCommands[pane.id, default: []].append(txt)
         }
     }
 
@@ -246,27 +257,59 @@ final class TerminalSessionsViewModel: ObservableObject {
               startedPaneIDs.insert(pane.id).inserted
         else { return }
         Self.launchShell(in: pane.view)
-        // 补发 shell 启动前收到的注入命令（SSH 直连先呼抽屉后注入的时序）
-        if session.panes.first?.id == pane.id, !pendingCommands.isEmpty {
-            let commands = pendingCommands
-            pendingCommands.removeAll()
-            // 给 shell 一点时间过完 zshrc（登录 shell 加载 p10k 等）；
-            // 数据先进 pty 缓冲，prompt 就绪后按行执行
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                for command in commands {
-                    self?.currentSession?.panes.first?.view.send(txt: command)
-                }
+        // 启动即登记：进程结束的回调要靠 Registry 找回所属格子，不依赖 SwiftUI 的挂载时序
+        TerminalSessionRegistry.shared.register(view: pane.view, sessionID: sessionID, viewModel: self)
+        // 补发 shell 启动前排给这一格的命令（SSH 直连先呼抽屉后注入的时序）
+        guard let commands = pendingCommands.removeValue(forKey: pane.id), !commands.isEmpty else { return }
+        let view = pane.view
+        // 给 shell 一点时间过完 zshrc（登录 shell 加载 p10k 等）；
+        // 数据先进 pty 缓冲，prompt 就绪后按行执行
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak view] in
+            // 这期间格子被关掉了就不发（视图已随会话释放）
+            guard let view else { return }
+            for command in commands {
+                view.send(txt: command)
             }
         }
     }
 
-    private static func makeTerminalView() -> LocalProcessTerminalView {
-        // 终端选项（回滚缓冲经 TerminalOptions 构造传入）
-        let scrollback = Int(UserDefaults.standard.double(forKey: "terminal.scrollback"))
-        var options = TerminalOptions.default
-        if scrollback > 0 { options.scrollback = scrollback }
+    /// shell 退出（exit / 被 kill）：标成已结束，格子由视图给出重开 / 关闭的出口。
+    /// 此前只打一行日志，格子看上去还活着，敲什么都没反应
+    func processExited(view: LocalProcessTerminalView, exitCode: Int32?) {
+        guard let index = sessions.firstIndex(where: { $0.panes.contains { $0.view === view } }),
+              let paneIndex = sessions[index].panes.firstIndex(where: { $0.view === view })
+        else { return }
+        sessions[index].panes[paneIndex].state = .exited(exitCode)
+    }
 
-        let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480), options: options)
+    /// 已结束的格子原地重开 shell（上一轮的输出留在屏幕上）
+    func restart(paneID: UUID) {
+        guard let index = sessions.firstIndex(where: { $0.panes.contains { $0.id == paneID } }),
+              let paneIndex = sessions[index].panes.firstIndex(where: { $0.id == paneID }),
+              case .exited = sessions[index].panes[paneIndex].state
+        else { return }
+        let view = sessions[index].panes[paneIndex].view
+        // SwiftTerm：上一轮的退出回调送完之前不接新的 startProcess
+        guard !view.process.running, !view.process.windingDown else { return }
+        Self.launchShell(in: view)
+        sessions[index].panes[paneIndex].state = .running
+        selectedID = sessions[index].id
+        focusCurrent()
+    }
+
+    /// 回滚缓冲行数：设置项缺省或越界兜底到 10000——SwiftTerm 自带的缺省是 500 行，
+    /// 而设置页显示的是 10000；不碰一下步进器，两边就对不上
+    static let defaultScrollback = 10000
+    static var resolvedScrollback: Int {
+        let lines = Int(UserDefaults.standard.double(forKey: "terminal.scrollback"))
+        return (1000...100_000).contains(lines) ? lines : defaultScrollback
+    }
+
+    private static func makeTerminalView() -> LocalProcessTerminalView {
+        let view = AppTerminalView(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 480),
+            options: TerminalOptions(scrollback: resolvedScrollback)
+        )
         let delegate = TerminalTabDelegate.shared
         view.processDelegate = delegate
         view.font = Self.resolvedFont()
@@ -277,7 +320,22 @@ final class TerminalSessionsViewModel: ObservableObject {
         return view
     }
 
+
     private static func launchShell(in view: LocalProcessTerminalView) {
+        #if DEBUG
+        // 自检用：拿一个无配置的可执行文件顶替登录 shell（在真实进程里验证抽屉时不去跑
+        // 用户的 zshrc）。启动参数 -terminal.debugShell /bin/sh 指定，发布构建里没有
+        if let debugShell = UserDefaults.standard.string(forKey: "terminal.debugShell") {
+            view.startProcess(
+                executable: debugShell,
+                args: ["-i"],
+                environment: ["PATH=/usr/bin:/bin", "TERM=xterm-256color", "HOME=/tmp/imac-terminalreview/home"],
+                execName: URL(fileURLWithPath: debugShell).lastPathComponent,
+                currentDirectory: "/tmp/imac-terminalreview/home"
+            )
+            return
+        }
+        #endif
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         view.startProcess(
             executable: shell,
@@ -297,19 +355,20 @@ final class TerminalSessionsViewModel: ObservableObject {
         return NSFont.monospacedSystemFont(ofSize: size > 0 ? size : 13, weight: .regular)
     }
 
-    /// 设置页改动即时生效：把字号与 Option-Meta 套到所有活着终端视图上。
-    /// 这两个值原先只在 makeTerminalView 里读一次，改完设置必须新开标签
-    /// 才看得见（用户视角 = "设置没用"）。
-    /// 注：回滚缓冲是会话构造时写死给终端实例的，无法热改，那一项只能
-    /// 对新标签生效，设置页对此单独标注。
-    static func applyAppearance() {
+    /// 设置页改动即时生效：把字号、Option-Meta、回滚缓冲套到所有活着终端视图上。
+    /// 这几个值原先只在 makeTerminalView 里读一次，改完设置必须新开标签
+    /// 才看得见（用户视角 = "设置没用"）。回滚缓冲走 SwiftTerm 的运行时接口，
+    /// 已开的标签同样立刻生效
+    static func applySettings() {
         let font = Self.resolvedFont()
         let meta = UserDefaults.standard.bool(forKey: "terminal.optionAsMeta")
+        let scrollback = resolvedScrollback
         for viewModel in TerminalKeysMonitor.liveViewModels {
             for session in viewModel.sessions {
                 for pane in session.panes {
                     pane.view.font = font
                     pane.view.optionAsMetaKey = meta
+                    pane.view.changeScrollback(scrollback)
                     // 字号变了 → cell 尺寸变了，逼一次 re-layout 让行列数重算
                     pane.view.needsLayout = true
                     pane.view.layoutSubtreeIfNeeded()
@@ -351,43 +410,50 @@ final class TerminalTabDelegate: NSObject, LocalProcessTerminalViewDelegate {
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         NSLog("[iMac] 终端会话结束 exit=\(exitCode.map(String.init) ?? "?")")
+        // 视图 → 格子 的映射同样经 Registry 路由
+        if let view = source as? LocalProcessTerminalView {
+            TerminalSessionRegistry.shared.processExited(view: view, exitCode: exitCode)
+        }
     }
 }
 
-/// 视图 → 会话映射（标签标题更新用；弱引用防泄漏）
+/// 视图 → 会话映射（标签标题更新 / 进程结束回写用；弱引用防泄漏）
 @MainActor
 final class TerminalSessionRegistry {
     static let shared = TerminalSessionRegistry()
-    private var mapping: [ObjectIdentifier: (UUID, WeakViewModel)] = [:]
+    private var mapping: [ObjectIdentifier: WeakEntry] = [:]
 
     func register(view: LocalProcessTerminalView, sessionID: UUID, viewModel: TerminalSessionsViewModel) {
-        mapping[ObjectIdentifier(view)] = (sessionID, WeakViewModel(viewModel))
-        if mapping.count > 64 { cleanup() }
+        // 视图地址会被新视图复用：每次登记先清掉视图 / VM 已释放的旧条目，
+        // 不等条目数过阈值——VM 活着期间关掉的标签原本永远留在表里
+        mapping = mapping.filter { $0.value.view != nil && $0.value.viewModel != nil }
+        mapping[ObjectIdentifier(view)] = WeakEntry(sessionID: sessionID, viewModel: viewModel, view: view)
     }
 
     func updateTitle(for view: LocalProcessTerminalView, title: String) {
-        guard let (sessionID, weakVM) = mapping[ObjectIdentifier(view)],
-              let viewModel = weakVM.viewModel
-        else { return }
-        viewModel.updateTitle(of: sessionID, title: title)
+        guard let entry = mapping[ObjectIdentifier(view)], let viewModel = entry.viewModel else { return }
+        viewModel.updateTitle(of: entry.sessionID, title: title)
+    }
+
+    func processExited(view: LocalProcessTerminalView, exitCode: Int32?) {
+        mapping[ObjectIdentifier(view)]?.viewModel?.processExited(view: view, exitCode: exitCode)
     }
 
     /// 右键菜单：视图 → 所属会话/VM
     func context(for view: LocalProcessTerminalView) -> (sessionID: UUID, viewModel: TerminalSessionsViewModel)? {
-        guard let (sessionID, weakVM) = mapping[ObjectIdentifier(view)],
-              let viewModel = weakVM.viewModel
-        else { return nil }
-        return (sessionID, viewModel)
+        guard let entry = mapping[ObjectIdentifier(view)], let viewModel = entry.viewModel else { return nil }
+        return (entry.sessionID, viewModel)
     }
 
-    private func cleanup() {
-        mapping = mapping.filter { $0.value.1.viewModel != nil }
-    }
-
-    final class WeakViewModel {
+    private final class WeakEntry {
+        let sessionID: UUID
         weak var viewModel: TerminalSessionsViewModel?
-        init(_ viewModel: TerminalSessionsViewModel?) {
+        weak var view: LocalProcessTerminalView?
+
+        init(sessionID: UUID, viewModel: TerminalSessionsViewModel, view: LocalProcessTerminalView) {
+            self.sessionID = sessionID
             self.viewModel = viewModel
+            self.view = view
         }
     }
 }
@@ -495,42 +561,68 @@ struct TerminalPaneHost: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
-/// 键盘命令监控（⌘T 标签 / ⌘D·⇧⌘D 分屏 / ⌘W 关闭）——
+/// 键盘命令监控（⌘T 标签 / ⌘N 窗口 / ⌘D·⇧⌘D 分屏 / ⌘W 关闭）——
 /// 抽屉与多个独立窗口可同时在场：按第一响应者把命令路由到
 /// 所在容器的 VM，命中不了则回退最近挂载的容器。
 @MainActor
 final class TerminalKeysMonitor {
     private static var monitor: Any?
-    private static var viewModels: [WeakBox] = []
+    /// 每个挂载的容器记一次引用。同一个 VM 会同时挂在两处——抽屉整体转窗口的那
+    /// 一瞬间，旧抽屉的宿主视图和新窗口各一份；旧抽屉收场触发的 onDisappear
+    /// 只能把计数减回去，不能把新窗口那份一起注销
+    private static var mounts: [Mount] = []
+    /// ⌘N 新建普通窗口（窗口归 TerminalModule 管，由它在启用时挂上）
+    static var newWindowHandler: (() -> Void)?
+
+    private final class Mount {
+        weak var viewModel: TerminalSessionsViewModel?
+        var count = 1
+        init(_ viewModel: TerminalSessionsViewModel) {
+            self.viewModel = viewModel
+        }
+    }
 
     static func install(_ viewModel: TerminalSessionsViewModel) {
-        viewModels.removeAll { $0.viewModel == nil || $0.viewModel === viewModel }
-        viewModels.append(WeakBox(viewModel))
+        mounts.removeAll { $0.viewModel == nil }
+        if let existing = mounts.first(where: { $0.viewModel === viewModel }) {
+            existing.count += 1
+        } else {
+            mounts.append(Mount(viewModel))
+        }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             MainActor.assumeIsolated { Self.handle(event) }
         }
     }
 
+    /// 监听器本身常驻：事件找不到所属终端就原样放行，留着没有代价。靠 onDisappear
+    /// 摘监听不可靠——orderOut 不触发它，而窗口拆除时的那一次可能恰好在别的
+    /// 容器注册之后到来，把监听摘掉，那个容器里的 ⌘T/⌘W/⌘C/⌘V 就全哑了
     static func uninstall(_ viewModel: TerminalSessionsViewModel) {
-        viewModels.removeAll { $0.viewModel == nil || $0.viewModel === viewModel }
-        guard viewModels.isEmpty, let monitor else { return }
-        NSEvent.removeMonitor(monitor)
-        self.monitor = nil
+        for mount in mounts where mount.viewModel === viewModel {
+            mount.count -= 1
+        }
+        mounts.removeAll { $0.viewModel == nil || $0.count <= 0 }
     }
 
     /// 当前挂载的全部终端容器 VM（设置页热更新外观用；注册表就在本类，
-    /// 每个容器 onAppear 注册 / onDisappear 注销，天然等于存活清单）
+    /// 每个容器 onAppear 注册，天然等于存活清单）
     static var liveViewModels: [TerminalSessionsViewModel] {
-        viewModels.compactMap(\.viewModel)
+        mounts.compactMap(\.viewModel)
     }
 
     private static func handle(_ event: NSEvent) -> NSEvent? {
         guard let viewModel = viewModel(for: event) else { return event }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // 只看四个修饰键：Caps Lock / fn 亮着时 ⌘D 还是 ⌘D
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers
+        let window = event.window
         if flags == .command, key == "t" {
             viewModel.newSession()
+            return nil
+        }
+        if flags == .command, key == "n" {
+            newWindowHandler?()
             return nil
         }
         if flags == .command, key == "d" {
@@ -542,7 +634,7 @@ final class TerminalKeysMonitor {
             return nil
         }
         if flags == .command, key == "w" {
-            viewModel.closeCurrent()
+            viewModel.closeCurrent(in: window)
             return nil
         }
         // ⌘←/⌘→ 切换标签（Terminal.app/iTerm2 同款；箭头无字符输入语义，
@@ -562,15 +654,16 @@ final class TerminalKeysMonitor {
             event.window?.close()
             return nil
         }
-        // ⌘C 拷贝选中（无选中不动作、不误清剪贴板）；⌘V 粘贴
+        // ⌘C 拷贝选中（无选中不动作、不误清剪贴板）；⌘V 粘贴。
+        // 焦点格按事件自己的窗口找：抽屉是不激活面板，NSApp.keyWindow 未必是它
         if flags == .command, key == "c" {
-            if let view = viewModel.focusedPaneView(), view.selectionActive {
+            if let view = viewModel.focusedPaneView(in: window), view.selectionActive {
                 view.copy(view)
             }
             return nil
         }
         if flags == .command, key == "v" {
-            if let view = viewModel.focusedPaneView() {
+            if let view = viewModel.focusedPaneView(in: window) {
                 view.paste(view)
             }
             return nil
@@ -583,9 +676,11 @@ final class TerminalKeysMonitor {
     /// 容器。此前无条件回退到最近挂载的容器——在启动台/设置等其他窗口
     /// 里按 ⌘T/⌘W 也会误触终端动作
     private static func viewModel(for event: NSEvent) -> TerminalSessionsViewModel? {
-        if let responder = event.window?.firstResponder as? NSView {
-            for box in viewModels.reversed() {
-                guard let viewModel = box.viewModel else { continue }
+        // 没有窗口的事件不属于任何终端容器（否则「视图没挂上」的 pane 会和 nil 对上）
+        guard let eventWindow = event.window else { return nil }
+        if let responder = eventWindow.firstResponder as? NSView {
+            for mount in mounts.reversed() {
+                guard let viewModel = mount.viewModel else { continue }
                 let ownsResponder = viewModel.sessions.contains { session in
                     session.panes.contains {
                         $0.view === responder || responder.isDescendant(of: $0.view)
@@ -594,21 +689,14 @@ final class TerminalKeysMonitor {
                 if ownsResponder { return viewModel }
             }
         }
-        for box in viewModels.reversed() {
-            guard let viewModel = box.viewModel else { continue }
+        for mount in mounts.reversed() {
+            guard let viewModel = mount.viewModel else { continue }
             let ownsWindow = viewModel.sessions.contains { session in
-                session.panes.contains { $0.view.window === event.window }
+                session.panes.contains { $0.view.window === eventWindow }
             }
             if ownsWindow { return viewModel }
         }
         return nil
-    }
-
-    private final class WeakBox {
-        weak var viewModel: TerminalSessionsViewModel?
-        init(_ viewModel: TerminalSessionsViewModel?) {
-            self.viewModel = viewModel
-        }
     }
 }
 
@@ -772,6 +860,18 @@ struct TerminalTabsView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            // shell 退出后的状态条：最后一屏留在原处，给出重开 / 关闭两个出口
+            if session.panes.indices.contains(paneIndex),
+               case .exited(let code) = session.panes[paneIndex].state {
+                let pane = session.panes[paneIndex]
+                ExitedBar(exitCode: code) {
+                    viewModel.restart(paneID: pane.id)
+                } onClose: {
+                    viewModel.closePane(view: pane.view)
+                }
+            }
+        }
     }
 
     private func tabChip(_ session: TerminalSessionsViewModel.Session) -> some View {
@@ -802,6 +902,38 @@ struct TerminalTabsView: View {
         .contentShape(Capsule())
         .onTapGesture { viewModel.select(session.id) }
         .animation(.easeInOut(duration: 0.12), value: viewModel.selectedID)
+    }
+}
+
+/// shell 退出后贴在格子底部的状态条
+private struct ExitedBar: View {
+    let exitCode: Int32?
+    let onRestart: () -> Void
+    let onClose: () -> Void
+
+    private var message: String {
+        exitCode.map { "进程已结束（exit \($0)）" } ?? "进程已结束（被信号终止）"
+    }
+
+    var body: some View {
+        HStack(spacing: DS.Space.s3) {
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.6))
+            Spacer(minLength: 0)
+            Button("重新启动", action: onRestart)
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+            Button("关闭", action: onClose)
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.white.opacity(0.6))
+        }
+        .padding(.horizontal, DS.Space.s3)
+        .padding(.vertical, DS.Space.s2)
+        .background(Color.black.opacity(0.92))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.5)
+        }
     }
 }
 

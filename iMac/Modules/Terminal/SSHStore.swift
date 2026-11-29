@@ -8,6 +8,25 @@ struct SSHHost: Identifiable, Codable, Hashable {
     var port: Int
     var user: String
     var keyPath: String
+
+    /// 存库前去掉首尾空白——带进 ssh 命令就是另一个主机名 / 用户名
+    var trimmed: SSHHost {
+        var copy = self
+        copy.name = name.trimmingCharacters(in: .whitespaces)
+        copy.host = host.trimmingCharacters(in: .whitespaces)
+        copy.user = user.trimmingCharacters(in: .whitespaces)
+        copy.keyPath = keyPath.trimmingCharacters(in: .whitespaces)
+        return copy
+    }
+
+    /// 能拼出一条有效的 ssh 命令：名称、主机、用户名非空，主机 / 用户名中间不含空白
+    /// （ssh root@my server 连不上任何东西）
+    var isValid: Bool {
+        let copy = trimmed
+        return !copy.name.isEmpty && !copy.host.isEmpty && !copy.user.isEmpty
+            && !copy.host.contains(where: \.isWhitespace)
+            && !copy.user.contains(where: \.isWhitespace)
+    }
 }
 
 final class SSHStore {
@@ -48,32 +67,36 @@ final class SSHStore {
     }
 }
 
-/// 刷新启动台里的 SSH 命令注册
+/// 启动台里的 SSH 直连命令（终端模块启用期间注册）
 @MainActor
 enum SSHCommandRefresher {
+    static let commandIDPrefix = "terminal.ssh."
+
+    static func command(for host: SSHHost) -> CommandRegistry.Command {
+        CommandRegistry.Command(
+            id: commandIDPrefix + host.id.description,
+            title: "SSH: \(host.name)",
+            subtitle: "终端模块 · \(host.user)@\(host.host)\(host.port != 22 ? ":\(host.port)" : "")",
+            symbolName: "point.3.connected.trianglepath.dotted",
+            keywords: ["ssh", host.name.lowercased(), host.host]
+        ) {
+            TerminalModule.shared.connectSSHPublic(host)
+        }
+    }
+
+    /// 按 id 前缀整批摘掉（不另存一份 id 清单，清单和实际注册的会走散）
+    static func unregisterAll() {
+        for command in CommandRegistry.shared.commands where command.id.hasPrefix(commandIDPrefix) {
+            CommandRegistry.shared.unregister(id: command.id)
+        }
+    }
+
     static func refresh() {
-        // 先移除旧的
-        let oldIDs = UserDefaults.standard.stringArray(forKey: "terminal.ssh.registeredIDs") ?? []
-        for id in oldIDs {
-            CommandRegistry.shared.unregister(id: "terminal.ssh.\(id)")
-        }
-        // 重新注册
-        var newIDs: [String] = []
+        unregisterAll()
+        // 终端模块停用时不在启动台挂 SSH 命令——点了会拉起一个已停用模块的抽屉
+        guard ModuleRegistry.shared.isEnabled("terminal") else { return }
         for host in SSHStore.shared.all() {
-            let commandID = "terminal.ssh.\(host.id)"
-            CommandRegistry.shared.register(
-                CommandRegistry.Command(
-                    id: commandID,
-                    title: "SSH: \(host.name)",
-                    subtitle: "终端模块 · \(host.user)@\(host.host)\(host.port != 22 ? ":\(host.port)" : "")",
-                    symbolName: "point.3.connected.trianglepath.dotted",
-                    keywords: ["ssh", host.name.lowercased(), host.host]
-                ) {
-                    TerminalModule.shared.connectSSHPublic(host)
-                }
-            )
-            newIDs.append(host.id.description)
+            CommandRegistry.shared.register(command(for: host))
         }
-        UserDefaults.standard.set(newIDs, forKey: "terminal.ssh.registeredIDs")
     }
 }

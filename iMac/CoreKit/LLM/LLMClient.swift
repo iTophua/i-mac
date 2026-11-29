@@ -57,7 +57,7 @@ final class LLMClient {
     /// timeout：资源超时（翻译等轻量场景传短值，默认 120s 供终端助手）
     func streamChat(messages: [Message], system: String?, timeout: TimeInterval = 120) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let producer = Task {
                 do {
                     var allMessages: [Message] = []
                     if let system {
@@ -113,6 +113,8 @@ final class LLMClient {
                     continuation.finish(throwing: error)
                 }
             }
+            // 消费方取消（超时 / 用户点停止）时把请求一并掐掉，否则这次请求会一直跑到结束
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
 
@@ -129,6 +131,15 @@ final class LLMClient {
         case invalidBaseURL
         case invalidResponse
         case httpError(Int, String)
+
+        /// 没配 Key / 地址无效 / Key 被拒：该去设置里改，重试没有意义
+        var isConfigurationFailure: Bool {
+            switch self {
+            case .invalidBaseURL: return true
+            case .httpError(let code, _): return [401, 403, 404].contains(code)
+            case .invalidResponse: return false
+            }
+        }
 
         var errorDescription: String? {
             switch self {

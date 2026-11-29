@@ -11,11 +11,15 @@ final class BottomDrawerController: NSObject {
     private var closeObserver: NSObjectProtocol?
     private let widthFraction: CGFloat
     private let drawerHeight: CGFloat
+    /// Esc 收起。终端热键窗要关掉：Esc 在 vim / less / vi 模式里是高频键，
+    /// 不能被抽屉当成「收起」吃掉
+    private let closesOnEscape: Bool
 
     /// 内容视图需自带背景（如 .background(.ultraThinMaterial, in: RoundedRectangle(...))）
-    init(content: NSView, widthFraction: CGFloat = 0.7, height: CGFloat = 320) {
+    init(content: NSView, widthFraction: CGFloat = 0.7, height: CGFloat = 320, closesOnEscape: Bool = true) {
         self.widthFraction = widthFraction
         self.drawerHeight = height
+        self.closesOnEscape = closesOnEscape
 
         let panel = DrawerPanel(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: height),
@@ -128,6 +132,19 @@ final class BottomDrawerController: NSObject {
         })
     }
 
+    /// 抽屉不再复用时的收场：显式关面板而不是只丢引用（宿主视图里的视图模型、
+    /// 终端缓冲都挂在面板上）。contentView 置空才会触发 SwiftUI 的 onDisappear；
+    /// 推迟一拍是因为收场常处在抽屉自己的按钮动作 / 回调栈里
+    func dispose() {
+        let panel = self.panel
+        removeMonitors()
+        panel.orderOut(nil)
+        DispatchQueue.main.async {
+            panel.contentView = nil
+            panel.close()
+        }
+    }
+
     private var isHiding = false
     private var hideToken = UUID()
 
@@ -149,6 +166,7 @@ final class BottomDrawerController: NSObject {
                 return event
             }
         )
+        guard closesOnEscape else { return }
         // Esc（依赖辅助功能权限的全局键盘监听）
         eventMonitors.append(
             NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
