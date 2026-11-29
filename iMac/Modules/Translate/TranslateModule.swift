@@ -164,14 +164,21 @@ final class TranslateModule: AppModule {
         }
         switch result {
         case .success(let shot):
+            // 选区一确认就亮出面板进入「识别中」——Vision 冷启动可达数秒，
+            // 此前从选完区到面板出现这段毫无反馈，像热键没反应
+            let inputPanel = TranslateInputController.shared
+            inputPanel.showRecognizing()
             let recognized = await OCRService.recognizeText(in: shot.image)
+            // 识别期间面板被收起 / 点了取消：这次结果作废，不再弹回来
+            guard inputPanel.viewModel.isRecognizing else { return }
+            inputPanel.viewModel.endRecognition()
             guard let text = recognized, !text.isEmpty else {
                 let alert = NSAlert()
                 alert.messageText = "未识别到文字"
                 alert.runModal()
                 return
             }
-            TranslateInputController.shared.show(withText: text)
+            inputPanel.show(withText: text)
         case .failure(let error):
             // 取消不提示；抓帧失败 / 没权限此前一声不吭，看起来像热键失灵
             if case .cancelled = error { return }

@@ -43,6 +43,17 @@ final class AppleTranslationService: TranslationService {
         return try await translateViaTask(text: text, source: srcLang, target: tgtLang)
     }
 
+    /// 对比模式只让「语言包已装」的系统翻译上场：没装的语对走 translationTask
+    /// 会弹系统下载提示，对比几个引擎的译文时不该冒出这个
+    func isAvailable(from: String?, to: String) async -> Bool {
+        let source = normalizeLanguage(from ?? "en")
+        let status = await LanguageAvailability().status(
+            from: Locale.Language(identifier: source),
+            to: Locale.Language(identifier: normalizeLanguage(to))
+        )
+        return status == .installed
+    }
+
     /// Translation 框架用 BCP-47，zh-Hans/en 等直接可用；
     /// 不支持的语种原样透传 → 框架抛错（可见失败优于静默翻成英语）
     private func normalizeLanguage(_ code: String) -> String {

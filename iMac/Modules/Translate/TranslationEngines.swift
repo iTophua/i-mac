@@ -7,6 +7,13 @@ protocol TranslationService {
     var name: String { get }
     /// 翻译；from 传 nil 表示自动检测
     func translate(text: String, from: String?, to: String) async throws -> String
+    /// 这个语对现在能不能直接翻（没配 Key、语言包没装都算不可用）。多引擎对比
+    /// 模式用它决定让哪些引擎上场——对比时不弹语言包下载、不为没配的引擎占位
+    func isAvailable(from: String?, to: String) async -> Bool
+}
+
+extension TranslationService {
+    func isAvailable(from: String?, to: String) async -> Bool { true }
 }
 
 // MARK: - LLM 引擎（主力）
@@ -25,6 +32,15 @@ final class LLMTranslationService: TranslationService {
         case standard = "标准翻译"
         case polish = "润色"
         case grammar = "语法纠错"
+
+        /// 结果区的标题：标准翻译才是「译文」，润色 / 纠错的结果不是译文
+        var title: String {
+            switch self {
+            case .standard: return "译文"
+            case .polish: return "润色"
+            case .grammar: return "纠正"
+            }
+        }
 
         var systemPrompt: String {
             switch self {
@@ -51,10 +67,16 @@ final class LLMTranslationService: TranslationService {
         guard client.isConfigured else {
             throw TranslateError.notConfigured("请先在设置中配置 AI 翻译的 API Key")
         }
-        var prompt = "目标语言：\(languageName(to))。\n\n\(text)"
-        if let from {
-            prompt = "源语言：\(languageName(from))。\n" + prompt
+        // 润色 / 纠错要求「保持原语言不变」，再写目标语言等于给模型两个互相
+        // 矛盾的指令（可能把中文「润色」成英文）；只有标准翻译才指定目标
+        var prompt = ""
+        if preset == .standard {
+            if let from {
+                prompt += "源语言：\(languageName(from))。\n"
+            }
+            prompt += "目标语言：\(languageName(to))。\n\n"
         }
+        prompt += text
         var result = try await client.chat(
             messages: [.init(role: "user", content: prompt)],
             system: preset.systemPrompt,
@@ -69,8 +91,13 @@ final class LLMTranslationService: TranslationService {
         return result
     }
 
-    private var preset: Preset {
+    /// 当前预设（设置页的全局设置，每次请求现读）
+    var preset: Preset {
         Preset(rawValue: UserDefaults.standard.string(forKey: "translate.llmPreset") ?? "") ?? .standard
+    }
+
+    func isAvailable(from: String?, to: String) async -> Bool {
+        client.isConfigured
     }
 
     private func languageName(_ code: String) -> String {
@@ -116,7 +143,13 @@ final class DeepLTranslationService: TranslationService {
             throw TranslateError.engineFailure("DeepL 无响应")
         }
         guard (200...299).contains(httpResponse.statusCode) else {
-            throw TranslateError.engineFailure("DeepL 错误 \(httpResponse.statusCode)")
+            // 401 / 403 是 Key 的问题（填错、过期、免费版 / 专业版选反），
+            // 归到「没配置好」——面板据此给出「打开设置」按钮
+            let code = httpResponse.statusCode
+            if code == 401 || code == 403 {
+                throw TranslateError.notConfigured("DeepL 拒绝了这个 API Key（\(code)），请检查 Key 以及免费版 / 专业版是否选对")
+            }
+            throw TranslateError.engineFailure("DeepL 错误 \(code)")
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let translations = json["translations"] as? [[String: Any]],
@@ -125,6 +158,10 @@ final class DeepLTranslationService: TranslationService {
             throw TranslateError.emptyResult
         }
         return result
+    }
+
+    func isAvailable(from: String?, to: String) async -> Bool {
+        !(UserDefaults.standard.string(forKey: "translate.deeplKey") ?? "").isEmpty
     }
 }
 

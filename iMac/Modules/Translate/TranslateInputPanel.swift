@@ -104,6 +104,13 @@ private enum PanelMetrics {
     static let failureIconWidth: CGFloat = 28
     /// 降级提示行（caption2 Label）行高 + 与正文间距
     static let fallbackNoteHeight: CGFloat = 22
+    /// 多引擎对比：结果区的上限（整块内部滚动）；单块正文封顶 200
+    static let compareMax: CGFloat = 480
+    static let compareBlockMax: CGFloat = 200
+    /// 对比块正文可用宽度（块内边距 8×2）
+    static let compareTextWidth: CGFloat = materialWidth - 16 * 2 - 8 * 2
+    /// 对比态的结果区固定开销：标题行 + 分隔线 + 上下边距（没有底部动作行）
+    static let compareChrome: CGFloat = resultChrome - 16 - DS.Space.s2
 }
 
 // MARK: - 视图模型
@@ -114,9 +121,23 @@ private enum PanelMetrics {
 final class TranslateInputViewModel: ObservableObject {
     enum Phase: Equatable {
         case idle
+        /// 截图翻译：选区确认后 OCR 可能耗时数秒（Vision 冷启动），先给出反馈
+        case recognizing
         case translating
         case done
         case failed(String)
+    }
+
+    /// 多引擎对比里的一个引擎的结果
+    struct CompareItem: Identifiable, Equatable {
+        enum State: Equatable {
+            case pending
+            case done(String)
+            case failed(String)
+        }
+        let engineIndex: Int
+        var state: State
+        var id: Int { engineIndex }
     }
 
     @Published var inputText = "" { didSet { scheduleDetect() } }
@@ -164,6 +185,32 @@ final class TranslateInputViewModel: ObservableObject {
         }
     }
 
+    /// 多引擎对比：所有可用引擎同时翻、结果上下排列（持久化，用户的选择）
+    @Published var compareMode = false {
+        didSet { UserDefaults.standard.set(compareMode, forKey: "translate.compareMode") }
+    }
+    @Published private(set) var compareItems: [CompareItem] = []
+    /// 是否处在对比展示（开了开关且这次确实有 ≥2 个引擎参与）
+    var isComparing: Bool { !compareItems.isEmpty }
+
+    /// 切换对比模式：已有原文就立刻按新方式重翻，不用再点一次
+    func setCompareMode(_ on: Bool) {
+        guard on != compareMode else { return }
+        compareMode = on
+        if !sourceText.isEmpty { translate() }
+    }
+
+    /// 结果区标题：标准翻译是「译文」；设置里的预设是润色 / 纠错时，结果不是
+    /// 译文——此前一律写「译文」，面板里完全看不出当前是哪种模式
+    @Published private(set) var resultTitle = "译文"
+
+    /// 全部失败后要不要给「打开设置」按钮：有引擎是因为没配 Key / Key 被拒 /
+    /// 地址不对才失败的
+    @Published private(set) var failureOpensSettings = false
+
+    /// 请求代次：取消或发起新翻译 +1，旧请求迟到的结果一律丢弃
+    private var requestID = 0
+
     /// 回译这一次请求专用的目标语种。不动「锁定目标语言」这个持久设置——
     /// 此前回译直接把 targetCode 改成源语种并落盘，回译一次之后智能模式就
     /// 永久变成了固定「英语」，之后的英文原文全被拿去英译英
@@ -184,6 +231,11 @@ final class TranslateInputViewModel: ObservableObject {
         targetCode = UserDefaults.standard.string(forKey: "translate.lockedTarget") ?? ""
         let savedEngine = UserDefaults.standard.integer(forKey: "translate.engineIndex")
         engineIndex = (0..<3).contains(savedEngine) ? savedEngine : 0
+        compareMode = UserDefaults.standard.bool(forKey: "translate.compareMode")
+    }
+
+    func engineName(_ index: Int) -> String {
+        engines.indices.contains(index) ? engines[index].name : ""
     }
 
     /// 首选引擎（翻译前下拉展示/切换用）
@@ -249,62 +301,208 @@ final class TranslateInputViewModel: ObservableObject {
         translate()
     }
 
-    /// 从首选引擎开始，逐个尝试直到成功；降级只改局部变量，不覆盖用户
-    /// 的 engineIndex 偏好——下次翻译仍从用户选的引擎开始。
+    /// 翻译入口：对比模式下让所有可用引擎同时翻；否则从首选引擎起逐个降级。
+    /// 降级只改局部变量，不覆盖用户的 engineIndex 偏好——下次仍从用户选的引擎开始。
     private func translate() {
         cancel()
         fallbackNote = nil
+        failureOpensSettings = false
+        compareItems = []
         let text = sourceText
         let target = effectiveTarget
         let detected = detectedLanguage
         let manualSource = sourceCode
         let start = engines.indices.contains(engineIndex) ? engineIndex : 0
-        let chain = engines // 值类型捕获，闭包内不再强引用 self
+        let chain = engines
+        let request = requestID
+        let compare = compareMode
         // 开始前就把展示的引擎对齐到本次起始引擎：翻译中/全部失败时
         // 也不会停留在上一次成功用的引擎（此前切换后标签停在「AI 翻译」）
         servedEngineIndex = start
         phase = .translating
         task = Task { [weak self] in
-            var lastError = ""
-            for index in start..<chain.count {
-                if Task.isCancelled { return }
-                let engine = chain[index]
-                do {
-                    // 源语种只在用户手动指定时告诉 LLM / DeepL——自动识别对短词
-                    // 不可靠（见 LanguageGuesser），这两家自己判得更准；系统翻译的
-                    // 命令式接口必须给源语种，才用识别值
-                    let source = engine is AppleTranslationService ? detected : manualSource
-                    // 每个引擎都套一层硬超时：系统翻译在语言包下载时框架
-                    // 可能长时间不回调 continuation，没有这层会永远挂在
-                    // 「翻译中」（用户实测）。超时按失败处理，继续降级。
-                    let result = try await Self.withTimeout(seconds: Self.engineTimeout) {
-                        try await engine.translate(text: text, from: source, to: target)
-                    }
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        guard let self else { return }
-                        self.resultText = result
-                        self.servedEngineIndex = index
-                        self.phase = .done
-                        // 首选引擎没成功 → 提示已自动降级（尤其 AI 未配置时）
-                        if index > start {
-                            self.fallbackNote = "\(chain[start].name)不可用，已自动切换到 \(engine.name)"
-                        }
-                        TranslateStore.shared.insert(
-                            source: text, result: result,
-                            engine: engine.id, from: detected, to: target
-                        )
-                    }
+            guard let self else { return }
+            if compare {
+                var participants: [Int] = []
+                for index in self.compareOrder(from: start) where await chain[index].isAvailable(from: detected, to: target) {
+                    participants.append(index)
+                }
+                // 只有一个引擎可用：对比没有意义，走单引擎链（界面也和平时一样）
+                if participants.count >= 2 {
+                    await self.translateComparing(participants, chain: chain, text: text, target: target,
+                                                  detected: detected, manualSource: manualSource, request: request)
                     return
-                } catch {
-                    lastError = error.localizedDescription
                 }
             }
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self?.phase = .failed(lastError.isEmpty ? "所有翻译引擎均不可用" : lastError)
+            await self.translateChain(from: start, chain: chain, text: text, target: target,
+                                      detected: detected, manualSource: manualSource, request: request)
+        }
+    }
+
+    /// 降级顺序：首选引擎 → 其余按默认顺序（AI 翻译 → DeepL → 系统翻译）。
+    /// 此前只往后走：首选 DeepL 失败不会试 AI 翻译。首选是系统翻译时仍然不往
+    /// 云端降级——首选本地引擎通常是为了不把文本发出去
+    private func fallbackOrder(from start: Int) -> [Int] {
+        let others = (0..<engines.count).filter { $0 != start }
+        if engines[start] is AppleTranslationService {
+            return [start]
+        }
+        return [start] + others
+    }
+
+    /// 对比顺序：首选在前，其余按默认顺序
+    private func compareOrder(from start: Int) -> [Int] {
+        [start] + (0..<engines.count).filter { $0 != start }
+    }
+
+    /// 从首选引擎开始逐个尝试，第一个成功的胜出
+    private func translateChain(
+        from start: Int, chain: [TranslationService], text: String, target: String,
+        detected: String?, manualSource: String?, request: Int
+    ) async {
+        var failures: [(name: String, message: String)] = []
+        var opensSettings = false
+        for index in fallbackOrder(from: start) {
+            if Task.isCancelled || request != requestID { return }
+            let engine = chain[index]
+            let title = (engine as? LLMTranslationService)?.preset.title ?? "译文"
+            do {
+                // 源语种只在用户手动指定时告诉 LLM / DeepL——自动识别对短词
+                // 不可靠（见 LanguageGuesser），这两家自己判得更准；系统翻译的
+                // 命令式接口必须给源语种，才用识别值
+                let source = engine is AppleTranslationService ? detected : manualSource
+                // 每个引擎都套一层硬超时：系统翻译在语言包下载时框架
+                // 可能长时间不回调 continuation，没有这层会永远挂在
+                // 「翻译中」（用户实测）。超时按失败处理，继续降级。
+                let result = try await Self.withTimeout(seconds: Self.engineTimeout) {
+                    try await engine.translate(text: text, from: source, to: target)
+                }
+                if Task.isCancelled || request != requestID { return }
+                resultText = result
+                resultTitle = title
+                servedEngineIndex = index
+                phase = .done
+                // 首选引擎没成功 → 提示已自动降级（尤其 AI 未配置时）
+                if index != start {
+                    fallbackNote = "\(chain[start].name)不可用，已自动切换到 \(engine.name)"
+                }
+                TranslateStore.shared.insert(
+                    source: text, result: result,
+                    engine: engine.id, from: detected, to: target
+                )
+                return
+            } catch {
+                failures.append((engine.name, error.localizedDescription))
+                opensSettings = opensSettings || Self.isConfigurationFailure(error)
             }
         }
+        if Task.isCancelled || request != requestID { return }
+        failureOpensSettings = opensSettings
+        phase = .failed(Self.failureMessage(failures))
+    }
+
+    /// 全部失败的说明：只试了一个引擎就用它自己的原因；试了多个就把每个的
+    /// 原因列出来——只显示最后一个的话，首选引擎为什么失败（多半是 Key 的问题）看不到
+    static func failureMessage(_ failures: [(name: String, message: String)]) -> String {
+        guard !failures.isEmpty else { return "所有翻译引擎均不可用" }
+        if failures.count == 1 {
+            return failures[0].message
+        }
+        return failures.map { "\($0.name)：\($0.message)" }.joined(separator: "\n")
+    }
+
+    /// 多引擎对比：参与的引擎同时翻，谁先回来先显示；某个失败只标在它自己那一块
+    private func translateComparing(
+        _ participants: [Int], chain: [TranslationService], text: String, target: String,
+        detected: String?, manualSource: String?, request: Int
+    ) async {
+        compareItems = participants.map { CompareItem(engineIndex: $0, state: .pending) }
+        var opensSettings = false
+        await withTaskGroup(of: (Int, Result<String, Error>).self) { group in
+            for index in participants {
+                let engine = chain[index]
+                let source = engine is AppleTranslationService ? detected : manualSource
+                group.addTask {
+                    do {
+                        let result = try await Self.withTimeout(seconds: Self.engineTimeout) {
+                            try await engine.translate(text: text, from: source, to: target)
+                        }
+                        return (index, .success(result))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            for await (index, result) in group {
+                if Task.isCancelled || request != requestID { continue }
+                if case .failure(let error) = result, Self.isConfigurationFailure(error) {
+                    opensSettings = true
+                }
+                recordCompare(index, result: result, chain: chain, text: text, target: target, detected: detected)
+            }
+        }
+        if Task.isCancelled || request != requestID { return }
+        finishComparing(opensSettings: opensSettings)
+    }
+
+    /// 一个引擎的结果到了：写进它那一块并入库
+    private func recordCompare(
+        _ index: Int, result: Result<String, Error>, chain: [TranslationService],
+        text: String, target: String, detected: String?
+    ) {
+        switch result {
+        case .success(let translated):
+            if let position = compareItems.firstIndex(where: { $0.engineIndex == index }) {
+                compareItems[position].state = .done(translated)
+            }
+            TranslateStore.shared.insert(
+                source: text, result: translated,
+                engine: chain[index].id, from: detected, to: target
+            )
+        case .failure(let error):
+            if let position = compareItems.firstIndex(where: { $0.engineIndex == index }) {
+                compareItems[position].state = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// 全部引擎都回来了：参与顺序里第一个成功的作为主结果（首选引擎排最前），
+    /// 回译 / 朗读 / 复制都以它为准；全败则进失败态
+    private func finishComparing(opensSettings: Bool) {
+        let successes = compareItems.compactMap { item -> (engine: Int, text: String, title: String)? in
+            guard case .done(let text) = item.state else { return nil }
+            let title = (engines[item.engineIndex] as? LLMTranslationService)?.preset.title ?? "译文"
+            return (item.engineIndex, text, title)
+        }
+        if let primary = successes.first {
+            servedEngineIndex = primary.engine
+            resultText = primary.text
+            resultTitle = primary.title
+            phase = .done
+        } else {
+            let message = compareItems.compactMap { item -> String? in
+                if case .failed(let message) = item.state { return message }
+                return nil
+            }.first ?? "所有翻译引擎均不可用"
+            failureOpensSettings = opensSettings
+            phase = .failed(message)
+        }
+    }
+
+    /// 失败是不是「设置没配好」：没填 Key、Key 被拒、地址不对——这类失败去设置页
+    /// 才能解决，面板据此给出「打开设置」按钮
+    static func isConfigurationFailure(_ error: Error) -> Bool {
+        if let error = error as? TranslateError, case .notConfigured = error {
+            return true
+        }
+        if let error = error as? LLMClient.LLMError {
+            switch error {
+            case .invalidBaseURL: return true
+            case .httpError(let code, _): return [401, 403, 404].contains(code)
+            case .invalidResponse: return false
+            }
+        }
+        return false
     }
 
     /// 单次翻译引擎尝试的硬超时（秒）。与 UI 文案「30 秒」一致。
@@ -358,6 +556,7 @@ final class TranslateInputViewModel: ObservableObject {
     }
 
     func cancel() {
+        requestID += 1
         task?.cancel()
         task = nil
     }
@@ -365,7 +564,33 @@ final class TranslateInputViewModel: ObservableObject {
     /// 用户主动取消：中断请求并把 UI 从"翻译中"收回（结果区隐藏）
     func cancelTranslation() {
         cancel()
+        compareItems = []
         phase = .idle
+    }
+
+    // MARK: 截图识别
+
+    /// 截图翻译：选区一确认就让面板进入「识别中」，OCR（Vision 冷启动可达
+    /// 数秒）期间不再是一段毫无反馈的空白；识别完由模块调 show(withText:)
+    func beginRecognition() {
+        cancel()
+        sourceCode = nil
+        swapTarget = nil
+        inputText = ""
+        sourceText = ""
+        resultText = ""
+        fallbackNote = nil
+        compareItems = []
+        phase = .recognizing
+    }
+
+    var isRecognizing: Bool { phase == .recognizing }
+
+    /// 识别结束（出结果 / 面板被收起 / 用户点了取消）。之后再到的识别结果作废
+    func endRecognition() {
+        if phase == .recognizing {
+            phase = .idle
+        }
     }
 
     // MARK: 检测
@@ -394,7 +619,10 @@ final class TranslateInputViewModel: ObservableObject {
     // MARK: 动作
 
     func copyResult() {
-        let text = resultText
+        copy(resultText)
+    }
+
+    func copy(_ text: String) {
         guard !text.isEmpty else { return }
         // 用户主动点「复制」：和截图取词的拷贝一样走入史通道（内容是用户
         // 想要的，理应能在剪贴板历史里再找到），来源记 iMac
@@ -405,15 +633,31 @@ final class TranslateInputViewModel: ObservableObject {
         }
     }
 
+    var canSpeakSource: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     // MARK: - TTS
 
     private static let synthesizer = AVSpeechSynthesizer()
 
+    /// 朗读译文
     func speakResult() {
-        let text = resultText
+        guard !resultText.isEmpty else { return }
+        speak(resultText, language: effectiveTarget)
+    }
+
+    /// 朗读原文（输入框里的当前内容），语音按识别到的源语种
+    func speakSource() {
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        speak(text, language: detectedLanguage)
+    }
+
+    func speak(_ text: String, language: String?) {
         guard !text.isEmpty else { return }
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: effectiveTarget)
+        utterance.voice = language.flatMap { AVSpeechSynthesisVoice(language: $0) }
         Self.synthesizer.stopSpeaking(at: .immediate)
         Self.synthesizer.speak(utterance)
     }
@@ -460,6 +704,12 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         isVisible ? hide() : show()
     }
 
+    /// 截图翻译：选区确认后先以「识别中」亮出面板，OCR 回来再走 show(withText:)
+    func showRecognizing() {
+        viewModel.beginRecognition()
+        show()
+    }
+
     /// 划词/截图 OCR/历史重查共用入口：文本自动进输入框并立即翻译
     /// （原文随手可改、回车重翻，复制/朗读/换引擎齐全）
     func show(withText text: String) {
@@ -490,6 +740,8 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
 
     func hide() {
         viewModel.cancel()
+        // 识别中途收起面板 = 用户不要这次识别了，迟到的 OCR 结果不再弹回来
+        viewModel.endRecognition()
         guard let panel else { return }
         let token = UUID()
         hideToken = token
@@ -532,9 +784,11 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.delegate = self
         panel.contentView = NSHostingView(
-            rootView: TranslateInputPanelView(viewModel: viewModel) { [weak self] in
-                self?.hide()
-            }
+            rootView: TranslateInputPanelView(
+                viewModel: viewModel,
+                onClose: { [weak self] in self?.hide() },
+                onDragEnded: { [weak self] frame in self?.rememberPosition(frame) }
+            )
         )
         self.panel = panel
         placeDefault()
@@ -545,11 +799,46 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         ModuleSettingsShortcut.install(for: panel, moduleID: "translate")
     }
 
-    /// 默认位置：首选屏幕顶部居中（Bob 唤起位）
+    // MARK: 位置
+
+    private static let positionKey = "translate.input.position"
+
+    /// 记住面板左上角（结果区长高是向下长的，左上角才是用户摆的那个点），
+    /// 下次启动沿用
+    private func rememberPosition(_ frame: NSRect) {
+        UserDefaults.standard.set("\(Int(frame.minX)),\(Int(frame.maxY))", forKey: Self.positionKey)
+    }
+
+    /// 记住的位置还落在某块屏幕的可视区里才沿用（至少露出 120×60——别只留
+    /// 一个角在屏上；外接屏拔了 / 分辨率变了就回默认位）
+    static func restoredOrigin(x: CGFloat, top: CGFloat, size: NSSize, visibleFrames: [NSRect]) -> NSPoint? {
+        let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        for visible in visibleFrames {
+            let overlap = frame.intersection(visible)
+            if overlap.width >= 120 && overlap.height >= 60 {
+                return frame.origin
+            }
+        }
+        return nil
+    }
+
+    /// 上次拖到过的位置优先；没有（或已不在任何屏幕上）就放首选屏幕顶部居中（Bob 唤起位）
     private func placeDefault() {
+        let size = panel?.frame.size ?? NSSize(width: PanelMetrics.width, height: PanelMetrics.baseHeight)
+        let remembered = (UserDefaults.standard.string(forKey: Self.positionKey) ?? "")
+            .split(separator: ",")
+            .compactMap { Double($0) }
+        if remembered.count == 2,
+           let origin = Self.restoredOrigin(
+               x: remembered[0], top: remembered[1], size: size,
+               visibleFrames: NSScreen.screens.map(\.visibleFrame)
+           )
+        {
+            panel?.setFrameOrigin(origin)
+            return
+        }
         guard let screen = ScreenPicker.preferred() ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let size = panel?.frame.size ?? NSSize(width: PanelMetrics.width, height: PanelMetrics.baseHeight)
         panel?.setFrameOrigin(
             NSPoint(
                 x: visible.midX - size.width / 2,
@@ -612,6 +901,13 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.relayout(animated: true) }
             .store(in: &cancellables)
+        // 对比模式：每个引擎的结果到了都会改变总高度
+        viewModel.$compareItems
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: true) }
+            .store(in: &cancellables)
     }
 
     private func relayout(animated: Bool) {
@@ -646,7 +942,19 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
     private func totalHeight() -> CGFloat {
         guard let panel else { return PanelMetrics.baseHeight }
         guard viewModel.phase != .idle else { return PanelMetrics.baseHeight }
+        // 对比展示（翻译中 / 完成 / 全败都一样）：每个引擎一块，块多块高都整块内部滚动
+        if viewModel.isComparing {
+            measureCompare()
+            // 全败且是设置问题：列表下面多一个「打开设置」按钮
+            var extra: CGFloat = 0
+            if case .failed = viewModel.phase, viewModel.failureOpensSettings {
+                extra = PanelMetrics.failureButtonChrome
+            }
+            return PanelMetrics.baseHeight + PanelMetrics.compareChrome + measuredResultHeight + extra
+        }
         switch viewModel.phase {
+        case .recognizing:
+            return max(panel.frame.height, PanelMetrics.baseHeight + PanelMetrics.resultChrome + PanelMetrics.resultMin)
         case .failed(let message):
             // 按文案实测：错误提示换行成两行时，原先写死的 +64 装不下
             // 提示 + 「重试」按钮，按钮被挤出可视区
@@ -689,6 +997,31 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         measuredResultHeight = min(max(measured + 6, PanelMetrics.resultMin), PanelMetrics.resultMax)
         viewModel.resultHeight = measuredResultHeight
     }
+
+    /// 对比模式：各块高度之和，封顶后整个结果区内部滚动
+    private func measureCompare() {
+        var total: CGFloat = 0
+        for item in viewModel.compareItems {
+            total += (total > 0 ? DS.Space.s3 : 0) + Self.compareBlockHeight(item)
+        }
+        measuredResultHeight = max(min(total, PanelMetrics.compareMax), PanelMetrics.resultMin)
+        viewModel.resultHeight = measuredResultHeight
+    }
+
+    /// 一个对比块的高度：标题行 16 + 间距 6 + 正文（单块正文封顶 200）
+    static func compareBlockHeight(_ item: TranslateInputViewModel.CompareItem) -> CGFloat {
+        let captionRow: CGFloat = 16
+        switch item.state {
+        case .pending:
+            return captionRow + 6 + 28
+        case .failed(let message):
+            let height = ceil(textHeight(message, width: PanelMetrics.compareTextWidth - PanelMetrics.failureIconWidth, size: 13))
+            return captionRow + 6 + height
+        case .done(let text):
+            let height = ceil(textHeight(text, width: PanelMetrics.compareTextWidth, size: 14)) + 16
+            return captionRow + 6 + min(height, PanelMetrics.compareBlockMax)
+        }
+    }
 }
 
 // MARK: - 视图
@@ -698,6 +1031,8 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
 struct TranslateInputPanelView: View {
     @ObservedObject var viewModel: TranslateInputViewModel
     let onClose: () -> Void
+    /// 用户拖完面板（控制器据此记住位置，下次启动沿用）
+    var onDragEnded: ((NSRect) -> Void)? = nil
 
     @FocusState private var inputFocused: Bool
 
@@ -752,7 +1087,7 @@ struct TranslateInputPanelView: View {
     // MARK: 面板拖动
 
     /// 位移用 NSEvent.mouseLocation 的屏幕坐标计算（免 SwiftUI/AppKit
-    /// y 轴翻转换算）。拖动后位置保留：placeDefault 仅窗口首次创建时调用
+    /// y 轴翻转换算）。拖完把最终 frame 交给控制器记住
     private var panelDrag: some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { _ in
@@ -774,6 +1109,9 @@ struct TranslateInputPanelView: View {
             .onEnded { _ in
                 dragWindowOrigin = nil
                 dragMouseOrigin = nil
+                if let window = NSApp.windows.first(where: { $0 is TranslateInputPanel }) {
+                    onDragEnded?(window.frame)
+                }
             }
     }
 
@@ -803,6 +1141,18 @@ struct TranslateInputPanelView: View {
             .foregroundStyle(viewModel.canSwap ? Color.primary : Color(nsColor: .tertiaryLabelColor))
             .disabled(!viewModel.canSwap)
             .help("回译：译文作为新输入，目标切换为源语种")
+
+            Button {
+                viewModel.setCompareMode(!viewModel.compareMode)
+            } label: {
+                Image(systemName: "square.split.2x1")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(viewModel.compareMode ? Color.accentColor : .secondary)
+            .help(viewModel.compareMode
+                  ? "多引擎对比已开：所有可用引擎同时翻译、结果上下排列（点击关闭）"
+                  : "多引擎对比：所有可用引擎同时翻译、结果上下排列")
 
             Spacer(minLength: DS.Space.s2)
 
@@ -944,6 +1294,16 @@ struct TranslateInputPanelView: View {
         HStack(spacing: DS.Space.s2) {
             HintRow(pairs: [("⏎", "翻译"), ("⇧⏎", "换行"), ("esc", "隐藏")])
             Spacer(minLength: DS.Space.s1)
+            Button {
+                viewModel.speakSource()
+            } label: {
+                Image(systemName: "speaker.wave.2")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(viewModel.canSpeakSource ? .secondary : .tertiary)
+            .disabled(!viewModel.canSpeakSource)
+            .help("朗读原文")
             enginePicker
             Button {
                 viewModel.submit()
@@ -982,17 +1342,19 @@ struct TranslateInputPanelView: View {
     private var resultSection: some View {
         VStack(alignment: .leading, spacing: DS.Space.s2) {
             HStack(spacing: DS.Space.s2) {
-                Text("译文")
+                Text(viewModel.resultTitle)
                     .font(.caption.bold())
                     .foregroundStyle(.secondary)
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Color.purple)
-                        .frame(width: 5, height: 5)
-                    // 显示实际完成翻译的引擎：降级后与首选不同，避免误导
-                    Text(viewModel.servedEngineName)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                if !viewModel.isComparing {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color.purple)
+                            .frame(width: 5, height: 5)
+                        // 显示实际完成翻译的引擎：降级后与首选不同，避免误导
+                        Text(viewModel.servedEngineName)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 Spacer()
             }
@@ -1005,68 +1367,176 @@ struct TranslateInputPanelView: View {
                     .transition(.opacity)
             }
 
-            Group {
-                switch viewModel.phase {
-                case .translating:
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("翻译中…")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("取消") { viewModel.cancelTranslation() }
-                            .controlSize(.small)
+            if viewModel.isComparing {
+                // 多引擎对比：每个引擎一块，复制 / 朗读跟在各自的块上
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: DS.Space.s3) {
+                        ForEach(viewModel.compareItems) { item in
+                            compareBlock(item)
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
-                case .failed(let message):
-                    VStack(alignment: .leading, spacing: DS.Space.s2) {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .font(.callout)
-                            .foregroundStyle(.orange)
-                        Button("重试") { viewModel.retry() }
-                            .controlSize(.small)
+                }
+                .scrollIndicators(.never)
+                .frame(height: viewModel.resultHeight)
+                // 全部引擎都因设置失败：列表下面给一个直达设置的出口
+                if case .failed = viewModel.phase, viewModel.failureOpensSettings {
+                    Button("打开设置…") { ModuleSettingsShortcut.open(moduleID: "translate") }
+                        .controlSize(.small)
+                }
+            } else {
+                Group {
+                    switch viewModel.phase {
+                    case .recognizing:
+                        recognizingRow
+                    case .translating:
+                        translatingRow
+                    case .failed(let message):
+                        failureBlock(message)
+                    default:
+                        resultScroll
                     }
-                    .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
-                default:
-                    ScrollView(.vertical) {
-                        Text(viewModel.resultText)
-                            .font(.system(size: 14))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(DS.Space.s2)
-                    }
-                    .scrollIndicators(.never)
-                    .frame(height: viewModel.resultHeight)
+                }
+
+                resultActions(viewModel.resultText)
+            }
+        }
+    }
+
+    /// 截图翻译：选区已确认、OCR 还在跑
+    private var recognizingRow: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text("识别图中文字…")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("取消") { viewModel.cancelTranslation() }
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
+    }
+
+    private var translatingRow: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text("翻译中…")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("取消") { viewModel.cancelTranslation() }
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
+    }
+
+    /// 全部引擎失败：原因 + 重试；是设置没配好导致的，再多一个直达设置的出口
+    private func failureBlock(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s2) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(.orange)
+            HStack(spacing: DS.Space.s3) {
+                Button("重试") { viewModel.retry() }
+                    .controlSize(.small)
+                if viewModel.failureOpensSettings {
+                    Button("打开设置…") { ModuleSettingsShortcut.open(moduleID: "translate") }
+                        .controlSize(.small)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: PanelMetrics.resultMin, alignment: .leading)
+    }
+
+    private var resultScroll: some View {
+        ScrollView(.vertical) {
+            Text(viewModel.resultText)
+                .font(.system(size: 14))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(DS.Space.s2)
+        }
+        .scrollIndicators(.never)
+        .frame(height: viewModel.resultHeight)
+        .background(
+            RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+    }
+
+    /// 「复制 / 朗读」：单结果时在结果区底部一行，对比时拆开跟在每一块上
+    private func resultActions(_ text: String) -> some View {
+        HStack(spacing: DS.Space.s3) {
+            copyButton(text)
+            speakButton(text)
+            Spacer()
+        }
+    }
+
+    private func copyButton(_ text: String) -> some View {
+        Button {
+            viewModel.copy(text)
+        } label: {
+            Label("复制", systemImage: "doc.on.doc")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help("复制译文")
+    }
+
+    private func speakButton(_ text: String) -> some View {
+        Button {
+            viewModel.speak(text, language: viewModel.effectiveTarget)
+        } label: {
+            Label("朗读", systemImage: "speaker.wave.2")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help("朗读译文")
+    }
+
+    // MARK: 多引擎对比
+
+    /// 一个引擎一块：名字 + 这一块的复制 / 朗读，下面是它的结果（或等待 / 错误）
+    private func compareBlock(_ item: TranslateInputViewModel.CompareItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: DS.Space.s3) {
+                Text(viewModel.engineName(item.engineIndex))
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if case .done(let text) = item.state {
+                    copyButton(text)
+                    speakButton(text)
+                }
+            }
+            switch item.state {
+            case .pending:
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("翻译中…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            case .done(let text):
+                Text(text)
+                    .font(.system(size: 14))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(DS.Space.s2)
                     .background(
                         RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
                             .fill(Color.primary.opacity(0.05))
                     )
-                }
-            }
-
-            HStack(spacing: DS.Space.s3) {
-                Button {
-                    viewModel.copyResult()
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("复制译文")
-
-                Button {
-                    viewModel.speakResult()
-                } label: {
-                    Label("朗读", systemImage: "speaker.wave.2")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("朗读译文")
-
-                Spacer()
             }
         }
     }
