@@ -77,19 +77,12 @@ enum UninstallerService {
         "corespotlight", "imac",
     ]
 
-    /// 家目录隐藏配置目录的白名单式排除：
-    /// 系统/CLI 工具目录与安全敏感目录一律不作为残留（.ssh/.gnupg 永不可动）
-    private static let homeDotDenylist: Set<String> = [
-        ".Trash", ".ssh", ".gnupg", ".cache", ".config", ".local",
-        ".npm", ".cargo", ".rustup", ".gradle", ".m2", ".android",
-        ".cups", ".DS_Store", ".TemporaryItems", ".Spotlight-V100",
-    ]
-
     // MARK: - 应用列表
 
     /// includeSizes = false 时不计算应用体积（残留/未用判定只需身份，省掉整包遍历）
     static func scanApps(includeSizes: Bool = true) -> [AppRecord] {
-        let directories = ["/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities"]
+        let userApplications = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+        let directories = ["/Applications", userApplications, "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities"]
         var records: [AppRecord] = []
         var seen = Set<String>()
 
@@ -102,6 +95,8 @@ enum UninstallerService {
             for child in children where child.pathExtension.lowercased() == "app" {
                 guard let bundle = Bundle(url: child),
                       let bundleID = bundle.bundleIdentifier,
+                      // 自己不进卸载列表：从自己里面卸载自己，流程走到一半应用就退出了
+                      bundleID != Bundle.main.bundleIdentifier,
                       seen.insert(bundleID).inserted
                 else { continue }
                 let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
@@ -266,7 +261,10 @@ enum UninstallerService {
 
     // MARK: - 残留扫描（已卸载应用的数据）
 
-    /// 扫描 ~/Library 标准区域与家目录隐藏配置目录中不属于任何已安装应用的孤儿数据。
+    /// 扫描 ~/Library 标准区域中不属于任何已安装应用的孤儿数据。
+    /// 家目录下的隐藏配置目录（~/.xxx）不扫：那是命令行工具与开发环境的地盘
+    /// （~/.oh-my-zsh、~/.nvm、~/.jdks……），黑名单式排除永远追不上新工具，
+    /// 把在用的 shell 配置说成「已卸载应用的残留」是不可接受的误报。
     /// 返回按大小降序。
     static func scanLeftovers(installedApps: [AppRecord]) -> [RelatedFile] {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -285,6 +283,15 @@ enum UninstallerService {
             // bundleID 末段：数据目录常用短名（如 微信输入法 com.tencent.inputmethod.wetype → wetype）
             if let last = app.bundleID.split(separator: ".").last, last.count >= 3 {
                 ownedTokens.insert(String(last).lowercased())
+            }
+        }
+        // /Applications 之外还装着的（输入法在 ~/Library/Input Methods）：不进卸载
+        // 列表，但它们的数据是在用的
+        for bundleID in installedBundleIDsOutsideApplications() {
+            ownedTokens.insert(bundleID)
+            ownedTokens.insert(bundleID.replacingOccurrences(of: ".", with: "-"))
+            if let last = bundleID.split(separator: ".").last, last.count >= 3 {
+                ownedTokens.insert(String(last))
             }
         }
 
@@ -333,24 +340,16 @@ enum UninstallerService {
             }
         }
 
-        // —— 家目录隐藏配置目录（~/.xxx）：已卸载应用的配置残留 ——
-        // 白名单式排除 CLI 工具与安全敏感目录；身份命中已安装应用则视为在用
-        if let entries = try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: [.isDirectoryKey]) {
-            for entry in entries {
-                let name = entry.lastPathComponent
-                guard name.hasPrefix("."),
-                      (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
-                      !homeDotDenylist.contains(name)
-                else { continue }
-                let bare = String(name.dropFirst()).lowercased()
-                if bare.isEmpty || isOwned(bare) { continue }
-                let size = directorySize(entry)
-                guard size > 1_000_000 else { continue } // 小于 1MB 的配置目录无清理价值
-                results.append(RelatedFile(path: "~/\(name)", kind: "配置目录", sizeBytes: size))
-            }
-        }
-
         return results.sorted { $0.sizeBytes > $1.sizeBytes }
+    }
+
+    /// /Applications 之外安装的包：输入法在 ~/Library/Input Methods。小写 bundleID
+    private static func installedBundleIDsOutsideApplications() -> Set<String> {
+        let inputMethods = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods")
+        guard let children = try? FileManager.default.contentsOfDirectory(at: inputMethods, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        return Set(children.filter { $0.pathExtension == "app" }.compactMap { Bundle(url: $0)?.bundleIdentifier?.lowercased() })
     }
 
     // MARK: - 卸载（先注销服务与登录项，再退出进程，最后删文件）
@@ -411,22 +410,22 @@ enum UninstallerService {
         return result
     }
 
-    /// 残留清理：仅把勾选的文件送进废纸篓
+    /// 残留清理：仅把勾选的文件送进废纸篓（failedPaths 带回没移成的）
     static func removeLeftovers(_ files: [RelatedFile]) async -> UninstallResult {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let urls = files.map { URL(fileURLWithPath: $0.path.replacingOccurrences(of: "~", with: home.path)) }
-        let recycled = await recycleToTrash(urls)
-        let recycledPaths = Set(recycled.map(\.path))
-        var freed: Int64 = 0
-        for file in files where recycledPaths.contains(
-            URL(fileURLWithPath: file.path.replacingOccurrences(of: "~", with: home.path)).path
-        ) {
-            freed += file.sizeBytes
-        }
+        let outcome = await TrashRecycler.recycle(urls)
+        let recycledPaths = Set(outcome.recycled.map(\.path))
+        let freed = files
+            .filter { recycledPaths.contains(URL(fileURLWithPath: $0.path.replacingOccurrences(of: "~", with: home.path)).path) }
+            .reduce(Int64(0)) { $0 + $1.sizeBytes }
         return UninstallResult(
-            recycledCount: recycled.count,
-            failedCount: urls.count - recycled.count,
-            freedBytes: freed
+            recycledCount: outcome.recycled.count,
+            failedCount: outcome.failed.count,
+            freedBytes: freed,
+            failedPaths: outcome.failed.map { url in
+                url.path.hasPrefix(home.path) ? "~" + url.path.dropFirst(home.path.count) : url.path
+            }
         )
     }
 
@@ -501,45 +500,70 @@ enum UninstallerService {
                   let pid = Int32(trimmed[trimmed.startIndex..<spaceIndex])
             else { continue }
             let path = String(trimmed[trimmed.index(after: spaceIndex)...]).trimmingCharacters(in: .whitespaces)
+            // 路径前缀要落在目录边界上：Foo.app 不能把 Foo.app.old 里的进程也带走
             guard pid != selfPID, !path.isEmpty,
-                  owned.contains(where: { path.lowercased().hasPrefix($0) })
+                  owned.contains(where: { lowered in
+                      let candidate = path.lowercased()
+                      return candidate == lowered || candidate.hasPrefix(lowered + "/")
+                  })
             else { continue }
             _ = await runCommand("/bin/kill", ["-TERM", String(pid)])
         }
     }
 
-    /// 同步执行外部命令（在后台线程跑，避免卡主线程）
-    private static func runCommand(_ launchPath: String, _ arguments: [String]) async -> String? {
+    /// 同步执行外部命令（在后台线程跑，避免卡主线程）。
+    /// stdout 必须边跑边读：管道缓冲只有 64KB，`ps -axo pid,comm` 的输出
+    /// 已经贴着这条线——先 waitUntilExit 再读的话，子进程会被满管道堵住，
+    /// 永远等不到它退出
+    static func runCommand(_ launchPath: String, _ arguments: [String]) async -> String? {
         await Task.detached(priority: .userInitiated) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: launchPath)
             process.arguments = arguments
             let pipe = Pipe()
             process.standardOutput = pipe
-            process.standardError = Pipe()
+            process.standardError = FileHandle.nullDevice
+            let collected = OutputBuffer()
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                collected.append(handle.availableData)
+            }
             do {
                 try process.run()
                 process.waitUntilExit()
             } catch {
+                pipe.fileHandleForReading.readabilityHandler = nil
                 return nil
             }
+            // 进程退出后管道里可能还剩没回调完的尾巴：摘掉回调自己读到 EOF
+            pipe.fileHandleForReading.readabilityHandler = nil
+            collected.append(pipe.fileHandleForReading.readDataToEndOfFile())
             guard process.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8)
+            return String(data: collected.data, encoding: .utf8)
         }.value
+    }
+
+    /// 跨线程累积子进程输出（readabilityHandler 在后台队列上回调）
+    private final class OutputBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage = Data()
+
+        func append(_ data: Data) {
+            lock.lock()
+            storage.append(data)
+            lock.unlock()
+        }
+
+        var data: Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
     }
 
     // MARK: - 内部
 
     private static func recycleToTrash(_ urls: [URL]) async -> [URL] {
-        await withCheckedContinuation { continuation in
-            NSWorkspace.shared.recycle(urls) { (recycled: [URL: URL], error: (any Error)?) in
-                let failedPaths = Set(
-                    ((error as? NSError)?.userInfo["NSWorkspaceRecycledOperationURLsKey"] as? [URL] ?? []).map(\.path)
-                )
-                continuation.resume(returning: recycled.keys.filter { !failedPaths.contains($0.path) })
-            }
-        }
+        await TrashRecycler.recycle(urls).recycled
     }
 
     private static func directorySize(_ url: URL) -> Int64 {

@@ -14,16 +14,27 @@ import Foundation
 final class MonitorHistoryBridge {
     static let shared = MonitorHistoryBridge()
 
-    private let store = MonitorHistoryStore.shared
+    private let store: MonitorHistoryStore
 
     /// 磁盘内容的内存镜像。首次读盘后建立，之后 append + 整份写出。
     private var cached: [MonitorHistoryStore.Sample] = []
     private var didLoad = false
+    /// 读盘进行中：此刻内存镜像还是空的，写出去会把磁盘上的历史盖掉
+    private var isLoading = false
 
     /// 上次真正写盘的时刻（冷启动按 .distantPast 处理，首条即触发一次写入）
     private(set) var lastWriteAt: Date = .distantPast
 
-    private init() {}
+    private init() {
+        store = MonitorHistoryStore.shared
+    }
+
+    #if DEBUG
+    /// 离线测试用：指向临时目录的 store
+    init(store: MonitorHistoryStore) {
+        self.store = store
+    }
+    #endif
 
     // MARK: - 读取
 
@@ -34,7 +45,10 @@ final class MonitorHistoryBridge {
     func loadIfNeeded() async -> [MonitorHistoryStore.Sample] {
         if didLoad { return cached }
         didLoad = true
-        let loaded = await Task.detached(priority: .utility) { MonitorHistoryStore.shared.load() }.value
+        isLoading = true
+        defer { isLoading = false }
+        let store = self.store
+        let loaded = await Task.detached(priority: .utility) { store.load() }.value
         // store 内部已排过序，这里再排一次是防御：万一将来换了写入通道，
         // 恢复出来的点必须严格升序才能安全地前插到 Collector 的环形缓冲上
         cached = loaded.sorted { $0.t < $1.t }
@@ -50,14 +64,18 @@ final class MonitorHistoryBridge {
     /// 的文件。120s 既能保证「关掉 App 也不丢太久的数据」，又把写盘次数压到
     /// 每小时 30 次这个量级。
     func record(_ snapshot: MetricsSnapshot, throttle: TimeInterval = 120) {
+        guard didLoad, !isLoading else { return }
+        // 约两分钟落一个点（MonitorHistoryStore.maxCount 就是按这个粒度定的 7 天）。
+        // 每个采样都往里塞的话 5040 条只够 21 小时，重启后「24 小时」曲线拼不回来
+        guard Date().timeIntervalSince(lastWriteAt) >= throttle else { return }
         cached.append(Self.sample(from: snapshot))
         trimCache()
-        guard Date().timeIntervalSince(lastWriteAt) >= throttle else { return }
         flush()
     }
 
     /// 无条件落盘（异步，日常节流窗口到期时用）
     func flush() {
+        guard didLoad, !isLoading else { return }
         lastWriteAt = Date()
         store.save(cached)
     }
@@ -66,6 +84,9 @@ final class MonitorHistoryBridge {
     /// 只在进程即将退出/模块被关闭时调用——那时异步派发已经没有意义了，
     /// 队列上的任务还没排上队进程可能就没了
     func flushSync() {
+        // 没读过盘就没有可信的镜像可写：启动时模块是停用状态的话，register 会直接
+        // 走到 deactivate → 这里，拿一份空数组把磁盘上的历史整个盖掉
+        guard didLoad, !isLoading else { return }
         lastWriteAt = Date()
         store.saveSync(cached)
     }

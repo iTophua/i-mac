@@ -85,6 +85,11 @@ private struct SystemCareSettingsView: View {
         .navigationTitle(subpage == .overview ? "系统维护" : "")
     }
 
+    // 启动台热键可改，文案跟着实际按键走
+    private var launcherHotkey: String {
+        HotkeyCenter.resolveCombo(key: "launcher.toggle", default: KeyCombo(keyCode: VK.space, modifiers: [.option])).displayString
+    }
+
     // 总览：功能卡片（图标磁贴 + 描述 + 进入）
     private var overview: some View {
         ScrollView {
@@ -124,7 +129,7 @@ private struct SystemCareSettingsView: View {
 
                 HStack(spacing: 4) {
                     Image(systemName: "lightbulb").foregroundStyle(.secondary)
-                    Text("左键点菜单栏 iMac 图标直接打开监控面板；全部功能也可从启动台（⌥Space）进入。")
+                    Text("左键点菜单栏 iMac 图标直接打开监控面板；全部功能也可从启动台（\(launcherHotkey)）进入。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.top, 2)
@@ -136,7 +141,7 @@ private struct SystemCareSettingsView: View {
     // 智能清理设置：说明 + 每周自动清理开关 + 排除清单 + 累计统计
     private var cleanSettings: some View {
         SubPageView(title: "智能清理", icon: "sparkles", tint: .cyan, back: { subpage = .overview }) {
-            Text("扫描系统垃圾、沙盒缓存、开发垃圾、废纸篓、大文件、应用残留与长期未用应用；「安全」级缓存与日志自动勾选，「谨慎」级（归档、残留、大文件）逐项确认。全部先移入废纸篓，可随时找回。")
+            Text("扫描系统垃圾、沙盒缓存、开发垃圾、废纸篓、大文件、应用残留与长期未用应用；「安全」级缓存、日志与废纸篓自动勾选，「谨慎」级（归档、残留、大文件）逐项确认。移入废纸篓的可随时找回；废纸篓里的条目是永久删除，清理前会单独提示。")
                 .font(.callout).foregroundStyle(.secondary)
             Button("打开智能扫描") { CleanModule.shared.openScanWindowPublic(page: .smartScan) }
             Button("打开垃圾清理") { CleanModule.shared.openScanWindowPublic(page: .junkClean) }
@@ -207,7 +212,7 @@ private struct CleanAutomationSettings: View {
                         CleanModule.shared.requestAutoCleanNotificationAuth()
                     }
                 }
-            Text("仅清理「安全」级（应用缓存/日志/开发缓存/废纸篓）且所属应用未运行的项目，运行中应用的缓存一律跳过，全部进废纸篓。默认关闭。")
+            Text("仅清理「安全」级（应用缓存 / 日志 / 开发缓存）且所属应用未运行的项目，运行中应用的缓存一律跳过，全部进废纸篓。不动废纸篓。默认关闭。")
                 .font(.caption).foregroundStyle(.secondary)
             if let last = UserDefaults.standard.object(forKey: "clean.autoClean.last") as? Date {
                 Text("上次自动清理：\(Self.dateTime(last))")
@@ -239,8 +244,12 @@ private struct CleanExclusionsEditor: View {
                         .foregroundStyle(.red.opacity(0.7))
                     Text(item).font(.callout.monospaced())
                     Spacer()
-                    Button("移除") { store.remove(item) }
-                        .controlSize(.small)
+                    if store.isBuiltIn(item) {
+                        Text("内置").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Button("移除") { store.remove(item) }
+                            .controlSize(.small)
+                    }
                 }
                 .padding(.vertical, 2)
             }

@@ -137,6 +137,9 @@ enum SpeedTestService {
     ) async throws -> Double? {
         let counter = DownloadCounter()
         let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
+        // 任何出口（含调用方取消时 Task.sleep 抛出）都放掉会话：
+        // 留着的会话互相引用不释放，在途的下载也还会继续
+        defer { session.invalidateAndCancel() }
         let launchedAt = DispatchTime.now().uptimeNanoseconds
         var firstByteAt: UInt64? = nil
 
@@ -169,8 +172,12 @@ enum SpeedTestService {
             let sinceLaunch = elapsedSeconds(since: launchedAt)
             // 源不可用的判据：4 秒仍零字节（DNS/被拦/404 都表现为收不到数据）
             if allowFallback, counter.total == 0, sinceLaunch > 4.0 {
-                session.invalidateAndCancel()
                 return nil
+            }
+            // 兜底源也长时间拿不到首字节（被拦 / 全部超时）：没有别的源可切，
+            // 别无限等下去——原来这个分支只在镜像那一趟有。时限与请求超时一致
+            if !allowFallback, counter.total == 0, sinceLaunch > Double(downloadWindow) + 12 {
+                break
             }
             if firstByteAt == nil, counter.total > 0 {
                 firstByteAt = DispatchTime.now().uptimeNanoseconds
@@ -190,7 +197,6 @@ enum SpeedTestService {
         }
         let bytes = counter.total
         let seconds = firstByteAt.map { max(0.2, elapsedSeconds(since: $0)) } ?? 0.2
-        session.invalidateAndCancel()
         guard bytes > 0 else {
             // 兜底源也拿不到任何字节才是真失败；否则 throw 交给调用方报错
             if allowFallback { return nil }
@@ -223,6 +229,7 @@ enum SpeedTestService {
 
         let counter = UploadCounter()
         let session = URLSession(configuration: .ephemeral, delegate: counter, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() } // 抛错 / 取消的出口同样要放掉会话
         let body = Data(repeating: 0x61, count: Int(perStream))
         let start = DispatchTime.now().uptimeNanoseconds
 
@@ -254,7 +261,6 @@ enum SpeedTestService {
             }
             try await group.waitForAll()
         }
-        session.finishTasksAndInvalidate()
         let seconds = max(0.05, elapsedSeconds(since: start))
         return Double(perStream * uploadStreams) * 8 / seconds / 1_000_000
     }

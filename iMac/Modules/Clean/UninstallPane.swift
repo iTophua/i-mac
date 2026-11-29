@@ -4,7 +4,7 @@ import SwiftUI
 /// 深度卸载面板（清理中心主题专用）：双模式——
 /// ① 应用卸载：应用列表 + 深度关联文件发现（可勾选保留）+ 底部大圆钮；
 /// ② 残留清理：扫出已卸载应用仍躺在 ~/Library 的孤儿数据，勾选清除。
-/// ConsoleModule 的 UninstallerView 保持原样，二者共用 UninstallerService。
+/// 清理中心窗口和主控制台用的是这同一个面板（后者经 UninstallPaneHost 套主题）。
 struct UninstallPane: View {
     enum Mode: String, CaseIterable {
         case uninstall = "应用卸载"
@@ -42,6 +42,8 @@ struct UninstallPane: View {
     /// 保留偏好预设：取消勾选 偏好设置/窗口状态 类（卸载后可能重装的场景）
     @State private var keepPreferences = false
     @State private var scanningRelated = false
+    /// 关联文件请求的票号：连点两个应用时，先点的结果可能后到
+    @State private var relatedTicket = UUID()
     @State private var showConfirm = false
     @State private var uninstallResult: UninstallerService.UninstallResult?
     @State private var isUninstalling = false
@@ -55,6 +57,8 @@ struct UninstallPane: View {
     @State private var scanningLeftovers = false
     @State private var showLeftoverConfirm = false
     @State private var isCleaningLeftovers = false
+    /// 残留清理的结果反馈（成功几项 / 哪些没移成）
+    @State private var leftoverFeedback: String?
 
     private let textSub = Color.white.opacity(0.6)
     private let danger = Color(red: 0.95, green: 0.35, blue: 0.40)
@@ -707,6 +711,11 @@ struct UninstallPane: View {
                         .accessibilityHidden(true)
                     Text("没有发现残留，很干净")
                         .font(.system(size: 17, weight: .semibold))
+                    if let leftoverFeedback {
+                        Text(leftoverFeedback)
+                            .font(.system(size: 12))
+                            .foregroundStyle(textSub)
+                    }
                     Button("重新扫描") { scanLeftovers() }
                         .font(.system(size: 13))
                         .buttonStyle(.link)
@@ -758,6 +767,14 @@ struct UninstallPane: View {
                             .foregroundStyle(.white.opacity(0.45))
                             .padding(.horizontal, 4)
                             .padding(.bottom, 8)
+
+                        if let leftoverFeedback {
+                            Label(leftoverFeedback, systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.green)
+                                .padding(.horizontal, 4)
+                                .padding(.bottom, 8)
+                        }
 
                         ForEach(leftovers) { file in
                             leftoverRow(file)
@@ -949,10 +966,14 @@ struct UninstallPane: View {
         related = []
         relatedSelected = []
         let target = app
+        let ticket = UUID()
+        relatedTicket = ticket
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 UninstallerService.findRelated(for: target)
             }.value
+            // 迟到的结果不能挂在别的应用名下——卸载时是按这份列表删文件的
+            guard relatedTicket == ticket, detailApp?.id == target.id else { return }
             withAnimation(.easeOut(duration: 0.25)) {
                 related = result
                 applyRelatedPreset() // 默认全选（保留偏好开启时排除偏好类）
@@ -998,18 +1019,25 @@ struct UninstallPane: View {
 
     private func cleanLeftovers(_ files: [UninstallerService.RelatedFile]) {
         isCleaningLeftovers = true
-        uninstallProgressText = ""
+        leftoverFeedback = nil
         Task {
             let result = await UninstallerService.removeLeftovers(files)
+            let failed = Set(result.failedPaths)
             withAnimation(.easeOut(duration: 0.25)) {
                 isCleaningLeftovers = false
-                let cleaned = Set(files.map(\.path))
-                leftovers.removeAll { cleaned.contains($0.path) }
-                leftoversSelected.subtract(cleaned)
-                uninstallResult = result
+                // 只摘掉成功的：没移成的留在列表里，让人看得见、能重试
+                let cleaned = files.filter { !failed.contains($0.path) }
+                leftovers.removeAll { file in cleaned.contains { $0.path == file.path } }
+                leftoversSelected.subtract(Set(cleaned.map(\.path)))
+                leftoverFeedback = cleaned.isEmpty
+                    ? "没有清理任何残留（文件可能被占用或没有权限）"
+                    : "已清理 \(cleaned.count) 项，释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))"
+                        + (failed.isEmpty ? "" : "；\(failed.count) 项未能移入废纸篓")
             }
             // 同步缓存：剔除已清理项
             ScanResultCache.shared.save(leftovers, key: Self.leftoversCacheKey)
+            CleanScanner.invalidateScanCaches()
+            CleanModule.shared.refreshTrashSize()
         }
     }
 
@@ -1079,7 +1107,7 @@ struct UninstallPane: View {
                 apps = refreshed.filter { !$0.isAppleSystem }
                 appsLoadedAt = Date()
                 selectedIDs.removeAll()
-                detailApp = nil
+                // 详情留着：卸载结果显示在详情页里，清空了就什么都看不到
                 related = []
                 relatedSelected = []
                 hasScannedLeftovers = false // 应用集变了，残留结果作废
@@ -1089,6 +1117,8 @@ struct UninstallPane: View {
             // 卸载改变了应用集：两个缓存都要更新（残留作废清掉）
             ScanResultCache.shared.save(refreshed, key: Self.appsCacheKey)
             ScanResultCache.shared.clear(key: Self.leftoversCacheKey)
+            CleanScanner.invalidateScanCaches()
+            CleanModule.shared.refreshTrashSize()
         }
     }
 }

@@ -320,19 +320,17 @@ func processRow(_ entry: ProcessEntry, value: String) -> some View {
         Text(value).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
         // 关闭仅对用户应用提供：系统进程（WindowServer/kernel_task 等）
         // TERM 会导致注销/系统异常——行业工具同样不允许直接杀系统进程
-        if entry.isApp {
+        // 自己这一行不给「重启 / 关闭」：重启承诺的拉起任务随进程一起没了，
+        // 关闭则绕过退出流程（历史来不及落盘）。别的 .app 也不直接 kill：
+        // SIGTERM 不给应用保存的机会，和旁边「重启」的温和退出不是一回事
+        let isSelf = entry.bundlePath == Bundle.main.bundlePath
+        if entry.isApp && !isSelf {
             Button("重启") {
                 AppRestartService.restart(entry)
             }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
             Button("关闭") {
-                // 组内全部进程一并结束（同程序多进程合并行的关闭语义）
-                for pid in entry.pids {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/bin/kill")
-                    process.arguments = ["-TERM", "\(pid)"]
-                    try? process.run()
-                }
+                AppRestartService.quit(entry)
             }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(CMM.accent)
         }
@@ -376,6 +374,15 @@ enum AppRestartService {
                     return
                 }
             }
+        }
+    }
+
+    /// 温和关闭一个应用组（组内全部进程；与 restart 的退出方式一致——
+    /// 应用可以弹保存框，也可以拒绝退出，不强杀）
+    static func quit(_ entry: ProcessEntry) {
+        for pid in entry.pids {
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { continue }
+            app.terminate()
         }
     }
 

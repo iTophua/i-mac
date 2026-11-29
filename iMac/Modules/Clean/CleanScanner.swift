@@ -77,6 +77,13 @@ final class CleanScanner: ObservableObject {
         categories == CleanCategory.allCases.map { $0 } ? "scan.smart" : "scan.junk.\(categories.count)"
     }
 
+    /// 清理 / 卸载 / 清残留之后调用：缓存里的结果已经不代表磁盘实况，
+    /// 留着只会让人把刚清掉的条目再点一遍
+    static func invalidateScanCaches() {
+        ScanResultCache.shared.clear(key: cacheKey(categories: CleanCategory.allCases))
+        ScanResultCache.shared.clear(key: cacheKey(categories: [.systemJunk, .sandboxCaches, .devJunk, .trash]))
+    }
+
     private struct CachedResults: Codable {
         var findings: [CleanFinding]
         var truncated: [String]
@@ -378,19 +385,21 @@ final class CleanScanner: ObservableObject {
         ), children.count > 1 else { return nil } // 只剩 device_set.plist 视为空
 
         let available = availableSimulatorRuntimeTokens()
+        // 一个可用运行时都没识别出来 = 这台机器的运行时布局这个函数看不懂
+        // （Xcode 新版本换过目录），不是「运行时都没了」。判不了就不判：
+        // 把在用的模拟器设备当孤儿列出来，比漏掉几个旧设备糟得多
+        guard !available.isEmpty else { return nil }
         var orphanRelatives: [String] = []
         var orphanDirs: [URL] = []
         for child in children {
             let name = child.lastPathComponent
             if name == "device_set.plist" { continue }
-            let runtimeToken: String?
-            if let dict = NSDictionary(contentsOfFile: child.appendingPathComponent("device.plist").path),
-               let runtimeID = (dict["runtime"] as? String) ?? (dict["runtimeId"] as? String) {
-                runtimeToken = normalizeRuntimeToken(runtimeID)
-            } else {
-                runtimeToken = nil // 读不出 device.plist：损坏/极旧，按孤立处理
-            }
-            if let runtimeToken, available.contains(runtimeToken) { continue } // 运行时仍可用，跳过
+            // 读不出 device.plist 的设备不动它（可能是权限，也可能是更新的格式）
+            guard let dict = NSDictionary(contentsOfFile: child.appendingPathComponent("device.plist").path),
+                  let runtimeID = (dict["runtime"] as? String) ?? (dict["runtimeId"] as? String)
+            else { continue }
+            let runtimeToken = normalizeRuntimeToken(runtimeID)
+            if available.contains(runtimeToken) { continue } // 运行时仍可用，跳过
             orphanRelatives.append("Library/Developer/CoreSimulator/Devices/\(name)")
             orphanDirs.append(child)
         }
@@ -561,6 +570,9 @@ final class CleanScanner: ObservableObject {
             // "~/Library/..." → "Library/..."（CleanExecutor 按 home 相对路径解析）
             var path = file.path
             while path.hasPrefix("~") || path.hasPrefix("/") { path.removeFirst() }
+            // ~/Library/Caches、~/Library/Logs 的每个子项已经作为「系统垃圾」列出，
+            // 这里再列一遍会让合计翻倍、同一个目录被送两次
+            guard !path.hasPrefix("Library/Caches/"), !path.hasPrefix("Library/Logs/") else { return nil }
             let name = (path as NSString).lastPathComponent
             guard !isExcluded(name, path: path, exclusions: exclusions) else { return nil }
             return CleanFinding(

@@ -83,20 +83,29 @@ final class SnapshotStore: ObservableObject {
         guard let output = runCommand("/usr/bin/tmutil", ["listlocalsnapshots", "/"]) else {
             return ([], "无法读取快照列表")
         }
+        return (parseSnapshotList(output), nil)
+    }
+
+    /// 解析 tmutil listlocalsnapshots 的输出。只认
+    /// `com.apple.TimeMachine.yyyy-MM-dd-HHMMSS.local` 这一种形状：
+    /// 快照名随后会原样拼进管理员权限的 shell 命令行，别的一概不收
+    nonisolated static func parseSnapshotList(_ output: String, now: Date = Date()) -> [Snapshot] {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         formatter.locale = Locale(identifier: "en_US_POSIX")
         var result: [Snapshot] = []
         for line in output.split(separator: "\n") {
             let name = line.trimmingCharacters(in: .whitespaces)
-            // 形如 com.apple.TimeMachine.2026-10-20-123456.local
-            guard name.hasPrefix("com.apple.TimeMachine.") else { continue }
+            guard name.range(
+                of: #"^com\.apple\.TimeMachine\.\d{4}-\d{2}-\d{2}-\d{6}\.local$"#,
+                options: .regularExpression
+            ) != nil else { continue }
             let stamp = name
                 .replacingOccurrences(of: "com.apple.TimeMachine.", with: "")
                 .replacingOccurrences(of: ".local", with: "")
             result.append(Snapshot(name: name, date: formatter.date(from: stamp)))
         }
-        return (result.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }, nil)
+        return result.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
     /// 提权删除快照（单次管理员授权，串行执行全部 deletelocalsnapshots）

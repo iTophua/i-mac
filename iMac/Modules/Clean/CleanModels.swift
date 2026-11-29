@@ -141,8 +141,13 @@ final class CleanExclusionsStore: ObservableObject {
 
     private static let storageKey = "clean.exclusions"
 
-    /// 默认排除：自身数据目录（历史遗留，不可删）
-    static let defaults = ["iMac"]
+    /// 内置排除：自身数据目录（历史遗留，不可删）。按 bundleID 再加一条——
+    /// 容器 / 缓存 / 脚本目录是按 bundleID 命名的，光有名字那一条罩不住
+    static let defaults: [String] = ["iMac", (Bundle.main.bundleIdentifier ?? "").lowercased()]
+
+    func isBuiltIn(_ entry: String) -> Bool {
+        Self.defaults.contains(entry)
+    }
 
     @Published private(set) var items: [String] = CleanExclusionsStore.defaults
 
@@ -159,6 +164,7 @@ final class CleanExclusionsStore: ObservableObject {
     }
 
     func remove(_ entry: String) {
+        guard !isBuiltIn(entry) else { return }
         items.removeAll { $0 == entry }
         persist()
     }

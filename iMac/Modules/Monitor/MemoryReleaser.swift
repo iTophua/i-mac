@@ -103,10 +103,25 @@ enum MemoryReleaser {
             }
         }
         guard result == KERN_SUCCESS else { return 0 }
-        let pageSize = UInt64(vm_kernel_page_size)
-        // free -speculative + inactive：均可立即回收
-        let free = UInt64(stats.free_count) &- UInt64(stats.speculative_count)
-        let inactive = UInt64(max(0, stats.inactive_count))
-        return Int64((free + inactive) * pageSize)
+        return availableBytes(
+            free: UInt64(stats.free_count),
+            speculative: UInt64(stats.speculative_count),
+            inactive: UInt64(stats.inactive_count),
+            pageSize: UInt64(vm_kernel_page_size)
+        )
+    }
+
+    /// free + speculative + inactive，与采样器算「已用」的口径互补
+    /// （used = total − free − speculative − inactive）。
+    /// 全程饱和运算：speculative 大于 free 是真实会出现的（预读页多、空闲页被压到底），
+    /// 原来先 `free &- speculative` 再做普通加法，一遇到就整数溢出崩溃
+    static func availableBytes(free: UInt64, speculative: UInt64, inactive: UInt64, pageSize: UInt64) -> Int64 {
+        let (pages, pagesOverflow) = free.addingReportingOverflow(speculative)
+        guard !pagesOverflow else { return .max }
+        let (all, allOverflow) = pages.addingReportingOverflow(inactive)
+        guard !allOverflow else { return .max }
+        let (bytes, bytesOverflow) = all.multipliedReportingOverflow(by: max(1, pageSize))
+        guard !bytesOverflow, bytes <= UInt64(Int64.max) else { return .max }
+        return Int64(bytes)
     }
 }

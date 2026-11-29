@@ -43,16 +43,16 @@ struct ConsoleView: View {
         case spaceLens = "磁盘可视化"
     }
 
-    @State private var selection: Page
+    /// 当前页由模块持有的路由决定（命令定位写它），视图重建后仍停在用户最后所在页
+    @ObservedObject var router: ConsoleRouter
 
-    /// 定位打开（清理中心"用磁盘可视化查看"跳转用）；默认仪表盘
-    init(initialPage: Page = .dashboard) {
-        _selection = State(initialValue: initialPage)
+    init(router: ConsoleRouter) {
+        self.router = router
     }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
+            List(selection: $router.page) {
                 Label("仪表盘", systemImage: "gauge.with.dots.needle.50percent")
                     .tag(Page.dashboard)
                 Label("智能扫描", systemImage: "sparkles")
@@ -64,15 +64,16 @@ struct ConsoleView: View {
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 170)
         } detail: {
-            switch selection {
+            switch router.page {
             case .dashboard:
                 DashboardView()
             case .smartScan:
-                CleanScanView(scanner: CleanScanner())
+                CleanScanView(scanner: CleanScanner(), router: CleanWindowRouter())
             case .uninstaller:
-                UninstallerView()
+                // 与清理中心「应用卸载」是同一个面板
+                UninstallPaneHost()
             case .spaceLens:
-                SpaceLensView()
+                SpaceLensView(router: router)
             }
         }
         .frame(minWidth: 900, minHeight: 600)
@@ -138,7 +139,8 @@ struct DashboardView: View {
                     .controlSize(.large)
 
                     Button {
-                        Task { _ = await CleanExecutor.emptyTrash() }
+                        // 菜单 / 监控面板 / 这里共用同一个入口：先确认再清空
+                        CleanModule.shared.confirmAndEmptyTrash()
                     } label: {
                         Label("清空废纸篓", systemImage: "trash")
                             .frame(maxWidth: .infinity)
@@ -150,8 +152,8 @@ struct DashboardView: View {
             .padding(DS.Space.s4)
         }
         .navigationTitle("仪表盘")
-        .onAppear { collector.addConsumer() }
-        .onDisappear { collector.removeConsumer() }
+        // 采样的启停由 ConsoleModule 按窗口开关配对：这里的 onDisappear 在窗口
+        // 关闭时不会触发，原先加上的消费者永远还不掉，2s 高频采样一直跑
     }
 
     private func dashboardCard(title: String, gradient: [Color], symbol: String, value: String, spark: [Double]) -> some View {
@@ -180,235 +182,13 @@ struct DashboardView: View {
     }
 }
 
-// MARK: - 卸载器
-
-struct UninstallerView: View {
-    @State private var apps: [UninstallerService.AppRecord] = []
-    @State private var search = ""
-    @State private var selectedApp: UninstallerService.AppRecord?
-    @State private var related: [UninstallerService.RelatedFile] = []
-    @State private var scanningRelated = false
-    @State private var showConfirm = false
-    @State private var uninstallResult: UninstallerService.UninstallResult?
-    @State private var isUninstalling = false
-
-    private var filtered: [UninstallerService.AppRecord] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return apps }
-        return apps.filter {
-            $0.name.lowercased().contains(query) || $0.bundleID.lowercased().contains(query)
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            // 应用列表
-            VStack(spacing: 0) {
-                HStack {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                    TextField("搜索应用…", text: $search)
-                        .textFieldStyle(.plain)
-                }
-                .padding(DS.Space.s2)
-                Divider()
-                List(selection: Binding(
-                    get: { selectedApp },
-                    set: { newValue in
-                        selectedApp = newValue
-                        if let newValue { loadRelated(newValue) }
-                    }
-                )) {
-                    ForEach(filtered) { app in
-                        appRow(app).tag(app)
-                    }
-                }
-                .listStyle(.plain)
-            }
-            .frame(width: 320)
-
-            Divider()
-
-            // 详情面板
-            detailPane
-        }
-        .navigationTitle("卸载器")
-        .task { apps = await scanApps() }
-        .confirmationDialog("确认卸载", isPresented: $showConfirm, presenting: selectedApp) { app in
-            Button("卸载「\(app.name)」与 \(related.count) 个关联项（进废纸篓）", role: .destructive) {
-                startUninstall(app)
-            }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("应用本体与勾选的关联文件将移入废纸篓，可随时找回。运行中的应用会先被退出。")
-        }
-    }
-
-    private func appRow(_ app: UninstallerService.AppRecord) -> some View {
-        HStack(spacing: DS.Space.s2) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                .resizable().scaledToFit().frame(width: 28, height: 28)
-                .accessibilityLabel("\(app.name) 应用图标")
-            VStack(alignment: .leading, spacing: 1) {
-                Text(app.name).lineLimit(1)
-                Text(app.isAppleSystem ? "系统应用 · 不可卸载" : formatConsoleBytes(app.sizeBytes))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer()
-        }
-        .padding(.vertical, 2)
-    }
-
-    @ViewBuilder
-    private var detailPane: some View {
-        Group {
-            if let app = selectedApp {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: DS.Space.s3) {
-                        HStack(spacing: DS.Space.s3) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                                .resizable().scaledToFit().frame(width: 56, height: 56)
-                                .accessibilityLabel("\(app.name) 应用图标")
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(app.name).font(.title3.bold())
-                                Text(app.bundleID)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                                Text(app.url.path)
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Spacer()
-                        }
-
-                        Divider()
-
-                        if app.isAppleSystem {
-                            Label("系统应用受保护，无法卸载", systemImage: "lock.shield")
-                                .foregroundStyle(.secondary)
-                                .padding(.vertical, 30)
-                        } else if scanningRelated {
-                            HStack {
-                                ProgressView().controlSize(.small)
-                                Text("正在查找关联文件…").foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 20)
-                        } else {
-                            HStack {
-                                Text("关联文件（\(related.count)）")
-                                    .font(.headline)
-                                Spacer()
-                                Text(related.isEmpty ? "" : "共 \(formatConsoleBytes(related.reduce(0) { $0 + $1.sizeBytes }))")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            if related.isEmpty {
-                                Text("没有发现关联残留")
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.vertical, 10)
-                            }
-                            ForEach(related) { file in
-                                HStack {
-                                    Text(file.kind)
-                                        .font(.caption2)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(0.07)))
-                                    Text(file.path)
-                                        .font(.caption.monospaced())
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer()
-                                    Text(formatConsoleBytes(file.sizeBytes))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-
-                            if isUninstalling {
-                                HStack {
-                                    ProgressView().controlSize(.small)
-                                    Text("正在卸载…").foregroundStyle(.secondary)
-                                }
-                            } else if let uninstallResult {
-                                Label(
-                                    "已卸载（\(uninstallResult.recycledCount) 项成功\(uninstallResult.failedCount > 0 ? "，\(uninstallResult.failedCount) 项失败" : "")），可在废纸篓找回",
-                                    systemImage: "checkmark.circle.fill"
-                                )
-                                .foregroundStyle(.green)
-                            } else {
-                                Button(role: .destructive) {
-                                    showConfirm = true
-                                } label: {
-                                    Label("卸载（应用 + 关联文件进废纸篓）", systemImage: "trash")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .controlSize(.large)
-                                .buttonStyle(.borderedProminent)
-                                .tint(.red)
-                            }
-                        }
-                    }
-                    .padding(DS.Space.s4)
-                }
-            } else {
-                ContentUnavailableView(
-                    "选择一个应用",
-                    systemImage: "square.and.arrow.down.on.square",
-                    description: Text("从左侧列表选择应用，查看并清理它的关联残留文件")
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func scanApps() async -> [UninstallerService.AppRecord] {
-        await Task.detached(priority: .userInitiated) {
-            UninstallerService.scanApps()
-        }.value
-    }
-
-    private func loadRelated(_ app: UninstallerService.AppRecord) {
-        scanningRelated = true
-        uninstallResult = nil
-        let target = app
-        Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                UninstallerService.findRelated(for: target)
-            }.value
-            await MainActor.run {
-                related = result
-                scanningRelated = false
-            }
-        }
-    }
-
-    private func startUninstall(_ app: UninstallerService.AppRecord) {
-        isUninstalling = true
-        let target = app
-        let relatedFiles = related
-        Task {
-            let result = await UninstallerService.uninstall(app: target, related: relatedFiles)
-            let refreshed = await scanApps()
-            await MainActor.run {
-                isUninstalling = false
-                uninstallResult = result
-                apps = refreshed
-                selectedApp = nil
-                related = []
-            }
-        }
-    }
-}
-
 // MARK: - 磁盘可视化
 
 struct SpaceLensView: View {
     /// 树图命中检测的具名坐标空间（见 body 内 coordinateSpace 注释）
     private static let treemapSpace = "spaceLens.treemap"
 
+    @ObservedObject var router: ConsoleRouter
     @StateObject private var viewModel = LensViewModel()
     @State private var selectedNode: LensViewModel.Node?
     @State private var treemapLayout: [(node: LensViewModel.Node, rect: CGRect)] = []
@@ -501,14 +281,19 @@ struct SpaceLensView: View {
         }
         .navigationTitle("磁盘可视化")
         .onAppear {
-            guard case .idle = viewModel.phase else { return }
             // 清理中心跳转携带的定位目录优先，否则默认扫家目录
-            if let pending = ConsoleModule.shared.pendingLensRoot {
-                ConsoleModule.shared.pendingLensRoot = nil
-                viewModel.scan(directory: pending)
-            } else {
+            if let request = router.lensRequest {
+                router.lensRequest = nil
+                viewModel.scan(directory: request.url)
+            } else if case .idle = viewModel.phase {
                 viewModel.scan(directory: FileManager.default.homeDirectoryForCurrentUser)
             }
+        }
+        // 已经停在这一页时再从清理中心跳过来：视图不会重新出现，靠请求变化接住
+        .onChange(of: router.lensRequest) { _, request in
+            guard let request else { return }
+            router.lensRequest = nil
+            viewModel.scan(directory: request.url)
         }
     }
 

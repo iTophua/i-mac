@@ -58,6 +58,8 @@ final class DuplicateFinder: ObservableObject {
     @Published private(set) var scannedAt: Date?
 
     private var scanTask: Task<Void, Never>?
+    /// 当前这场扫描的票号：取消 / 重开之后，上一场迟到的进度回调凭它被丢弃
+    private var scanTicket = UUID()
     private static let cacheKey = "scan.duplicates"
     /// 当前结果对应的扫描配置（清理后回写缓存时校验用）
     private var currentConfig: DuplicateScanConfig?
@@ -71,6 +73,7 @@ final class DuplicateFinder: ObservableObject {
     func reset() {
         scanTask?.cancel()
         scanTask = nil
+        scanTicket = UUID()
         phase = .idle
         groups = []
         wastedBytes = 0
@@ -103,21 +106,26 @@ final class DuplicateFinder: ObservableObject {
         phase = .scanning("正在枚举文件")
         let effectiveConfig = normalized(config)
         currentConfig = effectiveConfig
+        // 扫描直接跑在这一个 Task 里（不套 Task.detached）：扫描函数里的
+        // Task.isCancelled 查的就是它，取消才传得到；进度回调带票号，
+        // 取消之后迟到的那几拍不会把界面重新推回「扫描中」
         scanTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) {
-                await Self.scan(config: effectiveConfig) { step, wasted in
-                    Task { @MainActor in
-                        self?.phase = .scanning(step)
-                        self?.wastedBytes = wasted
-                    }
+            guard let self else { return }
+            let ticket = UUID()
+            self.scanTicket = ticket
+            let result = await Self.scan(config: effectiveConfig) { step, wasted in
+                Task { @MainActor [weak self] in
+                    guard let self, self.scanTicket == ticket else { return }
+                    self.phase = .scanning(step)
+                    self.wastedBytes = wasted
                 }
-            }.value
-            guard !Task.isCancelled else { return }
-            self?.groups = result.groups
-            self?.wastedBytes = result.groups.reduce(0) { $0 + $1.wastedBytes }
-            self?.timedOut = result.timedOut
-            self?.scannedAt = Date()
-            self?.phase = .done
+            }
+            guard !Task.isCancelled, self.scanTicket == ticket else { return }
+            self.groups = result.groups
+            self.wastedBytes = result.groups.reduce(0) { $0 + $1.wastedBytes }
+            self.timedOut = result.timedOut
+            self.scannedAt = Date()
+            self.phase = .done
             let cachePayload = CachedResult(
                 config: effectiveConfig, groups: result.groups, timedOut: result.timedOut
             )
@@ -155,6 +163,11 @@ final class DuplicateFinder: ObservableObject {
 
     // MARK: - 扫描管线（后台执行）
 
+    #if DEBUG
+    /// 离线测试的注入点：把「家目录」指到临时目录
+    nonisolated(unsafe) static var homeOverride: URL?
+    #endif
+
     private enum Config {
         static let deadline: TimeInterval = 120
         /// 包管理器自管的目录：里面的"重复"不该由用户清理
@@ -167,7 +180,7 @@ final class DuplicateFinder: ObservableObject {
         config: DuplicateScanConfig,
         progress: (String, Int64) -> Void
     ) async -> (groups: [DuplicateGroup], timedOut: Bool) {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = Self.homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
         let deadline = Date().addingTimeInterval(Config.deadline)
         var timedOut = false
 
@@ -177,10 +190,12 @@ final class DuplicateFinder: ObservableObject {
         var totalFiles = 0
         for root in config.roots {
             let rootURL = home.appendingPathComponent(root)
+            // 包（.app / .bundle / 照片图库 / .rtfd……）整体算一个文件、不深入：
+            // 两个 app 里一模一样的资源文件不是「重复文件」，删掉哪个都会把 app 弄坏
             guard let enumerator = FileManager.default.enumerator(
                 at: rootURL,
                 includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .isPackageKey, .contentModificationDateKey],
-                options: [.skipsHiddenFiles]
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
             ) else { continue }
             while let url = enumerator.nextObject() as? URL {
                 if Task.isCancelled { return ([], false) }
@@ -270,24 +285,30 @@ final class DuplicateFinder: ObservableObject {
 
     /// 头部 64KB 哈希（快速粗筛）
     nonisolated private static func headHash(_ url: URL) async -> String? {
-        await Task.detached(priority: .userInitiated) {
-            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-            defer { try? handle.close() }
-            guard let data = try? handle.read(upToCount: Config.headBytes), !data.isEmpty else { return nil }
-            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        }.value
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: Config.headBytes), !data.isEmpty else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 全量 SHA256（分块流式，避免大文件整读进内存）
+    /// 全量 SHA256（分块流式，避免大文件整读进内存）。
+    /// 读到一半出错必须放弃：把读到的半截内容拿去哈希，另一个文件碰巧也在
+    /// 同一位置读失败就会被判成「内容完全相同」
     nonisolated private static func fullHash(_ url: URL) async -> String? {
-        await Task.detached(priority: .userInitiated) {
-            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-            defer { try? handle.close() }
-            var hasher = SHA256()
-            while let chunk = try? handle.read(upToCount: Config.chunkBytes), !chunk.isEmpty {
-                hasher.update(data: chunk)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk: Data
+            do {
+                chunk = try handle.read(upToCount: Config.chunkBytes) ?? Data()
+            } catch {
+                return nil
             }
-            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        }.value
+            if chunk.isEmpty { break } // EOF
+            if Task.isCancelled { return nil }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

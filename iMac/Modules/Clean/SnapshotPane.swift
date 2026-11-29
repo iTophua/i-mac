@@ -66,6 +66,24 @@ struct SnapshotPane: View {
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.snapshots.isEmpty, let error = store.lastError {
+            VStack(spacing: 12) {
+                Spacer()
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text("无法读取快照列表")
+                    .font(.system(size: 17, weight: .semibold))
+                Text(error)
+                    .font(.system(size: 13))
+                    .foregroundStyle(textSub)
+                Button("重试") { store.load(force: true) }
+                    .font(.system(size: 13))
+                    .buttonStyle(.link)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if store.snapshots.isEmpty {
             VStack(spacing: 12) {
                 Spacer()

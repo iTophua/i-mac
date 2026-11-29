@@ -91,16 +91,18 @@ final class LensViewModel: ObservableObject {
         }
     }
 
-    /// 清理（废纸篓式）：入口是工具栏「移到废纸篓」按钮，树图上没有右键菜单
+    /// 清理（废纸篓式）：入口是工具栏「移到废纸篓」按钮，树图上没有右键菜单。
+    /// 聚合块「其他 N 项」没有路径：空串解析出来是进程的当前目录，
+    /// 不拦的话「移到废纸篓」送走的是它
     func trash(_ node: Node) {
+        guard !node.path.isEmpty else { return }
         let url = URL(fileURLWithPath: node.path)
-        NSWorkspace.shared.recycle([url]) { _, _ in
-            Task { @MainActor in
-                // 重新扫描当前层
-                if let target = self.breadcrumbs.last ?? self.current {
-                    let parentURL = URL(fileURLWithPath: target.path)
-                    self.scan(directory: parentURL)
-                }
+        Task { @MainActor in
+            _ = await TrashRecycler.recycle([url])
+            // 重新扫描当前层
+            if let target = self.breadcrumbs.last ?? self.current {
+                let parentURL = URL(fileURLWithPath: target.path)
+                self.scan(directory: parentURL)
             }
         }
     }

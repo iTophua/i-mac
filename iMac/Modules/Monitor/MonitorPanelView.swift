@@ -482,8 +482,10 @@ private struct MainPanel: View {
                         .padding(.top, 2)
                 }
                 actionPill("测速") {
+                    // 不能走 select：详情已经展开时 select 是"再点一下收起"——
+                    // 面板收起、自动开测的标记却留着，下次随手点开网络卡就开测
                     state.autoStartSpeedTest = true
-                    select(.network)
+                    state.selectedCard = .network
                 }
             }
         }
@@ -821,12 +823,13 @@ private struct MainPanel: View {
                 // 防护状态徽章（原独立防护卡收敛而来）
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.shield.fill").font(.system(size: 11)).foregroundStyle(CMM.green)
-                    Text("防护已开启").font(.system(size: 11)).foregroundStyle(CMM.textSub)
+                    Text(MonitorAlerts.shared.isMuted ? "防护已静音" : "防护已开启")
+                        .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
                 // 徽章是一个整体状态：图标颜色（绿色）不足以传达，值单独给
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("防护状态")
-                .accessibilityValue("已开启")
+                .accessibilityValue(MonitorAlerts.shared.isMuted ? "已静音" : "已开启")
                 // 下面那颗「打开 iMac 设置」是 ZStack 里被这层盖住的底图：
                 // 中间的 Spacer 若不显式放行，落在标题上的点击会被它吃掉，
                 // 那颗按钮就成了看得见按不到的摆设
@@ -894,6 +897,8 @@ private struct MainPanel: View {
         let s = collector.latest
         guard s.batteryPercent >= 0 else { return "未安装电池" }
         if s.batteryCharging { return "充电中" }
+        // 接着电源、没在充电（充满了或涓流间隙）：不是放电
+        if s.batteryPowerSource == "电源适配器" { return "电源已接通" }
         if let t = CMMonitorBattery.timeRemainingText { return "剩余 \(t)" }
         return "放电中"
     }
@@ -1289,9 +1294,11 @@ private struct StorageDetail: View {
             Spacer(minLength: 4)
             if row.isTrash, case .bytes(let bytes) = row.value, bytes > 0 {
                 Button("释放") {
-                    Task {
-                        _ = await CleanExecutor.emptyTrash()
-                        store.rescan(["\(home)/.Trash"])
+                    // 与菜单里的「清空废纸篓」走同一个入口：先确认再删。
+                    // 按钮就在「废纸篓」行里、读起来像"释放这块空间"，
+                    // 原来点一下就直接清空，不问一句
+                    CleanModule.shared.confirmAndEmptyTrash { deleted in
+                        if deleted > 0 { store.rescan(["\(home)/.Trash"]) }
                     }
                 }
                 .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(CMM.accent)
@@ -1568,6 +1575,9 @@ private struct BatteryDetail: View {
             }
             return "充电中"
         }
+        if s.batteryPowerSource == "电源适配器" {
+            return "电源已接通 · 未在充电"
+        }
         if let t = CMMonitorBattery.timeRemainingText {
             return "放电中 · 预计还能使用 \(t)"
         }
@@ -1836,6 +1846,8 @@ private struct NetworkDetail: View {
     @State private var rateCancellable: AnyCancellable?
     @State private var connectedSince = Date()
     @State private var speedTestRunning = false
+    /// 测速任务跟着这张详情卡走：卡收起就取消，下载不留在后台继续跑
+    @State private var speedTestTask: Task<Void, Never>?
     @State private var speedTestProgress: Double = 0
     /// 测速阶段文案与实时数值（服务层 @MainActor 回调直接写入，天然有序）。
     /// 仪表中心只显示速率/延迟本身，从不显示百分比
@@ -1922,9 +1934,17 @@ private struct NetworkDetail: View {
                 startSpeedTest()
             }
         }
+        .onChange(of: state.autoStartSpeedTest) { _, wanted in
+            // 详情已经展开时再点「测速」：视图不会重新出现，靠这个标记接住
+            guard wanted else { return }
+            state.autoStartSpeedTest = false
+            startSpeedTest()
+        }
         .onDisappear {
             rateCancellable?.cancel()
             traffic.stopSampling()
+            speedTestTask?.cancel()
+            speedTestTask = nil
         }
     }
 
@@ -2081,7 +2101,7 @@ private struct NetworkDetail: View {
         speedTestLiveMbps = 0
         speedTestResult = nil
         speedTestFailed = false
-        Task {
+        speedTestTask = Task {
             do {
                 // 回调本身就是 @MainActor：直接写 @State，逐次有序，
                 // 也不再有非结构化 Task 把上一场的 1.0 落到这一场的竞态

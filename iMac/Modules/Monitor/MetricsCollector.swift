@@ -134,6 +134,8 @@ final class MetricsCollector: ObservableObject {
     /// 与实际瞬时占用差一个量级）
     private var lastProcCPU: [Int32: Double] = [:]
     private var lastProcTime: Date?
+    /// 模块是否处于启用状态（start 置位，shutdown 清零）
+    private var isRunning = false
 
     private init() {
         installPowerStateObserver()
@@ -187,8 +189,9 @@ final class MetricsCollector: ObservableObject {
     private func stopForegroundSampling() {
         timer?.invalidate()
         timer = nil
-        // 后台低速采集（保历史曲线连续）
-        guard backgroundTimer == nil else { return }
+        // 后台低速采集（保历史曲线连续）。模块停用后不再起：停用后若有残留的
+        // 消费者归还，这里会把 15s 采样（连同告警、落盘）重新拉起来
+        guard isRunning, backgroundTimer == nil else { return }
         let t = Timer(timeInterval: Self.backgroundInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
         }
@@ -201,7 +204,18 @@ final class MetricsCollector: ObservableObject {
         backgroundTimer = nil
     }
 
+    /// 模块启用时调用：恢复后台采集，并装回 shutdown() 拆掉的监听
+    /// （低电量换挡、退出前落盘、内存压力响应——它们原来只在 init() 里装一次）
+    func start() {
+        isRunning = true
+        installPowerStateObserver()
+        installTerminationObserver()
+        if memoryPressureSource == nil { installMemoryPressureObserver() }
+        startBackground()
+    }
+
     func shutdown() {
+        isRunning = false
         timer?.invalidate(); timer = nil
         backgroundTimer?.invalidate(); backgroundTimer = nil
         removePowerStateObserver()

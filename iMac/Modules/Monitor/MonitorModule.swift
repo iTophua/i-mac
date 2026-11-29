@@ -33,17 +33,6 @@ final class MonitorModule: NSObject, AppModule {
     /// 键盘导航监听（Esc 收起 / ↑↓ 切卡）
     private var keyMonitors: [Any] = []
 
-    /// 临时诊断：动画链路事件落盘（复现面板动画问题用，稳定后移除）
-    static func dbg(_ msg: String) {
-        let ts = Date().timeIntervalSince1970
-        let line = String(format: "%.3f %@\n", ts, msg)
-        if let h = FileHandle(forWritingAtPath: "/tmp/imac_monitor_dbg.log") {
-            h.seekToEndOfFile()
-            h.write(Data(line.utf8))
-        } else {
-            try? line.write(toFile: "/tmp/imac_monitor_dbg.log", atomically: true, encoding: .utf8)
-        }
-    }
     /// 屏幕参数变化监听（分辨率调整、外接屏拔插、菜单栏换屏）
     private var screenObserver: Any?
     /// 收起防重入：事件监听与托盘点击可能对同一次关闭双触发
@@ -60,7 +49,9 @@ final class MonitorModule: NSObject, AppModule {
     func activate() {
         // 后台采样启动（15s 低速，保历史曲线与告警）
         collector.sample()
-        collector.startBackground()
+        collector.start()
+        // 面板对象只在首次创建时装这个监听，deactivate 却会拆掉它——重启用时补回来
+        installScreenChangeObservation()
 
         // 蓝牙数据调度器：常驻 30s 轮询（面板打开自动切 2s，与 collector 同构）
         bluetoothStore.startBackground()
@@ -70,7 +61,6 @@ final class MonitorModule: NSObject, AppModule {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] card in
-                Self.dbg("sink selectedCard → \(String(describing: card))")
                 // 延后一拍：等 SwiftUI 提交新选中态并上报新高度，宽高尽量一次动画到位
                 DispatchQueue.main.async { self?.resizePanelForDetail() }
             }
@@ -115,7 +105,6 @@ final class MonitorModule: NSObject, AppModule {
                     ?? MonitorPanelState.Card.allCases.first(where: { $0.rawValue.contains(raw) })
                     ?? .storage
                 UserDefaults.standard.removeObject(forKey: "monitor.pendingCard")
-                Self.dbg("cmd panel-card raw=\(raw) visible=\(self?.panel?.isVisible ?? false)")
                 // 面板关着才弹出（开着时仅切换选中卡片，不触发 toggle 关闭）
                 if self?.panel?.isVisible != true {
                     self?.presentPanel(from: nil)
@@ -140,6 +129,7 @@ final class MonitorModule: NSObject, AppModule {
         bluetoothStore.shutdown()
         SubRegionRegistry.set("monitor", [])
         CommandRegistry.shared.unregister(id: "monitor.panel")
+        CommandRegistry.shared.unregister(id: "monitor.panel.card")
     }
 
     func menuItems() -> [NSMenuItem] {
@@ -154,7 +144,6 @@ final class MonitorModule: NSObject, AppModule {
     }
 
     func presentPanel(from button: NSStatusBarButton?) {
-        Self.dbg("presentPanel visible=\(panel?.isVisible ?? false) isClosing=\(isClosing) presenting=\(isPresenting)")
         // 自愈：关闭流程被中断导致 isClosing 卡死而面板实际已隐藏时，直接复位
         if isClosing, panel?.isVisible != true {
             isClosing = false
@@ -329,15 +318,6 @@ final class MonitorModule: NSObject, AppModule {
               panelState.contentHeight > 100 else { return }
         let expanded = panelState.selectedCard != nil
         let target = desiredFrame(height: panelState.contentHeight, expanded: expanded, in: screen)
-        // 诊断日志：换卡若仍有抖动，用 `log show --predicate 'eventMessage
-        // contains "[MonitorDebug]"' --last 2m` 看究竟是哪次 resize 在动
-        NSLog("[MonitorDebug] resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
-              panel.frame.width, target.width, panel.frame.height, target.height,
-              panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight)
-        Self.dbg(String(format: "resize w=%.0f→%.0f h=%.0f→%.0f card=%@ contentH=%.0f",
-                        panel.frame.width, target.width, panel.frame.height, target.height,
-                        panelState.selectedCard?.rawValue ?? "nil", panelState.contentHeight))
-
         let widthChanged = abs(target.width - panel.frame.width) > 0.5
         let heightDelta = target.height - panel.frame.height
         // 变高必须立刻跟（否则底边被裁掉），变矮才走死区过滤——
@@ -549,7 +529,6 @@ final class MonitorModule: NSObject, AppModule {
 
     private func closePanel(animated: Bool = true) {
         guard !isClosing else { return }
-        Self.dbg("closePanel animated=\(animated) visible=\(panel?.isVisible ?? false)")
         isClosing = true
         heightSettleTask?.cancel()
         removeKeyHandling()
@@ -566,6 +545,9 @@ final class MonitorModule: NSObject, AppModule {
         guard animated else {
             panel.orderOut(nil)
             isClosing = false
+            // 收起详情：窗口 orderOut 不会触发 SwiftUI 的 onDisappear，
+            // 展开着的详情页（流量采样的 nettop、测速任务）会一直挂在后面跑
+            panelState.selectedCard = nil
             return
         }
         let frame = panel.frame
@@ -578,6 +560,7 @@ final class MonitorModule: NSObject, AppModule {
             guard let self, self.isClosing else { return }
             panel.orderOut(nil)
             self.isClosing = false
+            self.panelState.selectedCard = nil // 见 animated == false 分支的注释
         }
     }
 

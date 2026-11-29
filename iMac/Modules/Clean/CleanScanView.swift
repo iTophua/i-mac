@@ -26,10 +26,10 @@ struct CleanScanView: View {
         }
     }
 
-    var initialPage: Page = .smartScan
-
+    /// 当前页由模块持有的路由决定（命令 / 设置按钮的定位写它），
+    /// 视图重建后仍停在用户最后所在的页
+    @ObservedObject var router: CleanWindowRouter
     @ObservedObject var scanner: CleanScanner
-    @State private var selectedPage: Page = .smartScan
     @State private var selectedIDs: Set<UUID> = []
     @State private var expandedCategory: CleanCategory?
     @State private var showConfirm = false
@@ -39,15 +39,14 @@ struct CleanScanView: View {
     /// 全盘访问状态（无权限时废纸篓等扫不全，页面顶部横幅引导）
     @State private var fullDiskAccess = true
 
-    init(scanner: CleanScanner, initialPage: Page = .smartScan) {
+    init(scanner: CleanScanner, router: CleanWindowRouter) {
         self.scanner = scanner
-        self.initialPage = initialPage
-        _selectedPage = State(initialValue: initialPage)
+        self.router = router
     }
 
     // MARK: 主题（CleanMyMac 紫系）
 
-    private enum CM {
+    fileprivate enum CM {
         static let bgTop = Color(red: 0.55, green: 0.18, blue: 0.82)
         static let bgMid = Color(red: 0.34, green: 0.10, blue: 0.62)
         static let bgBottom = Color(red: 0.12, green: 0.03, blue: 0.24)
@@ -58,7 +57,7 @@ struct CleanScanView: View {
 
     /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定四类）
     private var effectiveCategories: [CleanCategory] {
-        switch selectedPage {
+        switch router.page {
         case .smartScan:
             return CleanCategory.allCases
         case .junkClean:
@@ -124,14 +123,20 @@ struct CleanScanView: View {
             titleVisibility: .visible,
             presenting: selectedTargets
         ) { targets in
-            Button("移入废纸篓（\(targets.count) 项）", role: .destructive) {
+            // 废纸篓条目没有"再移一次废纸篓"可言——它们是直接删除的，按钮和文案都得说清
+            let trash = targets.filter(\.isTrashItem)
+            Button(trash.isEmpty
+                ? "移入废纸篓（\(targets.count) 项）"
+                : "清理 \(targets.count) 项（永久删除废纸篓 \(trash.count) 项）", role: .destructive) {
                 Task { await runClean(targets) }
             }
             Button("取消", role: .cancel) {}
         } message: { targets in
-            Text(
-                "共 \(ByteCountFormatter.string(fromByteCount: targets.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))，均先移入废纸篓，可随时找回"
-            )
+            let trash = targets.filter(\.isTrashItem)
+            let total = ByteCountFormatter.string(fromByteCount: targets.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file)
+            Text(trash.isEmpty
+                ? "共 \(total)，均先移入废纸篓，可随时找回"
+                : "共 \(total)。其中废纸篓里的 \(trash.count) 项（\(ByteCountFormatter.string(fromByteCount: trash.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))）将被永久删除，无法恢复；其余先移入废纸篓，可随时找回")
         }
         // 扫描完成：默认勾选全部「安全」级（运行中应用的缓存跳过），展开第一个有结果的类别
         .onChange(of: phase) { _, new in
@@ -165,6 +170,8 @@ struct CleanScanView: View {
         cleanResult = result
         selectedIDs.removeAll()
         scanner.reset()
+        // 缓存里的结果已经不代表磁盘实况：不清掉，切个页回来就把刚清掉的条目再列一遍
+        CleanScanner.invalidateScanCaches()
         // 清理后废纸篓变大，菜单栏的废纸篓大小缓存要刷新
         CleanModule.shared.refreshTrashSize()
     }
@@ -184,10 +191,10 @@ struct CleanScanView: View {
     }
 
     private func pageRow(_ page: Page) -> some View {
-        let isSelected = selectedPage == page
+        let isSelected = router.page == page
         return Button {
             withAnimation(.easeInOut(duration: 0.18)) {
-                selectedPage = page
+                router.page = page
             }
         } label: {
             HStack(spacing: 12) {
@@ -254,7 +261,7 @@ struct CleanScanView: View {
 
     /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定四类）
     private var categoriesForCurrentPage: [CleanCategory] {
-        selectedPage == .junkClean
+        router.page == .junkClean
             ? [.systemJunk, .sandboxCaches, .devJunk, .trash]
             : CleanCategory.allCases
     }
@@ -264,26 +271,26 @@ struct CleanScanView: View {
     @ViewBuilder
     private var mainArea: some View {
         ZStack {
-            let cleanActive = selectedPage == .smartScan || selectedPage == .junkClean
+            let cleanActive = router.page == .smartScan || router.page == .junkClean
             cleanFlowPane
                 .opacity(cleanActive ? 1 : 0)
                 .allowsHitTesting(cleanActive)
                 .accessibilityHidden(!cleanActive)
             UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
-                .opacity(selectedPage == .appUninstall ? 1 : 0)
-                .allowsHitTesting(selectedPage == .appUninstall)
-                .accessibilityHidden(selectedPage != .appUninstall)
+                .opacity(router.page == .appUninstall ? 1 : 0)
+                .allowsHitTesting(router.page == .appUninstall)
+                .accessibilityHidden(router.page != .appUninstall)
             DuplicatesPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
-                .opacity(selectedPage == .duplicates ? 1 : 0)
-                .allowsHitTesting(selectedPage == .duplicates)
-                .accessibilityHidden(selectedPage != .duplicates)
+                .opacity(router.page == .duplicates ? 1 : 0)
+                .allowsHitTesting(router.page == .duplicates)
+                .accessibilityHidden(router.page != .duplicates)
             SnapshotPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
-                .opacity(selectedPage == .snapshots ? 1 : 0)
-                .allowsHitTesting(selectedPage == .snapshots)
-                .accessibilityHidden(selectedPage != .snapshots)
+                .opacity(router.page == .snapshots ? 1 : 0)
+                .allowsHitTesting(router.page == .snapshots)
+                .accessibilityHidden(router.page != .snapshots)
         }
     }
 
@@ -314,7 +321,7 @@ struct CleanScanView: View {
             // 打开窗口：有效缓存直接显示上次结果（不自动重扫）
             scanner.restoreIfAvailable(categories: categoriesForCurrentPage)
         }
-        .onChange(of: selectedPage) { _, _ in
+        .onChange(of: router.page) { _, _ in
             // smart ↔ junk 两页缓存 key 不同：空闲时尝试恢复对应缓存
             if case .idle = phase {
                 scanner.restoreIfAvailable(categories: categoriesForCurrentPage)
@@ -362,11 +369,11 @@ struct CleanScanView: View {
     // MARK: - 起始页
 
     private var pageTitle: String {
-        selectedPage == .smartScan ? "智能扫描" : "垃圾清理"
+        router.page == .smartScan ? "智能扫描" : "垃圾清理"
     }
 
     private var pageSubtitle: String {
-        selectedPage == .smartScan
+        router.page == .smartScan
             ? "扫描系统垃圾、沙盒缓存、开发垃圾、废纸篓、大文件、\n应用残留与长期未用的应用，安全项自动勾选。"
             : "清理系统冗余文件以释放更多可用空间：\n应用缓存日志、沙盒缓存、开发缓存与废纸篓。"
     }
@@ -484,7 +491,8 @@ struct CleanScanView: View {
         if isCleaning { return false }
         if isScanning { return true } // 扫描中作为取消按钮
         if case .done = phase { return !selectedIDs.isEmpty }
-        return true
+        // 清理完成：圆钮只显示释放量，下一步动作是「继续扫描」按钮
+        return cleanResult == nil
     }
 
     /// 圆钮的朗读文案：阶段不同动作不同，说清"按下去会发生什么"
@@ -962,5 +970,24 @@ struct CleanScanView: View {
             .padding(.bottom, 30)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 主控制台的「卸载器」页：同一套清理中心主题 + 同一个卸载面板。
+/// 以前那边另写了一个精简版卸载器，功能落后，毛病也得各修各的
+struct UninstallPaneHost: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [CleanScanView.CM.bgTop, CleanScanView.CM.bgMid, CleanScanView.CM.bgBottom],
+                startPoint: .top, endPoint: .bottom
+            )
+            UninstallPane(accentTop: CleanScanView.CM.buttonTop, accentBottom: CleanScanView.CM.buttonBottom)
+                .padding(.leading, 16)
+                .padding(.trailing, 36)
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .ignoresSafeArea()
     }
 }

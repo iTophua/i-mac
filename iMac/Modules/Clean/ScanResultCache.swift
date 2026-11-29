@@ -14,6 +14,14 @@ final class ScanResultCache {
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if DEBUG
+        // 离线测试用环境变量把缓存指到临时目录，不碰用户真实的缓存
+        if let override = ProcessInfo.processInfo.environment["IMAC_SCAN_CACHE_DIR"], !override.isEmpty {
+            directory = URL(fileURLWithPath: override, isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return
+        }
+        #endif
         directory = support.appendingPathComponent("iMac/ScanCache", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }

@@ -110,6 +110,10 @@ struct DuplicatesPane: View {
                             .background(Capsule().fill(isActive ? accentTop.opacity(0.65) : Color.white.opacity(0.10)))
                     }
                     .buttonStyle(.plain)
+                    // 最后一个目录不许取消：全不选时扫描会悄悄退回默认四目录，
+                    // 界面上却显示「什么都没选」
+                    .disabled(isActive && config.roots.count == 1)
+                    .opacity(isActive && config.roots.count == 1 ? 0.6 : 1)
                     .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
                 }
                 Spacer()
@@ -380,7 +384,7 @@ struct DuplicatesPane: View {
     private var canAct: Bool {
         switch finder.phase {
         case .idle: return true
-        case .scanning: return false
+        case .scanning: return true // 扫描中圆钮是「取消」——原来这里给的是 false，按钮画着取消却按不动
         case .done: return !selectedPaths.isEmpty && !isCleaning
         }
     }
