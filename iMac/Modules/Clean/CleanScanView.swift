@@ -320,12 +320,16 @@ struct CleanScanView: View {
             fullDiskAccess = PermissionManager.checkFullDiskAccess()
             // 打开窗口：有效缓存直接显示上次结果（不自动重扫）
             scanner.restoreIfAvailable(categories: categoriesForCurrentPage)
+            consumeScanRequest()
         }
         .onChange(of: router.page) { _, _ in
             // smart ↔ junk 两页缓存 key 不同：空闲时尝试恢复对应缓存
             if case .idle = phase {
                 scanner.restoreIfAvailable(categories: categoriesForCurrentPage)
             }
+        }
+        .onChange(of: router.scanRequest) { _, _ in
+            consumeScanRequest()
         }
     }
 
@@ -390,7 +394,7 @@ struct CleanScanView: View {
                         .foregroundStyle(CM.textSub)
                         .lineSpacing(4)
                     if let last = history.lastRecord {
-                        Text("上次清理：\(Self.shortDate(last.date)) · 释放 \(ByteCountFormatter.string(fromByteCount: last.freedBytes, countStyle: .file))\(last.isAuto ? "（自动）" : "") · 累计 \(history.totalCount) 次共 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
+                        Text("上次清理：\(Self.shortDate(last.date)) · 释放 \(ByteCountFormatter.string(fromByteCount: last.freedBytes, countStyle: .file)) · 累计 \(history.totalCount) 次共 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
                             .font(.system(size: 12))
                             .foregroundStyle(Color.white.opacity(0.45))
                     }
@@ -517,6 +521,17 @@ struct CleanScanView: View {
         case .done:
             showConfirm = true
         }
+    }
+
+    /// 提醒通知带来的进入：请求只消费一次——结果缓存还在有效期里就直接看；
+    /// 过期了替用户点一下「扫描」。他是专程来看有什么可清的，
+    /// 不该落在"结果已失效"的起始页上再自己找按钮
+    private func consumeScanRequest() {
+        guard router.scanRequest != nil else { return }
+        router.scanRequest = nil
+        guard case .idle = phase else { return }
+        if scanner.restoreIfAvailable(categories: categoriesForCurrentPage) { return }
+        startNewScan()
     }
 
     /// 发起新扫描（起始页圆钮 = 首扫；结果页"重新扫描"按钮同源）

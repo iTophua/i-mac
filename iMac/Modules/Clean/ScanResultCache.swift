@@ -58,6 +58,28 @@ final class ScanResultCache {
         try? FileManager.default.removeItem(at: fileURL(key))
     }
 
+    /// 删掉超过 maxAge 没更新过的缓存文件（iMac 自己的数据清理用）。
+    /// 这些文件只在写入后才会被改动，隔了这么久的不可能还在写
+    func purge(olderThan maxAge: TimeInterval, now: Date = Date()) -> (files: Int, bytes: Int64) {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let children = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else {
+            return (0, 0)
+        }
+        var files = 0
+        var bytes: Int64 = 0
+        for url in children {
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  let modified = values.contentModificationDate,
+                  now.timeIntervalSince(modified) > maxAge
+            else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil {
+                files += 1
+                bytes += Int64(values.fileSize ?? 0)
+            }
+        }
+        return (files, bytes)
+    }
+
     // MARK: - 内部
 
     private struct Envelope: Codable { let savedAt: Date }

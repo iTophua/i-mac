@@ -92,8 +92,6 @@ struct CleanHistoryRecord: Codable, Identifiable, Equatable {
     let freedBytes: Int64
     let deletedCount: Int
     let failedCount: Int
-    /// true = 每周自动清理产生
-    let isAuto: Bool
     /// 类别 → 释放字节（展示分布用）
     let breakdown: [String: Int64]
 }

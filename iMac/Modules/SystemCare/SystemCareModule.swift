@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// 系统维护模块（聚合壳）：系统监控 + 智能清理 + 应用卸载 三合一。
 /// 一个总开关控制三个子功能；命令/菜单/面板聚合呈现，子模块代码不动。
@@ -138,7 +139,7 @@ private struct SystemCareSettingsView: View {
         }
     }
 
-    // 智能清理设置：说明 + 每周自动清理开关 + 排除清单 + 累计统计
+    // 智能清理设置：说明 + 每周检查提醒开关 + 排除清单 + 累计统计
     private var cleanSettings: some View {
         SubPageView(title: "智能清理", icon: "sparkles", tint: .cyan, back: { subpage = .overview }) {
             Text("扫描系统垃圾、沙盒缓存、开发垃圾、废纸篓、大文件、应用残留与长期未用应用；「安全」级缓存、日志与废纸篓自动勾选，「谨慎」级（归档、残留、大文件）逐项确认。移入废纸篓的可随时找回；废纸篓里的条目是永久删除，清理前会单独提示。")
@@ -147,7 +148,7 @@ private struct SystemCareSettingsView: View {
             Button("打开垃圾清理") { CleanModule.shared.openScanWindowPublic(page: .junkClean) }
 
             Divider().padding(.vertical, 6)
-            CleanAutomationSettings()
+            CleanReminderSettings()
             Divider().padding(.vertical, 6)
             CleanExclusionsEditor()
             Divider().padding(.vertical, 6)
@@ -196,28 +197,52 @@ private struct SystemCareSettingsView: View {
     }
 }
 
-/// 每周自动清理开关（仅安全级缓存，全部进废纸篓）
-private struct CleanAutomationSettings: View {
-    @State private var enabled = UserDefaults.standard.bool(forKey: "clean.autoClean.enabled")
+/// 每周检查提醒开关：app 不做任何自动清理，到点只扫描、发通知；
+/// 清理要用户进清理中心看过明细、确认之后才发生
+private struct CleanReminderSettings: View {
+    @State private var enabled = UserDefaults.standard.bool(forKey: "clean.weeklyReminder.enabled")
+    /// 系统通知被关掉时提醒发不出来——这个开关唯一的出口就是通知，得让人知道
+    @State private var notificationsDenied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("每周自动清理安全缓存", isOn: $enabled)
+            Toggle("每周检查并提醒", isOn: $enabled)
                 .onChange(of: enabled) { _, newValue in
-                    UserDefaults.standard.set(newValue, forKey: "clean.autoClean.enabled")
+                    UserDefaults.standard.set(newValue, forKey: "clean.weeklyReminder.enabled")
                     if newValue {
                         // 打开开关立即做一次到期检查（不满 7 天不会执行，只补首跑）
-                        CleanModule.shared.checkAutoCleanNow()
-                        // 清理完成会发系统通知，需要先拿通知授权
-                        CleanModule.shared.requestAutoCleanNotificationAuth()
+                        CleanModule.shared.checkReminderNow()
+                        // 提醒靠系统通知，需要先拿通知授权
+                        CleanModule.shared.requestReminderNotificationAuth()
                     }
                 }
-            Text("仅清理「安全」级（应用缓存 / 日志 / 开发缓存）且所属应用未运行的项目，运行中应用的缓存一律跳过，全部进废纸篓。不动废纸篓。默认关闭。")
+            Text("每周自动检查一次应用缓存与日志，攒到 500 MB 以上就发通知提醒，不会自动删除任何东西——点通知进清理中心，看过明细、确认之后才清理。iMac 唯一会自动清的是自己的缓存（过期的扫描结果、临时文件）。默认关闭。")
                 .font(.caption).foregroundStyle(.secondary)
-            if let last = UserDefaults.standard.object(forKey: "clean.autoClean.last") as? Date {
-                Text("上次自动清理：\(Self.dateTime(last))")
+            if let last = UserDefaults.standard.object(forKey: "clean.weeklyReminder.last") as? Date {
+                Text("上次检查：\(Self.dateTime(last))")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if enabled, notificationsDenied {
+                HStack(spacing: 6) {
+                    Label("系统通知已为 iMac 关闭，提醒发不出来", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                    Button("去开启") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .onAppear { refreshNotificationStatus() }
+        .onChange(of: enabled) { _, _ in refreshNotificationStatus() }
+    }
+
+    private func refreshNotificationStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let denied = settings.authorizationStatus == .denied
+            Task { @MainActor in notificationsDenied = denied }
         }
     }
 
@@ -284,7 +309,7 @@ private struct CleanHistorySummary: View {
                     .font(.callout)
                 ForEach(history.records.prefix(5)) { record in
                     HStack {
-                        Text("\(CleanAutomationSettings.dateTime(record.date))\(record.isAuto ? "（自动）" : "")")
+                        Text(CleanReminderSettings.dateTime(record.date))
                             .font(.caption.monospacedDigit())
                         Spacer()
                         Text("释放 \(ByteCountFormatter.string(fromByteCount: record.freedBytes, countStyle: .file))")

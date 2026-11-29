@@ -3,7 +3,8 @@ import SwiftUI
 import UserNotifications
 
 /// 系统清理模块：菜单入口（智能扫描/重复文件/清空废纸篓）+ 清理中心窗口管理
-/// + 每周自动清理（仅安全级缓存，设置页开关）。
+/// + 每周检查提醒（设置页开关）。app 不做任何自动清理：到点只扫描、发通知，
+/// 清理必须用户进清理中心确认；唯一会自动删的是 iMac 自己的缓存。
 /// 窗口打开时临时切换为 regular 应用（Dock 出现图标），关闭后回到 accessory。
 @MainActor
 final class CleanModule: AppModule {
@@ -26,13 +27,20 @@ final class CleanModule: AppModule {
     private var trashSizeCache: Int64 = 0
     /// 上次刷新废纸篓大小的时间（菜单每次打开都会重建，节流 30s 防反复全量遍历）
     private var trashSizeRefreshedAt: Date?
-    /// 每日检查一次自动清理是否到期（应用常驻菜单栏）
-    private var autoCleanTimer: Timer?
-    /// 前台时也显示通知横幅（无 delegate 时前台通知默认不弹）
-    private let notificationDelegate = AutoCleanNotificationCenter()
+    /// 每日复查一次每周提醒是否到期（应用常驻菜单栏）
+    private var reminderTimer: Timer?
+    /// 一次每周检查进行中（启动检查、每日复查、设置页开关可能撞车）
+    private var weeklyCheckTask: Task<Void, Never>?
+    /// 前台时也显示通知横幅（无 delegate 时前台通知默认不弹）；点通知进清理中心
+    private let notificationDelegate = WeeklyReminderNotificationCenter()
 
-    private static let autoCleanEnabledKey = "clean.autoClean.enabled"
-    private static let autoCleanLastKey = "clean.autoClean.last"
+    private static let reminderEnabledKey = "clean.weeklyReminder.enabled"
+    private static let reminderLastKey = "clean.weeklyReminder.last"
+    /// 提醒通知的标识（点开时据此识别）
+    static let reminderNotificationID = "clean.weeklyReminder"
+    static let reminderInterval: TimeInterval = 7 * 86_400
+    /// 攒够这么多才值得打扰一次
+    static let reminderThreshold: Int64 = 500 * 1024 * 1024
 
     /// "未用应用"跳转应用卸载页的搜索预填通知（object = 应用名）
     static let prefillUninstallSearch = Notification.Name("clean.uninstall.prefillSearch")
@@ -67,10 +75,12 @@ final class CleanModule: AppModule {
         )
         #if DEBUG
         // 自检通道（发布构建里没有）：imac://clean-debugclose（关清理窗口）/
-        // clean-debugstate（当前页与窗口状态落日志）
+        // clean-debugstate（当前页与窗口状态落日志）/ clean-debugreminder
+        // （走一遍「点提醒通知进来」的同一条路径，不发通知）
         for (id, title, action) in [
             ("clean.debugclose", "清理窗口自检·关窗", { [weak self] in self?.scanWindow?.close() }),
             ("clean.debugstate", "清理窗口自检·状态", { [weak self] in self?.debugLogState() }),
+            ("clean.debugreminder", "清理窗口自检·提醒入口", { [weak self] in self?.openReminderResults() }),
         ] {
             CommandRegistry.shared.register(
                 CommandRegistry.Command(
@@ -83,11 +93,11 @@ final class CleanModule: AppModule {
             )
         }
         #endif
-        // 每周自动清理（默认关闭，设置页开启）：启动检查 + 每日复查
-        runAutoCleanIfDue()
-        autoCleanTimer?.invalidate()
-        autoCleanTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.runAutoCleanIfDue() }
+        // 每周检查提醒（默认关闭，设置页开启）：启动后延迟检查 + 每日复查
+        scheduleReminderCheck()
+        reminderTimer?.invalidate()
+        reminderTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.runWeeklyCheckIfDue() }
         }
     }
 
@@ -97,9 +107,12 @@ final class CleanModule: AppModule {
         #if DEBUG
         CommandRegistry.shared.unregister(id: "clean.debugclose")
         CommandRegistry.shared.unregister(id: "clean.debugstate")
+        CommandRegistry.shared.unregister(id: "clean.debugreminder")
         #endif
-        autoCleanTimer?.invalidate()
-        autoCleanTimer = nil
+        reminderTimer?.invalidate()
+        reminderTimer = nil
+        weeklyCheckTask?.cancel()
+        weeklyCheckTask = nil
     }
 
     @objc private func openScanWindow() {
@@ -152,65 +165,108 @@ final class CleanModule: AppModule {
         }
     }
 
-    // MARK: - 每周自动清理
+    // MARK: - 每周检查提醒（只提醒，不清理）
 
-    /// 到期检查：开关开启且距上次超过 7 天才执行。
-    /// 设置页打开开关时也会调用，立即生效一次。
-    func checkAutoCleanNow() {
-        runAutoCleanIfDue()
-    }
-
-    private func runAutoCleanIfDue() {
-        guard UserDefaults.standard.bool(forKey: Self.autoCleanEnabledKey) else { return }
-        let last = UserDefaults.standard.object(forKey: Self.autoCleanLastKey) as? Date ?? .distantPast
-        guard Date().timeIntervalSince(last) > 7 * 86_400 else { return }
-        Task { await runAutoClean() }
-    }
-
-    /// 自动清理只碰「安全」级且所属应用未运行的缓存/日志，全部进废纸篓。
-    /// 不碰废纸篓本身：废纸篓里的东西是"直接删除"，而废纸篓正是用户反悔的余地——
-    /// 没人盯着的时候把它清空，等于这周清掉的和用户自己删的都无处可找回
-    private func runAutoClean() async {
-        UserDefaults.standard.set(Date(), forKey: Self.autoCleanLastKey)
-        let categories: [CleanCategory] = [.systemJunk, .sandboxCaches, .devJunk]
-        let findings = await CleanScanner.scanOnce(categories: categories)
-        let targets = findings.filter { $0.risk == .safe && !$0.isRunningApp && $0.category.isCleanable }
-        guard !targets.isEmpty else {
-            refreshTrashSize(force: true)
-            return
+    /// 启动后延迟一会儿再检查：别和启动期的磁盘 IO 抢
+    private func scheduleReminderCheck() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.runWeeklyCheckIfDue()
         }
-        let result = await CleanExecutor.clean(targets, source: .auto)
-        refreshTrashSize(force: true)
-        postAutoCleanNotification(result)
     }
 
-    // MARK: - 自动清理通知
+    /// 设置页打开开关时调用：立即做一次到期检查（不满 7 天不执行）
+    func checkReminderNow() {
+        runWeeklyCheckIfDue()
+    }
+
+    private func runWeeklyCheckIfDue() {
+        // 模块停用期间不做（启动后那 30 秒延迟里用户可能刚好关掉它）
+        guard ModuleRegistry.shared.isEnabled("systemcare") else { return }
+        let defaults = UserDefaults.standard
+        guard Self.isReminderDue(
+            enabled: defaults.bool(forKey: Self.reminderEnabledKey),
+            last: defaults.object(forKey: Self.reminderLastKey) as? Date,
+            now: Date()
+        ) else { return }
+        guard weeklyCheckTask == nil else { return }
+        weeklyCheckTask = Task {
+            await runWeeklyCheck()
+            weeklyCheckTask = nil
+        }
+    }
+
+    /// 到期判定：开关开着，且距上次超过 7 天
+    static func isReminderDue(enabled: Bool, last: Date?, now: Date) -> Bool {
+        guard enabled else { return false }
+        return now.timeIntervalSince(last ?? .distantPast) > reminderInterval
+    }
+
+    /// 每周检查做两件事：
+    /// ① 清 iMac 自己的缓存（过期的扫描结果、临时目录里隔夜的中间文件）——
+    ///    这是全 app 唯一会自动删的东西；
+    /// ② 扫一遍「垃圾清理」页那几类，结果写进同一份缓存，够一定量就发通知。
+    /// 用户和系统上的任何文件都不动：清理必须用户进清理中心、看过明细、确认之后才发生
+    private func runWeeklyCheck() async {
+        let own = await OwnDataHousekeeping.run()
+        if own.files > 0 {
+            NSLog("[iMac] 每周检查：清理自身缓存 %d 项，%@", own.files,
+                  ByteCountFormatter.string(fromByteCount: own.bytes, countStyle: .file))
+        }
+        let findings = await CleanScanner.scanForReminder()
+        UserDefaults.standard.set(Date(), forKey: Self.reminderLastKey)
+        let bytes = Self.reminderBytes(in: findings)
+        guard bytes >= Self.reminderThreshold else { return }
+        postReminder(bytes: bytes)
+    }
+
+    /// 提醒里报的量：「安全」级、所属应用没在跑的缓存 / 日志。
+    /// 废纸篓不算（那是用户自己删的，不是"发现"的），「谨慎」级不算（要逐项看）
+    static func reminderBytes(in findings: [CleanFinding]) -> Int64 {
+        findings
+            .filter { $0.risk == .safe && !$0.isRunningApp && $0.category != .trash && $0.category.isCleanable }
+            .reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    static func reminderBody(bytes: Int64) -> String {
+        "应用缓存与日志攒了约 \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))。打开清理中心查看明细，确认后再清理。"
+    }
+
+    // MARK: - 提醒通知
 
     /// 授权（设置页打开开关时请求一次）
-    func requestAutoCleanNotificationAuth() {
+    func requestReminderNotificationAuth() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// 自动清理完成后发系统通知——静默删东西必须有可感知的记录
-    private func postAutoCleanNotification(_ result: CleanResult) {
+    private func postReminder(bytes: Int64) {
         let content = UNMutableNotificationContent()
-        content.title = "自动清理完成"
-        content.body = "已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))"
-            + "（\(result.deletedCount) 项已移入废纸篓，可在清理中心查看明细）"
+        content.title = "发现约 \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) 可清理"
+        content.body = Self.reminderBody(bytes: bytes)
         content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "clean.autoClean",
-            content: content,
-            trigger: nil
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: Self.reminderNotificationID, content: content, trigger: nil)
         )
-        UNUserNotificationCenter.current().add(request)
+    }
+
+    /// 点提醒通知进来：清理中心的「垃圾清理」页，明细已经备好
+    func openReminderResults() {
+        openScanWindowPublic(page: .junkClean, scanIfStale: true)
     }
 
     #if DEBUG
     /// -clean.debugStateLog <路径> 指定文件时同时追加到文件
     private func debugLogState() {
         let frame = scanWindow.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "-"
-        let line = "[clean-debug] page=\(router.page.rawValue) visible=\((scanWindow?.isVisible ?? false) ? 1 : 0) frame=\(frame) dockCounted=\(dockCounted ? 1 : 0) policy=\(NSApp.activationPolicy().rawValue) keyWindowIsClean=\(scanWindow != nil && NSApp.keyWindow === scanWindow ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) windows=\(NSApp.windows.count)"
+        let phase: String
+        switch windowScanner?.phase {
+        case .idle: phase = "idle"
+        case .scanning(let name): phase = "scanning(\(name))"
+        case .done: phase = "done"
+        case nil: phase = "-"
+        }
+        let line = "[clean-debug] page=\(router.page.rawValue) visible=\((scanWindow?.isVisible ?? false) ? 1 : 0) frame=\(frame) phase=\(phase) findings=\(windowScanner?.findings.count ?? -1) pendingRequest=\(router.scanRequest != nil ? 1 : 0) dockCounted=\(dockCounted ? 1 : 0) policy=\(NSApp.activationPolicy().rawValue) keyWindowIsClean=\(scanWindow != nil && NSApp.keyWindow === scanWindow ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) windows=\(NSApp.windows.count)"
         NSLog("[iMac]%@", line)
         if let path = UserDefaults.standard.string(forKey: "clean.debugStateLog"),
            let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8) {
@@ -237,17 +293,21 @@ final class CleanModule: AppModule {
         }
     }
 
-    /// 公开入口（监控面板等模块调用）：可指定定位的菜单页
-    func openScanWindowPublic(page: CleanScanView.Page = .smartScan) {
-        openCenterWindow(page: page)
+    /// 公开入口（监控面板等模块调用）：可指定定位的菜单页。
+    /// scanIfStale：提醒通知带来的进入——结果缓存过期了就替用户点一下「扫描」
+    func openScanWindowPublic(page: CleanScanView.Page = .smartScan, scanIfStale: Bool = false) {
+        openCenterWindow(page: page, scanIfStale: scanIfStale)
     }
 
     @objc private func openDuplicates() {
         openCenterWindow(page: .duplicates)
     }
 
-    private func openCenterWindow(page: CleanScanView.Page) {
+    private func openCenterWindow(page: CleanScanView.Page, scanIfStale: Bool = false) {
         router.page = page
+        if scanIfStale {
+            router.scanRequest = CleanWindowRouter.ScanRequest()
+        }
         if scanWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
@@ -367,13 +427,27 @@ private final class CleanWindowDelegateBox: NSObject, NSWindowDelegate {
     }
 }
 
-/// 自动清理通知的前台展示（app 在前台时也要弹横幅）
-private final class AutoCleanNotificationCenter: NSObject, UNUserNotificationCenterDelegate {
+/// 通知的前台展示（app 在前台时也要弹横幅）+ 点开提醒通知进清理中心
+private final class WeeklyReminderNotificationCenter: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .sound]
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let isReminder = response.notification.request.identifier == CleanModule.reminderNotificationID
+        Task { @MainActor in
+            if isReminder {
+                CleanModule.shared.openReminderResults()
+            }
+            completionHandler()
+        }
     }
 }
 
@@ -382,5 +456,79 @@ private final class AutoCleanNotificationCenter: NSObject, UNUserNotificationCen
 /// 用户在窗口里切过页之后那个值就不再代表当前页，命令定位随之失灵
 @MainActor
 final class CleanWindowRouter: ObservableObject {
+    /// 外部带来的扫描请求（提醒通知点进来）。窗口还没建时请求先落在这里，
+    /// 视图出现后消费——所以它不能是视图的 @State
+    struct ScanRequest: Equatable {
+        let id = UUID()
+    }
+
     @Published var page: CleanScanView.Page = .smartScan
+    @Published var scanRequest: ScanRequest?
+}
+
+/// iMac 自己的数据清理——全 app 唯一允许自动删的东西。
+/// 只碰两类纯缓存：过期的扫描结果缓存、临时目录里隔夜的中间文件
+/// （截图 / 录屏 / 插件安装的半成品，都带 imac- 前缀）。
+/// 剪贴板历史、截图历史、翻译历史是用户数据，各有各的容量规则，不在这里动
+enum OwnDataHousekeeping {
+    struct Result: Equatable {
+        var files = 0
+        var bytes: Int64 = 0
+
+        static let none = Result()
+
+        static func + (lhs: Result, rhs: Result) -> Result {
+            Result(files: lhs.files + rhs.files, bytes: lhs.bytes + rhs.bytes)
+        }
+    }
+
+    /// 扫描结果缓存超过这个天数没更新就删（显示用的有效期只有 12 小时，之后纯粹占地方）
+    static let scanCacheMaxAge: TimeInterval = 7 * 86_400
+    /// 临时文件这么久没被改动就删：进行中的截图 / 录屏 / 下载不会隔夜不动
+    static let tempFileMaxAge: TimeInterval = 24 * 3600
+    /// iMac 在临时目录里的文件都用这个前缀
+    static let tempPrefix = "imac-"
+
+    static func run() async -> Result {
+        await Task.detached(priority: .utility) {
+            let cache = ScanResultCache.shared.purge(olderThan: scanCacheMaxAge)
+            let temp = purgeTempFiles(in: FileManager.default.temporaryDirectory)
+            return Result(files: cache.files, bytes: cache.bytes) + temp
+        }.value
+    }
+
+    /// 删掉临时目录里 iMac 自己的、隔夜没动过的文件 / 目录。
+    /// 别的文件（哪怕再老、再大）一律不碰
+    static func purgeTempFiles(in directory: URL, now: Date = Date()) -> Result {
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isDirectoryKey, .fileSizeKey]
+        guard let children = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else {
+            return .none
+        }
+        var result = Result()
+        for url in children {
+            guard url.lastPathComponent.hasPrefix(tempPrefix),
+                  let values = try? url.resourceValues(forKeys: keys),
+                  let modified = values.contentModificationDate,
+                  now.timeIntervalSince(modified) > tempFileMaxAge
+            else { continue }
+            let bytes = (values.isDirectory == true) ? Self.size(ofDirectory: url) : Int64(values.fileSize ?? 0)
+            if (try? fm.removeItem(at: url)) != nil {
+                result.files += 1
+                result.bytes += bytes
+            }
+        }
+        return result
+    }
+
+    private static func size(ofDirectory url: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            total += Int64((try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return total
+    }
 }

@@ -156,14 +156,7 @@ final class CleanScanner: ObservableObject {
                 await MainActor.run { self.foundBytes += categoryBytes }
             }
 
-            // 按类别排序、每类内按大小降序
-            let order: [CleanCategory: Int] = Dictionary(
-                uniqueKeysWithValues: CleanCategory.allCases.enumerated().map { ($1, $0) }
-            )
-            let sorted = results.sorted {
-                let (ca, cb) = (order[$0.category] ?? 0, order[$1.category] ?? 0)
-                return ca == cb ? $0.sizeBytes > $1.sizeBytes : ca < cb
-            }
+            let sorted = Self.sortedByCategory(results)
             let finishedAt = Date()
             let cached = CachedResults(
                 findings: sorted,
@@ -180,6 +173,31 @@ final class CleanScanner: ObservableObject {
             Task.detached(priority: .utility) {
                 ScanResultCache.shared.save(cached, key: key)
             }
+        }
+    }
+
+    /// 每周提醒扫的类别：与「垃圾清理」页一致，结果才落在那一页的缓存里
+    static let reminderCategories: [CleanCategory] = [.systemJunk, .sandboxCaches, .devJunk, .trash]
+
+    /// 每周提醒用的无界面扫描：与「垃圾清理」页同一组类别，结果写进同一份缓存——
+    /// 用户点通知进来直接看到明细，不必再扫一遍。只扫描，不删除
+    static func scanForReminder() async -> [CleanFinding] {
+        let categories = reminderCategories
+        let findings = Self.sortedByCategory(await scanOnce(categories: categories))
+        let payload = CachedResults(findings: findings, truncated: [])
+        let key = cacheKey(categories: categories)
+        Task.detached(priority: .utility) { ScanResultCache.shared.save(payload, key: key) }
+        return findings
+    }
+
+    /// 按类别排序、每类内按大小降序
+    nonisolated static func sortedByCategory(_ results: [CleanFinding]) -> [CleanFinding] {
+        let order: [CleanCategory: Int] = Dictionary(
+            uniqueKeysWithValues: CleanCategory.allCases.enumerated().map { ($1, $0) }
+        )
+        return results.sorted {
+            let (ca, cb) = (order[$0.category] ?? 0, order[$1.category] ?? 0)
+            return ca == cb ? $0.sizeBytes > $1.sizeBytes : ca < cb
         }
     }
 
