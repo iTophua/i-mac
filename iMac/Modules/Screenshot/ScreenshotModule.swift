@@ -785,6 +785,14 @@ final class ScreenshotModule: AppModule {
         alert.runModal()
     }
 
+    /// 其它模块复用选区前的统一收场（截图翻译）：编辑器还开着、长截图还在
+    /// 进行都先收掉，和截图自己的各入口同一套前置条件——否则两套全屏遮罩
+    /// （同为 screenSaver 层级）会叠在一起
+    func prepareForSharedSelection() {
+        dismissEditor()
+        ScrollCaptureController.shared.cancel()
+    }
+
     /// 默认截图目录（未配置时的目录选择起点）
     static var defaultSaveDirectory: URL {
         URL(fileURLWithPath: NSHomeDirectory() + "/Pictures/iMac", isDirectory: true)

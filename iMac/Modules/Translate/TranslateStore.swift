@@ -46,9 +46,10 @@ final class TranslateStore {
         """)
     }
 
+    /// 异步入库：翻译完成的回调在主线程，SQLite 写入带 fsync，不能让主线程等
     func insert(source: String, result: String, engine: String, from: String?, to: String) {
-        queue.sync {
-            _ = try? database.insert(
+        queue.async {
+            _ = try? self.database.insert(
                 """
                 INSERT INTO translate_history (source_text, result_text, engine, from_lang, to_lang, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -155,9 +156,10 @@ final class TranslateStore {
         "%" + escaped + "%"
     }
 
+    /// 异步清空；随后的查询排在同一个串行队列上，读到的就是清空后的结果
     func clear() {
-        queue.sync {
-            _ = try? database.execute("DELETE FROM translate_history")
+        queue.async {
+            _ = try? self.database.execute("DELETE FROM translate_history")
         }
     }
 }

@@ -67,6 +67,20 @@ final class ClipboardMonitor: ObservableObject {
         write()
     }
 
+    /// 写入发生在**别的进程**时的旁路登记（给前台 app 模拟 ⌘C 取词：复制由
+    /// 对方完成，包不进闭包）。返回登记的 changeCount；对方最终没写（没有
+    /// 选区）时要调 releaseBypass 撤回——否则这个数一直留在表里，会吞掉
+    /// 用户之后的一次真实复制
+    func bypassFutureChange() -> Int {
+        let count = NSPasteboard.general.changeCount + 1
+        bypassCounts.insert(count)
+        return count
+    }
+
+    func releaseBypass(_ count: Int) {
+        bypassCounts.remove(count)
+    }
+
     /// 用户主动复制通道（截图取词右键复制这类用户明确执行的"复制"）：
     /// 内容照常入史。手动入史而不是放开旁路等轮询——取词浮层是
     /// nonactivating 面板，轮询取到的 frontmost 是被遮住的其他 app，

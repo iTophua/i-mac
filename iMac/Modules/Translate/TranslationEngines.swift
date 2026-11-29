@@ -15,7 +15,10 @@ final class LLMTranslationService: TranslationService {
     let id = "llm"
     let name = "AI 翻译"
 
-    private let client = LLMClient()
+    /// 每次请求现读配置：设置页改了 Key / 地址 / 模型立即生效。此前是常量，
+    /// 面板只要建过一次就一直用当时读到的旧配置——「补了 Key 再点重试」
+    /// 要重启 app 才生效
+    private var client: LLMClient { LLMClient() }
 
     /// prompt 预设
     enum Preset: String, CaseIterable {
@@ -101,10 +104,10 @@ final class DeepLTranslationService: TranslationService {
 
         var body: [String: Any] = [
             "text": [text],
-            "target_lang": TranslateLanguage.deeplCode(for: to),
+            "target_lang": TranslateLanguage.deeplCode(for: to, isSource: false),
         ]
         if let from {
-            body["source_lang"] = TranslateLanguage.deeplCode(for: from)
+            body["source_lang"] = TranslateLanguage.deeplCode(for: from, isSource: true)
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -165,12 +168,28 @@ enum TranslateError: LocalizedError {
 
 // MARK: - 语种检测与目标推断
 
+/// 语种检测。NLLanguageRecognizer 有两类不可靠，这里的规则全部按实测样本调过：
+/// - **单个词**：330 个常见英文词有 114 个被判成罗马尼亚语 / 加泰罗尼亚语 /
+///   法语 / 丹麦语……（merge→ro、table→fr、cancel→ca）
+/// - **夹着英文的中文**：「用 git push origin main 推送代码」被判成印尼语
+/// 误判不只是显示难看——它会被当成「源语言」交给引擎：系统翻译对罗 / 加泰这类
+/// 语对直接报错，法语则会弹语言包下载；LLM 收到的是「源语言：法语」加一段英文。
 enum LanguageGuesser {
-    /// 检测语种（NLLanguageRecognizer）
+    /// 检测语种
     static func detect(_ text: String) -> String? {
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
-        return recognizer.dominantLanguage?.rawValue
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.unicodeScalars.allSatisfy(\.isASCII) {
+            // 单个 ASCII 词：UI 文案 / 代码标识符几乎都是英文，一律按英文
+            if !trimmed.contains(where: \.isWhitespace) { return "en" }
+            return detectASCIIPhrase(trimmed)
+        }
+        // 带非 ASCII 字符：中日韩看字形；其余脚本（西里尔 / 阿拉伯 / 带变音符的
+        // 拉丁）本身信号够强，交给识别器
+        if let code = eastAsianCode(trimmed) {
+            return code
+        }
+        return hypotheses(trimmed, constraints: nil).top()?.code
     }
 
     /// 目标语种智能推断：中文→英文，其他→中文（可锁定）
@@ -178,9 +197,95 @@ enum LanguageGuesser {
         if let locked = UserDefaults.standard.string(forKey: "translate.lockedTarget"), !locked.isEmpty {
             return locked
         }
-        if detect(text) == "zh-Hans" || detect(text) == "zh-Hant" {
-            return "en"
-        }
-        return "zh-Hans"
+        return isChinese(detect(text)) ? "en" : preferredChineseVariant
     }
+
+    static func isChinese(_ code: String?) -> Bool {
+        code == "zh-Hans" || code == "zh-Hant"
+    }
+
+    /// 用户偏好的中文变体（简 / 繁）：智能推断的「其他→中文」与简繁通用字形
+    /// 的归一都以它为准
+    static let preferredChineseVariant: String = {
+        let tags = Set((Locale.preferredLanguages.first ?? "").lowercased().split(separator: "-").map(String.init))
+        return tags.isDisjoint(with: ["hant", "tw", "hk", "mo"]) ? "zh-Hans" : "zh-Hant"
+    }()
+
+    // MARK: - 私有
+
+    /// 引擎支持的语种（与目标语种目录一致）
+    private static let catalogLanguages: [NLLanguage] = TranslateLanguage.allCases.map { NLLanguage(rawValue: $0.rawValue) }
+
+    private static func hypotheses(_ text: String, constraints: [NLLanguage]?) -> [(code: String, probability: Double)] {
+        let recognizer = NLLanguageRecognizer()
+        if let constraints {
+            recognizer.languageConstraints = constraints
+        }
+        recognizer.processString(text)
+        return recognizer.languageHypotheses(withMaximum: 30)
+            .map { ($0.key.rawValue, $0.value) }
+            .sorted { $0.1 > $1.1 }
+    }
+
+    /// 纯 ASCII 的句子（多词）。识别器对真外语的置信度很高（荷 / 印尼 / 德 /
+    /// 西多在 0.9 以上，英文通常也是），够高就信它；不够高（"git push origin
+    /// main" 会被判成印尼语，置信度 0.65）就只在引擎支持的语种里判，且英文
+    /// 只要拿到两成概率就优先
+    private static func detectASCIIPhrase(_ text: String) -> String {
+        let open = hypotheses(text, constraints: nil)
+        if let top = open.top(), top.code != "en", top.probability >= 0.9 {
+            return top.code
+        }
+        let scoped = hypotheses(text, constraints: catalogLanguages)
+        let top = scoped.top() ?? (code: "en", probability: 1)
+        let english = scoped.first { $0.code == "en" }?.probability ?? 0
+        return english >= 0.2 * top.probability ? "en" : top.code
+    }
+
+    /// 中日韩：文字本身比统计模型可靠。含假名即日文、含谚文即韩文；汉字占
+    /// 字母（汉字 + 拉丁字母）的一成以上算中文——英文里引用一个中文词不算
+    private static func eastAsianCode(_ text: String) -> String? {
+        var han = 0
+        var latin = 0
+        var hasKana = false
+        var hasHangul = false
+        for scalar in text.prefix(2000).unicodeScalars {
+            switch scalar.value {
+            case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F:
+                hasKana = true
+            case 0xAC00...0xD7AF, 0x1100...0x11FF, 0x3130...0x318F:
+                hasHangul = true
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF, 0x20000...0x3134F:
+                han += 1
+            case 0x41...0x5A, 0x61...0x7A:
+                latin += 1
+            default:
+                break
+            }
+        }
+        if hasKana { return "ja" }
+        if hasHangul { return "ko" }
+        guard han > 0, Double(han) >= 0.1 * Double(han + latin) else { return nil }
+        return chineseVariant(text)
+    }
+
+    /// 中文简繁归一：识别器对短的简体文本常判成繁体（「你好」0.80、「的」0.57）。
+    /// 按字形定——含简体专属字形（设置 / 登陆）记简体，含繁体专属字形（測試 /
+    /// 軟體）记繁体；简繁通用字形（你好 / 微信）取用户偏好
+    private static func chineseVariant(_ text: String) -> String {
+        let sample = String(text.prefix(2000))
+        let simplified = sample.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? sample
+        let traditional = sample.applyingTransform(StringTransform("Simplified-Traditional"), reverse: false) ?? sample
+        switch (traditional != sample, simplified != sample) {
+        case (true, false): return "zh-Hans"
+        case (false, true): return "zh-Hant"
+        case (false, false): return preferredChineseVariant
+        // 两种专属字形都有（繁体文本里夹着「里面」这类两边都用的写法）：交给识别器
+        case (_, _): return hypotheses(sample, constraints: nil).top()?.code == "zh-Hant" ? "zh-Hant" : "zh-Hans"
+        }
+    }
+}
+
+private extension Array where Element == (code: String, probability: Double) {
+    func top() -> Element? { first }
 }

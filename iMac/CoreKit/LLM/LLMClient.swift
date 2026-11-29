@@ -36,6 +36,23 @@ final class LLMClient {
         !config.apiKey.isEmpty && !config.baseURL.isEmpty
     }
 
+    /// 基础地址 → chat/completions 完整地址。两个实测踩过的坑：地址带结尾
+    /// 斜杠会拼出 `v1//chat/completions`；漏写协议头（api.openai.com/v1）会被
+    /// 当成相对地址，请求根本发不出去
+    static func chatCompletionsURL(baseURL: String) -> URL? {
+        var text = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.contains("://") {
+            text = "https://" + text
+        }
+        guard var components = URLComponents(string: text) else { return nil }
+        let path = components.path
+        if !path.hasSuffix("/chat/completions") {
+            components.path = path + (path.hasSuffix("/") ? "" : "/") + "chat/completions"
+        }
+        return components.url
+    }
+
     /// 流式聊天补全，逐段产出增量文本。
     /// timeout：资源超时（翻译等轻量场景传短值，默认 120s 供终端助手）
     func streamChat(messages: [Message], system: String?, timeout: TimeInterval = 120) -> AsyncThrowingStream<String, Error> {
@@ -48,12 +65,7 @@ final class LLMClient {
                     }
                     allMessages.append(contentsOf: messages)
 
-                    var urlComponents = URLComponents(string: config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))
-                    if urlComponents?.path.hasSuffix("/chat/completions") == false {
-                        let existingPath = urlComponents?.path ?? ""
-                        urlComponents?.path = existingPath + "/chat/completions"
-                    }
-                    guard let url = urlComponents?.url else {
+                    guard let url = Self.chatCompletionsURL(baseURL: config.baseURL) else {
                         throw LLMError.invalidBaseURL
                     }
 

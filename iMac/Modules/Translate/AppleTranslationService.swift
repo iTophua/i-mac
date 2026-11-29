@@ -30,6 +30,14 @@ final class AppleTranslationService: TranslationService {
             let response = try await session.translate(text)
             return response.targetText
         }
+        // 引擎不支持这个语对（罗 / 加泰 / 丹 / 瑞典等，常是短词被误判出来的）：
+        // 直接给明确错误。此前落到下面的隐藏窗口 translationTask，拿回的只有
+        // 一句英文的「Unable to Translate」
+        if status == .unsupported {
+            throw TranslateError.engineFailure(
+                "系统翻译不支持 \(languageName(source)) → \(languageName(target))，可换 AI 或 DeepL 引擎"
+            )
+        }
 
         // 未安装 → 借 SwiftUI .translationTask 触发系统下载并等待首译
         return try await translateViaTask(text: text, source: srcLang, target: tgtLang)
@@ -39,6 +47,10 @@ final class AppleTranslationService: TranslationService {
     /// 不支持的语种原样透传 → 框架抛错（可见失败优于静默翻成英语）
     private func normalizeLanguage(_ code: String) -> String {
         code.isEmpty ? "en" : code
+    }
+
+    private func languageName(_ code: String) -> String {
+        TranslateLanguage.displayName(forCode: code) ?? code
     }
 
     // MARK: - 未安装语言对：触发系统下载

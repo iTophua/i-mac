@@ -6,8 +6,8 @@ import SwiftUI
 // MARK: - 目标语种目录
 
 /// 目标语种目录：输入窗口与设置页共用；
-/// deeplCode 把 BCP-47 码折算成 DeepL 接受的 target_lang
-/// （zh-Hans→ZH、en→EN-US、pt→PT-BR，其余取前两位大写）。
+/// deeplCode 把 BCP-47 码折算成 DeepL 接受的 source_lang / target_lang
+/// （源语种 ZH / EN / PT；目标语种 ZH-HANS、EN-US、PT-BR，其余取前两位大写）。
 enum TranslateLanguage: String, CaseIterable, Identifiable {
     case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
@@ -45,15 +45,29 @@ enum TranslateLanguage: String, CaseIterable, Identifiable {
         }
     }
 
-    static func deeplCode(for code: String) -> String {
-        switch code.lowercased() {
-        case "zh", "zh-hans", "zh-hant": return "ZH"
-        case "en": return "EN-US"
-        case "pt": return "PT-BR"
-        default:
-            let prefix = String(code.prefix(2)).uppercased()
-            return prefix.isEmpty ? "EN-US" : prefix
+    /// DeepL 语种码。源语种**不接受地区变体**（EN-US / PT-BR 会被 400 拒绝，
+    /// 只能是 EN / PT / ZH）；目标语种则要给具体变体（EN-US、ZH-HANT）。
+    /// 此前源 / 目标共用一个映射，英文原文带 source_lang=EN-US 发出去必被拒
+    static func deeplCode(for code: String, isSource: Bool) -> String {
+        let lower = code.lowercased()
+        if isSource {
+            switch lower {
+            case "zh", "zh-hans", "zh-hant": return "ZH"
+            case "en", "en-us", "en-gb": return "EN"
+            case "pt", "pt-br", "pt-pt": return "PT"
+            default: break
+            }
+        } else {
+            switch lower {
+            case "zh", "zh-hans": return "ZH-HANS"
+            case "zh-hant": return "ZH-HANT"
+            case "en": return "EN-US"
+            case "pt": return "PT-BR"
+            default: break
+            }
         }
+        let prefix = String(lower.prefix(2)).uppercased()
+        return prefix.isEmpty ? "EN-US" : prefix
     }
 
     /// 展示名：目录优先，未收录的语种退回系统本地化名
@@ -146,11 +160,15 @@ final class TranslateInputViewModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(targetCode, forKey: "translate.lockedTarget")
             // 换目标语言：已有原文则立即按新目标重译（Bob 同款）
-            if !isSwapping, !sourceText.isEmpty { submit() }
+            if !sourceText.isEmpty { submit() }
         }
     }
 
-    private var isSwapping = false
+    /// 回译这一次请求专用的目标语种。不动「锁定目标语言」这个持久设置——
+    /// 此前回译直接把 targetCode 改成源语种并落盘，回译一次之后智能模式就
+    /// 永久变成了固定「英语」，之后的英文原文全被拿去英译英
+    @Published private(set) var swapTarget: String?
+
     private var detectTask: Task<Void, Never>?
     private var task: Task<Void, Never>?
 
@@ -185,9 +203,16 @@ final class TranslateInputViewModel: ObservableObject {
         return engines[servedEngineIndex].name
     }
 
+    /// 本次请求实际用的目标语种：回译期间是回译目标，其余跟随锁定 / 智能推断
     var effectiveTarget: String {
-        targetCode.isEmpty ? LanguageGuesser.targetLanguage(for: sourceText) : targetCode
+        if let swapTarget {
+            return swapTarget
+        }
+        return targetCode.isEmpty ? LanguageGuesser.targetLanguage(for: sourceText) : targetCode
     }
+
+    /// 头部目标语种芯片展示的语种（回译期间跟着请求走，和结果对得上）
+    var displayTargetCode: String { swapTarget ?? targetCode }
 
     var canSubmit: Bool {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -205,10 +230,22 @@ final class TranslateInputViewModel: ObservableObject {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         sourceText = trimmed
+        // 用户发起的新翻译不再是回译
+        swapTarget = nil
         // 用户手动指定源语种时以手动值为准，不再被自动检测覆盖
         if sourceCode == nil {
             detectedLanguage = LanguageGuesser.detect(trimmed)
         }
+        translate()
+    }
+
+    /// 回译专用提交：目标语种只对这一次请求生效
+    private func submitBackTranslation(to target: String) {
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        sourceText = trimmed
+        swapTarget = target
+        detectedLanguage = LanguageGuesser.detect(trimmed)
         translate()
     }
 
@@ -220,6 +257,7 @@ final class TranslateInputViewModel: ObservableObject {
         let text = sourceText
         let target = effectiveTarget
         let detected = detectedLanguage
+        let manualSource = sourceCode
         let start = engines.indices.contains(engineIndex) ? engineIndex : 0
         let chain = engines // 值类型捕获，闭包内不再强引用 self
         // 开始前就把展示的引擎对齐到本次起始引擎：翻译中/全部失败时
@@ -232,11 +270,15 @@ final class TranslateInputViewModel: ObservableObject {
                 if Task.isCancelled { return }
                 let engine = chain[index]
                 do {
+                    // 源语种只在用户手动指定时告诉 LLM / DeepL——自动识别对短词
+                    // 不可靠（见 LanguageGuesser），这两家自己判得更准；系统翻译的
+                    // 命令式接口必须给源语种，才用识别值
+                    let source = engine is AppleTranslationService ? detected : manualSource
                     // 每个引擎都套一层硬超时：系统翻译在语言包下载时框架
                     // 可能长时间不回调 continuation，没有这层会永远挂在
                     // 「翻译中」（用户实测）。超时按失败处理，继续降级。
                     let result = try await Self.withTimeout(seconds: Self.engineTimeout) {
-                        try await engine.translate(text: text, from: detected, to: target)
+                        try await engine.translate(text: text, from: source, to: target)
                     }
                     guard !Task.isCancelled else { return }
                     await MainActor.run {
@@ -246,7 +288,7 @@ final class TranslateInputViewModel: ObservableObject {
                         self.phase = .done
                         // 首选引擎没成功 → 提示已自动降级（尤其 AI 未配置时）
                         if index > start {
-                            self.fallbackNote = "\(chain[start].name)不可用，已自动切换到\(engine.name)"
+                            self.fallbackNote = "\(chain[start].name)不可用，已自动切换到 \(engine.name)"
                         }
                         TranslateStore.shared.insert(
                             source: text, result: result,
@@ -305,19 +347,14 @@ final class TranslateInputViewModel: ObservableObject {
         translate()
     }
 
-    /// 回译：译文作为新输入，目标切到刚才识别到的源语种
+    /// 回译：译文作为新输入，译回刚才的源语种。只影响这一次请求，
+    /// 「锁定目标语言」保持用户设的样子
     func swap() {
-        guard canSwap else { return }
-        isSwapping = true
-        defer { isSwapping = false }
-        let backTarget = detectedLanguage
+        guard canSwap, let backTarget = detectedLanguage else { return }
         // 回译后输入变成译文，源语种应重新自动识别，清掉手动指定
         sourceCode = nil
         inputText = resultText
-        if let backTarget, TranslateLanguage(rawValue: backTarget) != nil {
-            targetCode = backTarget
-        }
-        submit()
+        submitBackTranslation(to: backTarget)
     }
 
     func cancel() {
@@ -359,7 +396,9 @@ final class TranslateInputViewModel: ObservableObject {
     func copyResult() {
         let text = resultText
         guard !text.isEmpty else { return }
-        ClipboardMonitor.shared.performProgrammaticWrite {
+        // 用户主动点「复制」：和截图取词的拷贝一样走入史通道（内容是用户
+        // 想要的，理应能在剪贴板历史里再找到），来源记 iMac
+        ClipboardMonitor.shared.performUserCopy {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
@@ -414,20 +453,28 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
 
     // MARK: 对外
 
+    var isVisible: Bool { panel?.isVisible == true }
+
     /// 热键：可见 → 隐藏；不可见 → 唤起
     func toggle() {
-        panel?.isVisible == true ? hide() : show()
+        isVisible ? hide() : show()
     }
 
     /// 划词/截图 OCR/历史重查共用入口：文本自动进输入框并立即翻译
     /// （原文随手可改、回车重翻，复制/朗读/换引擎齐全）
     func show(withText text: String) {
+        // 外部来的新文本：清掉上一次手动指定的源语种，否则下一段别的语种的
+        // 文本会被按旧语种硬翻
+        viewModel.sourceCode = nil
         viewModel.inputText = text
         viewModel.submit()
         show()
     }
 
     func show() {
+        // 收起动画尾部那一拍的 orderOut 作废：隐藏后 0.1s 内再呼出（连按热键）
+        // 时，它会把刚显示的面板又摘掉
+        hideToken = UUID()
         ensurePanel()
         guard let panel else { return }
         panel.alphaValue = 0
@@ -444,14 +491,21 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
     func hide() {
         viewModel.cancel()
         guard let panel else { return }
+        let token = UUID()
+        hideToken = token
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.1
             panel.animator().alphaValue = 0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in
+            guard let self, self.hideToken == token else { return }
             panel.orderOut(nil)
         }
     }
+
+    /// 标识最近一次 show / hide：hide 的延迟 orderOut 只在自己仍是最后一次
+    /// 操作时才执行
+    private var hideToken = UUID()
 
     // MARK: 面板搭建
 
@@ -486,6 +540,9 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         placeDefault()
         installKeyMonitor()
         observeViewModel()
+        // ⌘, 直达翻译设置（与剪贴板 / 启动台 / 终端面板一致）：没配 Key 时
+        // 不用自己翻设置
+        ModuleSettingsShortcut.install(for: panel, moduleID: "translate")
     }
 
     /// 默认位置：首选屏幕顶部居中（Bob 唤起位）
@@ -565,6 +622,16 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         var frame = current
         frame.origin.y = current.maxY - total // 顶边固定，向下生长
         frame.size.height = total
+        // 长高后出了屏幕可视区（面板被拖到屏幕下方时）：贴回可视区。
+        // 否则「复制 / 朗读」那一行掉到屏幕外，点也点不到
+        if let visible = panel.screen?.visibleFrame {
+            if frame.maxY > visible.maxY {
+                frame.origin.y = visible.maxY - frame.height
+            }
+            if frame.minY < visible.minY {
+                frame.origin.y = visible.minY
+            }
+        }
         if animated {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.16
@@ -798,7 +865,7 @@ struct TranslateInputPanelView: View {
             Button {
                 viewModel.targetCode = ""
             } label: {
-                if viewModel.targetCode.isEmpty {
+                if viewModel.displayTargetCode.isEmpty {
                     Label("智能推断 · 中 ↔ 英", systemImage: "checkmark")
                 } else {
                     Text("智能推断 · 中 ↔ 英")
@@ -809,7 +876,7 @@ struct TranslateInputPanelView: View {
                 Button {
                     viewModel.targetCode = language.rawValue
                 } label: {
-                    if viewModel.targetCode == language.rawValue {
+                    if viewModel.displayTargetCode == language.rawValue {
                         Label(language.nativeName, systemImage: "checkmark")
                     } else {
                         Text(language.nativeName)
@@ -820,8 +887,8 @@ struct TranslateInputPanelView: View {
     }
 
     private var targetLabel: String {
-        if viewModel.targetCode.isEmpty { return "智能" }
-        return TranslateLanguage(rawValue: viewModel.targetCode)?.nativeName ?? viewModel.targetCode
+        if viewModel.displayTargetCode.isEmpty { return "智能" }
+        return TranslateLanguage.displayName(forCode: viewModel.displayTargetCode) ?? viewModel.displayTargetCode
     }
 
     // MARK: 输入区

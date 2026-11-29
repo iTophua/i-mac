@@ -92,7 +92,7 @@ struct TranslateSettingsView: View {
             }
 
             Section("说明") {
-                Text("AI 与 DeepL 会把文本发送到云端处理；敏感内容请使用本地引擎（后续版本接入苹果系统翻译）。")
+                Text("AI 与 DeepL 会把文本发送到云端处理；敏感内容请把翻译面板的引擎切到「系统翻译」（苹果系统翻译，语言包装好后本机离线可用）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
