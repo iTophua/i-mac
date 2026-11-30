@@ -538,7 +538,7 @@ private struct MainPanel: View {
         let connected = bluetooth.devices
             .filter(\.isConnected)
             .compactMap { d in
-                let display = DevicesInfo.batteryDisplay(for: d, batteries: batteries)
+                let display = DevicesInfo.batteryDisplay(for: d, batteries: batteries, accessories: bluetooth.accessories)
                 return DevicesInfo.ConnectedDeviceItem(
                     name: d.displayName,
                     gaugePercent: display.gauge,
@@ -2280,7 +2280,7 @@ private struct DevicesDetail: View {
                 .accessibilityLabel("重新读取设备与电量")
             }
             let batteries = DevicesInfo.mergedBatteries(collector: collector, bleExtra: bluetooth.prefsBatteries)
-            let items = DevicesInfo.connectedItems(devices: bluetooth.devices, batteries: batteries)
+            let items = DevicesInfo.connectedItems(devices: bluetooth.devices, batteries: batteries, accessories: bluetooth.accessories)
             if items.isEmpty {
                 CMCard {
                     Text("没有已连接的蓝牙设备。").font(.system(size: 13)).foregroundStyle(CMM.textSub)
@@ -2747,18 +2747,23 @@ enum DevicesInfo {
     }
 
     /// 单设备电量展示：设备自带读数（IOBluetooth 私有属性，免权限）优先，
-    /// HID/BLE/plist 合并结果兜底。返回 (仪表百分比, 明细文本)，均 nil = 未知
+    /// HID/BLE/plist 合并结果兜底。返回 (仪表百分比, 明细文本)，均 nil = 未知。
+    /// 单电池设备（耳机等）以系统配件电源 accessories 为准：IOBluetooth 的
+    /// 读数在常驻进程里不跟着电量更新（见 BluetoothBatteryReader 头注），
+    /// 控制中心显示的就是配件电源那份。
     static func batteryDisplay(
         for device: BluetoothDeviceInfo,
-        batteries: [String: Int]
+        batteries: [String: Int],
+        accessories: [BluetoothBatteryReader.Accessory] = []
     ) -> (gauge: Int?, detail: String?) {
         if device.batteryLeft > 0 && device.batteryRight > 0 {
             var text = "左 \(device.batteryLeft) · 右 \(device.batteryRight)"
             if device.batteryCase > 0 { text += " · 仓 \(device.batteryCase)" }
             return (min(device.batteryLeft, device.batteryRight), text)
         }
-        if device.batterySingle > 0 {
-            return (device.batterySingle, nil)
+        let accessoryPercent = device.accessory(in: accessories)?.percent
+        if device.batterySingle > 0 || accessoryPercent != nil {
+            return (accessoryPercent ?? device.batterySingle, nil)
         }
         let name = device.displayName
         if let single = batteries[name] {
@@ -2778,14 +2783,15 @@ enum DevicesInfo {
     /// plist 合并结果里找；AirPods 风格的「名 左/右/仓」三键折叠成一张卡
     static func connectedItems(
         devices: [BluetoothDeviceInfo],
-        batteries: [String: Int]
+        batteries: [String: Int],
+        accessories: [BluetoothBatteryReader.Accessory] = []
     ) -> [ConnectedDeviceItem] {
         var items: [ConnectedDeviceItem] = []
         var consumed = Set<String>()
 
         for device in devices where device.isConnected {
             let name = device.displayName
-            let display = batteryDisplay(for: device, batteries: batteries)
+            let display = batteryDisplay(for: device, batteries: batteries, accessories: accessories)
             ["左", "右", "仓"].forEach { consumed.insert("\(name) \($0)") }
             consumed.insert(name)
             items.append(ConnectedDeviceItem(name: name, gaugePercent: display.gauge, batteryDetail: display.detail))
@@ -2832,6 +2838,11 @@ struct BluetoothDeviceInfo: Identifiable {
 
     private static func readInt(_ device: IOBluetoothDevice, _ key: String) -> Int {
         (device.value(forKey: key) as? NSNumber)?.intValue ?? 0
+    }
+
+    /// 系统配件电源里对应的条目（地址优先、名称兜底；无则 nil）
+    func accessory(in accessories: [BluetoothBatteryReader.Accessory]) -> BluetoothBatteryReader.Accessory? {
+        BluetoothBatteryReader.accessory(accessories, forAddress: addressString, name: displayName)
     }
 
     func disconnect() { device.closeConnection() }

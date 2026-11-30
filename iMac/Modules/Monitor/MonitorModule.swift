@@ -112,6 +112,19 @@ final class MonitorModule: NSObject, AppModule {
                 MonitorPanelState.shared.selectedCard = card
             }
         )
+        #if DEBUG
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "monitor.debugstate",
+                title: "监控自检·蓝牙电量",
+                subtitle: "应用 · 开发自测",
+                symbolName: "gauge.with.dots.needle.50percent",
+                keywords: ["debug", "监控自检"]
+            ) { [weak self] in
+                self?.debugLogBluetoothState()
+            }
+        )
+        #endif
     }
 
     func deactivate() {
@@ -130,11 +143,45 @@ final class MonitorModule: NSObject, AppModule {
         SubRegionRegistry.set("monitor", [])
         CommandRegistry.shared.unregister(id: "monitor.panel")
         CommandRegistry.shared.unregister(id: "monitor.panel.card")
+        #if DEBUG
+        CommandRegistry.shared.unregister(id: "monitor.debugstate")
+        #endif
     }
 
     func menuItems() -> [NSMenuItem] {
         []
     }
+
+    #if DEBUG
+    /// -monitor.debugStateLog <路径> 指定文件时把蓝牙电量读取结果追加进去
+    ///（深链 imac://monitor-debugstate 触发）：设备行带 IOBluetooth 各读数与
+    /// 配件电源折算值，验证面板展示口径用
+    private func debugLogBluetoothState() {
+        let store = bluetoothStore
+        let devices = store.devices
+            .filter(\.isConnected)
+            .map { d in
+                let acc = d.accessory(in: store.accessories)
+                return "\(d.displayName)(single=\(d.batterySingle) left=\(d.batteryLeft) right=\(d.batteryRight) case=\(d.batteryCase) acc=\(acc.map(String.init(describing:)) ?? "-"))"
+            }
+            .joined(separator: ", ")
+        let accessories = store.accessories
+            .map { "\($0.name)=\($0.percent)%\(String(describing: $0.identifier))" }
+            .joined(separator: ", ")
+        let line = "[monitor-debug] devices=[\(devices)] accessories=[\(accessories)] updatedAt=\(store.updatedAt.map { "\($0.timeIntervalSince1970)" } ?? "-")"
+        NSLog("[iMac]%@", line)
+        if let path = UserDefaults.standard.string(forKey: "monitor.debugStateLog"),
+           let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8) {
+            if let handle = FileHandle(forWritingAtPath: path) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                handle.closeFile()
+            } else {
+                FileManager.default.createFile(atPath: path, contents: data)
+            }
+        }
+    }
+    #endif
 
     // MARK: - 面板呈现
 
