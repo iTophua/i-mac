@@ -31,6 +31,19 @@ final class MenuBarCoordinator: NSObject {
                 keywords: ["settings", "sz", "设置", "preferences"]
             ) { SettingsWindowController.shared.showWindow() }
         )
+        #if DEBUG
+        // 自检通道（发布构建里没有）：imac://settings-debugclose——验证「关掉设置后
+        // Dock 图标是否还在」要先开主控制台再关设置，没有别的办法从外部关这个窗口
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "settings.debugclose",
+                title: "设置自检·关窗",
+                subtitle: "应用 · 开发自测",
+                symbolName: "gearshape",
+                keywords: ["debug", "设置自检"]
+            ) { SettingsWindowController.shared.window?.close() }
+        )
+        #endif
 
         installMainMenu()
 

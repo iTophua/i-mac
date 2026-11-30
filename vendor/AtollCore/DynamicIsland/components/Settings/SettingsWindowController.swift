@@ -178,8 +178,9 @@ class SettingsWindowController: NSWindowController {
     private func relinquishFocus() {
         window?.orderOut(nil)
         
-        // Set app back to accessory mode immediately
-        NSApp.setActivationPolicy(.accessory)
+        // iMac：按 DockPolicyManager 的宿主计数回到应有形态。直接写 .accessory
+        // 会在主控制台 / 清理中心 / 终端窗口还开着时把 Dock 图标一并藏掉
+        DockPolicyManager.shared.restore()
     }
     
     deinit {
