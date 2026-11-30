@@ -14,6 +14,10 @@ struct PluginSettingsView: View {
     @State private var installError: String?
     @State private var detailPlugin: InstalledPlugin?
 
+    // 卡片右键「卸载…」的确认流（与详情页同一套确认）
+    @State private var uninstallTarget: InstalledPlugin?
+    @State private var uninstallError: String?
+
     // 浏览（索引市场）
     @AppStorage("plugin.indexURL") private var indexURL = PluginSettingsView.defaultIndexURL
     @State private var indexEntries: [IndexEntry]?
@@ -29,6 +33,8 @@ struct PluginSettingsView: View {
         let directory: URL
         let isPackage: Bool
         var upgrading: Bool
+        /// 解包出来的暂存目录（文件夹安装没有）：确认 / 取消后都要清掉
+        var staging: URL?
     }
 
     static let defaultIndexURL = "https://raw.githubusercontent.com/iTophua/i-mac-plugins/main/index.json"
@@ -54,7 +60,7 @@ struct PluginSettingsView: View {
             "安装「\(pendingInstall?.manifest.name ?? "")」v\(pendingInstall?.manifest.version ?? "")？",
             isPresented: Binding(
                 get: { pendingInstall != nil },
-                set: { if !$0 { pendingInstall = nil } }
+                set: { if !$0 { clearPendingInstall() } }
             ),
             titleVisibility: .visible
         ) {
@@ -66,9 +72,9 @@ struct PluginSettingsView: View {
                         installError = error.localizedDescription
                     }
                 }
-                pendingInstall = nil
+                clearPendingInstall()
             }
-            Button("取消", role: .cancel) { pendingInstall = nil }
+            Button("取消", role: .cancel) { clearPendingInstall() }
         } message: {
             if let pending = pendingInstall {
                 Text(Self.installSummary(pending.manifest))
@@ -81,6 +87,52 @@ struct PluginSettingsView: View {
             Button("好", role: .cancel) { installError = nil }
         } message: {
             Text(installError ?? "")
+        }
+        .confirmationDialog(
+            "卸载「\(uninstallTarget?.name ?? "")」？",
+            isPresented: Binding(
+                get: { uninstallTarget != nil },
+                set: { if !$0 { uninstallTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("卸载（移到废纸篓）", role: .destructive) {
+                if let plugin = uninstallTarget {
+                    runUninstall(plugin)
+                }
+                uninstallTarget = nil
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(Self.uninstallMessage)
+        }
+        .alert("卸载失败", isPresented: Binding(
+            get: { uninstallError != nil },
+            set: { if !$0 { uninstallError = nil } }
+        )) {
+            Button("好", role: .cancel) { uninstallError = nil }
+        } message: {
+            Text(uninstallError ?? "")
+        }
+    }
+
+    /// 结束挂起的安装：暂存目录无论装没装成都清掉
+    private func clearPendingInstall() {
+        PluginStore.discardStaging(pendingInstall?.staging)
+        pendingInstall = nil
+    }
+
+    /// 卸载确认弹窗的说明（卡片右键菜单与详情页共用一份文案）
+    static let uninstallMessage = "安装的插件移到废纸篓可找回；插件数据保留在 PluginDB，可在「数据」区清空。"
+
+    /// 卸载：移进废纸篓失败时报错，不悄悄当成成功
+    private func runUninstall(_ plugin: InstalledPlugin) {
+        Task { @MainActor in
+            do {
+                try await store.uninstall(plugin)
+            } catch {
+                uninstallError = error.localizedDescription
+            }
         }
     }
 
@@ -97,6 +149,7 @@ struct PluginSettingsView: View {
             "network": "网络请求",
             "ocr": "文字识别 (OCR)",
             "llm": "AI 对话 (LLM)",
+            "screen": "屏幕选区截图",
         ]
         let perms = manifest.permissions.compactMap { permissionLabels[$0] ?? $0 }
         lines.append(perms.isEmpty ? "无需特殊权限" : "权限：\(perms.joined(separator: "、"))")
@@ -113,7 +166,11 @@ struct PluginSettingsView: View {
     @ViewBuilder
     private var installedSection: some View {
         Section {
-            if store.plugins.isEmpty {
+            if !store.moduleEnabled {
+                Text("插件模块已关闭：打开本页顶部的总开关后，已安装的插件才会出现在这里。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if store.plugins.isEmpty {
                 Text("暂无插件。从插件仓库克隆后把 plugins/ 加进开发目录即可一键加载全部；或从文件夹 / .imacpkg 安装单个插件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -129,8 +186,9 @@ struct PluginSettingsView: View {
                                     NSWorkspace.shared.activateFileViewerSelecting([plugin.directory])
                                 }
                                 if !plugin.isDev {
+                                    // 与详情页同一套确认：卸载不该点一下就执行
                                     Button("卸载…", role: .destructive) {
-                                        store.uninstall(plugin)
+                                        uninstallTarget = plugin
                                     }
                                 }
                             }
@@ -242,7 +300,7 @@ struct PluginSettingsView: View {
             HStack {
                 Button("新建插件…") { showScaffold = true }
                 Button("打开插件数据目录") {
-                    NSWorkspace.shared.open(PluginDB.dataDirectory(pluginID: "_"))
+                    NSWorkspace.shared.open(PluginDB.directory)
                 }
                 Spacer()
                 Toggle("Safari 调试", isOn: $devToolsEnabled)
@@ -350,11 +408,19 @@ struct PluginSettingsView: View {
             if panel.url != nil { installError = "所选文件夹缺少有效的 plugin.json" }
             return
         }
+        // 确认弹窗之前验完：不合法的包不问「安装？」
+        do {
+            try PluginStore.checkInstallable(manifest, in: url)
+        } catch {
+            installError = error.localizedDescription
+            return
+        }
         pendingInstall = PendingInstall(
             manifest: manifest,
             directory: url,
             isPackage: false,
-            upgrading: store.plugins.contains { $0.id == manifest.id }
+            upgrading: store.plugins.contains { $0.id == manifest.id },
+            staging: nil
         )
     }
 
@@ -370,18 +436,27 @@ struct PluginSettingsView: View {
             .data,
         ]
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        // 暂存目录交给挂起的安装保管；没走到那一步（出错 / 清单不合法）就当场清掉
+        var staging: URL?
+        defer {
+            PluginStore.discardStaging(staging)
+        }
         do {
-            let staging = try PluginStore.unpackPackage(url)
-            guard let dir = PluginStore.locatePluginDir(in: staging),
+            let unpacked = try PluginStore.unpackPackage(url)
+            staging = unpacked
+            guard let dir = PluginStore.locatePluginDir(in: unpacked),
                   let manifest = PluginStore.loadManifest(at: dir) else {
                 throw PluginStore.PluginError.invalidManifest
             }
+            try PluginStore.checkInstallable(manifest, in: dir)
             pendingInstall = PendingInstall(
                 manifest: manifest,
                 directory: dir,
                 isPackage: true,
-                upgrading: store.plugins.contains { $0.id == manifest.id }
+                upgrading: store.plugins.contains { $0.id == manifest.id },
+                staging: unpacked
             )
+            staging = nil
         } catch {
             installError = error.localizedDescription
         }
@@ -433,19 +508,27 @@ struct PluginSettingsView: View {
                 let (data, _) = try await URLSession.shared.data(from: url)
                 let tmp = FileManager.default.temporaryDirectory
                     .appendingPathComponent("imac-dl-\(UUID().uuidString).zip")
+                defer { try? FileManager.default.removeItem(at: tmp) }
                 try data.write(to: tmp, options: .atomic)
-                let staging = try PluginStore.unpackPackage(tmp)
-                guard let dir = PluginStore.locatePluginDir(in: staging),
+                let unpacked = try PluginStore.unpackPackage(tmp)
+                // 暂存目录交给挂起的安装保管；没走到那一步就当场清掉
+                var handedOver = false
+                defer {
+                    if !handedOver { PluginStore.discardStaging(unpacked) }
+                }
+                guard let dir = PluginStore.locatePluginDir(in: unpacked),
                       let manifest = PluginStore.loadManifest(at: dir) else {
                     throw PluginStore.PluginError.invalidManifest
                 }
-                try? FileManager.default.removeItem(at: tmp)
+                try PluginStore.checkInstallable(manifest, in: dir)
                 pendingInstall = PendingInstall(
                     manifest: manifest,
                     directory: dir,
                     isPackage: true,
-                    upgrading: store.plugins.contains { $0.id == manifest.id }
+                    upgrading: store.plugins.contains { $0.id == manifest.id },
+                    staging: unpacked
                 )
+                handedOver = true
             } catch {
                 installError = error.localizedDescription
             }
@@ -535,6 +618,8 @@ private struct PluginDetailSheet: View {
     @ObservedObject private var store = PluginStore.shared
     @State private var dataBytes: Int64 = 0
     @State private var confirmUninstall = false
+    @State private var confirmClear = false
+    @State private var uninstallError: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -597,7 +682,7 @@ private struct PluginDetailSheet: View {
                     HStack {
                         infoRow("存储占用", ByteCountFormatter.string(fromByteCount: dataBytes, countStyle: .file))
                         Spacer()
-                        Button("清空") { clearData() }
+                        Button("清空…") { confirmClear = true }
                             .disabled(dataBytes == 0)
                         Button("打开目录") { openDataDir() }
                     }
@@ -608,9 +693,10 @@ private struct PluginDetailSheet: View {
                             NSWorkspace.shared.activateFileViewerSelecting([plugin.directory])
                         }
                         Spacer()
-                        Button(plugin.isDev ? "从列表移除（去开发目录删）" : "卸载…", role: .destructive) {
+                        Button(plugin.isDev ? "从列表移除" : "卸载…", role: .destructive) {
                             if plugin.isDev {
-                                store.removeDevPath(plugin.directory.deletingLastPathComponent().path)
+                                // 只隐藏这一个插件：不动源码，也不影响同一开发目录里的其它插件
+                                store.removeDevPlugin(plugin)
                                 dismiss()
                             } else {
                                 confirmUninstall = true
@@ -627,12 +713,36 @@ private struct PluginDetailSheet: View {
             titleVisibility: .visible
         ) {
             Button("卸载（移到废纸篓）", role: .destructive) {
-                store.uninstall(plugin)
-                dismiss()
+                Task { @MainActor in
+                    do {
+                        try await store.uninstall(plugin)
+                        dismiss()
+                    } catch {
+                        uninstallError = error.localizedDescription
+                    }
+                }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("安装的插件移到废纸篓可找回；插件数据保留在 PluginDB，可在「数据」区清空。")
+            Text(PluginSettingsView.uninstallMessage)
+        }
+        .confirmationDialog(
+            "清空「\(plugin.name)」的数据？",
+            isPresented: $confirmClear,
+            titleVisibility: .visible
+        ) {
+            Button("清空", role: .destructive) { clearData() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只删除这个插件存在本机的数据（\(ByteCountFormatter.string(fromByteCount: dataBytes, countStyle: .file))），无法恢复；插件本身不受影响。")
+        }
+        .alert("卸载失败", isPresented: Binding(
+            get: { uninstallError != nil },
+            set: { if !$0 { uninstallError = nil } }
+        )) {
+            Button("好", role: .cancel) { uninstallError = nil }
+        } message: {
+            Text(uninstallError ?? "")
         }
         .onAppear {
             dataBytes = PluginDB(pluginID: plugin.id).fileSizeBytes
@@ -676,6 +786,7 @@ private struct PluginDetailSheet: View {
             ("网络请求（fetch 白名单内）", plugin.manifest.permissions.contains("network")),
             ("文字识别 OCR", plugin.manifest.permissions.contains("ocr")),
             ("AI 对话 LLM", plugin.manifest.permissions.contains("llm")),
+            ("屏幕选区截图", plugin.manifest.permissions.contains("screen")),
         ]
     }
 
@@ -694,7 +805,7 @@ private struct PluginDetailSheet: View {
     }
 
     private func openDataDir() {
-        let dir = PluginDB.dataDirectory(pluginID: plugin.id)
+        let dir = PluginDB.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
     }

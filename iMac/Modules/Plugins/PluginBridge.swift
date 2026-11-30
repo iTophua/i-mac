@@ -197,16 +197,35 @@ final class PluginRuntime: ObservableObject {
 /// 数据目录：Application Support/iMac/PluginDB/<id>.json
 @MainActor
 final class PluginDB {
-    private let fileURL: URL
+    /// 数据文件；标识不合法时为 nil——只留内存，不落盘（文件名里不能带路径）
+    private let fileURL: URL?
     private var cache: [String: Any]
 
-    init(pluginID: String) {
+    #if DEBUG
+    /// 离线测试的注入点：把数据目录指到临时目录，不碰用户真实的数据
+    nonisolated(unsafe) static var directoryOverride: URL?
+    #endif
+
+    static var directory: URL {
+        #if DEBUG
+        if let directoryOverride { return directoryOverride }
+        #endif
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
-        let dir = base.appendingPathComponent("iMac/PluginDB", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("\(pluginID).json")
-        if let data = try? Data(contentsOf: fileURL),
+        return base.appendingPathComponent("iMac/PluginDB", isDirectory: true)
+    }
+
+    init(pluginID: String) {
+        // 标识来自插件清单，正常都是合法的；万一不是，也不能让它变成数据目录之外的路径
+        guard PluginManifest.isSafeID(pluginID) else {
+            fileURL = nil
+            cache = [:]
+            return
+        }
+        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        let file = Self.directory.appendingPathComponent("\(pluginID).json")
+        fileURL = file
+        if let data = try? Data(contentsOf: file),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             cache = dict
         } else {
@@ -236,18 +255,13 @@ final class PluginDB {
 
     /// 数据文件占用字节数（详情页展示）
     var fileSizeBytes: Int64 {
-        (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
-    }
-
-    /// 数据文件路径（详情页"打开数据目录"）
-    static func dataDirectory(pluginID: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser
-        return base.appendingPathComponent("iMac/PluginDB", isDirectory: true)
+        (try? fileURL?.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? 0
     }
 
     private func persist() {
-        guard let data = try? JSONSerialization.data(withJSONObject: cache, options: [.sortedKeys]) else { return }
+        guard let fileURL,
+              let data = try? JSONSerialization.data(withJSONObject: cache, options: [.sortedKeys])
+        else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 }
@@ -424,6 +438,11 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// 独立窗口会话的进入上下文（面板内会话从启动台取，不需要）
     var standaloneContext: (keyword: String, payload: String)?
 
+    #if DEBUG
+    /// 离线测试的注入点：截获「交给默认浏览器打开」的外部链接——测试不去真的开浏览器
+    nonisolated(unsafe) static var openExternalOverride: ((URL) -> Void)?
+    #endif
+
     init(plugin: InstalledPlugin) {
         self.plugin = plugin
         self.db = MainActor.assumeIsolated { PluginDB(pluginID: plugin.id) }
@@ -576,6 +595,50 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
     }
 
+    /// 主框架只许待在插件目录里：跳到外部网站的页面不该带着 imac.* 桥——
+    /// 权限是按清单授给这个插件的，不是授给任意网页的。插件页里的 http(s)
+    /// 链接交给默认浏览器；子框架（页面里嵌的远程 iframe）照常放行，
+    /// 桥脚本只注入主框架，它们拿不到 window.imac
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        // 新开窗口的导航（target=_blank）没有 targetFrame，按主框架处理
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if url.isFileURL {
+            decisionHandler(PluginManifest.isInsideDirectory(url, plugin.directory) ? .allow : .cancel)
+            return
+        }
+        guard isMainFrame else {
+            decisionHandler(.allow)
+            return
+        }
+        // 子框架想把顶层页面带走的（frame-busting）：只拦，不替它开浏览器
+        if !navigationAction.sourceFrame.isMainFrame {
+            decisionHandler(.cancel)
+            return
+        }
+        if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            openExternally(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    private func openExternally(_ url: URL) {
+        #if DEBUG
+        if let openExternalOverride = Self.openExternalOverride {
+            openExternalOverride(url)
+            return
+        }
+        #endif
+        NSWorkspace.shared.open(url)
+    }
+
     @MainActor
     private func evaluateJS(_ script: String) {
         webView?.evaluateJavaScript(script, completionHandler: nil)
@@ -598,6 +661,12 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        // 桥只服务于插件目录里的页面。导航策略已经拦了主框架跳走，这里是
+        // 第二道：不经 decidePolicy 的路径（历史记录跳转之类）也拿不到能力
+        guard message.frameInfo.isMainFrame,
+              let url = message.frameInfo.request.url,
+              PluginManifest.isInsideDirectory(url, plugin.directory)
+        else { return }
         Task { @MainActor in
             self.handle(message)
         }
@@ -825,7 +894,8 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             resolve(seq, ok: false, payload: ["error": "仅支持 http/https"])
             return
         }
-        guard Self.hostAllowed(host, allowlist: plugin.manifest.allowNetwork) else {
+        let allowlist = plugin.manifest.allowNetwork
+        guard Self.hostAllowed(host, allowlist: allowlist) else {
             resolve(seq, ok: false, payload: ["error": "域名不在 allowNetwork 白名单：\(host)"])
             return
         }
@@ -834,52 +904,96 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let body = opts["body"] as? String
 
         Task { [weak self] in
-            guard let self else { return }
-            let result: [String: Any] = await withCheckedContinuation { continuation in
-                Task.detached(priority: .userInitiated) {
-                    var request = URLRequest(url: url)
-                    request.httpMethod = method
-                    request.timeoutInterval = 20
-                    for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-                    if let body { request.httpBody = Data(body.utf8) }
-                    let semaphore = DispatchSemaphore(value: 0)
-                    var box: [String: Any] = [:]
-                    URLSession.shared.dataTask(with: request) { data, response, error in
-                        defer { semaphore.signal() }
-                        if let error {
-                            box = ["error": error.localizedDescription]
-                            return
-                        }
-                        guard let http = response as? HTTPURLResponse else {
-                            box = ["error": "非 HTTP 响应"]
-                            return
-                        }
-                        var payload: [String: Any] = [
-                            "status": http.statusCode,
-                            "headers": http.allHeaderFields.mapValues { "\($0)" },
-                        ]
-                        if let data {
-                            if let text = String(data: data, encoding: .utf8) {
-                                payload["body"] = text
-                            } else {
-                                payload["body"] = data.base64EncodedString()
-                                payload["isBase64"] = true
-                            }
-                        }
-                        box = payload
-                    }.resume()
-                    semaphore.wait()
-                    continuation.resume(returning: box)
-                }
+            let result = await Self.performFetch(
+                url: url, method: method, headers: headers, body: body, allowlist: allowlist
+            )
+            self?.resolve(seq, ok: result["error"] == nil, payload: result)
+        }
+    }
+
+    /// 单次 fetch 的响应上限：再大的响应整段读进内存再转 base64，会把常驻的 app 撑爆
+    private nonisolated static let maxResponseBytes = 64 * 1024 * 1024
+
+    /// 白名单也管重定向：不复查的话，白名单内的主机一个 302 就能把请求带到
+    /// 任何别的域名（内网地址也不例外），白名单形同虚设
+    private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+        private let allowlist: [String]
+        /// 被拦下的重定向目标；委托回调先于任务的完成回调，读完即弃
+        nonisolated(unsafe) private(set) var blockedHost: String?
+
+        init(allowlist: [String]) {
+            self.allowlist = allowlist
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let host = request.url?.host, PluginSession.hostAllowed(host, allowlist: allowlist) else {
+                blockedHost = request.url?.host ?? "（无主机名）"
+                completionHandler(nil)
+                return
             }
-            await MainActor.run {
-                self.resolve(seq, ok: result["error"] == nil, payload: result)
+            completionHandler(request)
+        }
+    }
+
+    nonisolated private static func performFetch(
+        url: URL,
+        method: String,
+        headers: [String: String],
+        body: String?,
+        allowlist: [String]
+    ) async -> [String: Any] {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        if let body { request.httpBody = Data(body.utf8) }
+
+        let redirectGuard = RedirectGuard(allowlist: allowlist)
+        let session = URLSession(configuration: .default, delegate: redirectGuard, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let outcome: Result<(Data, URLResponse), Error>
+        do {
+            outcome = .success(try await session.data(for: request))
+        } catch {
+            outcome = .failure(error)
+        }
+        if let blocked = redirectGuard.blockedHost {
+            return ["error": "域名不在 allowNetwork 白名单：\(blocked)"]
+        }
+        switch outcome {
+        case .failure(let error):
+            return ["error": error.localizedDescription]
+        case .success(let (data, response)):
+            guard let http = response as? HTTPURLResponse else {
+                return ["error": "非 HTTP 响应"]
             }
+            guard data.count <= maxResponseBytes else {
+                let limit = ByteCountFormatter.string(fromByteCount: Int64(maxResponseBytes), countStyle: .file)
+                return ["error": "响应过大（上限 \(limit)）"]
+            }
+            var payload: [String: Any] = [
+                "status": http.statusCode,
+                "headers": http.allHeaderFields.mapValues { "\($0)" },
+            ]
+            if let text = String(data: data, encoding: .utf8) {
+                payload["body"] = text
+            } else {
+                payload["body"] = data.base64EncodedString()
+                payload["isBase64"] = true
+            }
+            return payload
         }
     }
 
     /// 白名单匹配：精确命中或 "*.example.com" 子域通配
-    private static func hostAllowed(_ host: String, allowlist: [String]) -> Bool {
+    nonisolated static func hostAllowed(_ host: String, allowlist: [String]) -> Bool {
         let lowered = host.lowercased()
         for rule in allowlist {
             let r = rule.lowercased()
@@ -1137,17 +1251,11 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         evaluateJS("window.__imacResolve(\(seq), \(ok), \(payloadJSON))")
     }
 
-    /// 系统通知。授权"未决定"时先申请（此前从未申请过授权，
-    /// 插件通知会静默失败，开发者误以为桥坏了）；已决定则直接投递
+    /// 系统通知。授权「未决定」时先申请再投递：授权是异步的，不等它就发，
+    /// 第一条通知会在授权完成前被系统丢掉（开发者还以为桥坏了）
     @MainActor
     private func postNotification(title: String, body: String) {
         let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            Task { @MainActor in
-                guard settings.authorizationStatus == .notDetermined else { return }
-                _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            }
-        }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -1157,6 +1265,15 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             content: content,
             trigger: nil
         )
-        UNUserNotificationCenter.current().add(request)
+        // 用完成回调而不是 Task：授权结果回来之后再投递，两条路径都不跨执行器传非 Sendable 对象
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else {
+                center.add(request)
+                return
+            }
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in
+                center.add(request)
+            }
+        }
     }
 }

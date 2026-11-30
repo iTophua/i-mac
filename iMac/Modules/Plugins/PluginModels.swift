@@ -140,8 +140,38 @@ struct PluginManifest: Codable, Hashable {
     var resolvedSymbol: String { symbol ?? "puzzlepiece.extension" }
 
     func iconImage(in directory: URL) -> NSImage? {
-        guard let icon else { return nil }
+        guard let icon, Self.isInsideDirectory(icon, directory) else { return nil }
         return NSImage(contentsOf: directory.appendingPathComponent(icon))
+    }
+
+    // MARK: - 路径安全
+
+    /// 标识的合法形式。它会被当作目录名、数据文件名和命令 id 的一部分，
+    /// 所以只收字母 / 数字 / `.` `_` `-`，且不能以 `.` 开头（挡住 `..` 和隐藏目录）——
+    /// 否则 `"../../x"` 这样的 id 能让安装把文件写进、甚至删掉插件目录之外的位置
+    static func isSafeID(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 100, !id.hasPrefix(".") else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII
+                && (scalar.properties.isAlphabetic || (48...57).contains(scalar.value)
+                    || scalar == "." || scalar == "_" || scalar == "-")
+        }
+    }
+
+    /// 相对路径（清单里的入口页、图标）是否落在 `directory` 里面
+    static func isInsideDirectory(_ relative: String, _ directory: URL) -> Bool {
+        guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.hasPrefix("~") else { return false }
+        return isInsideDirectory(directory.appendingPathComponent(relative), directory)
+    }
+
+    /// 文件是否落在 `directory` 里面。两边都先解析符号链接再比：插件目录本身经
+    /// 符号链接访问时（/tmp → /private/tmp）前缀才对得上；目录里指向外部的
+    /// 符号链接也会被认出来
+    static func isInsideDirectory(_ url: URL, _ directory: URL) -> Bool {
+        guard url.isFileURL, directory.isFileURL else { return false }
+        let root = directory.resolvingSymlinksInPath().path
+        let path = url.resolvingSymlinksInPath().path
+        return path == root || path.hasPrefix(root + "/")
     }
 }
 

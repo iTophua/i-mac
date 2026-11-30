@@ -77,6 +77,18 @@ final class PluginPopoutController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 关掉全部独立窗（插件模块总开关关闭时）——它们不随面板会话走，
+    /// 不收的话 WebView 会一直挂在后台
+    func closeAll() {
+        let remaining = windows
+        windows.removeAll()
+        for panel in remaining.values {
+            panel.contentView = nil
+            panel.orderOut(nil)
+        }
+        removeEscMonitor()
+    }
+
     /// Safari 调试开关切换：对所有存活独立窗 WebView 即时生效
     func setAllInspectable(_ on: Bool) {
         for panel in windows.values {

@@ -49,6 +49,9 @@ struct PluginRunnerView: View {
                         onLayoutStateChanged?()
                     }
                 )
+                // 换插件 = 换页面：不加 identity 的话 SwiftUI 会复用同一个 WebView，
+                // B 的标题下还开着 A 的页面
+                .id(plugin.id)
                 .frame(height: contentHeight)
                 .clipped()
             }

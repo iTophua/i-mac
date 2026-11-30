@@ -14,6 +14,10 @@ enum PluginScaffold {
 
     /// 生成插件目录（已存在则抛错），返回新目录
     static func create(_ options: Options) throws -> URL {
+        // 标识会成为目录名：先按清单的规则验一遍，再动文件系统
+        guard PluginManifest.isSafeID(options.id) else {
+            throw ScaffoldError.unsafeID(options.id)
+        }
         let dir = options.parent.appendingPathComponent(options.id, isDirectory: true)
         let fm = FileManager.default
         try fm.createDirectory(at: options.parent, withIntermediateDirectories: true)
@@ -22,24 +26,22 @@ enum PluginScaffold {
         }
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let manifest = """
-        {
-          "id": "\(options.id)",
-          "name": "\(options.name)",
-          "version": "0.1.0",
-          "description": "\(options.name)（脚手架生成，改我）",
-          "author": "",
-          "main": "index.html",
-          "keywords": ["\(options.keyword)"],
-          "apiVersion": 2,
-          "window": { "width": 640, "height": 360 },
-          "permissions": ["clipboard", "storage"]
-        }
-        """
-        try manifest.data(using: .utf8)?.write(
-            to: dir.appendingPathComponent("plugin.json"),
-            options: .atomic
-        )
+        // 清单用 JSON 序列化生成：名称里的引号 / 反斜杠 / 换行都会被正确转义
+        //（手拼字符串时它们会让 plugin.json 变成非法 JSON，新插件加载不出来）
+        let manifest: [String: Any] = [
+            "id": options.id,
+            "name": options.name,
+            "version": "0.1.0",
+            "description": "\(options.name)（脚手架生成，改我）",
+            "author": "",
+            "main": "index.html",
+            "keywords": [options.keyword],
+            "apiVersion": 2,
+            "window": ["width": 640, "height": 360],
+            "permissions": ["clipboard", "storage"],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: dir.appendingPathComponent("plugin.json"), options: .atomic)
         try page.data(using: .utf8)?.write(
             to: dir.appendingPathComponent("index.html"),
             options: .atomic
@@ -49,10 +51,13 @@ enum PluginScaffold {
 
     enum ScaffoldError: LocalizedError {
         case alreadyExists(String)
+        case unsafeID(String)
         var errorDescription: String? {
             switch self {
             case .alreadyExists(let path):
                 return "目录已存在：\(path)"
+            case .unsafeID(let id):
+                return PluginStore.PluginError.unsafeID(id).localizedDescription
             }
         }
     }
