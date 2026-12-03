@@ -34,53 +34,12 @@ private func formatConsoleRate(_ bytesPerSec: Double) -> String {
         : String(format: "%.0fKB/s", bytesPerSec / 1000)
 }
 
-/// 主控制台：侧栏导航（仪表盘/智能扫描/卸载器/磁盘可视化），CleanMyMac 式骨架。
-struct ConsoleView: View {
-    enum Page: String, Hashable {
-        case dashboard = "仪表盘"
-        case smartScan = "智能扫描"
-        case uninstaller = "卸载器"
-        case spaceLens = "磁盘可视化"
-    }
+// MARK: - 仪表盘 / 磁盘可视化（原主控制台的两页并入清理中心）
 
-    /// 当前页由模块持有的路由决定（命令定位写它），视图重建后仍停在用户最后所在页
-    @ObservedObject var router: ConsoleRouter
-
-    init(router: ConsoleRouter) {
-        self.router = router
-    }
-
-    var body: some View {
-        NavigationSplitView {
-            List(selection: $router.page) {
-                Label("仪表盘", systemImage: "gauge.with.dots.needle.50percent")
-                    .tag(Page.dashboard)
-                Label("智能扫描", systemImage: "sparkles")
-                    .tag(Page.smartScan)
-                Label("卸载器", systemImage: "trash.square")
-                    .tag(Page.uninstaller)
-                Label("磁盘可视化", systemImage: "chart.pie")
-                    .tag(Page.spaceLens)
-            }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 170)
-        } detail: {
-            switch router.page {
-            case .dashboard:
-                DashboardView()
-            case .smartScan:
-                CleanScanView(scanner: CleanScanner(), router: CleanWindowRouter())
-            case .uninstaller:
-                // 与清理中心「应用卸载」是同一个面板
-                UninstallPaneHost()
-            case .spaceLens:
-                SpaceLensView(router: router)
-            }
-        }
-        .frame(minWidth: 900, minHeight: 600)
-    }
-}
-
-// MARK: - 仪表盘
+/// 清理中心的「仪表盘」「磁盘可视化」两页——原独立主控制台并入（2026-12-03
+/// 定的方向：智能扫描打开的窗口就是控制台，不再有第二个窗口）。与卸载器/
+/// 重复文件页同构：品牌色由外层传入，背景沿用窗口的深紫渐变，卡片的
+/// cardChrome / Sparkline 走 Color.primary / accentColor，深色下自动适配。
 
 struct DashboardView: View {
     /// 仪表盘卡片最小列宽：网格用 adaptive 列，宽窗口多列、窄窗口自动减列，
@@ -90,14 +49,17 @@ struct DashboardView: View {
     /// 否则同行卡片高度参差
     private static let sparklineHeight: CGFloat = 34
 
+    @ObservedObject var router: CleanWindowRouter
+    /// 主按钮渐变色（清理中心品牌紫，外层传入）
+    let accentTop: Color
+    let accentBottom: Color
+
     @ObservedObject private var collector = MetricsCollector.shared
 
     var body: some View {
         ScrollView {
             VStack(spacing: DS.Space.s3) {
-                // 5 张卡走同一个网格：原来上下两行各是一个 HStack +
-                // .frame(maxWidth: .infinity)，两行列宽互不相干（3 张 vs 2 张），
-                // 同一张卡在两行里宽度完全不同。网格列宽统一后上下行对齐
+                // 5 张卡走同一个网格：宽窗口多列、窄窗口自动减列，同一批卡片等宽
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: Self.cardMinWidth), spacing: DS.Space.s3)],
                     spacing: DS.Space.s3
@@ -131,29 +93,41 @@ struct DashboardView: View {
 
                 HStack(spacing: DS.Space.s3) {
                     Button {
-                        CleanModule.shared.openScanWindowPublic()
+                        // 就在本窗口内切页（与左栏菜单同一套路由）
+                        withAnimation(.easeInOut(duration: 0.18)) { router.page = .smartScan }
                     } label: {
                         Label("智能扫描", systemImage: "sparkles")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                Capsule().fill(
+                                    LinearGradient(colors: [accentTop, accentBottom], startPoint: .top, endPoint: .bottom)
+                                )
+                            )
                     }
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
 
                     Button {
                         // 菜单 / 监控面板 / 这里共用同一个入口：先确认再清空
                         CleanModule.shared.confirmAndEmptyTrash()
                     } label: {
                         Label("清空废纸篓", systemImage: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
                     }
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
                 }
                 .padding(.top, DS.Space.s2)
             }
             .padding(DS.Space.s4)
         }
-        .navigationTitle("仪表盘")
-        // 采样的启停由 ConsoleModule 按窗口开关配对：这里的 onDisappear 在窗口
-        // 关闭时不会触发，原先加上的消费者永远还不掉，2s 高频采样一直跑
+        // 采样的启停由 CleanModule 配对：窗口可见且停在仪表盘页才持有 2s 高频
+        // 采样（页是常驻的透明度切换，onAppear/onDisappear 在这里不可靠）
     }
 
     private func dashboardCard(title: String, gradient: [Color], symbol: String, value: String, spark: [Double]) -> some View {
@@ -188,7 +162,7 @@ struct SpaceLensView: View {
     /// 树图命中检测的具名坐标空间（见 body 内 coordinateSpace 注释）
     private static let treemapSpace = "spaceLens.treemap"
 
-    @ObservedObject var router: ConsoleRouter
+    @ObservedObject var router: CleanWindowRouter
     @StateObject private var viewModel = LensViewModel()
     @State private var selectedNode: LensViewModel.Node?
     @State private var treemapLayout: [(node: LensViewModel.Node, rect: CGRect)] = []
@@ -235,6 +209,7 @@ struct SpaceLensView: View {
             }
             .padding(DS.Space.s2)
             Divider()
+            .opacity(0.25)
 
             Group {
                 switch viewModel.phase {
@@ -279,21 +254,25 @@ struct SpaceLensView: View {
                 }
             }
         }
-        .navigationTitle("磁盘可视化")
-        .onAppear {
-            // 清理中心跳转携带的定位目录优先，否则默认扫家目录
-            if let request = router.lensRequest {
-                router.lensRequest = nil
-                viewModel.scan(directory: request.url)
-            } else if case .idle = viewModel.phase {
-                viewModel.scan(directory: FileManager.default.homeDirectoryForCurrentUser)
-            }
-        }
-        // 已经停在这一页时再从清理中心跳过来：视图不会重新出现，靠请求变化接住
-        .onChange(of: router.lensRequest) { _, request in
-            guard let request else { return }
+        // 进入这一页才开始扫（大文件行带来的定位目录优先，否则默认扫家目录）。
+        // 这一页和别的页一样常驻在 ZStack 里靠透明度切换，onAppear 在开窗时
+        // 就会触发——挂在 onAppear 上等于一开窗就扫整个家目录（20 秒预算的
+        // 递归枚举），哪怕用户根本没点进来
+        .onChange(of: router.page, initial: true) { _, _ in startScanIfNeeded() }
+        // 已经停在这一页时再从大文件行跳过来：页不变，靠请求变化接住
+        .onChange(of: router.lensRequest) { _, _ in startScanIfNeeded() }
+    }
+
+    /// 页切换与定位请求共用一个入口：切页 + 定位在同一次更新里到达时，
+    /// 第一个处理器消费掉请求并开扫，第二个处理器看到请求已清空、正在
+    /// 扫描中，什么也不做——不会多扫一遍家目录
+    private func startScanIfNeeded() {
+        guard router.page == .spaceLens else { return }
+        if let request = router.lensRequest {
             router.lensRequest = nil
             viewModel.scan(directory: request.url)
+        } else if case .idle = viewModel.phase {
+            viewModel.scan(directory: FileManager.default.homeDirectoryForCurrentUser)
         }
     }
 

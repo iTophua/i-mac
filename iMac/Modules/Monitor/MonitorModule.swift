@@ -148,8 +148,20 @@ final class MonitorModule: NSObject, AppModule {
         #endif
     }
 
+    /// 右键菜单里的监控面板入口（左键直达之外的备用路径；托盘菜单第一项
+    /// 是监控维护中心）。走已注册的命令，不在这里再拼一遍定位逻辑
     func menuItems() -> [NSMenuItem] {
-        []
+        let item = NSMenuItem(
+            title: "监控面板",
+            action: #selector(openPanelFromMenu),
+            keyEquivalent: ""
+        )
+        item.target = self
+        return [item]
+    }
+
+    @objc private func openPanelFromMenu() {
+        CommandRegistry.shared.perform(id: "monitor.panel")
     }
 
     #if DEBUG

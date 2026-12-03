@@ -4,7 +4,6 @@ import SwiftUI
 /// 深度卸载面板（清理中心主题专用）：双模式——
 /// ① 应用卸载：应用列表 + 深度关联文件发现（可勾选保留）+ 底部大圆钮；
 /// ② 残留清理：扫出已卸载应用仍躺在 ~/Library 的孤儿数据，勾选清除。
-/// 清理中心窗口和主控制台用的是这同一个面板（后者经 UninstallPaneHost 套主题）。
 struct UninstallPane: View {
     enum Mode: String, CaseIterable {
         case uninstall = "应用卸载"

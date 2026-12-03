@@ -104,6 +104,9 @@ final class MetricsCollector: ObservableObject {
 
     /// UI 可见性引用计数（面板/子面板打开 +1，关闭 -1）
     private var visibleConsumerCount = 0
+    /// 其中需要进程榜的消费者数。仪表盘这类只看系统指标的页不计入：
+    /// ps 全量扫描一次 fork ≈ 90ms CPU，只有真要看进程榜的视图才花这笔
+    private var processConsumerCount = 0
     private var timer: Timer?
     private var backgroundTimer: Timer?
     /// 前台 2s 定时器的跳数：奇数跳才采进程榜（进程榜实际 4s 一轮）
@@ -153,18 +156,26 @@ final class MetricsCollector: ObservableObject {
         ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 15
     }
 
-    func addConsumer() {
+    /// includeProcesses=false：只要 2s 系统指标、不要进程榜的消费者（仪表盘）。
+    /// removeConsumer 必须用同一个值配对归还，否则进程榜的计数会越还越多
+    func addConsumer(includeProcesses: Bool = true) {
         let becameVisible = visibleConsumerCount == 0
         visibleConsumerCount += 1
+        if includeProcesses { processConsumerCount += 1 }
         startForegroundSampling()
         // 后台模式已停采进程榜；首个消费者出现立即补一轮，
         // 面板打开即可见数据（否则要等 2s 定时器首跳）
         if becameVisible { sample() }
     }
 
-    func removeConsumer() {
+    func removeConsumer(includeProcesses: Bool = true) {
         visibleConsumerCount = max(0, visibleConsumerCount - 1)
+        if includeProcesses {
+            processConsumerCount = max(0, processConsumerCount - 1)
+        }
+        // 消费者全没了，进程榜计数不该还有残留（不对称归还的兜底）
         if visibleConsumerCount == 0 {
+            processConsumerCount = 0
             stopForegroundSampling()
         }
     }
@@ -392,10 +403,10 @@ final class MetricsCollector: ObservableObject {
         )
         let procBaseline = lastProcCPU
         let procElapsed = lastProcTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
-        // 进程榜只在有可见消费者时采（前台 4s 模式，见 startForegroundSampling）：
+        // 进程榜只在有需要它的可见消费者时采（前台 4s 模式，见 startForegroundSampling）：
         // 后台 15s 只保历史曲线与告警，快照全是轻量 syscall；ps 全量扫描
-        // 只服务面板/控制台的 Top 列表，后台空跑没有收益
-        let needsProcesses = includeProcesses && visibleConsumerCount > 0
+        // 只服务面板/监控中心的进程列表，后台空跑没有收益
+        let needsProcesses = includeProcesses && processConsumerCount > 0
         Task.detached(priority: .utility) {
             let result = Self.takeSnapshot(baseline: baseline)
             var processes: [ProcessEntry] = []

@@ -33,7 +33,7 @@ final class MenuBarCoordinator: NSObject {
         )
         #if DEBUG
         // 自检通道（发布构建里没有）：imac://settings-debugclose——验证「关掉设置后
-        // Dock 图标是否还在」要先开主控制台再关设置，没有别的办法从外部关这个窗口
+        // Dock 图标是否还在」要先开监控维护中心再关设置，没有别的办法从外部关这个窗口
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "settings.debugclose",
@@ -229,15 +229,16 @@ final class MenuBarCoordinator: NSObject {
             menu.addItem(.separator())
         }
 
-        // 监控面板（左键直达项也保留在菜单，供监控未启用习惯右键的用户）
+        // 监控维护中心（清理中心窗口，所有维护功能都在里面）——菜单第一项。
+        // 监控面板的入口在模块菜单项里（左键仍然是直达面板）
         if ModuleRegistry.shared.isEnabled("systemcare") {
-            let monitorItem = NSMenuItem(
-                title: "系统监控面板",
-                action: #selector(openMonitorPanel),
+            let centerItem = NSMenuItem(
+                title: "监控维护中心",
+                action: #selector(openMaintenanceCenter),
                 keyEquivalent: ""
             )
-            monitorItem.target = self
-            menu.addItem(monitorItem)
+            centerItem.target = self
+            menu.addItem(centerItem)
             menu.addItem(.separator())
         }
 
@@ -281,10 +282,8 @@ final class MenuBarCoordinator: NSObject {
         SettingsWindowController.shared.showWindow()
     }
 
-    @objc private func openMonitorPanel() {
-        if let button = statusItem?.button {
-            MonitorModule.shared.presentPanel(from: button)
-        }
+    @objc private func openMaintenanceCenter() {
+        CleanModule.shared.openScanWindowPublic(page: .dashboard)
     }
 
     @objc private func requestAccessibility() {

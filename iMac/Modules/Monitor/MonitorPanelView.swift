@@ -834,16 +834,17 @@ private struct MainPanel: View {
                 // 中间的 Spacer 若不显式放行，落在标题上的点击会被它吃掉，
                 // 那颗按钮就成了看得见按不到的摆设
                 Spacer().allowsHitTesting(false)
+                // 面板右下角 → 监控维护中心（与托盘菜单第一项同一个入口、同一页）
                 Button {
-                    CleanModule.shared.openScanWindowPublic(page: .smartScan)
+                    CleanModule.shared.openScanWindowPublic(page: .dashboard)
                     MonitorModule.shared.dismissPanel()
                 } label: {
-                    Image(systemName: "sparkles").font(.system(size: 13)).foregroundStyle(CMM.textDim)
+                    Image(systemName: "square.grid.2x2").font(.system(size: 13)).foregroundStyle(CMM.textDim)
                 }
                 .buttonStyle(.plain)
-                .help("智能扫描")
-                .accessibilityLabel("智能扫描")
-                .accessibilityHint("打开清理中心并运行智能扫描")
+                .help("监控维护中心")
+                .accessibilityLabel("监控维护中心")
+                .accessibilityHint("打开监控维护中心（仪表盘与各项维护工具）")
             }
         }
         .frame(height: 28)

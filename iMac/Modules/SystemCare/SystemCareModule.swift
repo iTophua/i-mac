@@ -14,28 +14,23 @@ final class SystemCareModule: AppModule {
 
     private let monitor = MonitorModule.shared
     private let clean = CleanModule.shared
-    private let console = ConsoleModule.shared
 
     private init() {}
 
     func activate() {
         monitor.activate()
         clean.activate()
-        console.activate()
     }
 
     func deactivate() {
         monitor.deactivate()
         clean.deactivate()
-        console.deactivate()
     }
 
     func menuItems() -> [NSMenuItem] {
         var items = monitor.menuItems()
         items.append(.separator())
         items.append(contentsOf: clean.menuItems())
-        items.append(.separator())
-        items.append(contentsOf: console.menuItems())
         return items
     }
 
@@ -130,7 +125,7 @@ private struct SystemCareSettingsView: View {
 
                 HStack(spacing: 4) {
                     Image(systemName: "lightbulb").foregroundStyle(.secondary)
-                    Text("左键点菜单栏 iMac 图标直接打开监控面板；全部功能也可从启动台（\(launcherHotkey)）进入。")
+                    Text("左键点菜单栏 iMac 图标直接打开监控面板；右键菜单第一项「监控维护中心」与启动台里的同名命令打开同一个窗口（\(launcherHotkey)），监控、扫描、卸载、磁盘可视化都在里面。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.top, 2)

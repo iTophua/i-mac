@@ -2,26 +2,32 @@ import AppKit
 import SwiftUI
 
 /// 清理中心窗口（CleanMyMac 主界面式）：
-/// 深紫渐变全屏背景 + 左栏主菜单（智能扫描/垃圾清理/应用卸载/重复文件/快照空间）
+/// 深紫渐变全屏背景 + 左栏主菜单（仪表盘/智能扫描/垃圾清理/应用卸载/重复文件/快照空间/磁盘可视化）
 /// + 主区内容 + 底部中央发光扫描圆钮。
+/// 原独立「主控制台」已并入（2026-12-03）：仪表盘与磁盘可视化两页搬进来，
+/// 不再有第二个窗口，所有入口（菜单/启动台/监控面板/设置）都到这一个窗口。
 struct CleanScanView: View {
     /// 窗口主菜单
     enum Page: String, CaseIterable, Identifiable {
+        case dashboard = "仪表盘"
         case smartScan = "智能扫描"
         case junkClean = "垃圾清理"
         case appUninstall = "应用卸载"
         case duplicates = "重复文件"
         case snapshots = "快照空间"
+        case spaceLens = "磁盘可视化"
 
         var id: String { rawValue }
 
         var symbolName: String {
             switch self {
+            case .dashboard: return "gauge.with.dots.needle.50percent"
             case .smartScan: return "sparkles"
             case .junkClean: return "trash.circle.fill"
             case .appUninstall: return "arrow.down.app.fill"
             case .duplicates: return "doc.on.doc.fill"
             case .snapshots: return "externaldrive.badge.timemachine"
+            case .spaceLens: return "chart.pie"
             }
         }
     }
@@ -62,7 +68,7 @@ struct CleanScanView: View {
             return CleanCategory.allCases
         case .junkClean:
             return [.systemJunk, .sandboxCaches, .devJunk, .trash]
-        case .appUninstall, .duplicates, .snapshots:
+        case .dashboard, .appUninstall, .duplicates, .snapshots, .spaceLens:
             return []
         }
     }
@@ -227,11 +233,13 @@ struct CleanScanView: View {
 
     private func pageTint(_ page: Page) -> Color {
         switch page {
+        case .dashboard: return Color(red: 0.25, green: 0.72, blue: 0.92)
         case .smartScan: return Color(red: 0.76, green: 0.23, blue: 1.0)
         case .junkClean: return Color(red: 0.30, green: 0.78, blue: 0.45)
         case .appUninstall: return Color(red: 0.30, green: 0.62, blue: 0.95)
         case .duplicates: return Color(red: 0.95, green: 0.55, blue: 0.15)
         case .snapshots: return Color(red: 0.35, green: 0.65, blue: 0.85)
+        case .spaceLens: return Color(red: 0.64, green: 0.52, blue: 0.95)
         }
     }
 
@@ -276,6 +284,13 @@ struct CleanScanView: View {
                 .opacity(cleanActive ? 1 : 0)
                 .allowsHitTesting(cleanActive)
                 .accessibilityHidden(!cleanActive)
+            // 仪表盘/磁盘可视化：原主控制台的两页并入，与其它页同一套常驻切换
+            DashboardView(router: router, accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+                .padding(.leading, 16)
+                .padding(.trailing, 36)
+                .opacity(router.page == .dashboard ? 1 : 0)
+                .allowsHitTesting(router.page == .dashboard)
+                .accessibilityHidden(router.page != .dashboard)
             UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
                 .opacity(router.page == .appUninstall ? 1 : 0)
@@ -291,6 +306,12 @@ struct CleanScanView: View {
                 .opacity(router.page == .snapshots ? 1 : 0)
                 .allowsHitTesting(router.page == .snapshots)
                 .accessibilityHidden(router.page != .snapshots)
+            SpaceLensView(router: router)
+                .padding(.leading, 8)
+                .padding(.trailing, 16)
+                .opacity(router.page == .spaceLens ? 1 : 0)
+                .allowsHitTesting(router.page == .spaceLens)
+                .accessibilityHidden(router.page != .spaceLens)
         }
     }
 
@@ -924,14 +945,15 @@ struct CleanScanView: View {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
-    /// 大文件 → 磁盘可视化：打开控制台的空间透镜并定位到文件所在目录
+    /// 大文件 → 磁盘可视化：就在本窗口内切页并定位到文件所在目录
+    ///（原主控制台并入后不再另开窗口）
     private func openInSpaceLens(_ finding: CleanFinding) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let filePath = finding.path.hasPrefix("~")
             ? home.path + String(finding.path.dropFirst())
             : finding.path
         let directory = URL(fileURLWithPath: filePath).deletingLastPathComponent()
-        ConsoleModule.shared.openConsole(page: .spaceLens, lensRoot: directory)
+        CleanModule.shared.showSpaceLens(directory: directory)
     }
 
     static func shortDate(_ date: Date) -> String {
@@ -985,24 +1007,5 @@ struct CleanScanView: View {
             .padding(.bottom, 30)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// 主控制台的「卸载器」页：同一套清理中心主题 + 同一个卸载面板。
-/// 以前那边另写了一个精简版卸载器，功能落后，毛病也得各修各的
-struct UninstallPaneHost: View {
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [CleanScanView.CM.bgTop, CleanScanView.CM.bgMid, CleanScanView.CM.bgBottom],
-                startPoint: .top, endPoint: .bottom
-            )
-            UninstallPane(accentTop: CleanScanView.CM.buttonTop, accentBottom: CleanScanView.CM.buttonBottom)
-                .padding(.leading, 16)
-                .padding(.trailing, 36)
-        }
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
-        .ignoresSafeArea()
     }
 }

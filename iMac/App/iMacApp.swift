@@ -67,8 +67,8 @@ final class iMacAppDelegate: AppDelegate {
 
     /// imac:// 深链入口（自动化/快捷方式/自测通道），其余 URL 交给 Atoll（Shelf 文件拖入）
     /// 路由表：imac://<command-id>（对应 CommandRegistry 注册的命令 id，点分隔转横线）
-    /// 常用：imac://launcher / clipboard.openPanel / clean.smartScan / terminal.toggle /
-    ///       monitor.panel / console.open / translate.input / screenshot.start
+    /// 常用：imac://launcher / clipboard.openPanel / clean.center / clean.smartScan / terminal.toggle /
+    ///       monitor.panel / translate.input / screenshot.start
     override func application(_ application: NSApplication, open urls: [URL]) {
         // 深链去重：macOS 对 open URL 存在双投递（Apple 事件 + NSApp delegate
         // 各一次，实测同 URL 252ms 内到达两次——toggle 类命令会藏了又显，

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Dock 动态显隐策略管理：引用计数，任何宿主（终端普通窗口/主控制台）存在时显示 Dock，
+/// Dock 动态显隐策略管理：引用计数，任何宿主（终端普通窗口/监控维护中心）存在时显示 Dock，
 /// 全部关闭后回到 LSUIElement 无图标形态。
 @MainActor
 final class DockPolicyManager {

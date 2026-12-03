@@ -43,7 +43,7 @@ final class LensViewModel: ObservableObject {
 
     /// 单次扫描的时间预算（秒）。后台递归扫描与界面的「最多 N 秒」文案共用
     /// 这一个常量：之前目录兜底另写了一份 25 秒且恒不生效，界面却承诺 20 秒
-    /// （ConsoleView 的扫描提示文案直接引用它）
+    /// （磁盘可视化页的扫描提示文案直接引用它）
     static let scanTimeBudget: TimeInterval = 20
 
     @Published private(set) var phase: Phase = .idle

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UserNotifications
 
@@ -6,6 +7,8 @@ import UserNotifications
 /// + 每周检查提醒（设置页开关）。app 不做任何自动清理：到点只扫描、发通知，
 /// 清理必须用户进清理中心确认；唯一会自动删的是 iMac 自己的缓存。
 /// 窗口打开时临时切换为 regular 应用（Dock 出现图标），关闭后回到 accessory。
+/// 清理中心窗口对外叫「监控维护中心」（2026-12-03：原独立的主控制台并入——
+/// 仪表盘 / 磁盘可视化两页搬进来，不再有第二个窗口，所有入口都到这里）。
 @MainActor
 final class CleanModule: AppModule {
     static let shared = CleanModule()
@@ -33,6 +36,29 @@ final class CleanModule: AppModule {
     private var weeklyCheckTask: Task<Void, Never>?
     /// 前台时也显示通知横幅（无 delegate 时前台通知默认不弹）；点通知进清理中心
     private let notificationDelegate = WeeklyReminderNotificationCenter()
+    /// 当前页的高频采样需求（见 updateFastSampling）
+    private enum FastSampling: Equatable {
+        /// 15s 后台采样就够
+        case none
+        /// 2s 系统指标（仪表盘：只要曲线，不要进程榜）
+        case metrics
+        /// 2s 系统指标 + 4s 进程榜
+        case processes
+
+        var wantsProcesses: Bool { self == .processes }
+        /// 自检日志里的名字
+        var label: String {
+            switch self {
+            case .none: return "none"
+            case .metrics: return "metrics"
+            case .processes: return "processes"
+            }
+        }
+    }
+    private var fastSampling: FastSampling = .none
+    /// 页切换观察：采样需求跟着 router.page 走（页是常驻的透明度切换，视图不
+    /// 销毁，onAppear/onDisappear 在这里不可靠）
+    private var pageCancellable: AnyCancellable?
 
     private static let reminderEnabledKey = "clean.weeklyReminder.enabled"
     private static let reminderLastKey = "clean.weeklyReminder.last"
@@ -45,12 +71,27 @@ final class CleanModule: AppModule {
     /// "未用应用"跳转应用卸载页的搜索预填通知（object = 应用名）
     static let prefillUninstallSearch = Notification.Name("clean.uninstall.prefillSearch")
 
-    private init() {}
+    private init() {
+        pageCancellable = router.$page
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateFastSampling() }
+    }
 
     func activate() {
         refreshTrashSize(force: true)
         UNUserNotificationCenter.current().delegate = notificationDelegate
         // 启动台命令面板注册
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "clean.center",
+                title: "监控维护中心",
+                subtitle: "仪表盘 · 智能扫描 · 应用卸载 · 磁盘可视化",
+                symbolName: "square.layout.3x3",
+                keywords: ["console", "zkzt", "控制台", "仪表盘", "监控维护", "维护中心"]
+            ) { [weak self] in
+                self?.openCenterWindow(page: .dashboard)
+            }
+        )
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "clean.smartScan",
@@ -76,11 +117,14 @@ final class CleanModule: AppModule {
         #if DEBUG
         // 自检通道（发布构建里没有）：imac://clean-debugclose（关清理窗口）/
         // clean-debugstate（当前页与窗口状态落日志）/ clean-debugreminder
-        // （走一遍「点提醒通知进来」的同一条路径，不发通知）
+        // （走一遍「点提醒通知进来」的同一条路径，不发通知）/
+        // clean-debugpage（按侧栏顺序翻到下一页——验证并入的仪表盘/磁盘
+        // 可视化页在真实进程里能渲染、采样随页启停）
         for (id, title, action) in [
             ("clean.debugclose", "清理窗口自检·关窗", { [weak self] in self?.scanWindow?.close() }),
             ("clean.debugstate", "清理窗口自检·状态", { [weak self] in self?.debugLogState() }),
             ("clean.debugreminder", "清理窗口自检·提醒入口", { [weak self] in self?.openReminderResults() }),
+            ("clean.debugpage", "清理窗口自检·翻页", { [weak self] in self?.debugAdvancePage() }),
         ] {
             CommandRegistry.shared.register(
                 CommandRegistry.Command(
@@ -102,12 +146,14 @@ final class CleanModule: AppModule {
     }
 
     func deactivate() {
+        CommandRegistry.shared.unregister(id: "clean.center")
         CommandRegistry.shared.unregister(id: "clean.smartScan")
         CommandRegistry.shared.unregister(id: "clean.duplicates")
         #if DEBUG
         CommandRegistry.shared.unregister(id: "clean.debugclose")
         CommandRegistry.shared.unregister(id: "clean.debugstate")
         CommandRegistry.shared.unregister(id: "clean.debugreminder")
+        CommandRegistry.shared.unregister(id: "clean.debugpage")
         #endif
         reminderTimer?.invalidate()
         reminderTimer = nil
@@ -256,6 +302,18 @@ final class CleanModule: AppModule {
     }
 
     #if DEBUG
+    /// 自检翻页：按侧栏顺序切到下一页（窗口没开则先开在仪表盘页）。
+    /// 配合 clean-debugstate 验证七页路由与仪表盘采样启停
+    private func debugAdvancePage() {
+        guard scanWindow != nil else {
+            openCenterWindow(page: .dashboard)
+            return
+        }
+        let all = CleanScanView.Page.allCases
+        let index = all.firstIndex(of: router.page) ?? 0
+        router.page = all[(index + 1) % all.count]
+    }
+
     /// -clean.debugStateLog <路径> 指定文件时同时追加到文件
     private func debugLogState() {
         let frame = scanWindow.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "-"
@@ -266,7 +324,7 @@ final class CleanModule: AppModule {
         case .done: phase = "done"
         case nil: phase = "-"
         }
-        let line = "[clean-debug] page=\(router.page.rawValue) visible=\((scanWindow?.isVisible ?? false) ? 1 : 0) frame=\(frame) phase=\(phase) findings=\(windowScanner?.findings.count ?? -1) pendingRequest=\(router.scanRequest != nil ? 1 : 0) dockCounted=\(dockCounted ? 1 : 0) policy=\(NSApp.activationPolicy().rawValue) keyWindowIsClean=\(scanWindow != nil && NSApp.keyWindow === scanWindow ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) windows=\(NSApp.windows.count)"
+        let line = "[clean-debug] page=\(router.page.rawValue) visible=\((scanWindow?.isVisible ?? false) ? 1 : 0) frame=\(frame) phase=\(phase) findings=\(windowScanner?.findings.count ?? -1) pendingRequest=\(router.scanRequest != nil ? 1 : 0) lens=\(router.lensRequest != nil ? 1 : 0) sampling=\(fastSampling.label) dockCounted=\(dockCounted ? 1 : 0) policy=\(NSApp.activationPolicy().rawValue) keyWindowIsClean=\(scanWindow != nil && NSApp.keyWindow === scanWindow ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) windows=\(NSApp.windows.count)"
         NSLog("[iMac]%@", line)
         if let path = UserDefaults.standard.string(forKey: "clean.debugStateLog"),
            let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8) {
@@ -315,7 +373,7 @@ final class CleanModule: AppModule {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "系统清理"
+            window.title = "监控维护中心"
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.backgroundColor = .clear
@@ -339,8 +397,8 @@ final class CleanModule: AppModule {
         // 记录来源窗口（从设置/其他窗口进入时，关闭后带回前台）
         originWindowOnOpen = (NSApp.keyWindow != scanWindow) ? NSApp.keyWindow : nil
         // 窗口可见期间显示 Dock 图标（app 平时是 accessory 菜单栏应用）。
-        // 走 DockPolicyManager 的引用计数：直接写 .accessory 会在终端 / 主控制台
-        // 窗口还开着时把它们的 Dock 图标一并藏掉
+        // 走 DockPolicyManager 的引用计数：直接写 .accessory 会在终端窗口
+        // 还开着时把它的 Dock 图标一并藏掉
         if windowDelegate == nil {
             let box = CleanWindowDelegateBox { [weak self] in
                 guard let self else { return }
@@ -348,6 +406,7 @@ final class CleanModule: AppModule {
                     DockPolicyManager.shared.pop()
                     self.dockCounted = false
                 }
+                self.releaseFastSampling()
                 if let origin = self.originWindowOnOpen, origin.isVisible {
                     origin.makeKeyAndOrderFront(nil)
                     NSApp.activate(ignoringOtherApps: true)
@@ -363,6 +422,49 @@ final class CleanModule: AppModule {
         }
         NSApp.activate(ignoringOtherApps: true)
         scanWindow?.makeKeyAndOrderFront(nil)
+        updateFastSampling()
+    }
+
+    /// 大文件 → 磁盘可视化：在清理中心窗口内切页并定位目录
+    ///（原主控制台并入后不再另开窗口）
+    func showSpaceLens(directory: URL) {
+        if scanWindow == nil {
+            openCenterWindow(page: .spaceLens)
+        } else {
+            router.page = .spaceLens
+        }
+        router.lensRequest = CleanWindowRouter.LensRequest(url: directory)
+    }
+
+    /// 各页的高频采样需求
+    private static func samplingNeed(for page: CleanScanView.Page) -> FastSampling {
+        switch page {
+        case .dashboard: return .metrics
+        default: return .none
+        }
+    }
+
+    /// 按页配对高频采样。原主控制台按窗口开关配对，并入清理中心后页是常驻的
+    ///（ZStack 透明度切换），改按「窗口可见 + 当前页」配对：页切换走 router
+    /// 观察，开窗走 openCenterWindow，关窗走窗口代理——三条路都汇到这里。
+    /// 仪表盘只要系统指标不要进程榜（includeProcesses=false）；归还必须与
+    /// 持有时用同一个值配对
+    private func updateFastSampling() {
+        let want = (scanWindow?.isVisible ?? false) ? Self.samplingNeed(for: router.page) : .none
+        guard want != fastSampling else { return }
+        // 先归还旧的再持有新的（两页直接互切时不经过 .none）
+        releaseFastSampling()
+        fastSampling = want
+        if want != .none {
+            MetricsCollector.shared.addConsumer(includeProcesses: want.wantsProcesses)
+        }
+    }
+
+    /// 关窗时直接归还（windowWillClose 时 isVisible 还是 true，不能走上面的判断）
+    private func releaseFastSampling() {
+        guard fastSampling != .none else { return }
+        MetricsCollector.shared.removeConsumer(includeProcesses: fastSampling.wantsProcesses)
+        fastSampling = .none
     }
 
     // MARK: - 清空废纸篓
@@ -371,7 +473,7 @@ final class CleanModule: AppModule {
         confirmAndEmptyTrash()
     }
 
-    /// 清空废纸篓的唯一入口（菜单 / 监控面板 / 主控制台都走这里）：
+    /// 清空废纸篓的唯一入口（菜单 / 监控面板 / 仪表盘页都走这里）：
     /// 大小在后台量，确认之后才删；读不了废纸篓要说清是权限问题，不能报成「是空的」。
     /// completion 在主线程回调成功删除的项数（取消或失败为 0）
     func confirmAndEmptyTrash(completion: (@MainActor (Int) -> Void)? = nil) {
@@ -462,8 +564,16 @@ final class CleanWindowRouter: ObservableObject {
         let id = UUID()
     }
 
+    /// 空间透镜定位请求（智能扫描大文件行「用磁盘可视化查看」写这里，
+    /// 磁盘可视化页出现或已在页上时消费）
+    struct LensRequest: Equatable {
+        let id = UUID()
+        let url: URL
+    }
+
     @Published var page: CleanScanView.Page = .smartScan
     @Published var scanRequest: ScanRequest?
+    @Published var lensRequest: LensRequest?
 }
 
 /// iMac 自己的数据清理——全 app 唯一允许自动删的东西。
