@@ -316,9 +316,11 @@ final class CleanModule: AppModule {
 
     #if DEBUG
     /// 自检翻页：按侧栏顺序切到下一页（窗口没开则先开在仪表盘页）。
-    /// 配合 clean-debugstate 验证七页路由与仪表盘采样启停
+    /// 配合 clean-debugstate 验证七页路由与仪表盘采样启停。
+    /// 关过的窗口对象还在（isReleasedWhenClosed = false），所以按「不可见」判断——
+    /// 按 nil 判断的话，关窗后再翻页只改页、不开窗，后续检查会空跑
     private func debugAdvancePage() {
-        guard scanWindow != nil else {
+        guard scanWindow?.isVisible == true else {
             openCenterWindow(page: .dashboard)
             return
         }
@@ -327,7 +329,7 @@ final class CleanModule: AppModule {
         router.page = all[(index + 1) % all.count]
     }
 
-    /// 监控中心页：视角按 CPU → 内存 → 能耗 → 网络 → 磁盘 循环（没停在那一页则先翻过去）
+    /// 监控中心页：视角按 CPU → 内存 → 能耗 → 磁盘 → 网络 循环（没停在那一页则先翻过去）
     private func debugAdvanceTab() {
         if router.page != .monitorCenter {
             router.page = .monitorCenter
