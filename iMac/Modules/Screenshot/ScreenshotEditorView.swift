@@ -1297,6 +1297,10 @@ struct ScreenshotEditorView: View {
         if decision != lastCursorLog {
             lastCursorLog = decision
             shotLog("cursor: \(decision)")
+            #if DEBUG
+            // 自检探针：hover 活着的信号
+            ScreenshotModule.debugProbeCursorLogs += 1
+            #endif
         }
     }
 

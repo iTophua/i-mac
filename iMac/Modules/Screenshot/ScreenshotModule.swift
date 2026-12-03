@@ -176,6 +176,9 @@ final class ScreenshotModule: AppModule {
             // AppKit 坐标，须是**别的进程**的窗口——本 app 的窗口抓不到）走引擎 +
             // 真实滚轮注入，不弹浮窗/编辑器，结果写日志后丢弃
             ("screenshot.debugscroll", "长截图自检（自动滚动）", { Self.debugScrollSmokeTest() }),
+            // 编辑器鼠标交互探针：真实流程开遮罩 → 确认 → 编辑器，投真实鼠标移动，
+            // 看编辑器的 hover 是否活着（排查「截自己的窗口后按钮点不动」）
+            ("screenshot.debugprobe", "编辑器鼠标交互探针", { [weak self] in self?.debugEditorProbe() }),
         ]
         for (id, title, action) in debugCommands {
             CommandRegistry.shared.register(
@@ -299,8 +302,106 @@ final class ScreenshotModule: AppModule {
         CommandRegistry.shared.unregister(id: "screenshot.debugrecord")
         CommandRegistry.shared.unregister(id: "screenshot.debugrecordregion")
         CommandRegistry.shared.unregister(id: "screenshot.debugscroll")
+        CommandRegistry.shared.unregister(id: "screenshot.debugprobe")
         #endif
     }
+
+    #if DEBUG
+    // MARK: - 编辑器鼠标交互探针（发布构建里没有）
+
+    /// 探针期间编辑器的光标决策次数（logCursor 里累加——hover 活着的信号）
+    static var debugProbeCursorLogs = 0
+    /// 探针期间本 app 收到的鼠标事件落在哪个窗口（层级/尺寸）
+    static var debugProbeEvents: [String] = []
+
+    /// 复现「iMac 已是前台 app（开着监控维护中心）时截它自己的窗口」：开监控维护
+    /// 中心 → startCapture → 等遮罩转 key → 直接按窗口矩形确认 → 编辑器接管遮罩
+    /// 窗口 → 投真实鼠标移动到选区下沿，看 hover 有没有反应。结果写 shotLog
+    ///（找「probe result」行）。
+    /// 副作用：监控维护中心与截图遮罩/编辑器先后出现几秒，鼠标被挪动后放回；
+    /// 不点任何按钮（不碰剪贴板与截图历史）。
+    /// -screenshot.debugProbeActive <bool>：1 = 先开监控维护中心（复现场景），
+    /// 0 = 对照组（app 不激活，普通流程）。
+    /// -screenshot.debugProbeOther <bool>：开着监控维护中心但截屏中央的普通区域
+    ///（区分「app 已激活」与「截的是自己的窗口」两个因素）
+    private func debugEditorProbe() {
+        let active = UserDefaults.standard.bool(forKey: "screenshot.debugProbeActive")
+        let otherTarget = UserDefaults.standard.bool(forKey: "screenshot.debugProbeOther")
+        Self.debugProbeCursorLogs = 0
+        Self.debugProbeEvents = []
+        Task { @MainActor [self] in
+            guard editorWindow == nil else {
+                shotLog("probe result: skipped（编辑器开着）")
+                return
+            }
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseUp]) { event in
+                let window = event.window.map { "\(Int($0.level.rawValue))/\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "nil"
+                Self.debugProbeEvents.append("\(event.type.rawValue):\(window)")
+                return event
+            }
+            defer { NSEvent.removeMonitor(monitor) }
+            // 复现场景：iMac 已是前台 app，监控维护中心是 key 窗口
+            var target: NSWindow?
+            if active {
+                CleanModule.shared.openScanWindowPublic(page: .monitorCenter)
+                _ = await debugWait(timeout: 3) { NSApp.isActive && NSApp.keyWindow?.title == "监控维护中心" }
+                target = NSApp.windows.first { $0.isVisible && $0.title == "监控维护中心" }
+            }
+            // 对照组 / 普通区域：鼠标所在屏中央 600×400
+            let visible = (NSScreen.screenWithMouse ?? NSScreen.main)?.visibleFrame ?? .zero
+            let neutral = CGRect(x: visible.midX - 300, y: visible.midY - 200, width: 600, height: 400)
+            let rect = (active && !otherTarget) ? (target?.frame ?? neutral) : neutral
+            shotLog("probe start: active=\(active) appActive=\(NSApp.isActive) key=\(NSApp.keyWindow?.title ?? "-") rect=\(Int(rect.width))x\(Int(rect.height))")
+            startCapture()
+            guard await debugWait(timeout: 3, { self.selectionController.debugOverlaysKeyed }) else {
+                shotLog("probe result: 遮罩没转 key")
+                selectionController.cancel()
+                target?.close()
+                return
+            }
+            selectionController.debugConfirm(rect: rect)
+            guard await debugWait(timeout: 3, { self.editorWindow != nil }) else {
+                shotLog("probe result: 编辑器没开")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            let saved = NSEvent.mouseLocation
+            let before = Self.debugProbeCursorLogs
+            // 真实鼠标移动：选区下沿中点（边框手柄，hover 会换光标）→ 画布里 → 再回下沿
+            for point in [
+                CGPoint(x: rect.midX, y: rect.minY + 1),
+                CGPoint(x: rect.midX + 30, y: rect.midY),
+                CGPoint(x: rect.midX + 60, y: rect.minY + 1),
+            ] {
+                Self.debugPostMouseMoved(to: point)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            Self.debugPostMouseMoved(to: saved)
+            shotLog("probe result: active=\(active) appActive=\(NSApp.isActive) editorKey=\(self.editorWindow?.isKeyWindow == true) cursorLogs=\(Self.debugProbeCursorLogs - before) events=\(Self.debugProbeEvents.prefix(6))")
+            dismissEditor()
+            target?.close()
+        }
+    }
+
+    /// 轮询等待（探针用）
+    private func debugWait(timeout: TimeInterval, _ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return condition()
+    }
+
+    /// 投一个真实的鼠标移动（AppKit 全局坐标 → CG 左上原点）。要有辅助功能权限
+    private static func debugPostMouseMoved(to point: NSPoint) {
+        guard let primary = NSScreen.screens.first else { return }
+        let cg = CGPoint(x: point.x, y: primary.frame.height - point.y)
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: cg, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+    }
+    #endif
 
     #if DEBUG
     /// 长截图自动滚动自检（见命令注册处）。光标会被挪到目标矩形中间几秒
@@ -732,6 +833,14 @@ final class ScreenshotModule: AppModule {
         hosting.layoutSubtreeIfNeeded()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        #if DEBUG
+        // 探针的候选修复开关（-screenshot.debugForceKey <bool>）：复用的遮罩窗口在
+        // app 本来就激活时（如监控维护中心开着）已经是 key，换 contentView 后不会
+        // 再经历「成为 key」；开关打开时先离屏，让下面这句重新走一遍 becomeKey
+        if UserDefaults.standard.bool(forKey: "screenshot.debugForceKey"), window.isKeyWindow {
+            window.orderOut(nil)
+        }
+        #endif
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(hosting)
         window.displayIfNeeded()

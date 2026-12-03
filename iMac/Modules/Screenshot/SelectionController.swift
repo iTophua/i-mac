@@ -217,6 +217,9 @@ final class SelectionController {
                 completion(result)
             }
         }
+        #if DEBUG
+        debugDeliver = deliver
+        #endif
 
         // 键盘立刻生效（不等冻结/遮罩）：Esc 取消 / 空格截鼠标所在屏。
         // 曾把监控装到遮罩出现之后——冻结画面 0~1.2s 的空窗期里 Esc 完全
@@ -526,7 +529,30 @@ final class SelectionController {
         overlayWindows.removeAll()
         elementDetector.endSession()
         selectionState = nil
+        #if DEBUG
+        debugDeliver = nil
+        #endif
     }
+
+    #if DEBUG
+    // MARK: - 自检探针（发布构建里没有）
+
+    /// 本会话的交付闭包（begin 里那份），自检探针直接走确认用
+    private var debugDeliver: ((Result<CapturedShot, SelectionError>) -> Void)?
+
+    /// 遮罩是否已转 key（探针等遮罩就绪用）
+    var debugOverlaysKeyed: Bool { overlaysKeyed }
+
+    /// 自检探针用：不经鼠标，直接按给定矩形走「确认 → 抓取 → 交付」（与松手确认
+    /// 同一条路，编辑器照常接管遮罩窗口）。调用方先 begin 并等遮罩转 key
+    func debugConfirm(rect: CGRect) {
+        guard let state = selectionState, let deliver = debugDeliver, !state.completing else {
+            shotLog("debugConfirm：会话不可确认（state=\(selectionState != nil)）")
+            return
+        }
+        Task { await self.confirmSelection(rect: rect, state: state, generation: generation, deliver: deliver) }
+    }
+    #endif
 
     /// 不经编辑器的出口（快速保存）在 completion 里弹模态面板之前调用。
     /// 成功交付是「先 completion、后收场」（编辑器要原地接管遮罩窗口），
