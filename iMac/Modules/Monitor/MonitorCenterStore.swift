@@ -1,7 +1,8 @@
 import Combine
 import Foundation
 
-/// 监控中心底部曲线的一个点（页可见时每 2s 一个）
+/// 监控中心底部曲线的一个点（页可见时每 2s 一个）。磁盘活动与 GPU 没有
+/// 历史可补，只有现采的点才有值
 struct MonitorSeriesPoint: Equatable {
     var cpuUser: Double = 0
     var cpuSystem: Double = 0
@@ -12,6 +13,8 @@ struct MonitorSeriesPoint: Equatable {
     var netUp: Double = 0
     var diskRead: Double = 0
     var diskWrite: Double = 0
+    /// GPU 整体利用率（0–1）
+    var gpu: Double = 0
 }
 
 /// 监控中心的系统级读数（表下统计条用）
@@ -21,8 +24,10 @@ struct MonitorSystemStats: Equatable {
     var processCount = 0
     var appCount = 0
     var threadCount = 0
-    /// GPU 利用率（0–1），读不到为 nil
-    var gpu: Double?
+    /// GPU 系统级读数，读不到为 nil
+    var gpu: GPUStats?
+    /// 读得到能耗的进程（本用户）的当前功率合计（毫瓦）
+    var powerMilliwatts = 0.0
 }
 
 /// 监控中心页的状态：全量进程表（范围 / 搜索 / 排序）+ 系统曲线。
@@ -36,11 +41,13 @@ final class MonitorCenterStore: ObservableObject {
 
     // MARK: - 表的视角
 
+    /// 表的视角：与活动监视器同一组（GPU 没有每进程读数，并进能耗视角看系统曲线）
     enum Tab: String, CaseIterable, Identifiable {
         case cpu = "CPU"
         case memory = "内存"
-        case network = "网络"
+        case energy = "能耗"
         case disk = "磁盘"
+        case network = "网络"
 
         var id: String { rawValue }
 
@@ -49,6 +56,7 @@ final class MonitorCenterStore: ObservableObject {
             switch self {
             case .cpu: return .cpu
             case .memory: return .memory
+            case .energy: return .power
             case .network: return .netDown
             case .disk: return .diskWrite
             }
@@ -64,7 +72,7 @@ final class MonitorCenterStore: ObservableObject {
     }
 
     enum SortKey: CaseIterable {
-        case name, cpu, cpuTime, threads, memory, pid, user
+        case name, cpu, cpuTime, threads, memory, power, energy, wakeups, pid, user
         case netDown, netUp, netReceived, netSent
         case diskWrite, diskRead, diskWritten, diskReadTotal
     }
@@ -76,7 +84,7 @@ final class MonitorCenterStore: ObservableObject {
     @Published private(set) var stats = MonitorSystemStats()
     @Published private(set) var series: [MonitorSeriesPoint] = []
     /// 现采的第一个点在 series 里的下标：开页时用历史补的那段没有磁盘活动与
-    /// GPU 读数，磁盘曲线只画现采的这一段
+    /// GPU 读数，这两条曲线只画现采的这一段
     @Published private(set) var liveStart = 0
     @Published private(set) var tab: Tab = .cpu
     @Published private(set) var scope: Scope = .all
@@ -181,14 +189,16 @@ final class MonitorCenterStore: ObservableObject {
         stats.processCount = census.groups.count
         stats.appCount = census.groups.filter(\.isApp).count
         stats.threadCount = census.extras.values.reduce(0) { $0 + ($1.threads ?? 0) }
+        stats.powerMilliwatts = census.extras.values.reduce(0) { $0 + ($1.powerMilliwatts ?? 0) }
         recompute()
     }
 
     /// 每 2s 一拍：记一个曲线点，顺带读 GPU 与系统磁盘活动（IOKit，微秒级）
     private func append(_ snapshot: MetricsSnapshot) {
         stats.snapshot = snapshot
-        stats.gpu = ProcessDetailReader.gpuUtilization()
+        stats.gpu = ProcessDetailReader.gpuStatistics()
         var point = Self.seriesPoint(from: snapshot)
+        point.gpu = stats.gpu?.utilization ?? 0
         if let bytes = ProcessDetailReader.storageBytes() {
             if let baseline = storageBaseline {
                 let elapsed = max(0.5, Date().timeIntervalSince(baseline.time))
@@ -327,7 +337,10 @@ final class MonitorCenterStore: ObservableObject {
             netInPerSec: hasRate ? receivedPerSecond : nil,
             netOutPerSec: hasRate ? sentPerSecond : nil,
             netReceived: seen ? received : nil,
-            netSent: seen ? sent : nil
+            netSent: seen ? sent : nil,
+            powerMilliwatts: extras?.powerMilliwatts,
+            energyJoules: extras?.energyJoules,
+            wakeupsPerSec: extras?.wakeupsPerSec
         )
     }
 
@@ -357,6 +370,9 @@ final class MonitorCenterStore: ObservableObject {
         case .cpuTime: return row.entry.cpuSeconds
         case .threads: return row.threads.map(Double.init) ?? -1
         case .memory: return Double(row.entry.memoryBytes)
+        case .power: return row.powerMilliwatts ?? -1
+        case .energy: return row.energyJoules ?? -1
+        case .wakeups: return row.wakeupsPerSec ?? -1
         case .pid: return Double(row.entry.mainPID)
         case .netDown: return row.netInPerSec ?? -1
         case .netUp: return row.netOutPerSec ?? -1

@@ -16,6 +16,11 @@ struct ProcessExtras: Equatable {
     var diskWritePerSec: Double?
     var diskReadBytes: UInt64?
     var diskWriteBytes: UInt64?
+    /// 当前功率（毫瓦）、启动以来累计能耗（焦耳）、唤醒次数/秒。与磁盘同源，
+    /// 同样只有本用户进程读得到
+    var powerMilliwatts: Double?
+    var energyJoules: Double?
+    var wakeupsPerSec: Double?
 }
 
 /// 一轮全量进程采样（未截断）+ 附加读数，监控中心用
@@ -30,6 +35,28 @@ struct ProcessCensus: Equatable {
 struct ProcessDiskBytes: Equatable {
     var read: UInt64
     var written: UInt64
+}
+
+/// 进程启动以来的累计用量（proc_pid_rusage）：磁盘 / 能耗 / 唤醒，
+/// 速率都是两次采样之间的差分
+struct ProcessUsage: Equatable {
+    var disk = ProcessDiskBytes(read: 0, written: 0)
+    /// 累计能耗（纳焦）
+    var energyNanoJoules: UInt64 = 0
+    /// 累计中断唤醒次数
+    var wakeups: UInt64 = 0
+}
+
+/// GPU 的系统级读数（IOAccelerator 的 PerformanceStatistics）
+struct GPUStats: Equatable {
+    /// 整体利用率（0–1）
+    var utilization: Double
+    /// 渲染 / 分块利用率（0–1），读不到为 nil
+    var renderer: Double?
+    var tiler: Double?
+    /// 正在使用的显存 / 已分配显存（字节）
+    var memoryInUse: UInt64?
+    var memoryAllocated: UInt64?
 }
 
 /// 进程的累计收发字节（nettop）
@@ -70,20 +97,26 @@ enum ProcessDetailReader {
         return counts
     }
 
-    /// 每进程累计磁盘读写（proc_pid_rusage）：只有本用户进程会出现在结果里
-    nonisolated static func diskBytes(pids: [Int32]) -> [Int32: ProcessDiskBytes] {
-        var result: [Int32: ProcessDiskBytes] = [:]
+    /// 每进程累计用量（proc_pid_rusage，RUSAGE_INFO_V6：磁盘 / 能耗 / 唤醒）：
+    /// 只有本用户进程会出现在结果里。能耗是内核记的累计纳焦，实测 651/651
+    /// 个本用户进程都有值；每进程的 GPU 时间没有公开接口，GPU 只能做系统级
+    nonisolated static func usage(pids: [Int32]) -> [Int32: ProcessUsage] {
+        var result: [Int32: ProcessUsage] = [:]
         for pid in pids {
-            var info = rusage_info_v4()
+            var info = rusage_info_v6()
             let status = withUnsafeMutablePointer(to: &info) {
                 $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
-                    proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+                    proc_pid_rusage(pid, RUSAGE_INFO_V6, $0)
                 }
             }
             guard status == 0 else { continue }
-            result[pid] = ProcessDiskBytes(
-                read: info.ri_diskio_bytesread,
-                written: info.ri_diskio_byteswritten
+            result[pid] = ProcessUsage(
+                disk: ProcessDiskBytes(
+                    read: info.ri_diskio_bytesread,
+                    written: info.ri_diskio_byteswritten
+                ),
+                energyNanoJoules: info.ri_energy_nj,
+                wakeups: info.ri_interrupt_wkups
             )
         }
         return result
@@ -110,8 +143,9 @@ enum ProcessDetailReader {
         return result
     }
 
-    /// GPU 利用率（0–1）：IOAccelerator 的 PerformanceStatistics，没有则为 nil
-    nonisolated static func gpuUtilization() -> Double? {
+    /// GPU 系统级读数：IOAccelerator 的 PerformanceStatistics（利用率百分比
+    /// 0–100、显存字节），没有加速器或读不到利用率为 nil
+    nonisolated static func gpuStatistics() -> GPUStats? {
         // IOServiceMatching 的字典由 IOServiceGetMatchingServices 消费，这里不释放
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(
@@ -127,12 +161,23 @@ enum ProcessDetailReader {
                 let raw = IORegistryEntryCreateCFProperty(
                     service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0
                 )?.takeRetainedValue(),
-                let stats = raw as? [String: Any]
+                let stats = raw as? [String: Any],
+                let utilization = stats["Device Utilization %"] as? NSNumber,
+                utilization.doubleValue >= 0
             else { continue }
-            let value = stats["Device Utilization %"]
-            if let number = value as? NSNumber, number.doubleValue >= 0 {
-                return min(1, number.doubleValue / 100)
+            func fraction(_ key: String) -> Double? {
+                (stats[key] as? NSNumber).map { max(0, $0.doubleValue) / 100 }
             }
+            func bytes(_ key: String) -> UInt64? {
+                (stats[key] as? NSNumber)?.uint64Value
+            }
+            return GPUStats(
+                utilization: min(1, utilization.doubleValue / 100),
+                renderer: fraction("Renderer Utilization %"),
+                tiler: fraction("Tiler Utilization %"),
+                memoryInUse: bytes("In use system memory"),
+                memoryAllocated: bytes("Alloc system memory")
+            )
         }
     }
 
@@ -202,6 +247,9 @@ struct ProcessRow: Identifiable, Hashable {
     var netOutPerSec: Double?
     var netReceived: Int64?
     var netSent: Int64?
+    var powerMilliwatts: Double?
+    var energyJoules: Double?
+    var wakeupsPerSec: Double?
 
     var id: String { entry.id }
     /// iMac 自己的进程组

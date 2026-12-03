@@ -3,10 +3,10 @@ import SwiftUI
 
 // MARK: - 列定义与格式化
 
-/// 进程表的一列：四个视角共用同一份定义（标题、宽度、排序键）
+/// 进程表的一列：各视角共用同一份定义（标题、宽度、排序键）
 struct MonitorColumn: Identifiable {
     enum Kind {
-        case name, cpu, cpuTime, threads, memory, pid, user
+        case name, cpu, cpuTime, threads, memory, power, energy, wakeups, pid, user
         case netDown, netUp, netReceived, netSent
         case diskWrite, diskRead, diskWritten, diskReadTotal
     }
@@ -26,6 +26,9 @@ struct MonitorColumn: Identifiable {
         case .cpuTime: return "CPU 时间"
         case .threads: return "线程"
         case .memory: return "内存"
+        case .power: return "功率"
+        case .energy: return "累计能耗"
+        case .wakeups: return "唤醒/秒"
         case .pid: return "PID"
         case .user: return "用户"
         case .netDown: return "接收速率"
@@ -43,14 +46,15 @@ struct MonitorColumn: Identifiable {
     var width: CGFloat {
         switch kind {
         case .name: return 0
-        case .cpu: return 96
-        case .cpuTime: return 84
+        case .cpu, .power, .cpuTime: return 84
         case .threads: return 52
-        case .memory: return 88
+        case .memory: return 92
+        case .energy: return 88
+        case .wakeups: return 76
         case .pid: return 56
         case .user: return 72
         case .netDown, .netUp, .diskWrite, .diskRead: return 92
-        case .netReceived, .netSent, .diskWritten, .diskReadTotal: return 80
+        case .netReceived, .netSent, .diskWritten, .diskReadTotal: return 84
         }
     }
 
@@ -61,6 +65,9 @@ struct MonitorColumn: Identifiable {
         case .cpuTime: return .cpuTime
         case .threads: return .threads
         case .memory: return .memory
+        case .power: return .power
+        case .energy: return .energy
+        case .wakeups: return .wakeups
         case .pid: return .pid
         case .user: return .user
         case .netDown: return .netDown
@@ -74,25 +81,31 @@ struct MonitorColumn: Identifiable {
         }
     }
 
+    /// 每个视角只放本视角的读数（与活动监视器同一思路）：CPU 里没有内存列，
+    /// 内存里也没有 CPU 列。进程名称 / PID / 用户是各视角共有的
     static let cpu: [MonitorColumn] = [
-        .init(.name), .init(.cpu), .init(.cpuTime), .init(.threads), .init(.memory), .init(.pid), .init(.user),
+        .init(.name), .init(.cpu), .init(.cpuTime), .init(.threads), .init(.pid), .init(.user),
     ]
     static let memory: [MonitorColumn] = [
-        .init(.name), .init(.memory), .init(.cpu), .init(.threads), .init(.pid), .init(.user),
+        .init(.name), .init(.memory), .init(.threads), .init(.pid), .init(.user),
     ]
-    static let network: [MonitorColumn] = [
-        .init(.name), .init(.netDown), .init(.netUp), .init(.netReceived), .init(.netSent), .init(.pid),
+    static let energy: [MonitorColumn] = [
+        .init(.name), .init(.power), .init(.energy), .init(.wakeups), .init(.pid), .init(.user),
     ]
     static let disk: [MonitorColumn] = [
-        .init(.name), .init(.diskWrite), .init(.diskRead), .init(.diskWritten), .init(.diskReadTotal), .init(.pid),
+        .init(.name), .init(.diskWrite), .init(.diskRead), .init(.diskWritten), .init(.diskReadTotal), .init(.pid), .init(.user),
+    ]
+    static let network: [MonitorColumn] = [
+        .init(.name), .init(.netDown), .init(.netUp), .init(.netReceived), .init(.netSent), .init(.pid), .init(.user),
     ]
 
     static func columns(for tab: MonitorCenterStore.Tab) -> [MonitorColumn] {
         switch tab {
         case .cpu: return cpu
         case .memory: return memory
-        case .network: return network
+        case .energy: return energy
         case .disk: return disk
+        case .network: return network
         }
     }
 }
@@ -119,6 +132,28 @@ enum MonitorCenterFormat {
         return String(format: "%.0fB/秒", bytesPerSec)
     }
 
+    /// 功率：3.2W / 850mW / 0.4mW
+    static func power(_ milliwatts: Double) -> String {
+        if milliwatts >= 1000 { return String(format: "%.1fW", milliwatts / 1000) }
+        if milliwatts >= 10 { return String(format: "%.0fmW", milliwatts) }
+        return String(format: "%.1fmW", milliwatts)
+    }
+
+    /// 累计能耗：1.9kJ / 350J / 2.5J
+    static func energy(_ joules: Double) -> String {
+        if joules >= 1000 { return String(format: "%.1fkJ", joules / 1000) }
+        if joules >= 10 { return String(format: "%.0fJ", joules) }
+        return String(format: "%.1fJ", joules)
+    }
+
+    /// 每秒唤醒：120 / 12.3 / 0.45
+    static func wakeups(_ perSecond: Double) -> String {
+        if perSecond <= 0 { return "0" }
+        if perSecond >= 100 { return String(format: "%.0f", perSecond) }
+        if perSecond >= 10 { return String(format: "%.1f", perSecond) }
+        return String(format: "%.2f", perSecond)
+    }
+
     /// 纵轴上限：不小于该值的 1 / 2 / 5 × 10ⁿ（曲线不会被削顶，也不至于
     /// 压成一条线）。阈值必须卡在档位本身上——写成 <3 取 2 的话，25 会取到 20
     static func niceScale(_ value: Double) -> Double {
@@ -143,9 +178,10 @@ private enum MonitorCenterTint {
 
 // MARK: - 页面
 
-/// 监控维护中心的「监控中心」页：全量进程表（CPU / 内存 / 网络 / 磁盘四个视角）
-/// + 底部系统实时图。按活动监视器的功能面做；读数的来源与权限边界见
-/// ProcessDetailReader，采样只在页可见时进行（MonitorCenterStore）
+/// 监控维护中心的「监控中心」页：全量进程表（CPU / 内存 / 能耗 / 磁盘 / 网络
+/// 五个视角）+ 底部系统实时图。按活动监视器的功能面做；读数的来源与权限
+/// 边界见 ProcessDetailReader，采样只在页可见时进行（MonitorCenterStore）。
+/// 铺满主区并顶对齐：主区是 ZStack，默认居中会把内容推到窗口中间
 struct MonitorCenterView: View {
     @ObservedObject var store: MonitorCenterStore
 
@@ -155,7 +191,8 @@ struct MonitorCenterView: View {
             MonitorProcessTable(store: store)
             MonitorSystemStrip(store: store)
         }
-        .padding(.top, 6)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -265,6 +302,9 @@ private struct MonitorProcessTable: View {
     @State private var selectedID: String?
     @State private var detailRow: ProcessRow?
 
+    /// 行高：比活动监视器略宽松，比原来的 26 紧凑——同样高度多显示几行
+    private let rowHeight: CGFloat = 22
+
     private var columns: [MonitorColumn] { MonitorColumn.columns(for: store.tab) }
 
     var body: some View {
@@ -277,6 +317,7 @@ private struct MonitorProcessTable: View {
                 list
             }
         }
+        .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(CMM.cardBorder))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -315,7 +356,7 @@ private struct MonitorProcessTable: View {
         }
         // 与行对齐：行是 4（外）+ 14（内）的左右留白
         .padding(.horizontal, 18)
-        .frame(height: 28)
+        .frame(height: 26)
     }
 
     // MARK: 行
@@ -330,6 +371,7 @@ private struct MonitorProcessTable: View {
                         row: row, columns: columns, peakMemory: peakMemory,
                         hovered: hoveredID == row.id, selected: selectedID == row.id
                     )
+                    .frame(height: rowHeight)
                     .background(index.isMultiple(of: 2) ? Color.white.opacity(0.025) : Color.clear)
                     .contentShape(Rectangle())
                     .onTapGesture { selectedID = selectedID == row.id ? nil : row.id }
@@ -373,7 +415,7 @@ private struct MonitorProcessTable: View {
                     .font(.system(size: 12))
                     .foregroundStyle(CMM.textSub)
             }
-            .frame(maxWidth: .infinity, minHeight: 200)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -386,7 +428,7 @@ private struct MonitorProcessTable: View {
                     .font(.system(size: 12))
                     .foregroundStyle(CMM.textSub)
             }
-            .frame(maxWidth: .infinity, minHeight: 200)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -405,7 +447,7 @@ private struct MonitorProcessRow: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 26)
+        .frame(maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(selected ? Color.white.opacity(0.17) : (hovered ? Color.white.opacity(0.10) : Color.clear))
@@ -438,6 +480,12 @@ private struct MonitorProcessRow: View {
             text(MonitorCenterFormat.cpuTime(row.entry.cpuSeconds))
         case .threads:
             text(row.threads.map(String.init) ?? MonitorCenterFormat.unavailable, dim: row.threads == nil)
+        case .power:
+            text(row.powerMilliwatts.map(MonitorCenterFormat.power) ?? MonitorCenterFormat.unavailable, dim: row.powerMilliwatts == nil)
+        case .energy:
+            text(row.energyJoules.map(MonitorCenterFormat.energy) ?? MonitorCenterFormat.unavailable, dim: row.energyJoules == nil)
+        case .wakeups:
+            text(row.wakeupsPerSec.map(MonitorCenterFormat.wakeups) ?? MonitorCenterFormat.unavailable, dim: row.wakeupsPerSec == nil)
         case .pid:
             text(String(row.entry.mainPID))
         case .user:
@@ -497,7 +545,7 @@ private struct MonitorProcessRow: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .frame(height: 16)
+        .frame(height: 15)
     }
 
     private func text(_ value: String, dim: Bool = false) -> some View {
@@ -527,6 +575,9 @@ private struct MonitorProcessRow: View {
         if let threads = row.threads {
             parts.append("线程 \(threads)")
         }
+        if let power = row.powerMilliwatts {
+            parts.append("功率 \(MonitorCenterFormat.power(power))")
+        }
         return parts.joined(separator: "，")
     }
 }
@@ -543,41 +594,65 @@ private extension View {
 
 // MARK: - 底部：系统实时图 + 读数
 
+/// 一行高的统计条：标题与副题 | 曲线 | 2×2 读数。压到 84pt，高度让给进程表
 private struct MonitorSystemStrip: View {
     @ObservedObject var store: MonitorCenterStore
 
+    private struct Stat {
+        var value: String
+        var label: String
+        var color: Color
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Text(subtitle)
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(subtitleColor)
-                }
-                MonitorSystemGraph(tab: store.tab, series: store.series, liveStart: store.liveStart)
-                    .frame(height: 60)
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(subtitle)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(subtitleColor)
+                    .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
-            HStack(spacing: 22) {
+            .frame(width: 160, alignment: .leading)
+            MonitorSystemGraph(
+                tab: store.tab, series: store.series, liveStart: store.liveStart,
+                scale: scale, scaleLabel: scaleLabel
+            )
+            LazyVGrid(
+                columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
+                alignment: .leading,
+                spacing: 8
+            ) {
+                let stats = self.stats
                 ForEach(stats.indices, id: \.self) { index in
-                    bigStat(stats[index].value, stats[index].label, stats[index].color)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(stats[index].value)
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(stats[index].color)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text(stats[index].label)
+                            .font(.system(size: 10))
+                            .foregroundStyle(CMM.textSub)
+                            .lineLimit(1)
+                    }
                 }
             }
-            .fixedSize()
+            .frame(width: 220)
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(CMM.cardBorder))
-        .frame(height: 112)
+        .frame(height: 84)
     }
 
     private var title: String {
         switch store.tab {
         case .cpu: return "CPU 负载"
-        case .memory: return "内存压力"
+        case .memory: return "内存用量"
+        case .energy: return "GPU 利用率"
         case .network: return "网络吞吐"
         case .disk: return "磁盘活动"
         }
@@ -604,7 +679,10 @@ private struct MonitorSystemStrip: View {
             case 2: pressure = "警告"
             default: pressure = "正常"
             }
-            return "压力\(pressure) · 已用 \(formatBytes(snapshot.memoryUsed))"
+            return "共 \(formatBytes(snapshot.memoryTotal)) · 压力\(pressure)"
+        case .energy:
+            let gpu = store.stats.gpu
+            return "渲染 \(percent(gpu?.renderer ?? 0))% · 分块 \(percent(gpu?.tiler ?? 0))%"
         case .network:
             return "↓ \(MonitorCenterFormat.rate(snapshot.networkDownBytesPerSec))  ↑ \(MonitorCenterFormat.rate(snapshot.networkUpBytesPerSec))"
         case .disk:
@@ -612,34 +690,72 @@ private struct MonitorSystemStrip: View {
         }
     }
 
-    private var stats: [(value: String, label: String, color: Color)] {
+    /// 纵轴上限：比例尺类固定 1，速率类按窗口内的峰值取整档
+    private var scale: Double {
+        let live = store.series.dropFirst(store.liveStart)
+        switch store.tab {
+        case .cpu, .memory, .energy: return 1
+        case .network: return MonitorCenterFormat.niceScale(store.series.map { max($0.netDown, $0.netUp) }.max() ?? 1)
+        case .disk: return MonitorCenterFormat.niceScale(live.map { max($0.diskRead, $0.diskWrite) }.max() ?? 1)
+        }
+    }
+
+    private var scaleLabel: String {
+        switch store.tab {
+        case .cpu, .energy: return "100%"
+        case .memory: return formatBytes(store.stats.snapshot.memoryTotal)
+        case .network, .disk: return MonitorCenterFormat.rate(scale)
+        }
+    }
+
+    private var stats: [Stat] {
         let snapshot = store.stats.snapshot
         switch store.tab {
         case .cpu:
             let idle = max(0, 100 - percent(snapshot.cpuUserUsage) - percent(snapshot.cpuSystemUsage))
             return [
-                ("\(idle)%", "空闲", CMM.green),
-                (store.stats.gpu.map { "\(Int(($0 * 100).rounded()))%" } ?? MonitorCenterFormat.unavailable, "GPU", MonitorCenterTint.violet),
-                ("\(store.stats.processCount)", "进程 · 线程 \(store.stats.threadCount)", CMM.accent),
+                Stat(value: "\(idle)%", label: "空闲", color: CMM.green),
+                Stat(value: gpuPercent, label: "GPU", color: MonitorCenterTint.violet),
+                Stat(value: "\(store.stats.processCount)", label: "进程", color: CMM.accent),
+                Stat(value: "\(store.stats.threadCount)", label: "线程", color: CMM.accent),
             ]
         case .memory:
+            // 可用 = 总量 − 已用（已用的口径是总量减去空闲 / 推测 / 不活跃页，
+            // 剩下的都能被新分配直接拿来用）
             return [
-                (formatBytes(snapshot.memoryUsed), "已使用 · 共 \(formatBytes(snapshot.memoryTotal))", CMM.accent),
-                (formatBytes(snapshot.memoryCompressed), "已压缩", MonitorCenterTint.violet),
-                (formatBytes(snapshot.swapUsed), "交换", CMM.green),
+                Stat(value: formatBytes(snapshot.memoryUsed), label: "已使用", color: CMM.accent),
+                Stat(value: formatBytes(max(0, snapshot.memoryTotal - snapshot.memoryUsed)), label: "可用", color: CMM.green),
+                Stat(value: formatBytes(snapshot.memoryCompressed), label: "已压缩", color: MonitorCenterTint.violet),
+                Stat(value: formatBytes(snapshot.swapUsed), label: "交换", color: CMM.textSub),
+            ]
+        case .energy:
+            let gpu = store.stats.gpu
+            return [
+                Stat(value: gpuPercent, label: "整体利用", color: MonitorCenterTint.violet),
+                Stat(value: gpu?.memoryInUse.map { formatBytes(Int64($0)) } ?? MonitorCenterFormat.unavailable, label: "显存占用", color: CMM.accent),
+                Stat(value: gpu?.memoryAllocated.map { formatBytes(Int64($0)) } ?? MonitorCenterFormat.unavailable, label: "显存分配", color: CMM.textSub),
+                Stat(value: MonitorCenterFormat.power(store.stats.powerMilliwatts), label: "进程功率", color: MonitorCenterTint.warm),
             ]
         case .network:
+            let active = store.rows.filter { ($0.netInPerSec ?? 0) > 0 || ($0.netOutPerSec ?? 0) > 0 }.count
             return [
-                (MonitorCenterFormat.rate(snapshot.networkDownBytesPerSec), "下行", CMM.green),
-                (MonitorCenterFormat.rate(snapshot.networkUpBytesPerSec), "上行", MonitorCenterTint.warm),
+                Stat(value: MonitorCenterFormat.rate(snapshot.networkDownBytesPerSec), label: "下行", color: CMM.green),
+                Stat(value: MonitorCenterFormat.rate(snapshot.networkUpBytesPerSec), label: "上行", color: MonitorCenterTint.warm),
+                Stat(value: "\(active)", label: "收发中的进程", color: CMM.accent),
             ]
         case .disk:
+            let active = store.rows.filter { ($0.diskReadPerSec ?? 0) > 0 || ($0.diskWritePerSec ?? 0) > 0 }.count
             return [
-                (diskRate(\.diskRead), "读取", MonitorCenterTint.cool),
-                (diskRate(\.diskWrite), "写入", MonitorCenterTint.warm),
-                (formatBytes(snapshot.diskFree), "启动卷可用", CMM.accent),
+                Stat(value: diskRate(\.diskRead), label: "读取", color: MonitorCenterTint.cool),
+                Stat(value: diskRate(\.diskWrite), label: "写入", color: MonitorCenterTint.warm),
+                Stat(value: "\(active)", label: "读写中的进程", color: CMM.accent),
+                Stat(value: formatBytes(snapshot.diskFree), label: "启动卷可用", color: CMM.accent),
             ]
         }
+    }
+
+    private var gpuPercent: String {
+        store.stats.gpu.map { "\(Int(($0.utilization * 100).rounded()))%" } ?? MonitorCenterFormat.unavailable
     }
 
     private func percent(_ fraction: Double) -> Int {
@@ -652,12 +768,16 @@ private struct MonitorSystemStrip: View {
     }
 }
 
-/// 底部曲线：随视角切换内容（CPU / 内存是分层面积，网络 / 磁盘是速率线）
+/// 底部曲线：随视角切换内容（CPU / 内存 / GPU 是面积，网络 / 磁盘是速率线）
 private struct MonitorSystemGraph: View {
     let tab: MonitorCenterStore.Tab
     let series: [MonitorSeriesPoint]
-    /// 现采的第一个点在这段曲线里的下标。磁盘活动没有历史可补，只画现采的这一段
+    /// 现采的第一个点在这段曲线里的下标。磁盘活动与 GPU 没有历史可补，
+    /// 只画现采的这一段
     let liveStart: Int
+    /// 纵轴上限：比例尺类为 1（值 0–1），速率类为字节/秒
+    let scale: Double
+    let scaleLabel: String
 
     var body: some View {
         Canvas { context, size in
@@ -669,7 +789,8 @@ private struct MonitorSystemGraph: View {
             }
             guard series.count > 1 else { return }
             let step = size.width / CGFloat(series.count - 1)
-            let start = tab == .disk ? min(max(0, liveStart), series.count - 1) : 0
+            let liveOnly = tab == .disk || tab == .energy
+            let start = liveOnly ? min(max(0, liveStart), series.count - 1) : 0
             guard series.count - start > 1 else { return }
 
             // value 把一个点归一到 0–1
@@ -712,18 +833,27 @@ private struct MonitorSystemGraph: View {
                 context.stroke(used, with: .color(CMM.accent), lineWidth: 1.2)
                 context.fill(area(wired), with: .color(MonitorCenterTint.warm.opacity(0.55)))
                 context.stroke(wired, with: .color(MonitorCenterTint.warm), lineWidth: 1.2)
+            case .energy:
+                let line = curve { $0.gpu }
+                context.fill(area(line), with: .color(MonitorCenterTint.violet.opacity(0.30)))
+                context.stroke(line, with: .color(MonitorCenterTint.violet), lineWidth: 1.2)
             case .network:
-                let scale = MonitorCenterFormat.niceScale(series.map { max($0.netDown, $0.netUp) }.max() ?? 1)
                 let down = curve { $0.netDown / scale }
                 let up = curve { $0.netUp / scale }
                 context.fill(area(down), with: .color(CMM.green.opacity(0.25)))
                 context.stroke(down, with: .color(CMM.green), lineWidth: 1.2)
                 context.stroke(up, with: .color(MonitorCenterTint.warm), lineWidth: 1.2)
             case .disk:
-                let scale = MonitorCenterFormat.niceScale(series[start...].map { max($0.diskRead, $0.diskWrite) }.max() ?? 1)
                 context.stroke(curve { $0.diskRead / scale }, with: .color(MonitorCenterTint.cool), lineWidth: 1.2)
                 context.stroke(curve { $0.diskWrite / scale }, with: .color(MonitorCenterTint.warm), lineWidth: 1.2)
             }
+        }
+        // 纵轴刻度：比例尺类是 100% / 总量，速率类是取整后的峰值档
+        .overlay(alignment: .topTrailing) {
+            Text(scaleLabel)
+                .font(.system(size: 9).monospacedDigit())
+                .foregroundStyle(CMM.textDim)
+                .padding(.trailing, 2)
         }
         .accessibilityHidden(true)
     }
@@ -773,6 +903,8 @@ private struct MonitorProcessDetail: View {
                 field("线程", row.threads.map(String.init) ?? MonitorCenterFormat.unavailable)
                 field("CPU 时间", MonitorCenterFormat.cpuTime(row.entry.cpuSeconds))
                 field("内存", memoryText)
+                field("功率", powerText)
+                field("唤醒", row.wakeupsPerSec.map { "\(MonitorCenterFormat.wakeups($0))/秒" } ?? MonitorCenterFormat.unavailable)
                 field("磁盘", pair(row.diskReadBytes.map(Int64.init), row.diskWriteBytes.map(Int64.init), "读", "写"))
                 field("网络", pair(row.netReceived, row.netSent, "收", "发"))
             }
@@ -819,6 +951,14 @@ private struct MonitorProcessDetail: View {
         guard totalMemory > 0 else { return formatBytes(row.entry.memoryBytes) }
         let share = Double(row.entry.memoryBytes) / Double(totalMemory) * 100
         return "\(formatBytes(row.entry.memoryBytes))（\(String(format: "%.1f", share))%）"
+    }
+
+    /// 当前功率 + 启动以来累计；别的用户的进程读不到
+    private var powerText: String {
+        guard let power = row.powerMilliwatts, let energy = row.energyJoules else {
+            return MonitorCenterFormat.unavailable
+        }
+        return "\(MonitorCenterFormat.power(power)) · 累计 \(MonitorCenterFormat.energy(energy))"
     }
 
     /// 「读 X · 写 Y」这样的两项合计；读不到（别的用户的进程）只给占位

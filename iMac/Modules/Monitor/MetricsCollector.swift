@@ -96,7 +96,7 @@ enum MetricsTier: Int {
     case metrics
     /// + 4s 进程榜（面板的 Top 列表）
     case processes
-    /// + 全量进程与附加读数（监控中心：线程 / 用户 / 磁盘）
+    /// + 全量进程与附加读数（监控中心：线程 / 用户 / 磁盘 / 能耗 / 唤醒）
     case detail
 }
 
@@ -150,10 +150,10 @@ final class MetricsCollector: ObservableObject {
     /// 与实际瞬时占用差一个量级）
     private var lastProcCPU: [Int32: Double] = [:]
     private var lastProcTime: Date?
-    /// 每进程累计磁盘读写的基线（pid → 字节），与配套时间戳——速率用差分算。
-    /// 只在 detail 轮次（监控中心可见）前进
-    private var lastDiskBytes: [Int32: ProcessDiskBytes] = [:]
-    private var lastDiskTime: Date?
+    /// 每进程累计用量（磁盘 / 能耗 / 唤醒）的基线（pid → 用量），与配套时间戳——
+    /// 速率用差分算。只在 detail 轮次（监控中心可见）前进
+    private var lastUsage: [Int32: ProcessUsage] = [:]
+    private var lastUsageTime: Date?
     /// 模块是否处于启用状态（start 置位，shutdown 清零）
     private var isRunning = false
 
@@ -427,8 +427,8 @@ final class MetricsCollector: ObservableObject {
         // 只服务面板/监控中心的进程列表，后台空跑没有收益
         let wantsProcesses = includeProcesses && needsProcesses
         let wantsDetail = wantsProcesses && needsDetail
-        let diskBaseline = lastDiskBytes
-        let diskElapsed = lastDiskTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
+        let usageBaseline = lastUsage
+        let usageElapsed = lastUsageTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
         Task.detached(priority: .utility) {
             let result = Self.takeSnapshot(baseline: baseline)
             let processSample = wantsProcesses
@@ -436,8 +436,8 @@ final class MetricsCollector: ObservableObject {
                     cpuBaseline: procBaseline,
                     elapsed: procElapsed,
                     detail: wantsDetail,
-                    diskBaseline: diskBaseline,
-                    diskElapsed: diskElapsed
+                    usageBaseline: usageBaseline,
+                    usageElapsed: usageElapsed
                 )
                 : nil
             await MainActor.run { [weak self] in
@@ -465,9 +465,9 @@ final class MetricsCollector: ObservableObject {
                     if processes != self.topProcesses {
                         self.topProcesses = processes
                     }
-                    if let extras = sample.extras, let diskNow = sample.diskBytes {
-                        self.lastDiskBytes = diskNow
-                        self.lastDiskTime = Date()
+                    if let extras = sample.extras, let usageNow = sample.usage {
+                        self.lastUsage = usageNow
+                        self.lastUsageTime = Date()
                         let census = ProcessCensus(groups: sample.groups, extras: extras)
                         if census != self.census {
                             self.census = census
@@ -765,10 +765,10 @@ final class MetricsCollector: ObservableObject {
     struct ProcessSample {
         var groups: [ProcessEntry]
         var cpuBaseline: [Int32: Double]
-        /// 线程 / 用户 / 磁盘（按进程组），只在 detail 轮次有值
+        /// 线程 / 用户 / 磁盘 / 能耗 / 唤醒（按进程组），只在 detail 轮次有值
         var extras: [String: ProcessExtras]?
-        /// 新的每 pid 磁盘累计基线，只在 detail 轮次有值
-        var diskBytes: [Int32: ProcessDiskBytes]?
+        /// 新的每 pid 累计用量基线，只在 detail 轮次有值
+        var usage: [Int32: ProcessUsage]?
     }
 
     /// ps 全量采样 → 按"程序"分组（App bundle 路径 / 可执行路径）合并：
@@ -788,10 +788,10 @@ final class MetricsCollector: ObservableObject {
         cpuBaseline: [Int32: Double],
         elapsed: Double,
         detail: Bool,
-        diskBaseline: [Int32: ProcessDiskBytes],
-        diskElapsed: Double
+        usageBaseline: [Int32: ProcessUsage],
+        usageElapsed: Double
     ) -> ProcessSample {
-        let empty = ProcessSample(groups: [], cpuBaseline: cpuBaseline, extras: nil, diskBytes: nil)
+        let empty = ProcessSample(groups: [], cpuBaseline: cpuBaseline, extras: nil, usage: nil)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         // cputime = 进程累计 CPU 时间（[[dd-]hh:]mm:ss.cc）——差分用；
@@ -930,12 +930,13 @@ final class MetricsCollector: ObservableObject {
             )
         }
         guard detail else {
-            return ProcessSample(groups: localized, cpuBaseline: newCPU, extras: nil, diskBytes: nil)
+            return ProcessSample(groups: localized, cpuBaseline: newCPU, extras: nil, usage: nil)
         }
 
-        // 附加读数：线程数（ps -M，root 进程也在内）+ 磁盘读写（本用户进程）
+        // 附加读数：线程数（ps -M，root 进程也在内）+ 累计用量（本用户进程：
+        // 磁盘 / 能耗 / 唤醒，速率按两轮差分）
         let threadCounts = ProcessDetailReader.threadCounts()
-        let diskNow = ProcessDetailReader.diskBytes(pids: rows.map(\.pid))
+        let usageNow = ProcessDetailReader.usage(pids: rows.map(\.pid))
         var users: [Int32: String] = [:]
         for row in rows { users[row.pid] = row.user }
         var extras: [String: ProcessExtras] = [:]
@@ -947,35 +948,49 @@ final class MetricsCollector: ObservableObject {
             var writePerSecond = 0.0
             var readTotal: UInt64 = 0
             var writtenTotal: UInt64 = 0
-            var diskKnown = false
+            var power = 0.0
+            var energy: UInt64 = 0
+            var wakeupsPerSecond = 0.0
+            var usageKnown = false
             for pid in entry.pids {
                 if let count = threadCounts[pid] {
                     threads += count
                     threadsKnown = true
                 }
-                if let disk = diskNow[pid] {
-                    diskKnown = true
-                    readTotal += disk.read
-                    writtenTotal += disk.written
+                if let usage = usageNow[pid] {
+                    usageKnown = true
+                    readTotal += usage.disk.read
+                    writtenTotal += usage.disk.written
+                    energy += usage.energyNanoJoules
                     // 速率只在两轮都见得到的 pid 上有；首轮与新进程先记 0
-                    if diskElapsed > 0, let base = diskBaseline[pid] {
-                        readPerSecond += disk.read >= base.read
-                            ? Double(disk.read - base.read) / diskElapsed : 0
-                        writePerSecond += disk.written >= base.written
-                            ? Double(disk.written - base.written) / diskElapsed : 0
+                    if usageElapsed > 0, let base = usageBaseline[pid] {
+                        readPerSecond += usage.disk.read >= base.disk.read
+                            ? Double(usage.disk.read - base.disk.read) / usageElapsed : 0
+                        writePerSecond += usage.disk.written >= base.disk.written
+                            ? Double(usage.disk.written - base.disk.written) / usageElapsed : 0
+                        // 纳焦 / 秒 = 纳瓦 → 毫瓦
+                        if usage.energyNanoJoules >= base.energyNanoJoules {
+                            power += Double(usage.energyNanoJoules - base.energyNanoJoules) / usageElapsed / 1e6
+                        }
+                        if usage.wakeups >= base.wakeups {
+                            wakeupsPerSecond += Double(usage.wakeups - base.wakeups) / usageElapsed
+                        }
                     }
                 }
             }
             extras[entry.appKey] = ProcessExtras(
                 threads: threadsKnown ? threads : nil,
                 user: users[entry.mainPID] ?? "",
-                diskReadPerSec: diskKnown ? readPerSecond : nil,
-                diskWritePerSec: diskKnown ? writePerSecond : nil,
-                diskReadBytes: diskKnown ? readTotal : nil,
-                diskWriteBytes: diskKnown ? writtenTotal : nil
+                diskReadPerSec: usageKnown ? readPerSecond : nil,
+                diskWritePerSec: usageKnown ? writePerSecond : nil,
+                diskReadBytes: usageKnown ? readTotal : nil,
+                diskWriteBytes: usageKnown ? writtenTotal : nil,
+                powerMilliwatts: usageKnown ? power : nil,
+                energyJoules: usageKnown ? Double(energy) / 1e9 : nil,
+                wakeupsPerSec: usageKnown ? wakeupsPerSecond : nil
             )
         }
-        return ProcessSample(groups: localized, cpuBaseline: newCPU, extras: extras, diskBytes: diskNow)
+        return ProcessSample(groups: localized, cpuBaseline: newCPU, extras: extras, usage: usageNow)
     }
 
     /// 数据源截断：CPU 前 80 ∪ 内存前 80（排行都够用，数组有界）

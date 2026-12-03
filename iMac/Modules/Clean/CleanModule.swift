@@ -88,7 +88,7 @@ final class CleanModule: AppModule {
             CommandRegistry.Command(
                 id: "clean.monitorCenter",
                 title: "监控中心",
-                subtitle: "进程 · CPU · 内存 · 网络 · 磁盘",
+                subtitle: "进程 · CPU · 内存 · 能耗 · 磁盘 · 网络",
                 symbolName: "waveform.path.ecg",
                 keywords: ["monitor", "process", "jkzx", "监控中心", "进程", "活动监视器"]
             ) { [weak self] in
@@ -123,7 +123,8 @@ final class CleanModule: AppModule {
         // （走一遍「点提醒通知进来」的同一条路径，不发通知）/
         // clean-debugpage（按侧栏顺序翻到下一页——验证并入的各页在真实进程里
         // 能渲染、采样随页启停）/ clean-debugtab（监控中心页切到下一个视角）/
-        // clean-debugsnapshot（截窗口真实画面到 -clean.debugSnapshotPath）
+        // clean-debugsnapshot（截窗口真实画面到 -clean.debugSnapshotPath）/
+        // clean-debugcmdq（向窗口投一个合成的 ⌘Q 键等效事件——验证只关窗不退出）
         for (id, title, action) in [
             ("clean.debugclose", "清理窗口自检·关窗", { [weak self] in self?.scanWindow?.close() }),
             ("clean.debugstate", "清理窗口自检·状态", { [weak self] in self?.debugLogState() }),
@@ -131,6 +132,7 @@ final class CleanModule: AppModule {
             ("clean.debugpage", "清理窗口自检·翻页", { [weak self] in self?.debugAdvancePage() }),
             ("clean.debugtab", "清理窗口自检·监控中心视角", { [weak self] in self?.debugAdvanceTab() }),
             ("clean.debugsnapshot", "清理窗口自检·截图", { [weak self] in self?.debugSnapshot() }),
+            ("clean.debugcmdq", "清理窗口自检·⌘Q", { [weak self] in self?.debugCommandQ() }),
         ] {
             CommandRegistry.shared.register(
                 CommandRegistry.Command(
@@ -325,7 +327,7 @@ final class CleanModule: AppModule {
         router.page = all[(index + 1) % all.count]
     }
 
-    /// 监控中心页：视角按 CPU → 内存 → 网络 → 磁盘 循环（没停在那一页则先翻过去）
+    /// 监控中心页：视角按 CPU → 内存 → 能耗 → 网络 → 磁盘 循环（没停在那一页则先翻过去）
     private func debugAdvanceTab() {
         if router.page != .monitorCenter {
             router.page = .monitorCenter
@@ -334,6 +336,22 @@ final class CleanModule: AppModule {
         let all = MonitorCenterStore.Tab.allCases
         let index = all.firstIndex(of: monitorCenter.tab) ?? 0
         monitorCenter.selectTab(all[(index + 1) % all.count])
+    }
+
+    /// 向窗口投一个合成的 ⌘Q 键等效事件，走的就是 performKeyEquivalent 那条
+    /// 分发路径（不经系统事件、不需要辅助功能权限）。窗口没接住的话只会
+    /// 落到 super（返回 false），不会真把 app 退掉
+    private func debugCommandQ() {
+        guard let window = scanWindow, window.isVisible,
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                isARepeat: false, keyCode: 12
+              )
+        else { return }
+        let handled = window.performKeyEquivalent(with: event)
+        Self.debugNote("[clean-debug] cmdq handled=\(handled ? 1 : 0) visibleAfter=\(window.isVisible ? 1 : 0)")
     }
 
     /// -clean.debugStateLog <路径> 指定文件时同时追加到文件
@@ -429,7 +447,7 @@ final class CleanModule: AppModule {
             router.scanRequest = CleanWindowRouter.ScanRequest()
         }
         if scanWindow == nil {
-            let window = NSWindow(
+            let window = CleanCenterWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
@@ -512,13 +530,16 @@ final class CleanModule: AppModule {
     private func updateFastSampling() {
         let visible = scanWindow?.isVisible ?? false
         let want = visible ? Self.samplingNeed(for: router.page) : .none
-        monitorCenter.setActive(visible && router.page == .monitorCenter)
-        guard want != fastSampling else { return }
-        releaseFastSampling()
-        fastSampling = want
-        if want == .metrics {
-            MetricsCollector.shared.addConsumer(.metrics)
+        if want != fastSampling {
+            releaseFastSampling()
+            fastSampling = want
+            if want == .metrics {
+                MetricsCollector.shared.addConsumer(.metrics)
+            }
         }
+        // 必须放在 releaseFastSampling 之后：它会把监控中心一并归还。曾经写在
+        // 前面，从仪表盘翻过来时刚激活就被撤掉，进程表一直停在「正在读取」
+        monitorCenter.setActive(visible && router.page == .monitorCenter)
     }
 
     /// 关窗时直接归还（windowWillClose 时 isVisible 还是 true，不能走上面的判断）
@@ -575,6 +596,20 @@ final class CleanModule: AppModule {
             }
             completion?(result?.deletedCount ?? 0)
         }
+    }
+}
+
+/// 监控维护中心的窗口：⌘Q 只关这一个窗口，不退出 iMac（与贴图面板同一语义）。
+/// 这里是用户停留最久的窗口，按 ⌘Q 多半是想「关掉它」——而退出会带走整条
+/// 菜单栏（含终端抽屉）。真正退出走托盘菜单，或焦点不在这个窗口时按 ⌘Q
+private final class CleanCenterWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if modifiers == .command, event.keyCode == 12 { // VK_ANSI_Q
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 
