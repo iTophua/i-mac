@@ -43,6 +43,15 @@ final class MenuBarCoordinator: NSObject {
                 keywords: ["debug", "设置自检"]
             ) { SettingsWindowController.shared.window?.close() }
         )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "menu.debugdump",
+                title: "托盘菜单自检·结构",
+                subtitle: "应用 · 开发自测",
+                symbolName: "list.bullet.indent",
+                keywords: ["debug", "托盘菜单自检"]
+            ) { [weak self] in self?.debugDumpMenu() }
+        )
         #endif
 
         installMainMenu()
@@ -242,10 +251,19 @@ final class MenuBarCoordinator: NSObject {
             menu.addItem(.separator())
         }
 
-        // 已启用模块的菜单项
-        let moduleItems = ModuleRegistry.shared.activeMenuItems
-        if !moduleItems.isEmpty {
-            for item in moduleItems {
+        // 已启用模块：每个模块一个子菜单（模块名做标题），各模块的入口不混在一起
+        let groups = ModuleRegistry.shared.activeMenuGroups
+        if !groups.isEmpty {
+            for group in groups {
+                let item = NSMenuItem(title: group.module.displayName, action: nil, keyEquivalent: "")
+                // 子菜单各有自己的 autoenablesItems（默认 true）：外层关掉不会
+                // 带到子菜单，模块项的 target 会被自动校验拦掉、显示成灰色
+                let submenu = NSMenu(title: group.module.displayName)
+                submenu.autoenablesItems = false
+                for entry in group.items {
+                    submenu.addItem(entry)
+                }
+                item.submenu = submenu
                 menu.addItem(item)
             }
             menu.addItem(.separator())
@@ -277,6 +295,32 @@ final class MenuBarCoordinator: NSObject {
     }
 
     // MARK: - 动作
+
+    #if DEBUG
+    /// 把托盘右键菜单的结构写进 -menu.debugDumpLog <路径>（不弹出菜单）：
+    /// 顶层项逐行，子菜单项缩进，带启用状态——验证按模块分组用
+    private func debugDumpMenu() {
+        buildMenu(into: menu)
+        var lines: [String] = []
+        for item in menu.items {
+            if item.isSeparatorItem {
+                lines.append("---")
+                continue
+            }
+            lines.append("[\(item.isEnabled ? "on" : "off")] \(item.title)")
+            for sub in item.submenu?.items ?? [] where !sub.isSeparatorItem {
+                lines.append("    [\(sub.isEnabled ? "on" : "off")] \(sub.title)")
+            }
+        }
+        let text = "[menu-debug]\n" + lines.joined(separator: "\n")
+        NSLog("[iMac]%@", text)
+        if let path = UserDefaults.standard.string(forKey: "menu.debugDumpLog"),
+           let data = (text + "\n").data(using: .utf8) {
+            // 整份覆盖写：一次自检对应一份完整结构
+            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+    }
+    #endif
 
     @objc private func openSettings() {
         SettingsWindowController.shared.showWindow()

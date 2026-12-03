@@ -66,8 +66,14 @@ final class ModuleRegistry: ObservableObject {
         modules.first { $0.id == id }
     }
 
-    /// 菜单栏菜单用：所有已启用模块的菜单项
-    var activeMenuItems: [NSMenuItem] {
-        modules.filter { isEnabled($0.id) }.flatMap { $0.menuItems() }
+    /// 菜单栏右键菜单用：已启用模块按模块分组的菜单项（模块 → 它的菜单项），
+    /// 没有菜单项的模块不出现。menuItems() 每个模块只调一次——清理模块靠
+    /// 这一次调用顺带节流刷新废纸篓大小
+    var activeMenuGroups: [(module: AppModule, items: [NSMenuItem])] {
+        modules.compactMap { module in
+            guard isEnabled(module.id) else { return nil }
+            let items = module.menuItems()
+            return items.isEmpty ? nil : (module, items)
+        }
     }
 }
