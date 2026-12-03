@@ -89,6 +89,17 @@ struct ProcessEntry: Identifiable, Hashable {
     }
 }
 
+/// 消费者要哪一档的数据（MetricsCollector.addConsumer）。归还必须与持有时
+/// 用同一档配对，否则对应档的计数会越还越多
+enum MetricsTier: Int {
+    /// 只要 2s 系统指标（仪表盘：看曲线，不看进程）
+    case metrics
+    /// + 4s 进程榜（面板的 Top 列表）
+    case processes
+    /// + 全量进程与附加读数（监控中心：线程 / 用户 / 磁盘）
+    case detail
+}
+
 /// 统一指标采集调度器：面板可见 2s / 后台 15s / 停用即停（性能需求 7.6）。
 @MainActor
 final class MetricsCollector: ObservableObject {
@@ -96,6 +107,8 @@ final class MetricsCollector: ObservableObject {
 
     @Published private(set) var latest = MetricsSnapshot()
     @Published private(set) var topProcesses: [ProcessEntry] = []
+    /// 全量进程 + 附加读数（监控中心用）：只在有 detail 消费者时更新
+    @Published private(set) var census = ProcessCensus.empty
     /// 历史环形缓冲（约 24h @10s 间隔 + 后台 15s 混合，保留 8640 点）
     private(set) var history: [MetricsSnapshot] = []
     /// 与 history 平行的时间轴（供压力图时间刻度）
@@ -104,9 +117,9 @@ final class MetricsCollector: ObservableObject {
 
     /// UI 可见性引用计数（面板/子面板打开 +1，关闭 -1）
     private var visibleConsumerCount = 0
-    /// 其中需要进程榜的消费者数。仪表盘这类只看系统指标的页不计入：
-    /// ps 全量扫描一次 fork ≈ 90ms CPU，只有真要看进程榜的视图才花这笔
-    private var processConsumerCount = 0
+    /// 各档的消费者数（下标是 MetricsTier.rawValue）。ps 全量扫描一次
+    /// fork ≈ 90ms CPU：仪表盘这类只看系统指标的页不计入进程榜
+    private var tierCounts = [Int](repeating: 0, count: 3)
     private var timer: Timer?
     private var backgroundTimer: Timer?
     /// 前台 2s 定时器的跳数：奇数跳才采进程榜（进程榜实际 4s 一轮）
@@ -137,6 +150,10 @@ final class MetricsCollector: ObservableObject {
     /// 与实际瞬时占用差一个量级）
     private var lastProcCPU: [Int32: Double] = [:]
     private var lastProcTime: Date?
+    /// 每进程累计磁盘读写的基线（pid → 字节），与配套时间戳——速率用差分算。
+    /// 只在 detail 轮次（监控中心可见）前进
+    private var lastDiskBytes: [Int32: ProcessDiskBytes] = [:]
+    private var lastDiskTime: Date?
     /// 模块是否处于启用状态（start 置位，shutdown 清零）
     private var isRunning = false
 
@@ -156,29 +173,31 @@ final class MetricsCollector: ObservableObject {
         ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 15
     }
 
-    /// includeProcesses=false：只要 2s 系统指标、不要进程榜的消费者（仪表盘）。
-    /// removeConsumer 必须用同一个值配对归还，否则进程榜的计数会越还越多
-    func addConsumer(includeProcesses: Bool = true) {
+    func addConsumer(_ tier: MetricsTier = .processes) {
         let becameVisible = visibleConsumerCount == 0
         visibleConsumerCount += 1
-        if includeProcesses { processConsumerCount += 1 }
+        tierCounts[tier.rawValue] += 1
         startForegroundSampling()
         // 后台模式已停采进程榜；首个消费者出现立即补一轮，
         // 面板打开即可见数据（否则要等 2s 定时器首跳）
         if becameVisible { sample() }
     }
 
-    func removeConsumer(includeProcesses: Bool = true) {
+    func removeConsumer(_ tier: MetricsTier = .processes) {
         visibleConsumerCount = max(0, visibleConsumerCount - 1)
-        if includeProcesses {
-            processConsumerCount = max(0, processConsumerCount - 1)
-        }
-        // 消费者全没了，进程榜计数不该还有残留（不对称归还的兜底）
+        tierCounts[tier.rawValue] = max(0, tierCounts[tier.rawValue] - 1)
+        // 消费者全没了，各档计数不该还有残留（不对称归还的兜底）
         if visibleConsumerCount == 0 {
-            processConsumerCount = 0
+            tierCounts = [0, 0, 0]
             stopForegroundSampling()
         }
     }
+
+    /// 有没有可见消费者要进程榜 / 全量进程
+    private var needsProcesses: Bool {
+        tierCounts[MetricsTier.processes.rawValue] + tierCounts[MetricsTier.detail.rawValue] > 0
+    }
+    private var needsDetail: Bool { tierCounts[MetricsTier.detail.rawValue] > 0 }
 
     private func startForegroundSampling() {
         guard timer == nil else { return }
@@ -406,17 +425,21 @@ final class MetricsCollector: ObservableObject {
         // 进程榜只在有需要它的可见消费者时采（前台 4s 模式，见 startForegroundSampling）：
         // 后台 15s 只保历史曲线与告警，快照全是轻量 syscall；ps 全量扫描
         // 只服务面板/监控中心的进程列表，后台空跑没有收益
-        let needsProcesses = includeProcesses && processConsumerCount > 0
+        let wantsProcesses = includeProcesses && needsProcesses
+        let wantsDetail = wantsProcesses && needsDetail
+        let diskBaseline = lastDiskBytes
+        let diskElapsed = lastDiskTime.map { max(1, Date().timeIntervalSince($0)) } ?? 0
         Task.detached(priority: .utility) {
             let result = Self.takeSnapshot(baseline: baseline)
-            var processes: [ProcessEntry] = []
-            var newProcCPU = procBaseline
-            if needsProcesses {
-                (processes, newProcCPU) = Self.fetchTopProcesses(
+            let processSample = wantsProcesses
+                ? Self.sampleProcesses(
                     cpuBaseline: procBaseline,
-                    elapsed: procElapsed
+                    elapsed: procElapsed,
+                    detail: wantsDetail,
+                    diskBaseline: diskBaseline,
+                    diskElapsed: diskElapsed
                 )
-            }
+                : nil
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.latest = result.snapshot
@@ -428,18 +451,27 @@ final class MetricsCollector: ObservableObject {
                 self.lastCoreIdles = result.newCoreIdles
                 self.lastNetBytes = result.newNet
                 self.lastSampleTime = Date()
-                self.lastProcCPU = newProcCPU
-                // lastProcTime 只在真实采过进程榜时前进：它是 cputime 基线
-                // 的配套时间戳，若后台（未采榜）也刷新，重开面板时 elapsed
-                // 只有几秒而 cputime 差是几小时 → 进程 CPU 算出天文数字
-                if needsProcesses {
+                if let sample = processSample {
+                    self.lastProcCPU = sample.cpuBaseline
+                    // lastProcTime 只在真实采过进程榜时前进：它是 cputime 基线
+                    // 的配套时间戳，若后台（未采榜）也刷新，重开面板时 elapsed
+                    // 只有几秒而 cputime 差是几小时 → 进程 CPU 算出天文数字
                     self.lastProcTime = Date()
                     // 榜单没变化就不触发 @Published（空闲机器上数值稳定，
                     // 少一次 objectWillChange 就少一整轮面板重算）。
                     // 只在真实采到进程榜的轮次发布：隔帧空采轮要是把空数组
                     // 发出去，列表每 4s 闪一次"暂无数据"
+                    let processes = Self.topEntries(sample.groups)
                     if processes != self.topProcesses {
                         self.topProcesses = processes
+                    }
+                    if let extras = sample.extras, let diskNow = sample.diskBytes {
+                        self.lastDiskBytes = diskNow
+                        self.lastDiskTime = Date()
+                        let census = ProcessCensus(groups: sample.groups, extras: extras)
+                        if census != self.census {
+                            self.census = census
+                        }
                     }
                 }
                 self.history.append(result.snapshot)
@@ -727,13 +759,23 @@ final class MetricsCollector: ObservableObject {
         }
     }
 
-    // MARK: - Top 进程（ps 累计 CPU 时间差分 + 同程序进程合并）
+    // MARK: - 进程采样（ps 累计 CPU 时间差分 + 同程序进程合并）
+
+    /// 一轮进程采样：全量进程组（未截断）+ CPU 基线；detail 轮次另带附加读数
+    struct ProcessSample {
+        var groups: [ProcessEntry]
+        var cpuBaseline: [Int32: Double]
+        /// 线程 / 用户 / 磁盘（按进程组），只在 detail 轮次有值
+        var extras: [String: ProcessExtras]?
+        /// 新的每 pid 磁盘累计基线，只在 detail 轮次有值
+        var diskBytes: [Int32: ProcessDiskBytes]?
+    }
 
     /// ps 全量采样 → 按"程序"分组（App bundle 路径 / 可执行路径）合并：
     /// Chrome 的十几个 Helper 合成一条"Google Chrome"。CPU 占用（单核
     /// 口径，同活动监视器：100% = 跑满 1 核）= 两次采样间每进程 cputime
     /// 增量 / 间隔——ps 的 pcpu 是生命周期平均，Chrome 空闲后仍显高。
-    /// 返回 (条目, 新的每 pid CPU 累计基线)
+    /// 返回全量进程组（面板的 Top 榜经 topEntries 截断，监控中心用全量）
     ///
     /// CPU 时间必须 shell 出 ps（fork ≈ 90ms，由采样端降频到 4s 摊薄）：
     /// 真实每进程 cputime 要读任务端口，/bin/ps 是 setuid root + 私有
@@ -742,20 +784,25 @@ final class MetricsCollector: ObservableObject {
     /// 增长（满核进程 2s 只涨 0.05s，实测）——榜单会几乎全 0。
     /// 中文进程名乱码（企业微信 → M-dM-<M^A…）的根因是 GUI 进程环境
     /// 没有 LC_CTYPE，ps 输出走 cat -v 式转义：给子进程显式注入即可。
-    nonisolated static func fetchTopProcesses(
+    nonisolated static func sampleProcesses(
         cpuBaseline: [Int32: Double],
-        elapsed: Double
-    ) -> ([ProcessEntry], [Int32: Double]) {
+        elapsed: Double,
+        detail: Bool,
+        diskBaseline: [Int32: ProcessDiskBytes],
+        diskElapsed: Double
+    ) -> ProcessSample {
+        let empty = ProcessSample(groups: [], cpuBaseline: cpuBaseline, extras: nil, diskBytes: nil)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        // cputime = 进程累计 CPU 时间（[[dd-]hh:]mm:ss.cc）——差分用
-        process.arguments = ["-axwwwxo", "pid,cputime,pmem,comm"]
+        // cputime = 进程累计 CPU 时间（[[dd-]hh:]mm:ss.cc）——差分用；
+        // rss = 常驻内存（KB），任务信息拿不到的 root 进程靠它兜底
+        process.arguments = ["-axwwwxo", "pid,user,cputime,pmem,rss,comm"]
         var environment = ProcessInfo.processInfo.environment
         environment["LC_CTYPE"] = "UTF-8"
         process.environment = environment
         guard let output = try? process.runAndWait(),
               !output.isEmpty
-        else { return ([], cpuBaseline) }
+        else { return empty }
 
         let physicalMemory = Double(ProcessInfo.processInfo.physicalMemory)
         struct Row {
@@ -763,6 +810,8 @@ final class MetricsCollector: ObservableObject {
             var cpuPercent: Double
             var cpuSeconds: Double
             var memoryBytes: Int64
+            var rssBytes: Int64?
+            var user: String
             var path: String
             var appKey: String
             var displayName: String
@@ -771,13 +820,15 @@ final class MetricsCollector: ObservableObject {
         var rows: [Row] = []
         var newCPU: [Int32: Double] = [:]
         for line in output.split(separator: "\n").dropFirst() {
-            let columns = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
-            guard columns.count == 4,
+            let columns = line.split(maxSplits: 5, whereSeparator: \.isWhitespace)
+            guard columns.count == 6,
                   let pid = Int32(columns[0]),
-                  let cpuSeconds = parseCPUTime(String(columns[1]))
+                  let cpuSeconds = parseCPUTime(String(columns[2]))
             else { continue }
-            let memPercent = Double(columns[2]) ?? 0
-            let path = String(columns[3]).trimmingCharacters(in: .whitespaces)
+            let user = String(columns[1])
+            let memPercent = Double(columns[3]) ?? 0
+            let rssBytes = Int64(columns[4]).map { $0 * 1024 }
+            let path = String(columns[5]).trimmingCharacters(in: .whitespaces)
             guard !path.isEmpty else { continue }
             newCPU[pid] = cpuSeconds
 
@@ -791,9 +842,11 @@ final class MetricsCollector: ObservableObject {
             }
 
             // 内存：proc_pidinfo 精确常驻字节（Activity Monitor 同源）；
-            // ps pmem 只有 0.1% 粒度（64GB 机 ±32MB/进程，合并组误差累积）
-            // 失败（进程刚退出等）回退 pmem 估算
+            // ps pmem 只有 0.1% 粒度（64GB 机 ±32MB/进程，合并组误差累积）。
+            // 任务信息拿不到（root 进程 / 进程刚退出）先回退 ps rss，再不行
+            // 才用 pmem 估算
             let memoryBytes = Self.residentSize(pid: pid)
+                ?? rssBytes
                 ?? Int64(memPercent / 100 * physicalMemory)
 
             // 归组键：可执行路径在 .app bundle 内 → bundle 路径；
@@ -803,7 +856,7 @@ final class MetricsCollector: ObservableObject {
                     .split(separator: "/").last.map { String($0) } ?? bundlePath
                 rows.append(Row(
                     pid: pid, cpuPercent: cpuPercent, cpuSeconds: cpuSeconds,
-                    memoryBytes: memoryBytes,
+                    memoryBytes: memoryBytes, rssBytes: rssBytes, user: user,
                     path: path, appKey: bundlePath,
                     displayName: bundleName.hasSuffix(".app")
                         ? String(bundleName.dropLast(4)) : bundleName,
@@ -813,7 +866,7 @@ final class MetricsCollector: ObservableObject {
                 let exeName = path.split(separator: "/").last.map { String($0) } ?? path
                 rows.append(Row(
                     pid: pid, cpuPercent: cpuPercent, cpuSeconds: cpuSeconds,
-                    memoryBytes: memoryBytes,
+                    memoryBytes: memoryBytes, rssBytes: rssBytes, user: user,
                     path: path, appKey: path,
                     displayName: Self.prettifyName(exeName),
                     isAppBundle: false
@@ -876,11 +929,61 @@ final class MetricsCollector: ObservableObject {
                 localizedAppName(bundlePath: bundlePath, fallback: entry.name)
             )
         }
-        // 数据源截断：CPU 前 80 ∪ 内存前 80（排行都够用，数组有界）
-        let byCPU = localized.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
-        let byMem = localized.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
+        guard detail else {
+            return ProcessSample(groups: localized, cpuBaseline: newCPU, extras: nil, diskBytes: nil)
+        }
+
+        // 附加读数：线程数（ps -M，root 进程也在内）+ 磁盘读写（本用户进程）
+        let threadCounts = ProcessDetailReader.threadCounts()
+        let diskNow = ProcessDetailReader.diskBytes(pids: rows.map(\.pid))
+        var users: [Int32: String] = [:]
+        for row in rows { users[row.pid] = row.user }
+        var extras: [String: ProcessExtras] = [:]
+        extras.reserveCapacity(localized.count)
+        for entry in localized {
+            var threads = 0
+            var threadsKnown = false
+            var readPerSecond = 0.0
+            var writePerSecond = 0.0
+            var readTotal: UInt64 = 0
+            var writtenTotal: UInt64 = 0
+            var diskKnown = false
+            for pid in entry.pids {
+                if let count = threadCounts[pid] {
+                    threads += count
+                    threadsKnown = true
+                }
+                if let disk = diskNow[pid] {
+                    diskKnown = true
+                    readTotal += disk.read
+                    writtenTotal += disk.written
+                    // 速率只在两轮都见得到的 pid 上有；首轮与新进程先记 0
+                    if diskElapsed > 0, let base = diskBaseline[pid] {
+                        readPerSecond += disk.read >= base.read
+                            ? Double(disk.read - base.read) / diskElapsed : 0
+                        writePerSecond += disk.written >= base.written
+                            ? Double(disk.written - base.written) / diskElapsed : 0
+                    }
+                }
+            }
+            extras[entry.appKey] = ProcessExtras(
+                threads: threadsKnown ? threads : nil,
+                user: users[entry.mainPID] ?? "",
+                diskReadPerSec: diskKnown ? readPerSecond : nil,
+                diskWritePerSec: diskKnown ? writePerSecond : nil,
+                diskReadBytes: diskKnown ? readTotal : nil,
+                diskWriteBytes: diskKnown ? writtenTotal : nil
+            )
+        }
+        return ProcessSample(groups: localized, cpuBaseline: newCPU, extras: extras, diskBytes: diskNow)
+    }
+
+    /// 数据源截断：CPU 前 80 ∪ 内存前 80（排行都够用，数组有界）
+    nonisolated static func topEntries(_ groups: [ProcessEntry]) -> [ProcessEntry] {
+        let byCPU = groups.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(80)
+        let byMem = groups.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(80)
         var seen = Set<String>()
-        return (Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted }), newCPU)
+        return Array((byCPU + byMem).filter { seen.insert($0.appKey).inserted })
     }
 
     /// 解析 ps cputime：[[dd-]hh:]mm:ss[.cc] → 累计秒（double）

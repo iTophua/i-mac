@@ -844,7 +844,7 @@ private struct MainPanel: View {
                 .buttonStyle(.plain)
                 .help("监控维护中心")
                 .accessibilityLabel("监控维护中心")
-                .accessibilityHint("打开监控维护中心（仪表盘与各项维护工具）")
+                .accessibilityHint("打开监控维护中心（仪表盘、监控中心与各项维护工具）")
             }
         }
         .frame(height: 28)

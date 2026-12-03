@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ScreenCaptureKit
 import SwiftUI
 import UserNotifications
 
@@ -40,25 +41,15 @@ final class CleanModule: AppModule {
     private enum FastSampling: Equatable {
         /// 15s 后台采样就够
         case none
-        /// 2s 系统指标（仪表盘：只要曲线，不要进程榜）
+        /// 2s 系统指标（仪表盘：只要曲线，不看进程）
         case metrics
-        /// 2s 系统指标 + 4s 进程榜
-        case processes
-
-        var wantsProcesses: Bool { self == .processes }
-        /// 自检日志里的名字
-        var label: String {
-            switch self {
-            case .none: return "none"
-            case .metrics: return "metrics"
-            case .processes: return "processes"
-            }
-        }
     }
     private var fastSampling: FastSampling = .none
     /// 页切换观察：采样需求跟着 router.page 走（页是常驻的透明度切换，视图不
     /// 销毁，onAppear/onDisappear 在这里不可靠）
     private var pageCancellable: AnyCancellable?
+    /// 监控中心页的状态与采样（激活与否由 updateFastSampling 按页配对）
+    private let monitorCenter = MonitorCenterStore.shared
 
     private static let reminderEnabledKey = "clean.weeklyReminder.enabled"
     private static let reminderLastKey = "clean.weeklyReminder.last"
@@ -85,11 +76,23 @@ final class CleanModule: AppModule {
             CommandRegistry.Command(
                 id: "clean.center",
                 title: "监控维护中心",
-                subtitle: "仪表盘 · 智能扫描 · 应用卸载 · 磁盘可视化",
+                subtitle: "仪表盘 · 监控中心 · 智能扫描 · 应用卸载 · 磁盘可视化",
                 symbolName: "square.layout.3x3",
                 keywords: ["console", "zkzt", "控制台", "仪表盘", "监控维护", "维护中心"]
             ) { [weak self] in
                 self?.openCenterWindow(page: .dashboard)
+            }
+        )
+        // 直达监控中心页（全量进程表）：常用入口，不必每次先进中心再点左栏
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "clean.monitorCenter",
+                title: "监控中心",
+                subtitle: "进程 · CPU · 内存 · 网络 · 磁盘",
+                symbolName: "waveform.path.ecg",
+                keywords: ["monitor", "process", "jkzx", "监控中心", "进程", "活动监视器"]
+            ) { [weak self] in
+                self?.openCenterWindow(page: .monitorCenter)
             }
         )
         CommandRegistry.shared.register(
@@ -118,13 +121,16 @@ final class CleanModule: AppModule {
         // 自检通道（发布构建里没有）：imac://clean-debugclose（关清理窗口）/
         // clean-debugstate（当前页与窗口状态落日志）/ clean-debugreminder
         // （走一遍「点提醒通知进来」的同一条路径，不发通知）/
-        // clean-debugpage（按侧栏顺序翻到下一页——验证并入的仪表盘/磁盘
-        // 可视化页在真实进程里能渲染、采样随页启停）
+        // clean-debugpage（按侧栏顺序翻到下一页——验证并入的各页在真实进程里
+        // 能渲染、采样随页启停）/ clean-debugtab（监控中心页切到下一个视角）/
+        // clean-debugsnapshot（截窗口真实画面到 -clean.debugSnapshotPath）
         for (id, title, action) in [
             ("clean.debugclose", "清理窗口自检·关窗", { [weak self] in self?.scanWindow?.close() }),
             ("clean.debugstate", "清理窗口自检·状态", { [weak self] in self?.debugLogState() }),
             ("clean.debugreminder", "清理窗口自检·提醒入口", { [weak self] in self?.openReminderResults() }),
             ("clean.debugpage", "清理窗口自检·翻页", { [weak self] in self?.debugAdvancePage() }),
+            ("clean.debugtab", "清理窗口自检·监控中心视角", { [weak self] in self?.debugAdvanceTab() }),
+            ("clean.debugsnapshot", "清理窗口自检·截图", { [weak self] in self?.debugSnapshot() }),
         ] {
             CommandRegistry.shared.register(
                 CommandRegistry.Command(
@@ -147,6 +153,7 @@ final class CleanModule: AppModule {
 
     func deactivate() {
         CommandRegistry.shared.unregister(id: "clean.center")
+        CommandRegistry.shared.unregister(id: "clean.monitorCenter")
         CommandRegistry.shared.unregister(id: "clean.smartScan")
         CommandRegistry.shared.unregister(id: "clean.duplicates")
         #if DEBUG
@@ -154,11 +161,15 @@ final class CleanModule: AppModule {
         CommandRegistry.shared.unregister(id: "clean.debugstate")
         CommandRegistry.shared.unregister(id: "clean.debugreminder")
         CommandRegistry.shared.unregister(id: "clean.debugpage")
+        CommandRegistry.shared.unregister(id: "clean.debugtab")
+        CommandRegistry.shared.unregister(id: "clean.debugsnapshot")
         #endif
         reminderTimer?.invalidate()
         reminderTimer = nil
         weeklyCheckTask?.cancel()
         weeklyCheckTask = nil
+        // 模块停用时 MetricsCollector 也停了，监控中心的采样消费者要一并归还
+        monitorCenter.setActive(false)
     }
 
     @objc private func openScanWindow() {
@@ -314,6 +325,17 @@ final class CleanModule: AppModule {
         router.page = all[(index + 1) % all.count]
     }
 
+    /// 监控中心页：视角按 CPU → 内存 → 网络 → 磁盘 循环（没停在那一页则先翻过去）
+    private func debugAdvanceTab() {
+        if router.page != .monitorCenter {
+            router.page = .monitorCenter
+            return
+        }
+        let all = MonitorCenterStore.Tab.allCases
+        let index = all.firstIndex(of: monitorCenter.tab) ?? 0
+        monitorCenter.selectTab(all[(index + 1) % all.count])
+    }
+
     /// -clean.debugStateLog <路径> 指定文件时同时追加到文件
     private func debugLogState() {
         let frame = scanWindow.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "-"
@@ -324,16 +346,56 @@ final class CleanModule: AppModule {
         case .done: phase = "done"
         case nil: phase = "-"
         }
-        let line = "[clean-debug] page=\(router.page.rawValue) visible=\((scanWindow?.isVisible ?? false) ? 1 : 0) frame=\(frame) phase=\(phase) findings=\(windowScanner?.findings.count ?? -1) pendingRequest=\(router.scanRequest != nil ? 1 : 0) lens=\(router.lensRequest != nil ? 1 : 0) sampling=\(fastSampling.label) dockCounted=\(dockCounted ? 1 : 0) policy=\(NSApp.activationPolicy().rawValue) keyWindowIsClean=\(scanWindow != nil && NSApp.keyWindow === scanWindow ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) windows=\(NSApp.windows.count)"
+        Self.debugNote("[clean-debug] page=\(router.page.rawValue) visible=\((scanWindow?.isVisible ?? false) ? 1 : 0) frame=\(frame) phase=\(phase) findings=\(windowScanner?.findings.count ?? -1) pendingRequest=\(router.scanRequest != nil ? 1 : 0) lens=\(router.lensRequest != nil ? 1 : 0) sampling=\(fastSampling == .metrics ? "metrics" : "none") centerActive=\(monitorCenter.isActive ? 1 : 0) centerTab=\(monitorCenter.tab.rawValue) centerRows=\(monitorCenter.rows.count) centerSeries=\(monitorCenter.series.count) dockCounted=\(dockCounted ? 1 : 0) policy=\(NSApp.activationPolicy().rawValue) keyWindowIsClean=\(scanWindow != nil && NSApp.keyWindow === scanWindow ? 1 : 0) appActive=\(NSApp.isActive ? 1 : 0) windows=\(NSApp.windows.count)")
+    }
+
+    /// 自检日志：-clean.debugStateLog <路径> 指定文件时追加一行（同时进 NSLog）
+    static func debugNote(_ line: String) {
         NSLog("[iMac]%@", line)
-        if let path = UserDefaults.standard.string(forKey: "clean.debugStateLog"),
-           let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8) {
-            if let handle = FileHandle(forWritingAtPath: path) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                handle.closeFile()
-            } else {
-                FileManager.default.createFile(atPath: path, contents: data)
+        guard let path = UserDefaults.standard.string(forKey: "clean.debugStateLog"),
+              let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8)
+        else { return }
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            handle.closeFile()
+        } else {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
+    /// 截清理中心窗口的真实画面到 -clean.debugSnapshotPath：走 ScreenCaptureKit
+    /// 截自己的窗口（不需要录屏权限）。只截单个窗口时玻璃材质背后按黑色渲染，
+    /// 内容颜色是准的
+    private func debugSnapshot() {
+        guard let path = UserDefaults.standard.string(forKey: "clean.debugSnapshotPath"),
+              let window = scanWindow, window.isVisible
+        else { return }
+        let windowID = CGWindowID(window.windowNumber)
+        let size = window.frame.size
+        let scale = window.backingScaleFactor
+        Task { @MainActor in
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+                  let captured = content.windows.first(where: { $0.windowID == windowID })
+            else {
+                Self.debugNote("[clean-snap] failed: window not found")
+                return
+            }
+            let configuration = SCStreamConfiguration()
+            configuration.width = Int(size.width * scale)
+            configuration.height = Int(size.height * scale)
+            guard let image = try? await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: captured), configuration: configuration
+            ) else {
+                Self.debugNote("[clean-snap] failed: capture error")
+                return
+            }
+            let rep = NSBitmapImageRep(cgImage: image)
+            do {
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                Self.debugNote("[clean-snap] written \(path)")
+            } catch {
+                Self.debugNote("[clean-snap] failed: write error")
             }
         }
     }
@@ -436,7 +498,7 @@ final class CleanModule: AppModule {
         router.lensRequest = CleanWindowRouter.LensRequest(url: directory)
     }
 
-    /// 各页的高频采样需求
+    /// 各页的高频采样需求（监控中心页的进程采样由 MonitorCenterStore 自己持有）
     private static func samplingNeed(for page: CleanScanView.Page) -> FastSampling {
         switch page {
         case .dashboard: return .metrics
@@ -446,24 +508,24 @@ final class CleanModule: AppModule {
 
     /// 按页配对高频采样。原主控制台按窗口开关配对，并入清理中心后页是常驻的
     ///（ZStack 透明度切换），改按「窗口可见 + 当前页」配对：页切换走 router
-    /// 观察，开窗走 openCenterWindow，关窗走窗口代理——三条路都汇到这里。
-    /// 仪表盘只要系统指标不要进程榜（includeProcesses=false）；归还必须与
-    /// 持有时用同一个值配对
+    /// 观察，开窗走 openCenterWindow，关窗走窗口代理——三条路都汇到这里
     private func updateFastSampling() {
-        let want = (scanWindow?.isVisible ?? false) ? Self.samplingNeed(for: router.page) : .none
+        let visible = scanWindow?.isVisible ?? false
+        let want = visible ? Self.samplingNeed(for: router.page) : .none
+        monitorCenter.setActive(visible && router.page == .monitorCenter)
         guard want != fastSampling else { return }
-        // 先归还旧的再持有新的（两页直接互切时不经过 .none）
         releaseFastSampling()
         fastSampling = want
-        if want != .none {
-            MetricsCollector.shared.addConsumer(includeProcesses: want.wantsProcesses)
+        if want == .metrics {
+            MetricsCollector.shared.addConsumer(.metrics)
         }
     }
 
     /// 关窗时直接归还（windowWillClose 时 isVisible 还是 true，不能走上面的判断）
     private func releaseFastSampling() {
+        monitorCenter.setActive(false)
         guard fastSampling != .none else { return }
-        MetricsCollector.shared.removeConsumer(includeProcesses: fastSampling.wantsProcesses)
+        MetricsCollector.shared.removeConsumer(.metrics)
         fastSampling = .none
     }
 

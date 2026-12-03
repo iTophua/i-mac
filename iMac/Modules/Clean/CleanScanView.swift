@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 清理中心窗口（CleanMyMac 主界面式）：
-/// 深紫渐变全屏背景 + 左栏主菜单（仪表盘/智能扫描/垃圾清理/应用卸载/重复文件/快照空间/磁盘可视化）
+/// 深紫渐变全屏背景 + 左栏主菜单（仪表盘/监控中心/智能扫描/垃圾清理/应用卸载/重复文件/快照空间/磁盘可视化）
 /// + 主区内容 + 底部中央发光扫描圆钮。
 /// 原独立「主控制台」已并入（2026-12-03）：仪表盘与磁盘可视化两页搬进来，
 /// 不再有第二个窗口，所有入口（菜单/启动台/监控面板/设置）都到这一个窗口。
@@ -10,6 +10,7 @@ struct CleanScanView: View {
     /// 窗口主菜单
     enum Page: String, CaseIterable, Identifiable {
         case dashboard = "仪表盘"
+        case monitorCenter = "监控中心"
         case smartScan = "智能扫描"
         case junkClean = "垃圾清理"
         case appUninstall = "应用卸载"
@@ -22,6 +23,7 @@ struct CleanScanView: View {
         var symbolName: String {
             switch self {
             case .dashboard: return "gauge.with.dots.needle.50percent"
+            case .monitorCenter: return "waveform.path.ecg"
             case .smartScan: return "sparkles"
             case .junkClean: return "trash.circle.fill"
             case .appUninstall: return "arrow.down.app.fill"
@@ -68,7 +70,7 @@ struct CleanScanView: View {
             return CleanCategory.allCases
         case .junkClean:
             return [.systemJunk, .sandboxCaches, .devJunk, .trash]
-        case .dashboard, .appUninstall, .duplicates, .snapshots, .spaceLens:
+        case .dashboard, .monitorCenter, .appUninstall, .duplicates, .snapshots, .spaceLens:
             return []
         }
     }
@@ -234,6 +236,7 @@ struct CleanScanView: View {
     private func pageTint(_ page: Page) -> Color {
         switch page {
         case .dashboard: return Color(red: 0.25, green: 0.72, blue: 0.92)
+        case .monitorCenter: return Color(red: 0.98, green: 0.36, blue: 0.42)
         case .smartScan: return Color(red: 0.76, green: 0.23, blue: 1.0)
         case .junkClean: return Color(red: 0.30, green: 0.78, blue: 0.45)
         case .appUninstall: return Color(red: 0.30, green: 0.62, blue: 0.95)
@@ -284,13 +287,20 @@ struct CleanScanView: View {
                 .opacity(cleanActive ? 1 : 0)
                 .allowsHitTesting(cleanActive)
                 .accessibilityHidden(!cleanActive)
-            // 仪表盘/磁盘可视化：原主控制台的两页并入，与其它页同一套常驻切换
+            // 仪表盘 / 磁盘可视化：原主控制台的两页并入，与其它页同一套常驻切换。
+            // 监控中心：全量进程表，采样由 MonitorCenterStore 按「页可见」自己启停
             DashboardView(router: router, accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 16)
                 .padding(.trailing, 36)
                 .opacity(router.page == .dashboard ? 1 : 0)
                 .allowsHitTesting(router.page == .dashboard)
                 .accessibilityHidden(router.page != .dashboard)
+            MonitorCenterView(store: MonitorCenterStore.shared)
+                .padding(.leading, 8)
+                .padding(.trailing, 16)
+                .opacity(router.page == .monitorCenter ? 1 : 0)
+                .allowsHitTesting(router.page == .monitorCenter)
+                .accessibilityHidden(router.page != .monitorCenter)
             UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
                 .padding(.leading, 8)
                 .opacity(router.page == .appUninstall ? 1 : 0)

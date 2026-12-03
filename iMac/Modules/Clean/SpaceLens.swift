@@ -57,6 +57,10 @@ final class LensViewModel: ObservableObject {
         scanTask?.cancel()
         phase = .scanning(directory.lastPathComponent)
         breadcrumbs.removeAll()
+        #if DEBUG
+        // 自检：把「开始扫描」记进 -clean.debugStateLog，验证这一页是进了才扫
+        CleanModule.debugNote("[lens-debug] scan-start \(directory.path)")
+        #endif
         // deadline 只算一次，沿整条递归链传下去（含目录大小兜底枚举）
         let deadline = Date().addingTimeInterval(Self.scanTimeBudget)
 
