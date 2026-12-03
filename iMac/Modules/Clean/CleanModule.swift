@@ -449,8 +449,9 @@ final class CleanModule: AppModule {
             router.scanRequest = CleanWindowRouter.ScanRequest()
         }
         if scanWindow == nil {
+            let visible = (NSScreen.screenWithMouse ?? NSScreen.main)?.visibleFrame
             let window = CleanCenterWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+                contentRect: NSRect(origin: .zero, size: Self.centerSize(fitting: visible)),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -460,6 +461,10 @@ final class CleanModule: AppModule {
             window.titleVisibility = .hidden
             window.backgroundColor = .clear
             window.isReleasedWhenClosed = false
+            // 用户拖出来的尺寸要留住（位置不留：每次打开仍居中到鼠标所在屏）；
+            // 最小不小于原来的 960×640，各页都是按它排的
+            window.contentMinSize = NSSize(width: 960, height: 640)
+            window.setFrameAutosaveName(Self.centerWindowAutosaveName)
             let scanner = CleanScanner()
             windowScanner = scanner
             window.contentView = NSHostingView(
@@ -467,11 +472,17 @@ final class CleanModule: AppModule {
             )
             scanWindow = window
         }
-        // 每次打开都居中到鼠标所在屏（不残留上次位置/左下角）
+        // 每次打开都居中到鼠标所在屏（不残留上次位置/左下角）。记下的尺寸来自
+        // 更大的屏时收回到本屏可视区内
         if let window = scanWindow,
            let screen = NSScreen.screenWithMouse ?? NSScreen.main {
             let visible = screen.visibleFrame
-            let size = window.frame.size
+            var size = window.frame.size
+            size.width = min(size.width, max(960, visible.width - 40))
+            size.height = min(size.height, max(640, visible.height - 40))
+            if size != window.frame.size {
+                window.setContentSize(size)
+            }
             window.setFrameOrigin(
                 NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
             )
@@ -524,6 +535,19 @@ final class CleanModule: AppModule {
         case .dashboard: return .metrics
         default: return .none
         }
+    }
+
+    /// 窗口尺寸的自动保存名（用户拖出来的尺寸跨启动保留，位置不保留）
+    private static let centerWindowAutosaveName = "SystemCare.CenterWindow"
+
+    /// 默认窗口尺寸：监控中心的进程表在 960×640 里只有约 19 行、底部统计条
+    /// 紧贴窗口下沿。放大到 1040×720（约 23 行）；放不进当前屏的可视区时收进去
+    private static func centerSize(fitting visible: NSRect?) -> NSSize {
+        guard let visible else { return NSSize(width: 1040, height: 720) }
+        return NSSize(
+            width: min(1040, max(960, visible.width - 40)),
+            height: min(720, max(640, visible.height - 40))
+        )
     }
 
     /// 按页配对高频采样。原主控制台按窗口开关配对，并入清理中心后页是常驻的

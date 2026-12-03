@@ -82,9 +82,11 @@ struct MonitorColumn: Identifiable {
     }
 
     /// 每个视角只放本视角的读数（与活动监视器同一思路）：CPU 里没有内存列，
-    /// 内存里也没有 CPU 列。进程名称 / PID / 用户是各视角共有的
+    /// 内存里也没有 CPU 列。进程名称 / PID / 用户是各视角共有的。活动监视器
+    /// CPU 页的「% GPU / GPU 时间」列这里没有：每进程 GPU 时间要读别的进程的
+    /// 任务端口（系统 app 才有资格），普通 app 拿不到，见 ProcessDetailReader
     static let cpu: [MonitorColumn] = [
-        .init(.name), .init(.cpu), .init(.cpuTime), .init(.threads), .init(.pid), .init(.user),
+        .init(.name), .init(.cpu), .init(.cpuTime), .init(.threads), .init(.wakeups), .init(.pid), .init(.user),
     ]
     static let memory: [MonitorColumn] = [
         .init(.name), .init(.memory), .init(.threads), .init(.pid), .init(.user),
@@ -192,6 +194,8 @@ struct MonitorCenterView: View {
             MonitorSystemStrip(store: store)
         }
         .padding(.top, 8)
+        // 底部留边：窗口是 fullSizeContentView，内容贴到底会被窗口圆角裁掉
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
@@ -594,7 +598,9 @@ private extension View {
 
 // MARK: - 底部：系统实时图 + 读数
 
-/// 一行高的统计条：标题与副题 | 曲线 | 2×2 读数。压到 84pt，高度让给进程表
+/// 一行高的统计条：标题与副题 | 曲线 | 2×2 读数（「标签 值」单行排法——
+/// 上下叠放时两行要 70pt，超出条的内高，第二行会被窗口下沿裁掉）。压到 84pt，
+/// 高度让给进程表
 private struct MonitorSystemStrip: View {
     @ObservedObject var store: MonitorCenterStore
 
@@ -620,26 +626,29 @@ private struct MonitorSystemStrip: View {
                 scale: scale, scaleLabel: scaleLabel
             )
             LazyVGrid(
-                columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
+                columns: [GridItem(.flexible(minimum: 108), alignment: .leading), GridItem(.flexible(minimum: 108), alignment: .leading)],
                 alignment: .leading,
                 spacing: 8
             ) {
                 let stats = self.stats
                 ForEach(stats.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 1) {
+                    // 基线对齐：10pt 的标签与 15pt 的数值坐在同一条线上
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(stats[index].label)
+                            .font(.system(size: 10))
+                            .foregroundStyle(CMM.textSub)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                         Text(stats[index].value)
                             .font(.system(size: 15, weight: .semibold).monospacedDigit())
                             .foregroundStyle(stats[index].color)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                        Text(stats[index].label)
-                            .font(.system(size: 10))
-                            .foregroundStyle(CMM.textSub)
-                            .lineLimit(1)
                     }
+                    .frame(height: 20)
                 }
             }
-            .frame(width: 220)
+            .frame(width: 228)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
