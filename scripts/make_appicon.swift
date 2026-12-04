@@ -179,6 +179,12 @@ func drawAppIcon() -> CGImage {
 /// 托盘 glyph：36pt 逻辑空间（PNG 按 2x 密度输出，NSImage 端按 18pt 使用）
 func drawTrayGlyph(_ ctx: CGContext) {
     let black = rgba(0, 0, 0, 1)
+    // 内容整体放大（围绕内容中心 18,17.75）：原比例只占画布六成，菜单栏里显小
+    ctx.saveGState()
+    ctx.translateBy(x: 18, y: 17.75)
+    ctx.scaleBy(x: 1.45, y: 1.45)
+    ctx.translateBy(x: -18, y: -17.75)
+
     // 伞盖：7 点包裹弧（与 app 图标同构）
     let cx = 18.0, baseY = 15.5, radius = 10.5
     let half = 172.0 / 2 * Double.pi / 180
@@ -195,7 +201,9 @@ func drawTrayGlyph(_ ctx: CGContext) {
         ctx.fillPath()
     }
     // 苹果（实心字形，小尺寸比描边清晰）
-    drawApple(ctx: ctx, cx: 18, cy: 15, height: 11, color: black)
+    drawApple(ctx: ctx, cx: 18, cy: 14.6, height: 10.4, color: black)
+
+    ctx.restoreGState()
 }
 
 func drawMenuBarIcon(pixelSize: Int) -> CGImage {
