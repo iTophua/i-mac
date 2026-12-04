@@ -48,7 +48,7 @@ final class ModuleRegistry: ObservableObject {
 
     /// 注册模块（默认激活；被用户禁用的模块注册后立即执行 deactivate，
     /// 保证"启动即禁用"与"运行中关闭"走同一条资源释放路径——
-    /// 例如灵动岛：窗口由 Atoll 启动时创建，必须靠 deactivate 隐藏）
+    /// 例如灵动岛：窗口由 Atoll 启动时创建，必须靠 deactivate 拆除
     func register(_ newModule: AppModule) {
         guard module(id: newModule.id) == nil else {
             assertionFailure("模块重复注册: \(newModule.id)")

@@ -3,7 +3,8 @@ import Combine
 import Defaults
 import SwiftUI
 
-/// 灵动岛模块（总开关）：开关直接控制 Atoll 原生刘海窗口的显隐。
+/// 灵动岛模块（总开关）：关闭时真拆 Atoll 原生刘海窗口（置抑制开关 + 关窗销毁），
+/// 开启时重建；Atoll 侧的复活路径（切空间/解锁/屏幕插拔）全部被抑制开关堵死。
 /// 刘海内部的功能（媒体/日历/计时器/Shelf/手势/大小变化行为等）全部由 Atoll
 /// 原生系统驱动，其细粒度设置在统一设置窗口的原生页面中，不在此重复。
 @MainActor
@@ -17,7 +18,14 @@ final class NotchModule: AppModule {
     private init() {}
 
     func activate() {
-        setNotchWindowsHidden(false)
+        // 恢复：先解除抑制，再让 Atoll 的摆位/重建入口把窗口补齐（deactivate
+        // 已把窗口真拆掉），最后显式上屏兜底——抑制期被建出的隐藏窗口只被
+        // 摆位不会自己显形
+        if let delegate = NSApp.delegate as? AppDelegate {
+            delegate.notchWindowsSuppressed = false
+            delegate.adjustWindowPosition(changeAlpha: true)
+            unhideNotchWindows(on: delegate)
+        }
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "notch.toggle",
@@ -33,7 +41,13 @@ final class NotchModule: AppModule {
 
     func deactivate() {
         CommandRegistry.shared.unregister(id: "notch.toggle")
-        setNotchWindowsHidden(true)
+        // 真拆而非隐藏：先置抑制开关堵死 Atoll 侧全部复活路径（切桌面空间/
+        // 锁屏解锁/屏幕插拔都会 orderFrontRegardless 把岛拉回屏上——用户
+        // 2026-12-04 锁屏解锁复现过），再关窗销毁整棵视图树，内存一并释放
+        if let delegate = NSApp.delegate as? AppDelegate {
+            delegate.notchWindowsSuppressed = true
+            teardownNotchWindows(on: delegate)
+        }
         // 防休眠随灵动岛整体关闭：其全部开关 UI（岛头快捷键/设置页）都在
         // 本模块内，模块关闭后断言继续持有将既无绿灯指示也无入口可关；
         // 这里开关一并落"关"并释放断言，重新开启模块后按需手动再开。
@@ -66,20 +80,38 @@ final class NotchModule: AppModule {
         )
     }
 
-    // MARK: - Atoll 窗口显隐
+    // MARK: - Atoll 窗口拆装
 
-    /// 隐藏/恢复 Atoll 的全部刘海窗口（单屏 window + 多屏 windows）
-    private func setNotchWindowsHidden(_ hidden: Bool) {
-        guard let delegate = NSApp.delegate as? AppDelegate else { return }
-        var targets: [NSWindow] = delegate.windows.values.map { $0 }
+    /// 关闭并销毁 Atoll 的全部刘海窗口（多屏 windows + 单屏 window）。
+    /// 收尾复刻 Atoll AppDelegate.cleanupWindows：先拆每屏视图树再 close
+    /// （onDisappear 对无边框面板不可靠）；DynamicIslandWindow 的
+    /// isReleasedWhenClosed=false，close 不会过度释放。
+    private func teardownNotchWindows(on delegate: AppDelegate) {
+        for (screen, window) in delegate.windows {
+            delegate.viewModels[screen]?.onViewTeardown?()
+            delegate.viewModels[screen]?.onViewTeardown = nil
+            NotchSpaceManager.shared.notchSpace.windows.remove(window)
+            window.close()
+        }
+        delegate.windows.removeAll()
+        delegate.viewModels.removeAll()
+        if let window = delegate.window {
+            delegate.vm.onViewTeardown?()
+            delegate.vm.onViewTeardown = nil
+            NotchSpaceManager.shared.notchSpace.windows.remove(window)
+            window.close()
+            delegate.window = nil
+        }
+    }
+
+    /// 把现存刘海窗口显式上屏（activate 的兜底：抑制期建出的隐藏窗口
+    /// 只被 adjustWindowPosition 摆位，不会自己显形）
+    private func unhideNotchWindows(on delegate: AppDelegate) {
+        var targets: [NSWindow] = Array(delegate.windows.values)
         if let w = delegate.window { targets.append(w) }
         for w in targets {
-            if hidden {
-                w.orderOut(nil)
-            } else {
-                w.alphaValue = 1
-                w.orderFrontRegardless()
-            }
+            w.alphaValue = 1
+            w.orderFrontRegardless()
         }
     }
 

@@ -126,6 +126,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var windowsHiddenForLock = false
     private var optionalShortcutHandlersRegistered = false
+    // iMac 定制（上游同步时保留）：灵动岛模块总开关关闭后抑制刘海窗口的一切
+    // 复活/重建路径——切桌面空间（reassertDynamicIslandWindowSpacePresence）、
+    // 锁屏解锁（restoreWindowsAfterLock）、屏幕插拔/空间重摆（adjustWindowPosition）
+    // 都会 orderFrontRegardless。iMac 的 NotchModule 在 deactivate() 置 true 并
+    // 真拆窗口，activate() 置 false 并重建。
+    var notchWindowsSuppressed = false
     private weak var focusWithoutDevToolsMenuItem: NSMenuItem?
     private weak var focusUseDevToolsMenuItem: NSMenuItem?
     
@@ -342,6 +348,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard windowsHiddenForLock else { return }
         windowsHiddenForLock = false
 
+        // iMac 定制：模块关闭时不把刘海窗口拉回屏上（锁屏隐藏标记照常复位，
+        // 否则下次解锁会误跳过真正的恢复）
+        if notchWindowsSuppressed { return }
+
         if Defaults[.showOnAllDisplays] {
             for window in windows.values {
                 window.orderFrontRegardless()
@@ -395,6 +405,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func reassertDynamicIslandWindowSpacePresence() {
+        // iMac 定制：模块关闭时不重申窗口在空间上的存在（每次切桌面空间都会走到）
+        guard !notchWindowsSuppressed else { return }
         guard !windowsHiddenForLock else { return }
 
         syncNotchSpaceMembership()
@@ -432,8 +444,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 //.moveToSky()
         )
         
-        window.orderFrontRegardless()
-        NotchSpaceManager.shared.notchSpace.windows.insert(window)
+        // iMac 定制：抑制期只建不显（创建入口大多被 adjustWindowPosition 的守卫
+        // 挡住，但多屏设置变更等路径仍会直接建；窗口留给重新启用时摆位使用）
+        if !notchWindowsSuppressed {
+            window.orderFrontRegardless()
+            NotchSpaceManager.shared.notchSpace.windows.insert(window)
+        }
         //SkyLightOperator.shared.delegateWindow(window)
         return window
     }
@@ -1486,6 +1502,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc func adjustWindowPosition(changeAlpha: Bool = false) {
+        // iMac 定制：模块关闭时不重建/不重摆刘海窗口——屏幕插拔、解锁、切空间
+        // 都会走到这里，且窗口缺失时它会直接重建并上屏
+        guard !notchWindowsSuppressed else { return }
         if Defaults[.showOnAllDisplays] {
             let currentScreens = Set(NSScreen.screens)
             
