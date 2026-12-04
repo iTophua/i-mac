@@ -119,10 +119,43 @@ class LockScreenManager: ObservableObject {
     
     // MARK: - Initialization
     private init() {
-        setupObservers()
+        // iMac 定制：锁屏观察者不再随 init 自启（单例被触碰即启动会绕过模块
+        // 开关），改由 AppDelegate.startIslandEngine 显式启停
         print("LockScreenManager: 🔒 Initialized")
     }
-    
+
+    /// iMac 定制：观察者启停幂等位
+    private var observersActive = false
+
+    /// iMac 定制：显式启动锁屏观察者（幂等）
+    func startMonitoring() {
+        guard !observersActive else { return }
+        observersActive = true
+        setupObservers()
+    }
+
+    /// iMac 定制：显式停观察者并收口全部任务（与 deinit 同款收口；幂等）。
+    /// isLocked 复位为解锁态——锁屏面板家族全部由它驱动，复位即整体静默
+    func stopMonitoring() {
+        guard observersActive else { return }
+        observersActive = false
+        DistributedNotificationCenter.default().removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        powerKeyMonitors.forEach(NSEvent.removeMonitor)
+        powerKeyMonitors.removeAll()
+        debounceIdleTask?.cancel()
+        debounceIdleTask = nil
+        collapseTask?.cancel()
+        collapseTask = nil
+        postUnlockMusicHUDTask?.cancel()
+        postUnlockMusicHUDTask = nil
+        lockStatePollTask?.cancel()
+        lockStatePollTask = nil
+        fingerprintAnimationResetTask?.cancel()
+        fingerprintAnimationResetTask = nil
+        if isLocked { isLocked = false }
+    }
+
     deinit {
         DistributedNotificationCenter.default().removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)

@@ -157,6 +157,8 @@ final class SystemTimerBridge: ObservableObject {
         defaultsCancellable = Defaults.publisher(.mirrorSystemTimer, options: [])
             .sink { [weak self] change in
                 if change.newValue {
+                    // iMac 定制：灵动岛模块关闭时不因设置变更重启监控
+                    if AppDelegate.shared?.notchSuppressed == true { return }
                     self?.logDebug("mirrorSystemTimer enabled via Defaults change")
                     self?.refreshClockControlCapability()
                     self?.startIfNeeded()
@@ -182,6 +184,20 @@ final class SystemTimerBridge: ObservableObject {
 
     private func logError(_ message: String) {
         logger.error("\(message, privacy: OSLogPrivacy.public)")
+    }
+
+    // MARK: - iMac 模块开关启停
+
+    /// iMac 定制：灵动岛模块关闭时挂起监控管线（log stream / 文件监视 /
+    /// 计时 ticker；幂等——内部按 isMonitoring 守卫并异步入队）
+    func suspendMonitoring() {
+        stopMonitoring(clearTimer: true)
+    }
+
+    /// iMac 定制：模块重新开启时恢复（幂等；未开「镜像系统计时器」则不开）
+    func resumeMonitoring() {
+        guard Defaults[.mirrorSystemTimer] else { return }
+        startIfNeeded()
     }
 
     private func startIfNeeded() {

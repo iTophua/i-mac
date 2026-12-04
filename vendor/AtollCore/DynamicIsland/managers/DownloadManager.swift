@@ -45,16 +45,35 @@ class DownloadManager {
     init() {
         requestDownloadsPermissionIfNeeded()
         startMonitoringIfNeeded()
-        
+
         Defaults.publisher(.enableDownloadListener)
             .sink { [weak self] _ in
                 guard let self else { return }
+                // iMac 定制：灵动岛模块关闭时不因设置变更重启监听
+                if AppDelegate.shared?.notchSuppressed == true { return }
                 Task { @MainActor in
                     self.startMonitoringIfNeeded()
                 }
             }
     }
-    
+
+    // MARK: - iMac 模块开关启停
+
+    /// iMac 定制：灵动岛模块关闭时挂起 Downloads 目录监视（幂等——
+    /// source 归零后为空操作）。挂起后 DownloadManager 不再持有目录
+    /// 文件描述符，也不做初始扫描
+    func suspendMonitoring() {
+        guard source != nil else { return }
+        stopMonitoring()
+        updateDownloadingState(isActive: false)
+    }
+
+    /// iMac 定制：模块重新开启时恢复（幂等；下载监听开关关着则不开）
+    func resumeMonitoring() {
+        guard Defaults[.enableDownloadListener] else { return }
+        startMonitoringIfNeeded()
+    }
+
     private func startMonitoringIfNeeded() {
         if Defaults[.enableDownloadListener] {
             startMonitoring()

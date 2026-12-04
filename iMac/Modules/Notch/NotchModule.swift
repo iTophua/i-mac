@@ -3,8 +3,10 @@ import Combine
 import Defaults
 import SwiftUI
 
-/// 灵动岛模块（总开关）：关闭时真拆 Atoll 原生刘海窗口（置抑制开关 + 关窗销毁），
-/// 开启时重建；Atoll 侧的复活路径（切空间/解锁/屏幕插拔）全部被抑制开关堵死。
+/// 灵动岛模块（总开关）：关闭时停引擎 + 真拆 Atoll 原生刘海窗口（抑制开关
+/// 堵死 Atoll 侧全部复活路径），开启时引擎与窗口一并恢复；锁屏面板家族
+///（锁屏观察者的总闸）、蓝牙/内存轮询、DND/录屏/隐私检测、XPC/RPC 服务
+/// 全部随本开关启停。
 /// 刘海内部的功能（媒体/日历/计时器/Shelf/手势/大小变化行为等）全部由 Atoll
 /// 原生系统驱动，其细粒度设置在统一设置窗口的原生页面中，不在此重复。
 @MainActor
@@ -18,11 +20,13 @@ final class NotchModule: AppModule {
     private init() {}
 
     func activate() {
-        // 恢复：先解除抑制，再让 Atoll 的摆位/重建入口把窗口补齐（deactivate
-        // 已把窗口真拆掉），最后显式上屏兜底——抑制期被建出的隐藏窗口只被
-        // 摆位不会自己显形
+        // 恢复：引擎、窗口、入口按序回来——先解除抑制并重启引擎（锁屏观察
+        // 家族/XPC/各检测器与轮询器），再让 Atoll 的摆位/重建入口把窗口补齐
+        //（deactivate 已把窗口真拆掉），最后显式上屏兜底——抑制期被建出的
+        // 隐藏窗口只被摆位不会自己显形
         if let delegate = NSApp.delegate as? AppDelegate {
-            delegate.notchWindowsSuppressed = false
+            delegate.notchSuppressed = false
+            delegate.startIslandEngine()
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
@@ -41,11 +45,14 @@ final class NotchModule: AppModule {
 
     func deactivate() {
         CommandRegistry.shared.unregister(id: "notch.toggle")
-        // 真拆而非隐藏：先置抑制开关堵死 Atoll 侧全部复活路径（切桌面空间/
+        // 真停：①先置抑制开关堵死 Atoll 侧全部窗口复活路径（切桌面空间/
         // 锁屏解锁/屏幕插拔都会 orderFrontRegardless 把岛拉回屏上——用户
-        // 2026-12-04 锁屏解锁复现过），再关窗销毁整棵视图树，内存一并释放
+        // 2026-12-04 锁屏解锁复现过）；②停引擎（蓝牙/内存轮询、DND/录屏/
+        // 隐私指示、XPC-RPC、锁屏观察者全家——模块关闭期间一个都不跑）；
+        // ③关窗销毁整棵视图树，内存一并释放
         if let delegate = NSApp.delegate as? AppDelegate {
-            delegate.notchWindowsSuppressed = true
+            delegate.notchSuppressed = true
+            delegate.stopIslandEngine()
             teardownNotchWindows(on: delegate)
         }
         // 防休眠随灵动岛整体关闭：其全部开关 UI（岛头快捷键/设置页）都在

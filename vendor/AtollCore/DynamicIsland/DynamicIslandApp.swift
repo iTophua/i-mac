@@ -126,12 +126,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var windowsHiddenForLock = false
     private var optionalShortcutHandlersRegistered = false
-    // iMac 定制（上游同步时保留）：灵动岛模块总开关关闭后抑制刘海窗口的一切
-    // 复活/重建路径——切桌面空间（reassertDynamicIslandWindowSpacePresence）、
-    // 锁屏解锁（restoreWindowsAfterLock）、屏幕插拔/空间重摆（adjustWindowPosition）
-    // 都会 orderFrontRegardless。iMac 的 NotchModule 在 deactivate() 置 true 并
-    // 真拆窗口，activate() 置 false 并重建。
-    var notchWindowsSuppressed = false
+    // iMac 定制（上游同步时保留）：灵动岛模块总开关关闭后的总抑制位——
+    // ①刘海窗口的一切复活/重建路径（切桌面空间 reassertDynamicIslandWindowSpacePresence、
+    // 锁屏解锁 restoreWindowsAfterLock、屏幕插拔 adjustWindowPosition 都会
+    // orderFrontRegardless）；②引擎（manager 群）不启动。iMac 的 NotchModule
+    // 在 deactivate() 置 true（停引擎 + 真拆窗口），activate() 置 false 并重建。
+    var notchSuppressed = false
+    // iMac 定制：引擎启停幂等位（startIslandEngine/stopIslandEngine 用）
+    private var islandEngineStarted = false
     private weak var focusWithoutDevToolsMenuItem: NSMenuItem?
     private weak var focusUseDevToolsMenuItem: NSMenuItem?
     
@@ -350,7 +352,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // iMac 定制：模块关闭时不把刘海窗口拉回屏上（锁屏隐藏标记照常复位，
         // 否则下次解锁会误跳过真正的恢复）
-        if notchWindowsSuppressed { return }
+        if notchSuppressed { return }
 
         if Defaults[.showOnAllDisplays] {
             for window in windows.values {
@@ -406,7 +408,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func reassertDynamicIslandWindowSpacePresence() {
         // iMac 定制：模块关闭时不重申窗口在空间上的存在（每次切桌面空间都会走到）
-        guard !notchWindowsSuppressed else { return }
+        guard !notchSuppressed else { return }
         guard !windowsHiddenForLock else { return }
 
         syncNotchSpaceMembership()
@@ -446,7 +448,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         // iMac 定制：抑制期只建不显（创建入口大多被 adjustWindowPosition 的守卫
         // 挡住，但多屏设置变更等路径仍会直接建；窗口留给重新启用时摆位使用）
-        if !notchWindowsSuppressed {
+        if !notchSuppressed {
             window.orderFrontRegardless()
             NotchSpaceManager.shared.notchSpace.windows.insert(window)
         }
@@ -721,11 +723,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             deliverImmediately: true
         )
 
-        LockScreenLiveActivityWindowManager.shared.configure(viewModel: vm)
-        LockScreenManager.shared.configure(viewModel: vm)
-        extensionXPCServiceHost.start()
-        extensionRPCServer.start()
-        
+        // iMac 定制：引擎（manager 群）整体启停抽出为 startIslandEngine/
+        // stopIslandEngine——模块关闭时启动即不起，运行中关闭时停、重新打开时
+        // 再起；iMacAppDelegate 在 super 之前预置抑制位即可跳过这里
+        if !notchSuppressed {
+            startIslandEngine()
+        }
+
         // Migrate legacy progress bar settings
         Defaults.Keys.migrateProgressBarStyle()
         Defaults.Keys.migrateMusicAuxControls()
@@ -768,43 +772,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Setup Lunar integration
         LunarManager.shared.configure(coordinator: coordinator)
         
-        // Setup ScreenRecording Manager
-        if Defaults[.enableScreenRecordingDetection] && !AppRuntimeEnvironment.isUITesting {
-            ScreenRecordingManager.shared.startMonitoring()
-        }
-
-        // Setup Do Not Disturb Manager
-        if Defaults[.enableDoNotDisturbDetection] && !AppRuntimeEnvironment.isUITesting {
-            dndManager.startMonitoring()
-        }
+        // Setup ScreenRecording / DND / PrivacyIndicator / 网络 HUD / AudioTap /
+        // MemoryUsageMonitor 的启动移入 startIslandEngine（iMac 模块开关管控）；
+        // 此处只保留设置变更的监听
 
         // Setup Privacy Indicator Manager (camera/mic; skipped under UI testing).
         if !AppRuntimeEnvironment.isUITesting {
-            PrivacyIndicatorManager.shared.startMonitoring()
             // 网络连接提示 HUD（上游 #827）。上游没有开关、恒开；iMac 由设置管控，
             // 关掉即停止监听并收起正在显示的提示
-            if Defaults[.showNetworkStatusHUD] {
-                networkConnectivityManager.startMonitoring()
-            }
-
             Defaults.publisher(.showNetworkStatusHUD, options: [])
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] change in
+                    // iMac 定制：模块关闭时不因设置变更复活监听（重开模块时会按
+                    // 当前键值重启）
+                    guard let self, !self.notchSuppressed else { return }
                     if change.newValue {
-                        self?.networkConnectivityManager.startMonitoring()
+                        self.networkConnectivityManager.startMonitoring()
                     } else {
-                        self?.networkConnectivityManager.stopMonitoring()
+                        self.networkConnectivityManager.stopMonitoring()
                     }
                 }
                 .store(in: &cancellables)
-        }
-        
-        // Setup Real-time Audio Waveform capture if enabled
-        if Defaults[.enableRealTimeWaveform] {
-            Task {
-                await AudioTap.shared.startCapture()
-            }
-            setupAudioTapMusicObservers()
         }
         
         // Observe enableRealTimeWaveform changes
@@ -812,10 +800,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] change in
                 if change.newValue {
+                    // iMac 定制：模块关闭时不启采集（重开模块时按当前键值重启）
+                    guard let self, !self.notchSuppressed else { return }
                     Task {
                         await AudioTap.shared.startCapture()
                     }
-                    self?.setupAudioTapMusicObservers()
+                    self.setupAudioTapMusicObservers()
                 } else {
                     AudioTap.shared.stopCapture()
                     self?.tearDownAudioTapMusicObservers()
@@ -900,8 +890,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
 
-        MemoryUsageMonitor.shared.startMonitoring()
-
         ReminderLiveActivityManager.shared.$activeWindowReminders
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -964,8 +952,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &cancellables)
         
         // Observe screen recording settings changes
-        Defaults.publisher(.enableScreenRecordingDetection, options: []).sink { _ in
+        Defaults.publisher(.enableScreenRecordingDetection, options: []).sink { [weak self] _ in
             if Defaults[.enableScreenRecordingDetection] {
+                // iMac 定制：模块关闭时不因设置变更复活监听
+                guard let self, !self.notchSuppressed else { return }
                 ScreenRecordingManager.shared.startMonitoring()
             } else {
                 ScreenRecordingManager.shared.stopMonitoring()
@@ -976,6 +966,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
 
             if Defaults[.enableDoNotDisturbDetection] {
+                // iMac 定制：模块关闭时不因设置变更复活监听
+                guard !notchSuppressed else { return }
                 self.dndManager.startMonitoring()
             } else {
                 self.dndManager.stopMonitoring()
@@ -1119,6 +1111,50 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         previousScreens = NSScreen.screens
+    }
+
+    // MARK: - Island Engine Lifecycle
+
+    /// iMac 定制：灵动岛引擎启停（与 stopIslandEngine 对称，幂等）。
+    /// 覆盖锁屏观察家族、XPC/RPC 服务、各检测器与轮询器；模块关闭期间
+    /// 这些一个都不跑（此前上游在启动时无条件拉起，模块开关管不到）。
+    /// 事件驱动的零成本观察者（SystemHUD/BetterDisplay/Lunar/Music 等）不参与。
+    func startIslandEngine() {
+        guard !islandEngineStarted, !notchSuppressed else { return }
+        islandEngineStarted = true
+
+        // 锁屏家族总闸：LockScreenManager 的锁屏观察者（观察者已从 init 挪出，
+        // 其余锁屏面板全部由它的 isLocked 事件驱动）
+        LockScreenLiveActivityWindowManager.shared.configure(viewModel: vm)
+        LockScreenManager.shared.configure(viewModel: vm)
+        LockScreenManager.shared.startMonitoring()
+
+        extensionXPCServiceHost.start()
+        extensionRPCServer.start()
+
+        if Defaults[.enableScreenRecordingDetection] && !AppRuntimeEnvironment.isUITesting {
+            ScreenRecordingManager.shared.startMonitoring()
+        }
+        if Defaults[.enableDoNotDisturbDetection] && !AppRuntimeEnvironment.isUITesting {
+            dndManager.startMonitoring()
+        }
+        if !AppRuntimeEnvironment.isUITesting {
+            PrivacyIndicatorManager.shared.startMonitoring()
+            if Defaults[.showNetworkStatusHUD] {
+                networkConnectivityManager.startMonitoring()
+            }
+        }
+        if Defaults[.enableRealTimeWaveform] {
+            Task {
+                await AudioTap.shared.startCapture()
+            }
+            setupAudioTapMusicObservers()
+        }
+        MemoryUsageMonitor.shared.startMonitoring()
+        BluetoothAudioManager.shared.resumeMonitoring()
+        CalendarManager.shared.resumeMonitoring()
+        SystemTimerBridge.shared.resumeMonitoring()
+        DownloadManager.shared.resumeMonitoring()
 
         // Skip weather under UI testing: prepareLocationAccess prompts for Location.
         if Defaults[.enableLockScreenWeatherWidget] && !AppRuntimeEnvironment.isUITesting {
@@ -1130,9 +1166,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Warm up the lock screen timer widget manager so it can observe timer/default
         // changes immediately instead of waiting for the first lock event.
-        let timerWidgetManager = LockScreenTimerWidgetManager.shared
-        timerWidgetManager.handleLockStateChange(isLocked: LockScreenManager.shared.currentLockStatus)
+        LockScreenTimerWidgetManager.shared.handleLockStateChange(
+            isLocked: LockScreenManager.shared.currentLockStatus)
+    }
 
+    /// iMac 定制：停引擎。不做 engineStarted 守卫——「启动即禁用」时引擎没起，
+    /// 但 Bluetooth/Calendar/SystemTimerBridge/DownloadManager 在各自单例 init
+    /// 里自启，仍需要在这里挂起；全部 stop 自身幂等
+    func stopIslandEngine() {
+        islandEngineStarted = false
+
+        // 先关锁屏总闸：停掉后 isLocked 不再翻转，锁屏面板家族整体静默
+        LockScreenManager.shared.stopMonitoring()
+        extensionXPCServiceHost.stop()
+        extensionRPCServer.stop()
+        ScreenRecordingManager.shared.stopMonitoring()
+        dndManager.stopMonitoring()
+        PrivacyIndicatorManager.shared.stopMonitoring()
+        networkConnectivityManager.stopMonitoring()
+        AudioTap.shared.stopCapture()
+        tearDownAudioTapMusicObservers()
+        MemoryUsageMonitor.shared.stopMonitoring()
+        BluetoothAudioManager.shared.suspendMonitoring()
+        CalendarManager.shared.suspendMonitoring()
+        SystemTimerBridge.shared.suspendMonitoring()
+        DownloadManager.shared.suspendMonitoring()
     }
 
     private func installTopMenuItemsIfNeeded() {
@@ -1504,7 +1562,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func adjustWindowPosition(changeAlpha: Bool = false) {
         // iMac 定制：模块关闭时不重建/不重摆刘海窗口——屏幕插拔、解锁、切空间
         // 都会走到这里，且窗口缺失时它会直接重建并上屏
-        guard !notchWindowsSuppressed else { return }
+        guard !notchSuppressed else { return }
         if Defaults[.showOnAllDisplays] {
             let currentScreens = Set(NSScreen.screens)
             

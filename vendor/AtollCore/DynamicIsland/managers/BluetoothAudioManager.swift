@@ -2163,6 +2163,33 @@ class BluetoothAudioManager: ObservableObject {
         CFNotificationCenterRemoveEveryObserver(darwinCenter, Unmanaged.passUnretained(self).toOpaque())
     }
 
+    // MARK: - iMac 模块开关启停
+
+    /// iMac 定制：灵动岛模块关闭时挂起——init 自启的对称收口（停 3s 轮询、
+    /// 分布式观察者、AirPods 监听模式日志流）。幂等
+    func suspendMonitoring() {
+        guard observersActive else { return }
+        observersActive = false
+        cleanup()
+    }
+
+    /// iMac 定制：模块重新开启时恢复（幂等）。checkInitialDevices 的延迟理由
+    /// 同 init：system_profiler 阻塞主线程会重入单例
+    func resumeMonitoring() {
+        guard !observersActive else { return }
+        observersActive = true
+        setupBluetoothObservers()
+        setupAirPodsListeningModeObservers()
+        setupAirPodsListeningModeLogObserver()
+        startPollingForChanges()
+        DispatchQueue.main.async { [weak self] in
+            self?.checkInitialDevices()
+        }
+    }
+
+    /// iMac 定制：suspend/resume 幂等位（init 即自启，故初值 true）
+    private var observersActive = true
+
     @MainActor
     func refreshConnectedDeviceBatteries() {
         refreshBatteryLevelsForConnectedDevices()

@@ -28,6 +28,11 @@ final class iMacAppDelegate: AppDelegate {
 
     override func applicationDidFinishLaunching(_ notification: Notification) {
         // Atoll 完整启动：刘海窗口创建、LockScreen/Music/Shelf 等管理器初始化
+        //（灵动岛模块持久化关闭时先置抑制位：引擎不起、窗口不建不显——
+        // 之后 register → deactivate 走运行中关闭的同一条路径）
+        if !ModuleRegistry.shared.isEnabled(NotchModule.shared.id) {
+            notchSuppressed = true
+        }
         super.applicationDidFinishLaunching(notification)
 
         // 关停 Atoll 的第二套全局热键。它用 KeyboardShortcuts 库注册，与 iMac

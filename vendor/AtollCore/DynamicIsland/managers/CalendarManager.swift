@@ -61,6 +61,8 @@ class CalendarManager: ObservableObject {
     var hasReminderAccess: Bool { isAuthorized(reminderAuthorizationStatus) }
 
     private init() {
+        // iMac 定制：EventKit 观察与 60s 刷新循环仍随 init 自启（App 启动即
+        // 需要日历数据），但补了显式挂起/恢复，由灵动岛模块开关管控
         currentWeekStartDate = CalendarManager.startOfDay(Date())
         setupEventStoreChangedObserver()
         startLockScreenRefreshLoop()
@@ -68,6 +70,34 @@ class CalendarManager: ObservableObject {
             await reloadCalendarAndReminderLists()
         }
     }
+
+    // MARK: - iMac 模块开关启停
+
+    /// iMac 定制：灵动岛模块关闭时挂起 EventKit 观察与锁屏刷新循环（幂等）
+    func suspendMonitoring() {
+        guard monitoringActive else { return }
+        monitoringActive = false
+        if let observer = eventStoreChangedObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        eventStoreChangedObserver = nil
+        lockScreenRefreshTask?.cancel()
+        lockScreenRefreshTask = nil
+    }
+
+    /// iMac 定制：模块重新开启时恢复并重载数据（幂等）
+    func resumeMonitoring() {
+        guard !monitoringActive else { return }
+        monitoringActive = true
+        setupEventStoreChangedObserver()
+        startLockScreenRefreshLoop()
+        Task {
+            await reloadCalendarAndReminderLists()
+        }
+    }
+
+    /// iMac 定制：suspend/resume 幂等位（init 即自启，故初值 true）
+    private var monitoringActive = true
 
     deinit {
         if let observer = eventStoreChangedObserver {
