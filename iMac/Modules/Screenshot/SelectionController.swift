@@ -467,10 +467,12 @@ final class SelectionController {
         shotLog("遮罩转 key（\(reason)）")
     }
 
-    #if DEBUG
-    /// A/B 自检专用：把选区所在屏的遮罩窗口移交给编辑器复用，复现旧路径。
-    /// 正式路径不再复用（在持键面板上换 contentView 会让 SwiftUI 丢失
-    /// 鼠标 tracking），仅保留给探针对照
+    /// 把选区所在屏的遮罩窗口移交给编辑器接管（macshot 原始架构：选区与
+    /// 编辑共用同一个窗口——无交接空窗、窗口常驻 key、窗口上已建立的事件
+    /// 通道原样保留，拖动/悬停/键盘都连续）。真实源码探针实测：始终新建
+    /// EditorWindow 的路径收不到 mouseDragged（事件根本进不了 app，选区
+    /// 拖不动、标注画笔全哑），已回退到接管；「app 已激活时换装」的挂载
+    /// 问题由 openEditor 的失活-再激活 churn 处理（见其注释）
     func takeOverlayWindow(containing rect: CGRect) -> SelectionOverlayWindow? {
         guard let idx = overlayWindows.firstIndex(where: {
             ($0 as? SelectionOverlayWindow)?.screen?.frame.contains(rect) == true
@@ -479,7 +481,6 @@ final class SelectionController {
         }
         return overlayWindows.remove(at: idx) as? SelectionOverlayWindow
     }
-    #endif
 
     #if DEBUG
     /// 合成画面的编辑器探针用：装一个透明选区面板并转 key，让 openEditor

@@ -6,10 +6,10 @@ import AVFoundation
 
 /// 编辑器窗口（macshot 架构）：NSPanel + .nonactivatingPanel——窗口
 /// 成为 key 接收键盘（Esc/快捷键/文字输入经响应链进 app），不抢前一个
-/// 前台 app 的激活权。正式路径始终新建：旧路径把编辑器 contentView
-/// 接到已持键的选区面板上，现场多轮出现渲染/键盘正常但 hover 与按钮
-/// 全哑；新窗口先上屏、选区面板随后收场，无交接空窗。收场走
-/// `teardownCaptureWindow()` 真正释放（见该方法注释）
+/// 前台 app 的激活权。编辑器通常**不新建**，而是接管选区所在屏的遮罩
+/// 窗口（openEditor → takeOverlayWindow：无交接空窗、事件通道保留）。
+/// 接管不到（贴图重开/滚动拼接等无选区会话的路径）才新建本类。
+/// 收场走 `teardownCaptureWindow()` 真正释放（见该方法注释）
 final class EditorWindow: NSPanel {
     init(contentRect: NSRect) {
         super.init(
@@ -24,10 +24,9 @@ final class EditorWindow: NSPanel {
         hidesOnDeactivate = false
         hasShadow = false
         animationBehavior = .none
-        // SwiftUI 的 onHover / 控件 tracking 依赖窗口接收鼠标移动；不能只
-        // 依赖默认值（新建面板与复用选区面板的默认行为并不一致）
+        // SwiftUI 的 onHover / 控件 tracking 依赖窗口接收鼠标移动（新建
+        // 路径没有遮罩阶段可继承，必须显式打开）
         acceptsMouseMovedEvents = true
-        becomesKeyOnlyIfNeeded = false
         // isReleasedWhenClosed 保持 false（ARC 下设 true 会让 close() 多 release
         // 一次，实测自动释放池排空时 SIGSEGV）；释放靠 teardownCaptureWindow
         isReleasedWhenClosed = false
@@ -783,28 +782,28 @@ final class ScreenshotModule: AppModule {
             screen.frame.height / max(shot.rect.height, 1)
         )
 
-        // 正式路径用新窗口：旧路径在已经是 key 的选区面板上替换
-        // contentView，现场多轮复现 hover / 工具栏按钮全哑。新窗口先
-        // 盖上去，选区面板随后收场：无交接空窗，也不复用已持键窗口的
-        // responder 链。
-        #if DEBUG
-        // A/B 自检：打开时恢复旧路径（复用 + 激活），用来对照验证。
-        let reuseOverlay = UserDefaults.standard.bool(forKey: "screenshot.debugReuseOverlay")
-        let reused = reuseOverlay ? selectionController.takeOverlayWindow(containing: shot.rect) : nil
+        // 窗口策略（macshot 核心）：**优先原地接管选区所在屏的遮罩窗口**
+        // ——contentView 换成编辑器即完成"遮罩→编辑器"切换。屏幕上始终
+        // 有我们的窗口盖着（无交接空窗）、窗口一直是 key（键盘不断线）、
+        // 窗口上已建立的事件通道原样保留。70b7736 曾改为「始终新建
+        // EditorWindow」以修「app 已激活时换装后工具栏全哑」，但真实源码
+        // 探针证明新窗口收不到 mouseDragged——按下/抬起/悬停都到、唯独
+        // 拖动事件根本进不了 app（选区拖不动、标注画笔全哑，与用户现场
+        // 完全一致），已回退；「app 已激活时换装」的挂载问题改由下面的
+        // 失活-再激活 churn 修复（探针 S1/S2 双场景实测全活）。接管不到
+        // （贴图重开/滚动拼接等无选区会话的路径）才新建 EditorWindow
+        let appWasActive = NSApp.isActive
+        let reused = selectionController.takeOverlayWindow(containing: shot.rect)
         let window: NSPanel
         if let reused {
             window = reused
             window.level = .screenSaver
+            shotLog("editor 复用选区窗口（appWasActive=\(appWasActive)）")
         } else {
             window = EditorWindow(contentRect: screen.frame)
             window.level = .screenSaver
+            shotLog("editor 新建窗口（无选区会话可接管）")
         }
-        shotLog("editor \(reused != nil ? "复用选区窗口" : "新建窗口（不复用持键面板）")")
-        #else
-        let window = EditorWindow(contentRect: screen.frame)
-        window.level = .screenSaver
-        shotLog("editor 新建窗口（不复用持键面板）")
-        #endif
 
         // 画布初始显示 rect（SwiftUI 全局左上原点）：原选区位置；缩小显示的
         // 以选区为中心摆，并收回可视区——此前仍用原 rect 的原点摆缩小后的
@@ -899,25 +898,46 @@ final class ScreenshotModule: AppModule {
                 return nil
             }
         }
-        shotLog("editor open：screen=\(Int(screen.frame.width))×\(Int(screen.frame.height))")
-        // 沿用原有激活语义（保存/取词等后续动作依赖它）；差异只在于
-        // 编辑器换了新窗口，不再把 SwiftUI 宿主树接到已持键的选区面板上
-        hosting.layoutSubtreeIfNeeded()
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(hosting)
-        window.displayIfNeeded()
-        editorWindow = window
-        // 新窗口已经盖住屏幕，此时再收旧遮罩/孤儿窗口：无交接空窗，也避免
-        // 上一会话漏收的窗口留在同层吞吃本会话的点击/hover
-        for orphan in NSApp.windows where orphan !== window && (orphan is SelectionOverlayWindow || orphan is EditorWindow) {
+        shotLog("editor open：screen=\(Int(screen.frame.width))×\(Int(screen.frame.height)) appWasActive=\(appWasActive)")
+        // 清场（收一切孤儿遮罩/编辑器窗口）：放在激活**之前**——激活后再
+        // orderOut 会把激活权抖回旧 app（编辑器键盘全哑的历史现场）；
+        // 清掉的窗口也绝不会再挡本会话的点击/hover
+        for orphan in NSApp.windows
+        where orphan !== window && (orphan is SelectionOverlayWindow || orphan is EditorWindow) {
             if orphan.isVisible {
-                shotLog("清场：收旧窗口 \(type(of: orphan)) \(orphan.frame)")
+                shotLog("清场：收孤儿窗口 \(type(of: orphan)) \(orphan.frame)")
                 orphan.teardownCaptureWindow()
             }
         }
-        shotLog("editor 上屏：isActive=\(NSApp.isActive)")
+        hosting.layoutSubtreeIfNeeded()
+        if appWasActive {
+            // S2（app 已激活，如开着监控维护中心截自己的窗口）：换装后先
+            // 失活、持键上屏，下一拍再恢复激活——这次激活churn让 AppKit/
+            // SwiftUI 把鼠标 tracking 完整挂上（真实失败基线实测：直接换装
+            // 则 hover/点击/拖动手势全哑——70b7736 想修的那个 bug 的真修
+            // 法）。屏幕此刻已被冻结帧盖满，激活切换用户不可见；保存/取词
+            // 等后续动作依赖的激活语义由下一拍的恢复保住
+            NSApp.deactivate()
+        } else {
+            // S1（app 后台，热键触发的常态）：同步激活（历史验证序列）
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        window.makeKeyAndOrderFront(nil)
+        // 复用遮罩窗口换 contentView 后必须重指 firstResponder：默认仍指向
+        // 已移除的旧遮罩 hosting（悬空）——SwiftUI 的手势/hover 绑定
+        // responder 链，悬空时整个交互层僵死（mouseDown 能到 AppKit 但
+        // 按钮/onHover 全不响应；键盘监控不走 responder 所以 Esc 正常）
+        window.makeFirstResponder(hosting)
+        window.displayIfNeeded()
+        editorWindow = window
+        if appWasActive {
+            DispatchQueue.main.async {
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+        shotLog("editor 上屏：isActive=\(NSApp.isActive) isKey=\(window.isKeyWindow)")
         shotLog("editor 键状态：isKey=\(window.isKeyWindow)（复现 Esc 哑/首击不达按钮时看此行）")
         // 补键保险：全屏会话偶发开窗后未持键（现象即 Esc 失效、第一次
         // 点击只激活窗口不达按钮）——下一拍复查，未持键则重新 makeKey
