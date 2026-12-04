@@ -467,10 +467,10 @@ final class SelectionController {
         shotLog("遮罩转 key（\(reason)）")
     }
 
-    /// 把选区所在屏的遮罩窗口**移交给编辑器复用**（macshot：同一个
-    /// NSPanel 贯穿选区与编辑全程——contentView 原地替换，屏幕上始终
-    /// 有窗口盖着：无交接空窗、无激活权变化、无幽灵残留窗口）。
-    /// 从 overlayWindows 摘除后 finishSession 不会再收它
+    #if DEBUG
+    /// A/B 自检专用：把选区所在屏的遮罩窗口移交给编辑器复用，复现旧路径。
+    /// 正式路径不再复用（在持键面板上换 contentView 会让 SwiftUI 丢失
+    /// 鼠标 tracking），仅保留给探针对照
     func takeOverlayWindow(containing rect: CGRect) -> SelectionOverlayWindow? {
         guard let idx = overlayWindows.firstIndex(where: {
             ($0 as? SelectionOverlayWindow)?.screen?.frame.contains(rect) == true
@@ -479,6 +479,19 @@ final class SelectionController {
         }
         return overlayWindows.remove(at: idx) as? SelectionOverlayWindow
     }
+    #endif
+
+    #if DEBUG
+    /// 合成画面的编辑器探针用：装一个透明选区面板并转 key，让 openEditor
+    /// 可以走「复用已持键面板」的旧路径做 A/B 对照（不需要真实抓屏）
+    func debugInstallKeyedOverlay(for screen: NSScreen) {
+        let window = SelectionOverlayWindow(screen: screen)
+        window.contentView = NSHostingView(rootView: Color.clear)
+        window.orderFrontRegardless()
+        overlayWindows.append(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+    #endif
 
     /// 步骤2 确认选区：抓取 → 交付。松手/悬停窗口单击/空格全屏三条路径共用；
     /// completing 防重入（确认后、抓取完成前再次触发 → 重复截图/双编辑器）；

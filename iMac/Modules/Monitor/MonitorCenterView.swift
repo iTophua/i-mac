@@ -206,7 +206,7 @@ private struct MonitorCenterToolbar: View {
     @ObservedObject var store: MonitorCenterStore
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ForEach(MonitorCenterStore.Tab.allCases) { tab in
                 let active = store.tab == tab
                 Button {
@@ -228,6 +228,46 @@ private struct MonitorCenterToolbar: View {
 
             scopeMenu
             searchField
+            quitButton
+        }
+    }
+
+    /// 选中行后的快捷操作；没有选中行、或该进程不允许退出时禁用。
+    /// 温和退出与强制退出共用右键菜单的安全边界（iMac 自己和其它用户不碰）
+    private var quitButton: some View {
+        let access = store.selectedRow.map { MonitorProcessActions.quitAccess(for: $0.entry) }
+        return Button {
+            guard let selectedRow = store.selectedRow else { return }
+            MonitorProcessActions.quit(selectedRow.entry)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    .font(.system(size: 11))
+                Text("退出进程")
+                    .font(.system(size: 12))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(access == .unavailable ? Color.white.opacity(0.05) : Color.white.opacity(0.10)))
+        }
+        .buttonStyle(.plain)
+        .disabled(access == nil || access == .unavailable)
+        .opacity(access == .unavailable || access == nil ? 0.4 : 1)
+        .help(quitHelp(access))
+        .accessibilityLabel("退出选中的进程")
+    }
+
+    private func quitHelp(_ access: MonitorProcessActions.QuitAccess?) -> String {
+        switch access {
+        case .none:
+            return "先在进程表中选择一行"
+        case .unavailable:
+            return "iMac 自己和其它用户的进程不能从这里退出"
+        case .app:
+            return "请求选中的应用正常退出；未保存的更改仍由应用自己处理"
+        case .userProcess:
+            return "退出选中的后台进程（会先确认）"
         }
     }
 
@@ -278,7 +318,7 @@ private struct MonitorCenterToolbar: View {
             .textFieldStyle(.plain)
             .font(.system(size: 12))
             .foregroundStyle(.white)
-            .frame(width: 140)
+            .frame(width: 128)
             .accessibilityLabel("搜索进程")
             if !store.searchText.isEmpty {
                 Button {
@@ -303,7 +343,6 @@ private struct MonitorCenterToolbar: View {
 private struct MonitorProcessTable: View {
     @ObservedObject var store: MonitorCenterStore
     @State private var hoveredID: String?
-    @State private var selectedID: String?
     @State private var detailRow: ProcessRow?
 
     /// 行高：比活动监视器略宽松，比原来的 26 紧凑——同样高度多显示几行
@@ -373,12 +412,12 @@ private struct MonitorProcessTable: View {
                 ForEach(Array(store.rows.enumerated()), id: \.element.id) { index, row in
                     MonitorProcessRow(
                         row: row, columns: columns, peakMemory: peakMemory,
-                        hovered: hoveredID == row.id, selected: selectedID == row.id
+                        hovered: hoveredID == row.id, selected: store.selectedID == row.id
                     )
                     .frame(height: rowHeight)
                     .background(index.isMultiple(of: 2) ? Color.white.opacity(0.025) : Color.clear)
                     .contentShape(Rectangle())
-                    .onTapGesture { selectedID = selectedID == row.id ? nil : row.id }
+                    .onTapGesture { store.toggleSelection(row) }
                     .onTapGesture(count: 2) { detailRow = row }
                     .onHover { inside in
                         if inside {

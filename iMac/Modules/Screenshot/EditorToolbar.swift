@@ -159,7 +159,12 @@ extension ScreenshotEditorView {
         action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) -> some View {
-        Button(action: action) {
+        Button {
+            #if DEBUG
+            ScreenshotModule.debugProbeButtonClicks[help, default: 0] += 1
+            #endif
+            action()
+        } label: {
             label()
                 .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
                 // 命中区 32×30（原 26×24 太小易点偏；40×34 又让图标间距
@@ -169,18 +174,34 @@ extension ScreenshotEditorView {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        #if DEBUG
+        .background {
+            GeometryReader { geo in
+                Color.clear.onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("editor"))
+                } action: { frame in
+                    ScreenshotModule.debugProbeButtonFrames[help] = frame
+                }
+            }
+        }
+        #endif
         // 不用 .help（系统 tooltip 延迟长、跟着鼠标漂）——说明统一走
         // 工具栏下方的即时提示条（hoverHint）
         .onHover { hovering in
             if help.contains("复制") {
                 shotLog("hover 复制按钮：\(hovering)（hover 是否到达按钮的诊断）")
             }
+            #if DEBUG
+            if hovering {
+                ScreenshotModule.debugProbeButtonHovers[help, default: 0] += 1
+            }
+            #endif
             hoverHint = hovering ? help : nil
         }
     }
 
     /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除。
-    /// 选中态 = 图标染主色 + 底部小圆点（不用大色块——视觉膨胀且与
+    /// 选中态 = 图标染主色 + 底部一个小圆点，不用大色块（视觉膨胀且与
     /// 邻钮拥挤）。contentShape 必须：否则可点/hover 区域只有图标
     /// 字形像素，周边点击无效、hover 串到相邻按钮
     private var selectModeButton: some View {
@@ -213,6 +234,9 @@ extension ScreenshotEditorView {
         let isSelected = viewModel.currentTool == tool
         let numberColor = Color(nsColor: viewModel.style(for: .number).color)
         return Button {
+            #if DEBUG
+            ScreenshotModule.debugProbeButtonClicks[tool.hint, default: 0] += 1
+            #endif
             // 再次点击已选中工具 → 取消选中（回到无工具的选择模式）
             viewModel.selectTool(isSelected ? nil : tool)
         } label: {
@@ -267,8 +291,24 @@ extension ScreenshotEditorView {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
+            #if DEBUG
+            if hovering {
+                ScreenshotModule.debugProbeButtonHovers[tool.hint, default: 0] += 1
+            }
+            #endif
             hoverHint = hovering ? tool.hint + " · 再次点击取消" : nil
         }
+        #if DEBUG
+        .background {
+            GeometryReader { geo in
+                Color.clear.onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("editor"))
+                } action: { frame in
+                    ScreenshotModule.debugProbeButtonFrames[tool.hint] = frame
+                }
+            }
+        }
+        #endif
         .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 

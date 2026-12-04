@@ -91,6 +91,12 @@ final class MonitorCenterStore: ObservableObject {
     @Published private(set) var searchText = ""
     @Published private(set) var sortKey: SortKey = .cpu
     @Published private(set) var ascending = false
+    /// 当前选中行（id 稳定，读数随每轮采样更新）；筛选后消失即清除选中
+    @Published private(set) var selectedID: String?
+    var selectedRow: ProcessRow? {
+        guard let selectedID else { return nil }
+        return rows.first { $0.id == selectedID }
+    }
 
     /// 页是否在采样（自检日志用）
     private(set) var isActive = false
@@ -121,6 +127,10 @@ final class MonitorCenterStore: ObservableObject {
         sortKey = newTab.defaultSort
         ascending = false
         recompute()
+    }
+
+    func toggleSelection(_ row: ProcessRow) {
+        selectedID = selectedID == row.id ? nil : row.id
     }
 
     func selectScope(_ newScope: Scope) {
@@ -306,6 +316,9 @@ final class MonitorCenterStore: ObservableObject {
 
         rows.sort(by: precedes)
         self.rows = rows
+        if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
+            self.selectedID = nil
+        }
     }
 
     private func makeRow(_ entry: ProcessEntry, extras: ProcessExtras?) -> ProcessRow {

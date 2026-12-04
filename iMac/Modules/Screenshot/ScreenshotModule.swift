@@ -6,8 +6,9 @@ import AVFoundation
 
 /// 编辑器窗口（macshot 架构）：NSPanel + .nonactivatingPanel——窗口
 /// 成为 key 接收键盘（Esc/快捷键/文字输入经响应链进 app），不抢前一个
-/// 前台 app 的激活权。编辑器通常**不新建**，而是接管选区所在屏的遮罩
-/// 窗口（openEditor → takeOverlayWindow）。每个会话一个新窗口，收场走
+/// 前台 app 的激活权。正式路径始终新建：旧路径把编辑器 contentView
+/// 接到已持键的选区面板上，现场多轮出现渲染/键盘正常但 hover 与按钮
+/// 全哑；新窗口先上屏、选区面板随后收场，无交接空窗。收场走
 /// `teardownCaptureWindow()` 真正释放（见该方法注释）
 final class EditorWindow: NSPanel {
     init(contentRect: NSRect) {
@@ -23,6 +24,10 @@ final class EditorWindow: NSPanel {
         hidesOnDeactivate = false
         hasShadow = false
         animationBehavior = .none
+        // SwiftUI 的 onHover / 控件 tracking 依赖窗口接收鼠标移动；不能只
+        // 依赖默认值（新建面板与复用选区面板的默认行为并不一致）
+        acceptsMouseMovedEvents = true
+        becomesKeyOnlyIfNeeded = false
         // isReleasedWhenClosed 保持 false（ARC 下设 true 会让 close() 多 release
         // 一次，实测自动释放池排空时 SIGSEGV）；释放靠 teardownCaptureWindow
         isReleasedWhenClosed = false
@@ -179,6 +184,9 @@ final class ScreenshotModule: AppModule {
             // 编辑器鼠标交互探针：真实流程开遮罩 → 确认 → 编辑器，投真实鼠标移动，
             // 看编辑器的 hover 是否活着（排查「截自己的窗口后按钮点不动」）
             ("screenshot.debugprobe", "编辑器鼠标交互探针", { [weak self] in self?.debugEditorProbe() }),
+            // 不经过抓屏：合成一张画面直接开编辑器，A/B 对照新旧窗口策略。
+            // 只悬停和点「矩形」工具（不复制、不入史、不碰真实剪贴板）
+            ("screenshot.debugeditor", "编辑器工具栏探针（不抓屏）", { [weak self] in self?.debugEditorOnlyProbe() }),
         ]
         for (id, title, action) in debugCommands {
             CommandRegistry.shared.register(
@@ -190,6 +198,14 @@ final class ScreenshotModule: AppModule {
                     keywords: ["debugrecord", "录屏自检"]
                 ) { action() }
             )
+        }
+        // 独立探针 app 用：启动参数直接跑一轮（深链会被同 scheme 的正式 app
+        // 抢走，无法保证路由到这个临时 bundle）
+        if UserDefaults.standard.bool(forKey: "screenshot.debugEditorProbeOnLaunch") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                self?.debugEditorOnlyProbe()
+            }
         }
         #endif
         hotkeyID = HotkeyCenter.shared.register(
@@ -303,6 +319,7 @@ final class ScreenshotModule: AppModule {
         CommandRegistry.shared.unregister(id: "screenshot.debugrecordregion")
         CommandRegistry.shared.unregister(id: "screenshot.debugscroll")
         CommandRegistry.shared.unregister(id: "screenshot.debugprobe")
+        CommandRegistry.shared.unregister(id: "screenshot.debugeditor")
         #endif
     }
 
@@ -311,31 +328,36 @@ final class ScreenshotModule: AppModule {
 
     /// 探针期间编辑器的光标决策次数（logCursor 里累加——hover 活着的信号）
     static var debugProbeCursorLogs = 0
-    /// 探针期间本 app 收到的鼠标事件落在哪个窗口（层级/尺寸）
+    /// 探针期间本 app 收到的鼠标事件落在哪个窗口（类型/层级/尺寸）
     static var debugProbeEvents: [String] = []
+    /// 工具栏各按钮在编辑器窗口坐标里的实测位置（key = 提示文案）
+    static var debugProbeButtonFrames: [String: CGRect] = [:]
+    /// 各按钮实际收到的 hover / 点击次数（key = 提示文案）
+    static var debugProbeButtonHovers: [String: Int] = [:]
+    static var debugProbeButtonClicks: [String: Int] = [:]
 
     /// 复现「iMac 已是前台 app（开着监控维护中心）时截它自己的窗口」：开监控维护
-    /// 中心 → startCapture → 等遮罩转 key → 直接按窗口矩形确认 → 编辑器接管遮罩
-    /// 窗口 → 投真实鼠标移动到选区下沿，看 hover 有没有反应。结果写 shotLog
-    ///（找「probe result」行）。
+    /// 中心 → startCapture → 等遮罩转 key → 直接按窗口矩形确认 → 编辑器接管
+    /// （或按自检开关复用旧遮罩）→ 投真实鼠标到工具栏按钮，检查 hover 与点击。
+    /// 结果写 shotLog（找「probe result」行）。
     /// 副作用：监控维护中心与截图遮罩/编辑器先后出现几秒，鼠标被挪动后放回；
-    /// 不点任何按钮（不碰剪贴板与截图历史）。
+    /// 只点矩形工具（不复制、不入史、不碰真实剪贴板）。
     /// -screenshot.debugProbeActive <bool>：1 = 先开监控维护中心（复现场景），
     /// 0 = 对照组（app 不激活，普通流程）。
     /// -screenshot.debugProbeOther <bool>：开着监控维护中心但截屏中央的普通区域
     ///（区分「app 已激活」与「截的是自己的窗口」两个因素）
+    /// -screenshot.debugReuseOverlay <bool>：1 = 恢复旧的复用窗口路径做对照。
     private func debugEditorProbe() {
         let active = UserDefaults.standard.bool(forKey: "screenshot.debugProbeActive")
         let otherTarget = UserDefaults.standard.bool(forKey: "screenshot.debugProbeOther")
-        Self.debugProbeCursorLogs = 0
-        Self.debugProbeEvents = []
+        Self.resetProbeCounters()
         Task { @MainActor [self] in
             guard editorWindow == nil else {
                 shotLog("probe result: skipped（编辑器开着）")
                 return
             }
             let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseUp]) { event in
-                let window = event.window.map { "\(Int($0.level.rawValue))/\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "nil"
+                let window = event.window.map { "\(type(of: $0))/\(Int($0.level.rawValue))/\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "nil"
                 Self.debugProbeEvents.append("\(event.type.rawValue):\(window)")
                 return event
             }
@@ -365,23 +387,83 @@ final class ScreenshotModule: AppModule {
                 return
             }
             try? await Task.sleep(nanoseconds: 700_000_000)
-            let saved = NSEvent.mouseLocation
-            let before = Self.debugProbeCursorLogs
-            // 真实鼠标移动：选区下沿中点（边框手柄，hover 会换光标）→ 画布里 → 再回下沿
-            for point in [
-                CGPoint(x: rect.midX, y: rect.minY + 1),
-                CGPoint(x: rect.midX + 30, y: rect.midY),
-                CGPoint(x: rect.midX + 60, y: rect.minY + 1),
-            ] {
-                Self.debugPostMouseMoved(to: point)
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            Self.debugPostMouseMoved(to: saved)
-            shotLog("probe result: active=\(active) appActive=\(NSApp.isActive) editorKey=\(self.editorWindow?.isKeyWindow == true) cursorLogs=\(Self.debugProbeCursorLogs - before) events=\(Self.debugProbeEvents.prefix(6))")
+            await self.debugExerciseToolbar(label: "full")
             dismissEditor()
             target?.close()
         }
+    }
+
+    /// 不经过抓屏的编辑器探针：合成画面直接开编辑器，用来高频 A/B 对照窗口
+    /// 交接策略。只点矩形工具，不复制、不入史、不碰真实剪贴板
+    private func debugEditorOnlyProbe() {
+        Self.resetProbeCounters()
+        Task { @MainActor [self] in
+            guard editorWindow == nil else {
+                shotLog("toolbar probe synthetic: skipped（编辑器开着）")
+                return
+            }
+            selectionController.cancel()
+            let screen = NSScreen.screenWithMouse ?? NSScreen.main ?? NSScreen.screens[0]
+            let rect = screen.frame.insetBy(dx: 160, dy: 140)
+            let image = NSImage(size: rect.size)
+            image.lockFocus()
+            NSColor.systemTeal.setFill()
+            NSBezierPath(rect: CGRect(origin: .zero, size: rect.size)).fill()
+            NSColor.white.setFill()
+            ("工具栏探针" as NSString).draw(at: CGPoint(x: 120, y: 120), withAttributes: [
+                .font: NSFont.boldSystemFont(ofSize: 42), .foregroundColor: NSColor.white,
+            ])
+            image.unlockFocus()
+            // 旧路径对照：先放一个已持键的选区面板，openEditor 会接管它
+            if UserDefaults.standard.bool(forKey: "screenshot.debugReuseOverlay") {
+                selectionController.debugInstallKeyedOverlay(for: screen)
+            }
+            openEditor(shot: .init(image: image, rect: rect))
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            await self.debugExerciseToolbar(label: "synthetic")
+            dismissEditor()
+        }
+    }
+
+    private static func resetProbeCounters() {
+        Self.debugProbeCursorLogs = 0
+        Self.debugProbeEvents = []
+        Self.debugProbeButtonFrames = [:]
+        Self.debugProbeButtonHovers = [:]
+        Self.debugProbeButtonClicks = [:]
+    }
+
+    /// 用真实鼠标事件走工具栏的 hover / 点击；只点「矩形」工具，不触碰任何
+    /// 完成动作。坐标从 SwiftUI 的实测按钮框换算，避免把「点错位置」误判为失效
+    @MainActor
+    private func debugExerciseToolbar(label: String) async {
+        let saved = NSEvent.mouseLocation
+        defer {
+            Self.debugPostMouseMoved(to: saved)
+            shotLog("toolbar probe \(label): events=\(Self.debugProbeEvents.suffix(8))")
+        }
+        let help = "矩形 · 拖拽绘制（⇧ 正方形，可填充）"
+        guard let frame = Self.debugProbeButtonFrames[help], let window = editorWindow else {
+            shotLog("toolbar probe \(label): MISSING_BUTTON frames=\(Self.debugProbeButtonFrames.keys.sorted())")
+            return
+        }
+        let point = CGPoint(
+            x: window.frame.minX + frame.midX,
+            y: window.frame.minY + window.frame.height - frame.midY
+        )
+        let before = Self.debugProbeCursorLogs
+        shotLog("toolbar probe \(label): start reuse=\(UserDefaults.standard.bool(forKey: "screenshot.debugReuseOverlay")) key=\(window.isKeyWindow) frame=\(frame) point=\(point)")
+        Self.debugPostMouseMoved(to: point)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let hovers = Self.debugProbeButtonHovers[help] ?? 0
+        let down = Self.debugPostMouse(to: point, type: .leftMouseDown)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let up = Self.debugPostMouse(to: point, type: .leftMouseUp)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let clicks = Self.debugProbeButtonClicks[help] ?? 0
+        let selected = window.contentView?.hitTest(window.convertPoint(fromScreen: point)) != nil
+        let result = hovers > 0 && clicks > 0 ? "PASS" : "FAIL"
+        shotLog("toolbar probe \(label): result=\(result) hovers=\(hovers) clicks=\(clicks) cursorLogs=\(Self.debugProbeCursorLogs - before) down=\(down) up=\(up) hitTest=\(selected) appActive=\(NSApp.isActive) editorKey=\(editorWindow?.isKeyWindow == true)")
     }
 
     /// 轮询等待（探针用）
@@ -396,10 +478,21 @@ final class ScreenshotModule: AppModule {
 
     /// 投一个真实的鼠标移动（AppKit 全局坐标 → CG 左上原点）。要有辅助功能权限
     private static func debugPostMouseMoved(to point: NSPoint) {
-        guard let primary = NSScreen.screens.first else { return }
-        let cg = CGPoint(x: point.x, y: primary.frame.height - point.y)
-        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: cg, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
+        _ = debugPostMouse(to: point, type: .mouseMoved)
+    }
+
+    @discardableResult
+    private static func debugPostMouse(to point: NSPoint, type: CGEventType) -> Bool {
+        let primary = NSScreen.screens.first ?? NSScreen.main
+        let cg = CGPoint(x: point.x, y: (primary?.frame.height ?? 0) - point.y)
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: cg, mouseButton: .left) else {
+            return false
+        }
+        if type == .leftMouseDown || type == .leftMouseUp {
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+        }
+        event.post(tap: .cghidEventTap)
+        return true
     }
     #endif
 
@@ -690,25 +783,28 @@ final class ScreenshotModule: AppModule {
             screen.frame.height / max(shot.rect.height, 1)
         )
 
-        // 窗口策略（macshot 核心）：**优先原地接管选区所在屏的遮罩窗口**
-        // ——contentView 换成编辑器即完成"遮罩→编辑器"切换。屏幕上始终
-        // 有我们的窗口盖着（无交接空窗）、窗口一直是 key（键盘不断线）、
-        // 全程 app 不激活（无焦点战）。接管不到（贴图重开/滚动拼接等
-        // 无选区会话的路径）才新建 EditorWindow
-        let reused = selectionController.takeOverlayWindow(containing: shot.rect)
+        // 正式路径用新窗口：旧路径在已经是 key 的选区面板上替换
+        // contentView，现场多轮复现 hover / 工具栏按钮全哑。新窗口先
+        // 盖上去，选区面板随后收场：无交接空窗，也不复用已持键窗口的
+        // responder 链。
+        #if DEBUG
+        // A/B 自检：打开时恢复旧路径（复用 + 激活），用来对照验证。
+        let reuseOverlay = UserDefaults.standard.bool(forKey: "screenshot.debugReuseOverlay")
+        let reused = reuseOverlay ? selectionController.takeOverlayWindow(containing: shot.rect) : nil
         let window: NSPanel
         if let reused {
             window = reused
-            // 编辑器与遮罩同层级即可（都盖在一切之上；不再需要 1001 压 1000
-            // 的双窗口层叠——那就是窗口交接问题的温床）
             window.level = .screenSaver
-            shotLog("editor 复用选区窗口（同屏同窗，无交接）")
         } else {
-            let fresh = EditorWindow(contentRect: screen.frame)
-            fresh.level = .screenSaver
-            window = fresh
-            shotLog("editor 新建窗口（无选区会话可接管）")
+            window = EditorWindow(contentRect: screen.frame)
+            window.level = .screenSaver
         }
+        shotLog("editor \(reused != nil ? "复用选区窗口" : "新建窗口（不复用持键面板）")")
+        #else
+        let window = EditorWindow(contentRect: screen.frame)
+        window.level = .screenSaver
+        shotLog("editor 新建窗口（不复用持键面板）")
+        #endif
 
         // 画布初始显示 rect（SwiftUI 全局左上原点）：原选区位置；缩小显示的
         // 以选区为中心摆，并收回可视区——此前仍用原 rect 的原点摆缩小后的
@@ -793,10 +889,6 @@ final class ScreenshotModule: AppModule {
         )
         let hosting = EditorHostingView(rootView: contentView)
         window.contentView = hosting
-        // 复用遮罩窗口换 contentView 后必须重指 firstResponder：默认仍指向
-        // 已移除的旧遮罩 hosting（悬空）——SwiftUI 的手势/hover 绑定
-        // responder 链，悬空时整个交互层僵死（mouseDown 能到 AppKit 但
-        // 按钮/onHover 全不响应；键盘监控不走 responder 所以 Esc 正常）
         if gapEscMonitor == nil {
             // 视图 onAppear 尚未跑（contentView 刚挂上）：装临时监控
             gapEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -808,44 +900,24 @@ final class ScreenshotModule: AppModule {
             }
         }
         shotLog("editor open：screen=\(Int(screen.frame.width))×\(Int(screen.frame.height))")
-        // 清场：一切孤儿遮罩/编辑器窗口强制收掉——上会话任何路径漏收的
-        // 残留窗口会盖在屏上吞吃本会话的点击/hover（实测：新编辑器交互
-        // 全哑，点击其实落在旧窗口上）。新窗口本身排除；finishSession
-        // 随后再收其余遮罩（teardown 幂等，双收无害）
-        for orphan in NSApp.windows
-        where orphan !== window && (orphan is SelectionOverlayWindow || orphan is EditorWindow) {
-            if orphan.isVisible {
-                shotLog("清场：收孤儿窗口 \(type(of: orphan)) \(orphan.frame)")
-                orphan.teardownCaptureWindow()
-            }
-        }
-        // nonactivating 面板：makeKey 拿键盘但**不激活 app**（macshot 全程
-        // 无 NSApp.activate——曾靠 activate 抢焦点，收遮罩的 orderOut 又把
-        // 激活权抖回旧 app，编辑器键盘全哑，整场焦点战是这一切的根源）
-        //
-        // 上屏时序（防 SwiftUI 事件系统偶发不 attach——死会话现场：渲染
-        // 在、mouseDown 到达 hosting、responder/key/active 全对，但
-        // hover/按钮/光标全死 = SwiftUI 内部 tracking 未挂上窗口）：
-        // 1) contentView 替换后立即同步布局一轮（不等 runloop）
-        // 2) 先切 policy 激活 app、后上屏窗口——系统消化 policy 与窗口
-        //    排序/SwiftUI attach 并发是时序竞争的温床
-        // 3) makeKey → firstResponder → 立即合成首帧
+        // 沿用原有激活语义（保存/取词等后续动作依赖它）；差异只在于
+        // 编辑器换了新窗口，不再把 SwiftUI 宿主树接到已持键的选区面板上
         hosting.layoutSubtreeIfNeeded()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        #if DEBUG
-        // 探针的候选修复开关（-screenshot.debugForceKey <bool>）：复用的遮罩窗口在
-        // app 本来就激活时（如监控维护中心开着）已经是 key，换 contentView 后不会
-        // 再经历「成为 key」；开关打开时先离屏，让下面这句重新走一遍 becomeKey
-        if UserDefaults.standard.bool(forKey: "screenshot.debugForceKey"), window.isKeyWindow {
-            window.orderOut(nil)
-        }
-        #endif
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(hosting)
         window.displayIfNeeded()
-        shotLog("editor 激活：isActive=\(NSApp.isActive)")
         editorWindow = window
+        // 新窗口已经盖住屏幕，此时再收旧遮罩/孤儿窗口：无交接空窗，也避免
+        // 上一会话漏收的窗口留在同层吞吃本会话的点击/hover
+        for orphan in NSApp.windows where orphan !== window && (orphan is SelectionOverlayWindow || orphan is EditorWindow) {
+            if orphan.isVisible {
+                shotLog("清场：收旧窗口 \(type(of: orphan)) \(orphan.frame)")
+                orphan.teardownCaptureWindow()
+            }
+        }
+        shotLog("editor 上屏：isActive=\(NSApp.isActive)")
         shotLog("editor 键状态：isKey=\(window.isKeyWindow)（复现 Esc 哑/首击不达按钮时看此行）")
         // 补键保险：全屏会话偶发开窗后未持键（现象即 Esc 失效、第一次
         // 点击只激活窗口不达按钮）——下一拍复查，未持键则重新 makeKey
