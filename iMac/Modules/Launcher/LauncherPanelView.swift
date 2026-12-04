@@ -197,10 +197,10 @@ struct LauncherPanelView: View {
             .padding(.top, DS.Space.s3)
             LazyVGrid(
                 columns: Array(
-                    repeating: GridItem(.flexible(), spacing: DS.Space.s1),
+                    repeating: GridItem(.flexible(), spacing: DS.Space.s2),
                     count: LauncherViewModel.columnsPerRow
                 ),
-                spacing: DS.Space.s2
+                spacing: DS.Space.s3
             ) {
                 // 渲染源 = 键盘域 results（默认态 results 即最近使用网格）：
                 // 视图与回车取项永为同一数组，从结构上杜绝"高亮 A 启动 B"
@@ -314,10 +314,10 @@ struct LauncherPanelView: View {
     private func itemGrid(_ items: [LauncherViewModel.Item]) -> some View {
         LazyVGrid(
             columns: Array(
-                repeating: GridItem(.flexible(), spacing: DS.Space.s1),
+                repeating: GridItem(.flexible(), spacing: DS.Space.s2),
                 count: LauncherViewModel.columnsPerRow
             ),
-            spacing: DS.Space.s2
+            spacing: DS.Space.s3
         ) {
             ForEach(Array(items.enumerated()), id: \.element.id) { _, item in
                 // 展开态分区网格：选中按 id 对齐键盘域 results[selectedIndex]
@@ -369,10 +369,10 @@ struct LauncherPanelView: View {
                     ScrollView {
                         LazyVGrid(
                             columns: Array(
-                                repeating: GridItem(.flexible(), spacing: DS.Space.s1),
+                                repeating: GridItem(.flexible(), spacing: DS.Space.s2),
                                 count: LauncherViewModel.columnsPerRow
                             ),
-                            spacing: DS.Space.s2
+                            spacing: DS.Space.s3
                         ) {
                             ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
                                 LauncherCardView(
@@ -465,7 +465,7 @@ struct LauncherPanelView: View {
     }
 }
 
-// MARK: - 小卡片（图标 + 名称；选中描边+浮起）
+// MARK: - 应用项（图标 + 名称；无卡片，Launchpad 式圆角高亮选择）
 
 struct LauncherCardView: View {
     let item: LauncherViewModel.Item
@@ -486,25 +486,13 @@ struct LauncherCardView: View {
         }
         .padding(.vertical, DS.Space.s2)
         .padding(.horizontal, 2)
-        // hover 底色垫在 cardChrome 的半透明填充之下（其 fill 为 opacity 0.045，可透出），
-        // 避免后加的 overlay 盖住 cardChrome 自己的描边
+        // 去卡片形态（需求）：静止态纯图标+名称，无底/描边/投影。
+        // 选择效果走 Launchpad 同款：hover 浅灰圆角底、选中 accent 半透明圆角底，
+        // 选中优先于 hover。不缩放（同 ClipCardView 的理由：光栅化发虚、压邻居）。
         .background(
-            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                .fill(hover && !isSelected ? Color.primary.opacity(0.05) : Color.clear)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(selectionFill)
         )
-        .cardChrome(selected: isSelected)
-        // 选中只靠描边 + 底色 + accent 光晕表达，不做 scaleEffect：
-        // 1.05 放大会让相邻卡片压住描边（无 zIndex 时后绘制的在上）；
-        // 2. 10.5pt 标题放大后重新光栅化，边缘发虚。
-        // 与剪贴板卡片同一套「不缩放」方案（见 ClipCardView 注释）
-        .shadow(color: isSelected ? Color.accentColor.opacity(0.35) : .clear, radius: 8)
-        .overlay {
-            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                .strokeBorder(
-                    hover && !isSelected ? Color.primary.opacity(0.14) : Color.clear,
-                    lineWidth: 1
-                )
-        }
         .overlay {
             if case .command(let command) = item {
                 VStack {
@@ -523,6 +511,13 @@ struct LauncherCardView: View {
         .animation(.easeInOut(duration: 0.12), value: isSelected)
         .animation(.easeInOut(duration: 0.12), value: hover)
         .onHover { hover = $0 }
+    }
+
+    /// 高亮底：选中 accent 半透明 > hover 浅灰 > 透明
+    private var selectionFill: Color {
+        if isSelected { return Color.accentColor.opacity(0.20) }
+        if hover { return Color.primary.opacity(0.06) }
+        return .clear
     }
 
     @ViewBuilder
