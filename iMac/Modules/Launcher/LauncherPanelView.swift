@@ -387,7 +387,7 @@ struct LauncherPanelView: View {
                         }
                         .padding(DS.Space.s3)
                     }
-                    .frame(height: viewModel.results.isEmpty ? nil : 196)
+                    .frame(height: viewModel.results.isEmpty ? nil : 208)
                     .onChange(of: viewModel.selectedIndex) { _, newIndex in
                         guard viewModel.results.indices.contains(newIndex) else { return }
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
@@ -476,11 +476,11 @@ struct LauncherCardView: View {
     @State private var hover = false
 
     var body: some View {
-        VStack(spacing: DS.Space.s1) {
+        VStack(spacing: 6) {
             iconView
-                .frame(width: 38, height: 38)
-            Text(highlightedText(item.title, query: highlight, base: .system(size: 10.5)))
-                .font(.system(size: 10.5))
+                .frame(width: 44, height: 44)
+            Text(highlightedText(item.title, query: highlight, base: .system(size: 11)))
+                .font(.system(size: 11))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
         }
@@ -488,11 +488,13 @@ struct LauncherCardView: View {
         .padding(.horizontal, 2)
         // 去卡片形态（需求）：静止态纯图标+名称，无底/描边/投影。
         // 选择效果走 Launchpad 同款：hover 浅灰圆角底、选中 accent 半透明圆角底，
-        // 选中优先于 hover。不缩放（同 ClipCardView 的理由：光栅化发虚、压邻居）。
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+        // 选中优先于 hover。高亮块水平内缩 4pt——不贴满 cell 全宽，贴合内容才不像板子。
+        // 不缩放（同 ClipCardView 的理由：光栅化发虚、压邻居）。
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(selectionFill)
-        )
+                .padding(.horizontal, 4)
+        }
         .overlay {
             if case .command(let command) = item {
                 VStack {
@@ -516,7 +518,7 @@ struct LauncherCardView: View {
     /// 高亮底：选中 accent 半透明 > hover 浅灰 > 透明
     private var selectionFill: Color {
         if isSelected { return Color.accentColor.opacity(0.20) }
-        if hover { return Color.primary.opacity(0.06) }
+        if hover { return Color.primary.opacity(0.09) }
         return .clear
     }
 
