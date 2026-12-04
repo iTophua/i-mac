@@ -1,14 +1,16 @@
-// 程序化生成 iMac 应用图标与菜单栏图标（纯 CoreGraphics，无外部依赖）。
+// 程序化生成 iMac 应用图标与菜单栏图标（纯 CoreGraphics + CoreText，无外部资源依赖）。
 // 用法：swift scripts/make_appicon.swift [输出目录，默认 iMac/Resources]
 //
-// 设计语言与 app 内视觉体系一致：
-//   · 深紫对角渐变 squircle（监控面板 #34147A / 清理窗口紫 (140,46,209)）
-//   · 中央白色灵动岛胶囊：左健康绿点 + 右深紫波形竖条（监控曲线）
-//   · 底部柔光 + 四角星 sparkles（智能扫描）
-//   · 菜单栏：同构黑色 template PNG（胶囊描边 + 波形竖条）
+// 2026-12-04 重设计（用户定稿 L · 深空霓虹）：
+//   · 深空黑玻璃 squircle（对角渐变 + 紫/青氛围辉光）
+//   · 中央「保护伞」标志：13 颗霓虹点（青→紫→粉）连成 172° 包裹弧，
+//     中间点最大两端渐小，兜住下方白色苹果标识（系统字形 U+F8FF）
+//   · 语义：撑伞护住 Mac（app 职责），不绑定任何单一模块
+//   · 菜单栏：同构黑色 template（包裹弧 + 苹果），小尺寸保持实心清晰
 
 import Foundation
 import CoreGraphics
+import CoreText
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -23,25 +25,11 @@ func rgba(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> CGColor {
     CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a)
 }
 
-// MARK: - 基础图形
+// MARK: - 基础图形（每个 addPath 前显式 beginPath，防止路径累积导致裁剪错乱）
 
-/// macOS 图标标准 squircle：1024 画布上 824×824 居中，圆角 ~22.6%
 func squirclePath(inset: Double, radius: Double) -> CGPath {
     CGPath(roundedRect: CGRect(x: inset, y: inset, width: S - inset * 2, height: S - inset * 2),
            cornerWidth: radius, cornerHeight: radius, transform: nil)
-}
-
-/// 四角星（sparkle）：凹边二次曲线
-func sparklePath(cx: Double, cy: Double, r: Double) -> CGPath {
-    let p = CGMutablePath()
-    let k = r * 0.14 // 腰部收窄比例
-    p.move(to: CGPoint(x: cx, y: cy + r))
-    p.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + k, y: cy + k))
-    p.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx + k, y: cy - k))
-    p.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - k, y: cy - k))
-    p.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx - k, y: cy + k))
-    p.closeSubpath()
-    return p
 }
 
 func linearGradient(_ ctx: CGContext, _ colors: [CGColor], from: CGPoint, to: CGPoint) {
@@ -49,7 +37,8 @@ func linearGradient(_ ctx: CGContext, _ colors: [CGColor], from: CGPoint, to: CG
     let grad = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: nil)!
     ctx.beginPath()
     ctx.addRect(ctx.boundingBoxOfClipPath)
-    ctx.drawLinearGradient(grad, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    ctx.drawLinearGradient(grad, start: from, end: to,
+                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     ctx.restoreGState()
 }
 
@@ -60,147 +49,162 @@ func radialGlow(_ ctx: CGContext, center: CGPoint, radius: Double, color: CGColo
                           locations: [0, 1])!
     ctx.beginPath()
     ctx.addRect(ctx.boundingBoxOfClipPath)
-    ctx.drawRadialGradient(grad,
-                           startCenter: center, startRadius: 0,
+    ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0,
                            endCenter: center, endRadius: radius,
                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     ctx.restoreGState()
 }
 
-// MARK: - 应用图标（1024）
+/// squircle 底：落影 + 渐变 + 氛围辉光 + 顶部内侧高光 + 内描边
+func drawBackground(ctx: CGContext, shadow: CGColor, stops: [CGColor],
+                    from: CGPoint, to: CGPoint,
+                    glows: [(CGPoint, Double, CGColor)],
+                    rimStrength: Double, strokeStrength: Double) {
+    let sq = squirclePath(inset: 100, radius: 186)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 36, color: shadow)
+    ctx.setFillColor(shadow.copy(alpha: 1)!)
+    ctx.beginPath()
+    ctx.addPath(sq)
+    ctx.fillPath()
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.beginPath()
+    ctx.addPath(sq)
+    ctx.clip()
+    linearGradient(ctx, stops, from: from, to: to)
+    for (c, r, col) in glows { radialGlow(ctx, center: c, radius: r, color: col) }
+    ctx.saveGState()
+    linearGradient(ctx, [rgba(255, 255, 255, rimStrength), rgba(255, 255, 255, 0)],
+                   from: CGPoint(x: 512, y: 924), to: CGPoint(x: 512, y: 680))
+    ctx.restoreGState()
+    ctx.restoreGState()
+
+    ctx.beginPath()
+    ctx.addPath(sq)
+    ctx.setStrokeColor(rgba(255, 255, 255, strokeStrength))
+    ctx.setLineWidth(3)
+    ctx.strokePath()
+}
+
+/// 苹果标识（系统私有区字形 U+F8FF，Helvetica/System 字体都有），
+/// 等比缩放到指定高度并居中于 (cx, cy)
+func drawApple(ctx: CGContext, cx: Double, cy: Double, height: Double, color: CGColor) {
+    let font = CTFontCreateWithName("Helvetica" as CFString, 1000, nil)
+    let attr = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color] as CFDictionary
+    guard let s = CFAttributedStringCreate(nil, "\u{F8FF}" as CFString, attr) else { return }
+    let line = CTLineCreateWithAttributedString(s)
+    // 在无变换的独立 context 里测量：CTLineGetImageBounds 会叠加目标 ctx 的 CTM，
+    // 目标 ctx 已有缩放时测出的 bounds 会偏大，定位随之错乱
+    let measure = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let bounds = CTLineGetImageBounds(line, measure)
+    guard bounds.height > 0 else { return }
+    let scale = height / bounds.height
+    ctx.saveGState()
+    ctx.translateBy(x: CGFloat(cx), y: CGFloat(cy))
+    ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
+    ctx.textPosition = .zero
+    CTLineDraw(line, ctx)
+    ctx.restoreGState()
+}
+
+/// 伞盖上的一颗点：实心圆 + 柔光投影 + 左上高光
+func canopyDot(ctx: CGContext, x: Double, y: Double, r: Double, color: CGColor, glow: CGColor) {
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -r * 0.35), blur: r * 1.1, color: glow)
+    ctx.setFillColor(color)
+    ctx.beginPath()
+    ctx.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+    ctx.fillPath()
+    ctx.restoreGState()
+    radialGlow(ctx, center: CGPoint(x: x - r * 0.28, y: y + r * 0.3), radius: r * 0.75,
+               color: rgba(255, 255, 255, 0.45))
+}
+
+/// 包裹弧伞盖：点沿圆弧排列（172°，略超半圆，两端垂到苹果腰部），
+/// 中间点最大、向下两端渐小，点色由左到右插值
+func canopy(ctx: CGContext, cx: Double, baseY: Double, radius: Double,
+            count: Int, dotMin: Double, dotMax: Double,
+            leftColor: CGColor, rightColor: CGColor, glow: CGColor) {
+    let lc = leftColor.components!, rc = rightColor.components!
+    let half = 172.0 / 2 * Double.pi / 180
+    for i in 0..<count {
+        let t = Double(i) / Double(count - 1)
+        let theta = Double.pi / 2 + half - t * 2 * half
+        let x = cx + radius * cos(theta)
+        let y = baseY + radius * sin(theta)
+        let prominence = max(0, sin(theta))
+        let r = dotMin * 0.6 + (dotMax - dotMin * 0.6) * (0.35 + 0.65 * prominence)
+        let comps = (0..<4).map { lc[$0] + (rc[$0] - lc[$0]) * CGFloat(t) }
+        let color = CGColor(colorSpace: cs, components: comps)!
+        canopyDot(ctx: ctx, x: x, y: y, r: r, color: color, glow: glow)
+    }
+}
+
+// MARK: - 应用图标（1024）· 深空霓虹
 
 func drawAppIcon() -> CGImage {
     let ctx = CGContext(data: nil, width: Int(S), height: Int(S),
                         bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    let inset = 100.0, radius = 186.0
-    let squircle = squirclePath(inset: inset, radius: radius)
+    drawBackground(ctx: ctx,
+        shadow: rgba(5, 5, 15, 0.5),
+        stops: [rgba(42, 42, 58), rgba(20, 20, 34), rgba(9, 9, 18)],
+        from: CGPoint(x: 150, y: 900), to: CGPoint(x: 900, y: 120),
+        glows: [(CGPoint(x: 300, y: 200), 480, rgba(124, 58, 237, 0.20)),
+                (CGPoint(x: 760, y: 820), 360, rgba(34, 211, 238, 0.10))],
+        rimStrength: 0.16, strokeStrength: 0.10)
 
-    // 落影（极淡，macOS 官方图标同款手法）
+    // 内容整体放大 1.22（围绕视觉中心，减少四周留白）
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 36,
-                  color: rgba(10, 0, 40, 0.35))
-    ctx.setFillColor(rgba(10, 0, 40, 1))
-    ctx.beginPath()
-    ctx.addPath(squircle)
-    ctx.fillPath()
+    ctx.translateBy(x: 512, y: 520)
+    ctx.scaleBy(x: 1.22, y: 1.22)
+    ctx.translateBy(x: -512, y: -520)
+
+    drawApple(ctx: ctx, cx: 512, cy: 444, height: 208, color: rgba(245, 245, 252, 1))
+    canopy(ctx: ctx, cx: 512, baseY: 475, radius: 190, count: 13,
+           dotMin: 10, dotMax: 28,
+           leftColor: rgba(34, 211, 238, 1), rightColor: rgba(236, 72, 153, 1),
+           glow: rgba(124, 58, 237, 0.7))
+
     ctx.restoreGState()
-
-    // 深紫对角渐变底：左上亮紫 → 右下深紫（监控面板色系）
-    ctx.saveGState()
-    ctx.beginPath()
-    ctx.addPath(squircle)
-    ctx.clip()
-    linearGradient(ctx, [rgba(156, 82, 255), rgba(104, 38, 216), rgba(43, 10, 100)],
-                   from: CGPoint(x: 90, y: 934), to: CGPoint(x: 934, y: 90))
-    // 中上部径向提亮，营造纵深
-    radialGlow(ctx, center: CGPoint(x: 470, y: 700), radius: 620, color: rgba(255, 255, 255, 0.10))
-    // 底部中央辉光（面板发光钮元素）
-    radialGlow(ctx, center: CGPoint(x: 512, y: 250), radius: 430, color: rgba(178, 122, 255, 0.28))
-    // 顶部内侧高光边（玻璃质感）
-    ctx.saveGState()
-    ctx.beginPath()
-    ctx.addPath(squircle)
-    ctx.clip()
-    linearGradient(ctx, [rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.0)],
-                   from: CGPoint(x: 512, y: 924), to: CGPoint(x: 512, y: 700))
-    ctx.restoreGState()
-    // 内描边高光
-    ctx.beginPath()
-    ctx.addPath(squircle)
-    ctx.setStrokeColor(rgba(255, 255, 255, 0.14))
-    ctx.setLineWidth(3)
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    // —— 中央主体：灵动岛胶囊 ——
-    let pillX = 232.0, pillY = 417.0, pillW = 560.0, pillH = 190.0
-    let pill = CGPath(roundedRect: CGRect(x: pillX, y: pillY, width: pillW, height: pillH),
-                      cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
-
-    // 岛下柔光
-    radialGlow(ctx, center: CGPoint(x: 512, y: 400), radius: 330, color: rgba(255, 255, 255, 0.20))
-
-    // 胶囊本体：白 → 微冷灰渐变，轻投影
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 30, color: rgba(20, 4, 60, 0.45))
-    ctx.beginPath()
-    ctx.addPath(pill)
-    ctx.clip()
-    linearGradient(ctx, [rgba(255, 255, 255, 1), rgba(238, 233, 250, 1)],
-                   from: CGPoint(x: 512, y: pillY + pillH), to: CGPoint(x: 512, y: pillY))
-    ctx.restoreGState()
-    ctx.saveGState()
-    ctx.beginPath()
-    ctx.addPath(pill)
-    ctx.setStrokeColor(rgba(255, 255, 255, 0.65))
-    ctx.setLineWidth(2)
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    let midY = pillY + pillH / 2 // 512
-
-    // 健康绿点（监控绿环同色系）
-    ctx.saveGState()
-    ctx.setShadow(offset: .zero, blur: 26, color: rgba(48, 209, 88, 0.85))
-    ctx.setFillColor(rgba(48, 209, 88, 1))
-    ctx.fillEllipse(in: CGRect(x: 348 - 46, y: midY - 46, width: 92, height: 92))
-    ctx.restoreGState()
-    // 绿点高光
-    radialGlow(ctx, center: CGPoint(x: 336, y: midY + 16), radius: 30, color: rgba(255, 255, 255, 0.55))
-
-    // 波形竖条（深紫渐变，监控曲线意象），垂直居中对齐
-    let bars: [(cx: Double, h: Double)] = [(450, 88), (525, 148), (600, 118), (675, 70)]
-    for bar in bars {
-        let rect = CGRect(x: bar.cx - 23, y: midY - bar.h / 2, width: 46, height: bar.h)
-        let path = CGPath(roundedRect: rect, cornerWidth: 23, cornerHeight: 23, transform: nil)
-        ctx.saveGState()
-        ctx.beginPath()
-        ctx.addPath(path)
-        ctx.clip()
-        linearGradient(ctx, [rgba(72, 26, 156, 1), rgba(124, 58, 237, 1)],
-                       from: CGPoint(x: bar.cx, y: midY + bar.h / 2),
-                       to: CGPoint(x: bar.cx, y: midY - bar.h / 2))
-        ctx.restoreGState()
-    }
-
-    // sparkles 四角星（智能扫描）
-    ctx.saveGState()
-    ctx.setShadow(offset: .zero, blur: 18, color: rgba(255, 255, 255, 0.5))
-    ctx.setFillColor(rgba(255, 255, 255, 0.96))
-    ctx.beginPath()
-    ctx.addPath(sparklePath(cx: 796, cy: 724, r: 60))
-    ctx.fillPath()
-    ctx.setFillColor(rgba(255, 255, 255, 0.72))
-    ctx.beginPath()
-    ctx.addPath(sparklePath(cx: 234, cy: 316, r: 38))
-    ctx.fillPath()
-    ctx.restoreGState()
-
     return ctx.makeImage()!
 }
 
-// MARK: - 菜单栏图标（黑色 template PNG，18pt @1x/@2x）
+// MARK: - 菜单栏图标（黑色 template）：包裹弧 + 苹果，18pt 网格实心绘制
 
-func drawMenuBarIcon(scale: Double) -> CGImage {
-    let px = Int(36 * scale)
-    let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
-                        space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    ctx.scaleBy(x: scale, y: scale)
+/// 托盘 glyph：36pt 逻辑空间（PNG 按 2x 密度输出，NSImage 端按 18pt 使用）
+func drawTrayGlyph(_ ctx: CGContext) {
     let black = rgba(0, 0, 0, 1)
-
-    // 实心灵动岛胶囊，内部 even-odd 挖出三根波形竖条（中高旁低）。
-    // 18pt 下空心描边会糊成一团，实心+镂空在小尺寸依然清晰。
-    let pillRect = CGRect(x: 2, y: 6, width: 32, height: 24)
-    ctx.beginPath()
-    ctx.addPath(CGPath(roundedRect: pillRect, cornerWidth: 12, cornerHeight: 12, transform: nil))
-    let midY = 18.0
-    for bar in [(11, 11), (18, 16), (25, 11)] {
-        let rect = CGRect(x: Double(bar.0) - 2.3, y: midY - Double(bar.1) / 2, width: 4.6, height: Double(bar.1))
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 2.3, cornerHeight: 2.3, transform: nil))
-    }
+    // 伞盖：7 点包裹弧（与 app 图标同构）
+    let cx = 18.0, baseY = 15.5, radius = 10.5
+    let half = 172.0 / 2 * Double.pi / 180
     ctx.setFillColor(black)
-    ctx.fillPath(using: .evenOdd)
+    for i in 0..<7 {
+        let t = Double(i) / 6
+        let theta = Double.pi / 2 + half - t * 2 * half
+        let x = cx + radius * cos(theta)
+        let y = baseY + radius * sin(theta)
+        let prominence = max(0, sin(theta))
+        let r = 1.3 + 1.6 * prominence
+        ctx.beginPath()
+        ctx.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+        ctx.fillPath()
+    }
+    // 苹果（实心字形，小尺寸比描边清晰）
+    drawApple(ctx: ctx, cx: 18, cy: 15, height: 11, color: black)
+}
+
+func drawMenuBarIcon(pixelSize: Int) -> CGImage {
+    let ctx = CGContext(data: nil, width: pixelSize, height: pixelSize,
+                        bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let gridScale = Double(pixelSize) / 36.0
+    ctx.scaleBy(x: CGFloat(gridScale), y: CGFloat(gridScale))
+    drawTrayGlyph(ctx)
     return ctx.makeImage()!
 }
 
@@ -221,6 +225,8 @@ func run() throws {
     try FileManager.default.createDirectory(at: main, withIntermediateDirectories: true)
     let png1024 = main.appendingPathComponent("icon_1024.png")
     try writePNG(icon, to: png1024)
+    // 预览大图（自查用）
+    try writePNG(icon, to: main.appendingPathComponent("preview_1024.png"))
 
     // iconset 十尺寸 → icns
     let iconset = main.appendingPathComponent("icon.iconset")
@@ -245,12 +251,27 @@ func run() throws {
     util.waitUntilExit()
     guard util.terminationStatus == 0 else { throw NSError(domain: "iconutil", code: Int(util.terminationStatus)) }
 
-    // 菜单栏 template PNG（@1x/@2x）
-    try writePNG(drawMenuBarIcon(scale: 1), to: dir.appendingPathComponent("StatusIcon.png"))
-    try writePNG(drawMenuBarIcon(scale: 2), to: dir.appendingPathComponent("StatusIcon@2x.png"))
+    // 菜单栏 template PNG（36px / 72px，NSImage 端按 18pt 使用并 isTemplate）
+    try writePNG(drawMenuBarIcon(pixelSize: 36), to: dir.appendingPathComponent("StatusIcon.png"))
+    try writePNG(drawMenuBarIcon(pixelSize: 72), to: dir.appendingPathComponent("StatusIcon@2x.png"))
 
-    // 预览大图（自查用）
-    try writePNG(icon, to: main.appendingPathComponent("preview_1024.png"))
+    // 同步到 vendored AtollCore 的 AppIcon.appiconset —— 构建时资产目录会产出
+    // AppIcon.icns 并把 Info.plist 的 CFBundleIconFile 覆盖为 "AppIcon"，
+    // Dock 实际生效的是它而不是上面的 icon.icns（iMac 定制，上游同步时保留）
+    let appiconset = URL(fileURLWithPath: "vendor/AtollCore/DynamicIsland/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
+    if FileManager.default.fileExists(atPath: appiconset.path) {
+        for size in [16, 32, 128, 256, 512] {
+            for scale in [1, 2] {
+                let name = "icon_\(size)x\(size)\(scale == 2 ? "@2x" : "").png"
+                let src = iconset.appendingPathComponent(name)
+                let dst = appiconset.appendingPathComponent(name)
+                try? FileManager.default.removeItem(at: dst)
+                try FileManager.default.copyItem(at: src, to: dst)
+            }
+        }
+        print("✅ 已同步 AppIcon.appiconset: \(appiconset.path)")
+    }
+
     print("✅ 图标已生成: \(icns.path)")
 }
 
