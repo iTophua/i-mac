@@ -2208,6 +2208,7 @@ private final class AirPodsListeningModeLogObserver {
     var onModeChange: ((AirPodsListeningMode, String?) -> Void)?
 
     private var process: Process?
+    private var outputHandle: FileHandle?
     private let queue = DispatchQueue(label: "com.dynamicisland.airpods-listening-log", qos: .utility)
     private var lineBuffer = ""
 
@@ -2227,10 +2228,18 @@ private final class AirPodsListeningModeLogObserver {
         let outputPipe = Pipe()
         process.standardOutput = outputPipe
         process.standardError = Pipe()
+        outputHandle = outputPipe.fileHandleForReading
 
         outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                // iMac 修（上游潜伏 bug）：EOF（log 进程退出）时必须摘掉
+                // handler，否则 GCD 会在 EOF 上无数据空转打满一个核——上游
+                // stop() 只在 deinit 走到所以从未暴露
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return }
             self?.queue.async {
                 self?.consume(text)
             }
@@ -2242,11 +2251,16 @@ private final class AirPodsListeningModeLogObserver {
             print("🎧 [BluetoothAudioManager] AirPods listening mode log observer started")
         } catch {
             outputPipe.fileHandleForReading.readabilityHandler = nil
+            outputHandle = nil
             print("🎧 [BluetoothAudioManager] AirPods listening mode log observer unavailable: \(error.localizedDescription)")
         }
     }
 
     func stop() {
+        // iMac 修：先摘 readabilityHandler 再终止进程——终止后管道 EOF，
+        // 留着 handler 会空转（同 start() 里 EOF 分支的说明）
+        outputHandle?.readabilityHandler = nil
+        outputHandle = nil
         process?.terminate()
         process = nil
     }
