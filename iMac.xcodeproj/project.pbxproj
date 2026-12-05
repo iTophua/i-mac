@@ -52,6 +52,7 @@
 		0FBD92761DC2E7458AA4ED51 /* LRCParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02CBF272D68F720BBEE4A9B /* LRCParser.swift */; };
 		101FACD5FEA7AAD4C0FB0B9A /* CalendarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93304E6D7F400DA5473F67FB /* CalendarModel.swift */; };
 		10371300271D4AFE233FC36B /* LunarManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7CBC380525BA2899299947 /* LunarManager.swift */; };
+		10529C2E70FCE4A8304F9C09 /* LauncherTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10FD6AE728DFE58F6063C78 /* LauncherTheme.swift */; };
 		1109BB6A26F6E031158F1C87 /* TimerLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45BF46BBDE01EC15EB3DFD50 /* TimerLifecycle.swift */; };
 		117431D19C589AC2D3F9D136 /* ExtensionLockScreenWidgetPresentationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1177A3A8DCE5955B6FCD746 /* ExtensionLockScreenWidgetPresentationController.swift */; };
 		127EC6B3CCAE16D5D7E76708 /* BatteryActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9DA2CDB5CC9DC20C470709 /* BatteryActivityManager.swift */; };
@@ -212,6 +213,7 @@
 		618F1016A132FBADEE0067F5 /* ScreenshotSnippingTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F2810BB83C15F19693DCF2 /* ScreenshotSnippingTool.swift */; };
 		622E61B2E29DDA90DEE29732 /* PluginStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9D745231885CB9B948AC94 /* PluginStore.swift */; };
 		62E22F6C042BBC10271E8680 /* CleanCenterPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBF9BCF2AED6593D3FBBF1D9 /* CleanCenterPages.swift */; };
+		63BD5EDB019A88C00EDE9D76 /* LauncherSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3BB3A2AF7500F86194E5D4D /* LauncherSettingsView.swift */; };
 		63C8BC9DBF3CAC787716FAC7 /* EditorToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97340E5EA08EB48377F3AE85 /* EditorToolbar.swift */; };
 		6501540BCB6D4C1AEB5F42F5 /* VerticalHUDWindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B7B1BFA81D1FA47EFA2E7A /* VerticalHUDWindowManager.swift */; };
 		65D1EAE572B7894A6FD5268C /* TextFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBFE2D5F0860529B85B1DA7 /* TextFetcher.swift */; };
@@ -942,11 +944,13 @@
 		D0423F28156F38D92AC0FB92 /* FullDiskAccessPermissionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullDiskAccessPermissionStore.swift; sourceTree = "<group>"; };
 		D079347302D6DD9ADB843A28 /* FileShareView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileShareView.swift; sourceTree = "<group>"; };
 		D0D44BB2B6959B974D1B3D00 /* SMCSensors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMCSensors.swift; sourceTree = "<group>"; };
+		D10FD6AE728DFE58F6063C78 /* LauncherTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherTheme.swift; sourceTree = "<group>"; };
 		D1CA0C861AC91247A19E3DC8 /* FlyoutWindowPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlyoutWindowPresenter.swift; sourceTree = "<group>"; };
 		D1D2741F66A8C242740A47EB /* PluginModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginModule.swift; sourceTree = "<group>"; };
 		D281CE67B6D8153A6F353134 /* LockScreenDynamicIslandReplica.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenDynamicIslandReplica.swift; sourceTree = "<group>"; };
 		D30023A8C36588EF95BDDCED /* ToolSettingsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettingsPanel.swift; sourceTree = "<group>"; };
 		D34A35A1E31444D3AAD758DA /* PlaybackState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackState.swift; sourceTree = "<group>"; };
+		D3BB3A2AF7500F86194E5D4D /* LauncherSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherSettingsView.swift; sourceTree = "<group>"; };
 		D4041729A44B6DB3D020BCDB /* CGSSpace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGSSpace.swift; sourceTree = "<group>"; };
 		D41FE4BA8773F8ECDB5B7CE6 /* NotchSpaceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchSpaceManager.swift; sourceTree = "<group>"; };
 		D45901BA3167C4CAB59DAB87 /* airpodsPro.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = airpodsPro.mov; sourceTree = "<group>"; };
@@ -1223,6 +1227,8 @@
 				FF35EE5FC7C1B0E15F4A0985 /* FileSearchProvider.swift */,
 				48319FE7517CCF5FA77D36E5 /* LauncherModule.swift */,
 				F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */,
+				D3BB3A2AF7500F86194E5D4D /* LauncherSettingsView.swift */,
+				D10FD6AE728DFE58F6063C78 /* LauncherTheme.swift */,
 				43E2AD74E7A3DA1552445CB6 /* LauncherViewModel.swift */,
 			);
 			path = Launcher;
@@ -2672,6 +2678,8 @@
 				0FBD92761DC2E7458AA4ED51 /* LRCParser.swift in Sources */,
 				5700B69046768F3088B076FF /* LauncherModule.swift in Sources */,
 				FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */,
+				63BD5EDB019A88C00EDE9D76 /* LauncherSettingsView.swift in Sources */,
+				10529C2E70FCE4A8304F9C09 /* LauncherTheme.swift in Sources */,
 				AB5307CDA5529408DC98EDA7 /* LauncherViewModel.swift in Sources */,
 				155244BE6FBAE1999DD67046 /* LikeTrackControl.swift in Sources */,
 				82CCCE0D1A9B3C87B1DF6B23 /* LiquidGlassBackground.swift in Sources */,

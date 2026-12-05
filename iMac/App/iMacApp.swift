@@ -117,6 +117,15 @@ final class iMacAppDelegate: AppDelegate {
                 LauncherModule.shared.togglePublic()
                 continue
             }
+            #if DEBUG
+            // 自检：imac://launcher-debugshot?path=/tmp/… 截当前启动台面板（主题/布局验证）
+            if commandID == "launcher.debugshot",
+               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let path = (comps.queryItems ?? []).first(where: { $0.name == "path" })?.value {
+                LauncherModule.shared.debugShotSelf(path: path)
+                continue
+            }
+            #endif
             // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页。
             // 可选 &page=<子页>（菜单栏管理专用，直达其二级页，如 layout/advanced）。
             // 先写路由再开窗（窗口首次创建时 Hub 尚未订阅通知，post 会丢）

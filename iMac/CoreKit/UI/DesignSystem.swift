@@ -83,10 +83,12 @@ extension View {
     /// 面板统一外观（背景 / 圆角 / 内容裁剪 / 描边 / 投影）。
     /// - Parameter style: 投影与余量预设；选 `.float` 或 `.compact` 时宿主要留
     ///   够余量，否则出界投影会被无边框窗口切成硬边
-    func panelChrome(_ style: DSPanelChrome = .float) -> AnyView {
+    /// - Parameter background: 覆盖底色（默认 windowBackgroundColor）。
+    ///   启动台主题用：可传材质（如 AnyShapeStyle(.ultraThinMaterial)）或主题渐变
+    func panelChrome(_ style: DSPanelChrome = .float, background: AnyShapeStyle? = nil) -> AnyView {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
         let base = self
-            .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            .background(background ?? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)), in: shape)
             // 滚动内容等一切出界绘制锁进圆角
             .clipShape(shape)
             .overlay {
@@ -224,12 +226,15 @@ struct DSSearchField: View {
     var focus: FocusState<Bool>.Binding
     /// 按键钩子：默认全部放行（宿主自己处理 esc/上下键）
     var onKeyPress: (KeyPress) -> KeyPress.Result = { _ in .ignored }
+    /// 放大镜颜色：nil = 默认（hero 用 accent、compact 用 secondary）；
+    /// 启动台主题注入自己的主题色（深空 = 霓虹青）
+    var iconColor: Color? = nil
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: scale.iconSize, weight: scale.iconWeight))
-                .foregroundStyle(scale == .hero ? Color.accentColor.opacity(0.75) : Color.secondary)
+                .foregroundStyle(iconColor ?? (scale == .hero ? Color.accentColor.opacity(0.75) : Color.secondary))
             TextField(placeholder, text: $text)
                 .font(scale.font)
                 .textFieldStyle(.plain)

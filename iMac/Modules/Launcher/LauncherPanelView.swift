@@ -9,6 +9,9 @@ struct LauncherPanelView: View {
     @ObservedObject var viewModel: LauncherViewModel
     @ObservedObject private var appIndex: AppIndex
     @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    /// 当前主题（设置页改动经 @AppStorage KVO 传到这里，开着即换装）
+    @AppStorage(LauncherTheme.storageKey) private var themeRaw = LauncherTheme.classic.rawValue
 
     @State private var expanded = false
     @State private var expandHovered = false
@@ -25,6 +28,11 @@ struct LauncherPanelView: View {
 
     private var isSearching: Bool {
         !viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// 当前主题在当前外观下的调色板（面板根算好，环境注入给卡片 / 底栏）
+    private var palette: LauncherPalette {
+        (LauncherTheme(rawValue: themeRaw) ?? .classic).palette(for: colorScheme)
     }
 
     var body: some View {
@@ -63,7 +71,16 @@ struct LauncherPanelView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: viewModel.activePlugin != nil)
         .animation(.spring(response: 0.32, dampingFraction: 0.88), value: viewModel.pluginPanelWidth)
-        .panelChrome(.compact)
+        // 主题氛围叠层（深空夜幕 = 材质上的藏青渐变）：先挂 background 才能垫在
+        // 内容之后、chrome 底之前——panelChrome 的底在其后再挂一层
+        .background {
+            if let tint = palette.panelTint {
+                RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                    .fill(tint)
+            }
+        }
+        .panelChrome(.compact, background: palette.panelBase)
+        .environment(\.launcherPalette, palette)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
         // 紧凑投影 12pt 即可。窗口尺寸来自 fittingSize，padding 自动计入
@@ -119,7 +136,8 @@ struct LauncherPanelView: View {
             text: $viewModel.query,
             placeholder: searchPlaceholder,
             scale: .hero,
-            focus: $searchFocused
+            focus: $searchFocused,
+            iconColor: palette.searchIcon
         ) { press in
             handleKeyPress(press)
         }
@@ -237,7 +255,7 @@ struct LauncherPanelView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .background(
-                Capsule().fill(expandHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))
+                Capsule().fill(expandHovered ? palette.pillHoverFill : palette.pillFill)
             )
             .contentShape(Capsule())
             .onHover { hovering in
@@ -474,6 +492,8 @@ struct LauncherCardView: View {
     var highlight: String = ""
 
     @State private var hover = false
+    /// 面板根注入的当前主题调色板
+    @Environment(\.launcherPalette) private var palette
 
     var body: some View {
         VStack(spacing: 6) {
@@ -515,11 +535,12 @@ struct LauncherCardView: View {
         .onHover { hover = $0 }
     }
 
-    /// 高亮底：选中 accent 半透明 > hover 浅灰 > 透明
-    private var selectionFill: Color {
-        if isSelected { return Color.accentColor.opacity(0.20) }
-        if hover { return Color.primary.opacity(0.09) }
-        return .clear
+    /// 高亮底：选中 > hover > 透明（颜色来自当前主题调色板；
+    /// 经典 = accent 实色，深空 = 青→粉渐变）
+    private var selectionFill: AnyShapeStyle {
+        if isSelected { return palette.selectedFill }
+        if hover { return AnyShapeStyle(palette.hoverFill) }
+        return AnyShapeStyle(.clear)
     }
 
     @ViewBuilder

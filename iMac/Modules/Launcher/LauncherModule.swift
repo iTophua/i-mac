@@ -56,18 +56,7 @@ final class LauncherModule: AppModule {
     }
 
     var settingsView: AnyView? {
-        AnyView(
-            Form {
-                ModuleHotkeySection(moduleID: "launcher", entries: ModuleHotkeys.entries(for: "launcher"))
-                Section("使用说明") {
-                    Text("用上方的快捷键呼出；默认显示 2 行最近使用，悬停底栏展开全部（可滚动），输入即搜索（支持拼音/首字母/文件/命令/网页）。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("启动台")
-        )
+        AnyView(LauncherSettingsView())
     }
 
     func menuItems() -> [NSMenuItem] {
@@ -377,6 +366,23 @@ final class LauncherModule: AppModule {
     func togglePublic() {
         toggle()
     }
+
+#if DEBUG
+    /// 自检通道：imac://launcher-debugshot?path=/tmp/… 截当前面板存 PNG。
+    /// 走本 app 的 CaptureEngine（SCK 授权复用截图模块的），验证主题/布局用；
+    /// rect 用 AppKit 坐标（streamSetup 内部做 AppKit→CG 转换）
+    func debugShotSelf(path: String) {
+        guard let panel, panel.isVisible else { return }
+        let rect = panel.frame
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000) // 渲染落定
+            guard let image = await CaptureEngine.captureImage(rect: rect, frozenFrames: [:]),
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            else { return }
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
+    }
+#endif
 }
 
 /// 启动台面板：非激活但可成为 key
