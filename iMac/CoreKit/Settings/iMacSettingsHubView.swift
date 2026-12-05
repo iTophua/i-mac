@@ -133,7 +133,7 @@ struct iMacSettingsHubView: View {
 
     private var brandHeader: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
+            Image(nsImage: AppBrandIcon.image)
                 .resizable()
                 .frame(width: 40, height: 40)
                 .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
@@ -169,7 +169,7 @@ struct iMacSettingsHubView: View {
 
     private var welcomePlaceholder: some View {
         VStack(spacing: 12) {
-            Image(nsImage: NSApp.applicationIconImage)
+            Image(nsImage: AppBrandIcon.image)
                 .resizable()
                 .frame(width: 96, height: 96)
                 .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
@@ -194,6 +194,20 @@ struct iMacSettingsHubView: View {
 }
 
 // MARK: - 通用页（合并共用项）
+
+/// 设置页品牌图标：不走 NSApp.applicationIconImage——macOS 26 对非新规范图标
+/// 会垫黑色底板（设置侧栏里呈方角黑块；Dock 走 NSWorkspace 路径无此问题）。
+/// 直接读 bundle 的 AppIcon.icns 拿原始 alpha 分层，兜底退回 applicationIconImage。
+@MainActor
+enum AppBrandIcon {
+    static let image: NSImage = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return NSApp.applicationIconImage
+    }()
+}
 
 private struct GeneralSettingsPage: View {
     @AppStorage("tray.displayMode") private var trayDisplayMode = "cpu"
