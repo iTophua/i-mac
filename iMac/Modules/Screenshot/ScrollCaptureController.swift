@@ -8,8 +8,8 @@ final class ScrollCaptureController: ObservableObject {
     static let shared = ScrollCaptureController()
 
     private var panel: NSPanel?
-    /// 滚动期间常驻在选区四周的边框（录屏是红色，这里用蓝色区分）
-    private let regionBorder = CaptureRegionBorder(color: .systemBlue)
+    /// 滚动期间常驻在选区四周的边框（录屏是红色，这里用截图模块的品红区分）
+    private let regionBorder = CaptureRegionBorder(color: NSColor(red: 236 / 255, green: 72 / 255, blue: 153 / 255, alpha: 1))
     @Published private(set) var previewImage: NSImage?
     @Published private(set) var frameCount = 0
     @Published private(set) var status: ScrollCaptureEngine.Status = .scrolling

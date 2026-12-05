@@ -98,13 +98,18 @@ extension View {
     /// + 顶部受光 + 发光描边 + 投影），并把调色板 / 模块身份 / 强调色注入子树。
     /// - Parameter chrome: 投影预设，语义同 panelChrome（.compact 需宿主留余量）
     /// - Parameter breathing: 面板可见时色晕缓慢呼吸（「生动」档才生效）
+    /// - Parameter haloStrength: 色晕强度系数（1 = 整档）。又矮又长的小浮岛
+    ///   （截图工具栏）整个落在色晕最浓的顶部，按整档会染得太艳，压低用
     func themedPanel(
         _ identity: ModuleIdentity,
         chrome: DSPanelChrome = .host,
         breathing: Bool = true,
-        radius: CGFloat = DS.Radius.panel
+        radius: CGFloat = DS.Radius.panel,
+        haloStrength: Double = 1
     ) -> some View {
-        modifier(ThemedPanelModifier(identity: identity, chrome: chrome, breathing: breathing, radius: radius))
+        modifier(ThemedPanelModifier(
+            identity: identity, chrome: chrome, breathing: breathing, radius: radius, haloStrength: haloStrength
+        ))
     }
 }
 
@@ -113,6 +118,7 @@ struct ThemedPanelModifier: ViewModifier {
     let chrome: DSPanelChrome
     let breathing: Bool
     let radius: CGFloat
+    let haloStrength: Double
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -128,7 +134,7 @@ struct ThemedPanelModifier: ViewModifier {
         content
             // 质感层（色晕 + 受光）：画在底色之上、内容之下，被下面的 clipShape 锁进圆角
             .background {
-                PanelBackdrop(palette: palette, breathing: breathing && expressive)
+                PanelBackdrop(palette: palette, breathing: breathing && expressive, strength: haloStrength)
             }
             .background(palette.base, in: shape)
             .clipShape(shape)
@@ -185,6 +191,8 @@ struct ModuleTintModifier: ViewModifier {
 struct PanelBackdrop: View {
     let palette: AppPalette
     var breathing = false
+    /// 色晕强度系数（1 = 整档；小浮岛压低用）
+    var strength: Double = 1
     @StateObject private var clock = BreathClock()
 
     var body: some View {
@@ -195,7 +203,7 @@ struct PanelBackdrop: View {
             let stretch = radius > 0 ? max(1, min(width / (radius * 2) * 1.2, 2.4)) : 1
             ZStack {
                 RadialGradient(
-                    colors: [palette.halo.opacity(palette.haloAlpha * intensity), .clear],
+                    colors: [palette.halo.opacity(palette.haloAlpha * intensity * strength), .clear],
                     center: .center,
                     startRadius: 0,
                     endRadius: radius
@@ -205,7 +213,7 @@ struct PanelBackdrop: View {
                 .position(x: width / 2, y: height * (breathing && clock.inhale ? -0.08 : -0.14))
                 .animation(.easeInOut(duration: DS.Motion.breathe), value: clock.inhale)
                 RadialGradient(
-                    colors: [palette.gradient[1].opacity(palette.secondAlpha), .clear],
+                    colors: [palette.gradient[1].opacity(palette.secondAlpha * strength), .clear],
                     center: UnitPoint(x: 1.04, y: 1.06),
                     startRadius: 0,
                     endRadius: min(width * 0.62, height * 1.5)

@@ -135,6 +135,8 @@ final class ScreenshotModule: AppModule {
 
     func activate() {
         shotLog("screenshot 模块 activate()：开始注册热键")
+        // 选区边框默认色换成模块品红后，老设置里存的旧默认值一次性迁过来
+        ScreenshotSettingsView.migrateBorderColorDefault()
         // 僵尸窗口安全网（常驻）：无活动会话时 Esc 落在残留遮罩/编辑器
         // 窗口上 → 强制收窗（残留态里 Esc 全哑、首击只激活窗口的逃生口）
         zombieGuard = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -1191,18 +1193,46 @@ extension Color {
 }
 
 /// 截图设置页（独立 View：@AppStorage 变化驱动重绘，Slider 显隐即时生效）
+/// 截图选区边框的默认色（模块品红）与历史默认色（系统蓝）。
+/// 选区遮罩 / 编辑器 / 设置页三处共用，跨文件取值
+enum ShotBorder {
+    /// 默认色 = 截图模块的身份色（品红，与工具栏 / 截图历史的色晕同源）。
+    /// 2026-12-05 之前默认是系统蓝
+    static let defaultHex = "EC4899"
+    static let legacyDefaultHex = "3478F6"
+}
+
 private struct ScreenshotSettingsView: View {
+    static let defaultBorderColorHex = ShotBorder.defaultHex
+    static let legacyDefaultBorderColorHex = ShotBorder.legacyDefaultHex
+
     /// 选区边框可选色板
     static let borderPalette: [(name: String, hex: String)] = [
-        ("蓝色", "3478F6"), ("红色", "FF453A"), ("橙色", "FF9F0A"),
+        ("品红", defaultBorderColorHex), ("蓝色", legacyDefaultBorderColorHex),
+        ("红色", "FF453A"), ("橙色", "FF9F0A"),
         ("黄色", "FFD60A"), ("绿色", "30D158"), ("紫色", "BF5AF2"),
         ("白色", "FFFFFF"), ("黑色", "000000"),
     ]
 
+    /// 老设置里存的还是旧默认色（系统蓝）时，一次性迁到新的默认色。只迁一次：
+    /// 之后在设置里选回蓝色是用户自己的选择，不再动
+    static func migrateBorderColorDefault() {
+        let flag = "screenshot.selectionBorderColor.migratedToModule"
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: flag) else { return }
+        if defaults.string(forKey: "screenshot.selectionBorderColor") == legacyDefaultBorderColorHex {
+            defaults.set(defaultBorderColorHex, forKey: "screenshot.selectionBorderColor")
+        }
+        defaults.set(true, forKey: flag)
+    }
+
     /// 导出圆角半径，默认 16（0 = 关闭）
     @AppStorage("screenshot.cornerRadius") private var cornerRadius = 16.0
-    /// 选区/窗口高亮边框颜色（hex，默认系统蓝）
-    @AppStorage("screenshot.selectionBorderColor") private var borderColor = "3478F6"
+    /// 选区/窗口高亮边框颜色（hex，默认模块品红）
+    @AppStorage("screenshot.selectionBorderColor") private var borderColor = ScreenshotSettingsView.defaultBorderColorHex
+    /// 色板选中环的视觉镜像：macOS 26 下在 Form 里写 @AppStorage 不重渲染
+    ///（同主题选择页的教训），选中视觉由 @State 驱动，落盘仍走 borderColor
+    @State private var pickedBorderHex = ScreenshotSettingsView.defaultBorderColorHex
     /// 快速保存目录（自动保存模式的落点；未设置时切换模式即弹目录选择）
     @AppStorage("screenshot.saveDirectory") private var saveDirectory = ""
     /// 快速保存方式：true = 每次询问位置（默认）；false = 自动保存到截图目录
@@ -1253,19 +1283,24 @@ private struct ScreenshotSettingsView: View {
                     HStack(spacing: 6) {
                         ForEach(Self.borderPalette, id: \.hex) { option in
                             Button {
-                                borderColor = option.hex
+                                pickedBorderHex = option.hex   // 先驱选中环（@State 必然重渲染）
+                                borderColor = option.hex       // 再落盘
                             } label: {
                                 Circle()
                                     .fill(Color(hex: option.hex) ?? .blue)
                                     .frame(width: 16, height: 16)
                                     .overlay {
-                                        if option.hex == borderColor {
-                                            Circle().strokeBorder(Color.primary.opacity(0.6), lineWidth: 1.5).padding(-3)
+                                        // 选中环用模块色（与设置页其它强调点同源）
+                                        if option.hex == pickedBorderHex {
+                                            Circle()
+                                                .strokeBorder(Color.accentColor.opacity(0.9), lineWidth: 1.5)
+                                                .padding(-3)
+                                                .shadow(color: Color.accentColor.opacity(0.5), radius: 3)
                                         }
                                     }
                                     .contentShape(Circle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(DSPressButtonStyle(scale: 0.82))
                             .help(option.name)
                         }
                     }
@@ -1334,5 +1369,6 @@ private struct ScreenshotSettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("截图")
+        .onAppear { pickedBorderHex = borderColor }
     }
 }

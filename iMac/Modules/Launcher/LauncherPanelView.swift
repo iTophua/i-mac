@@ -32,7 +32,7 @@ struct LauncherPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchBar
-            themeDivider
+            searchFocusLine
             if let plugin = viewModel.activePlugin {
                 // 插件态（uTools 式）：输入条保留为 query 源，结果区换插件页
                 PluginRunnerView(
@@ -117,6 +117,23 @@ struct LauncherPanelView: View {
     /// 主题分隔线：发丝线色取自调色板
     private var themeDivider: some View {
         Rectangle().fill(palette.divider).frame(height: 1)
+    }
+
+    /// 搜索框下的一条焦点线：聚焦时是模块色渐变（左浓右淡），失焦退回发丝线
+    private var searchFocusLine: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: searchFocused ? palette.accent.opacity(0.9) : palette.divider, location: 0),
+                        .init(color: searchFocused ? palette.accent.opacity(0.35) : palette.divider, location: 0.55),
+                        .init(color: palette.divider, location: 1),
+                    ],
+                    startPoint: .leading, endPoint: .trailing
+                )
+            )
+            .frame(height: 1)
+            .dsAnimate(DS.Motion.standard, value: searchFocused)
     }
 
     // MARK: - 搜索区
@@ -505,6 +522,14 @@ struct LauncherCardView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(selectionFill)
                 .padding(.horizontal, 4)
+        }
+        .overlay {
+            // 选中描边：与填充同源的模块色，把「当前项」从悬停态里分出来
+            if isSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(palette.selectedStroke, lineWidth: 1)
+                    .padding(.horizontal, 4)
+            }
         }
         .overlay {
             if case .command(let command) = item {

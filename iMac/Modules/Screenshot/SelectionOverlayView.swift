@@ -469,10 +469,10 @@ struct SelectionOverlayView: View {
         .allowsHitTesting(false)
     }
 
-    /// 选区边框颜色（设置页可调，默认系统蓝）
-    @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = "3478F6"
+    /// 选区边框颜色（设置页可调，默认模块品红）
+    @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = ShotBorder.defaultHex
     private var selectionBorderColor: Color {
-        Color(hex: borderColorHex) ?? .blue
+        Color(hex: borderColorHex) ?? ModuleIdentity.screenshot.dark.halo
     }
 
     /// 自由画磁吸：对全部候选窗口（整屏伪窗口除外）试吸，选区某条边
@@ -508,6 +508,8 @@ struct SelectionOverlayView: View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: corner)
                 .strokeBorder(selectionBorderColor, lineWidth: width)
+                // 同色微光：把检测框从任何深浅的画面里托出来
+                .shadow(color: selectionBorderColor.opacity(0.4), radius: 4)
             if showDots {
                 editDots(in: rect, corner: corner)
             }
@@ -553,6 +555,8 @@ struct SelectionOverlayView: View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 2)
                 .strokeBorder(selectionBorderColor, lineWidth: 1.5)
+                // 同色微光：手画选区在任何深浅的画面上都看得清
+                .shadow(color: selectionBorderColor.opacity(0.4), radius: 4)
 
             // 画的过程中圆点即时可见（Snipaste：边画边看到可编辑框）
             editDots(in: rect, corner: 2)
@@ -581,12 +585,15 @@ struct SelectionOverlayView: View {
             let coversScreen = local.width >= screen.frame.width * 0.995
                 && local.height >= screen.frame.height * 0.995
             let isElement = state.effectiveElement != nil
+            // 悬停目标在窗口 / 元素之间切换时，检测框滑过去而不是闪现
+            //（手画选区不补间——必须逐帧贴着光标）
             detectFrame(
                 local,
                 corner: coversScreen ? 0 : (isElement ? 6 : 10),
                 label: detection.label,
                 showDots: true
             )
+            .dsAnimate(DS.Motion.quick, value: detection.frame)
         } else if isActive {
             let target = toLocal(desktopZoneFrame)
             if mouseOnMenuBar {

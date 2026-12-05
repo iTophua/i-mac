@@ -20,9 +20,11 @@ extension ScreenshotEditorView {
                     width: selected.rect.width * size.width + 6,
                     height: selected.rect.height * size.height + 6
                 )
+                // 选中框 = 截图模块色（深色面孔的亮品红：落在任意深浅的画面上
+                // 都读得出来），与选区边框 / 工具栏同源
                 context.stroke(
                     Path(rect),
-                    with: .color(.accentColor),
+                    with: .color(ModuleIdentity.screenshot.dark.halo),
                     style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
                 )
             }

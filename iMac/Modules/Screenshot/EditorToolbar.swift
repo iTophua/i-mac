@@ -27,6 +27,9 @@ extension ScreenshotEditorView {
                         }
                     }
                 }
+                // 选中高亮胶囊在工具按钮之间滑动：动画挂整组——matchedGeometry 的
+                // 插入 / 移除要落在同一个动画事务里
+                .animation(shotExpressive ? DS.Motion.glide : nil, value: viewModel.currentTool)
 
                 groupDivider
 
@@ -93,24 +96,25 @@ extension ScreenshotEditorView {
                     shotLog("✕ 按钮点击：onDismiss 即将调用")
                     onDismiss()
                 }
-                toolbarIcon("doc.on.doc", help: "复制到剪贴板 (⌘↩ / Enter)", tint: .accentColor) {
+                // 最高频动作 = 主按钮：模块色渐变胶囊 + 同色光晕
+                toolbarButton(help: "复制到剪贴板 (⌘↩ / Enter)", prominent: true) {
                     shotLog("toolbar：复制按钮点击")
                     copyAction()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 13))
                 }
             }
         }
         .padding(.horizontal, DS.Space.s2)
         .padding(.vertical, 4)
-        // 不透明浅底：macOS 的 material（regular/ultraThin）只采样背后像素
-        // 亮度、**无视 .colorScheme(.light)**——工具栏底下常垫 0.55 暗遮罩，
-        // 材质再亮也透出暗色（"工具栏发暗"的根因）。改用接近不透明的白底
-        // + 浅色环境，图标/描边自动转深色，任何背景上都一眼可读
-        .background(Color.white.opacity(0.95), in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
-        }
-        .shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+        // 主题外壳（截图模块的浅色面孔）：墨纸底 + 品红色晕 + 发光描边，顺带
+        // 把模块色注入子树（选中工具 / 开关态图标 / 焦点环跟着变品红）。
+        // 不用 material：macOS 的材质只采样背后像素亮度、**无视
+        // .colorScheme(.light)**——工具栏底下常垫 0.55 暗遮罩，材质再亮也透出
+        // 暗色（"工具栏发暗"的根因）；绘制的实色底 + 浅色环境，任何背景上都
+        // 一眼可读。色晕压到半档以下：小浮岛整个落在色晕最浓的顶部
+        .themedPanel(.screenshot, chrome: .float, breathing: false, radius: DS.Radius.card, haloStrength: 0.45)
         // 浮岛：宽度只包内容，由主体的 .position 以选区下方锚点居中定位
         // （旧版 maxWidth: .infinity + trailing 在全屏窗口下会把岛推到
         // 屏幕右缘——工具栏"位置不对"的根因）
@@ -139,9 +143,12 @@ extension ScreenshotEditorView {
         }
         .padding(.horizontal, DS.Space.s1)
         .padding(.vertical, 2)
-        .background(
-            Capsule().fill(Color.primary.opacity(0.07))
-        )
+        // 分组 = 浮在色晕上的纸片（主题卡片：浅底 + 发丝描边）
+        .background {
+            Capsule()
+                .fill(shotPalette.cardFill)
+                .overlay { Capsule().strokeBorder(shotPalette.cardBorder, lineWidth: 1) }
+        }
     }
 
     private func toolbarIcon(_ icon: String, help: String, disabled: Bool = false, tint: Color = .primary, action: @escaping () -> Void) -> some View {
@@ -151,11 +158,13 @@ extension ScreenshotEditorView {
         }
     }
 
-    /// 工具栏按钮的公共部分（着色 / 命中区 / hover 提示）；图标由调用方给
+    /// 工具栏按钮的公共部分（着色 / 命中区 / hover 提示）；图标由调用方给。
+    /// prominent = 主按钮（模块色渐变胶囊 + 白色图标）
     private func toolbarButton<Label: View>(
         help: String,
         disabled: Bool = false,
         tint: Color = .primary,
+        prominent: Bool = false,
         action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) -> some View {
@@ -166,13 +175,23 @@ extension ScreenshotEditorView {
             action()
         } label: {
             label()
-                .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(tint))
+                .foregroundStyle(disabled ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(prominent ? Color.white : tint))
                 // 命中区 32×30（原 26×24 太小易点偏；40×34 又让图标间距
                 // 视觉过宽——取中），图标居中
                 .frame(width: 32, height: 30)
+                .background {
+                    if prominent {
+                        Capsule()
+                            .fill(LinearGradient(colors: shotPalette.gradient, startPoint: .top, endPoint: .bottom))
+                            .shadow(color: shotPalette.halo.opacity(0.5), radius: 7, y: 2)
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 4)
+                    }
+                }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        // 悬停薄底 + 按压回弹（主按钮自带底色，不再叠悬停底）
+        .buttonStyle(ShotToolbarButtonStyle(highlightOnHover: !prominent))
         .disabled(disabled)
         #if DEBUG
         .background {
@@ -201,33 +220,45 @@ extension ScreenshotEditorView {
     }
 
     /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除。
-    /// 选中态 = 图标染主色 + 底部一个小圆点，不用大色块（视觉膨胀且与
-    /// 邻钮拥挤）。contentShape 必须：否则可点/hover 区域只有图标
-    /// 字形像素，周边点击无效、hover 串到相邻按钮
+    /// 选中态 = 滑动高亮胶囊 + 图标染模块色（与右侧各工具同一套）
     private var selectModeButton: some View {
         let isSelected = viewModel.currentTool == nil
         return Button {
             viewModel.selectTool(nil)
         } label: {
-            Image(systemName: "cursorarrow.click")
-                .font(.system(size: 13))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                .frame(width: 32, height: 28)
-                .overlay(alignment: .bottom) {
-                    if isSelected {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: 3, height: 3)
-                            .offset(y: 1)
-                    }
-                }
-                .contentShape(Rectangle())
+            toolHighlightBackground(isSelected: isSelected) {
+                Image(systemName: "cursorarrow.click")
+                    .font(.system(size: 13))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShotToolbarButtonStyle(highlightOnHover: false))
         .onHover { hovering in
             hoverHint = hovering ? "选择模式 · 不落笔 · 点选标注 · 拖空白移动截图" : nil
         }
-        .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
+    }
+
+    /// 工具按钮的选中高亮：模块色薄底 + 描边的胶囊，在工具之间滑过去
+    ///（matchedGeometry，动画挂在整个工具组上）。
+    /// contentShape 必须：否则可点/hover 区域只有图标字形像素（SF Symbol
+    /// 线条），周边点击无效、hover 串到相邻按钮
+    private func toolHighlightBackground<Content: View>(
+        isSelected: Bool,
+        @ViewBuilder _ content: () -> Content
+    ) -> some View {
+        content()
+            .frame(width: 32, height: 28)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(shotPalette.halo.opacity(0.18))
+                        .overlay { Capsule().strokeBorder(shotPalette.halo.opacity(0.55), lineWidth: 1) }
+                        .padding(.horizontal, 1)
+                        .padding(.vertical, 1)
+                        .matchedGeometryEffect(id: "shot-tool-highlight", in: shotToolHighlight)
+                }
+            }
+            .contentShape(Rectangle())
     }
 
     private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
@@ -240,22 +271,15 @@ extension ScreenshotEditorView {
             // 再次点击已选中工具 → 取消选中（回到无工具的选择模式）
             viewModel.selectTool(isSelected ? nil : tool)
         } label: {
-            Group {
+            toolHighlightBackground(isSelected: isSelected) {
                 switch tool {
                 case .number:
-                    // 序号圆片：选中加 accent 外圈（原"白底彩字"反色在无
-                    // 色块选中态下显得突兀）
+                    // 序号圆片：选中态由滑动高亮胶囊表达（不再另加 accent 外圈）
                     Text("\(viewModel.nextNumber)")
                         .font(.caption.bold())
                         .frame(width: 18, height: 18)
                         .background(Circle().fill(numberColor))
                         .foregroundStyle(.white)
-                        .overlay {
-                            if isSelected {
-                                Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
-                                    .frame(width: 22, height: 22)
-                            }
-                        }
                 case .stamp:
                     // C5：Emoji 按钮直接显示当前表情
                     Text(viewModel.style(for: .stamp).stampEmoji)
@@ -275,21 +299,8 @@ extension ScreenshotEditorView {
                         .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 }
             }
-            .frame(width: 32, height: 28)
-            .overlay(alignment: .bottom) {
-                // 选中态小圆点（轻量指示，不用大色块——视觉膨胀且拥挤）
-                if isSelected {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 3, height: 3)
-                        .offset(y: 1)
-                }
-            }
-            // contentShape 必须：否则可点/hover 区域只有图标字形像素
-            //（SF Symbol 线条），周边点击无效、hover 串到相邻按钮
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShotToolbarButtonStyle(highlightOnHover: false))
         .onHover { hovering in
             #if DEBUG
             if hovering {
@@ -309,7 +320,6 @@ extension ScreenshotEditorView {
             }
         }
         #endif
-        .animation(.easeInOut(duration: 0.12), value: viewModel.currentTool)
     }
 
     // MARK: - 工具设置入口（内联面板见 ToolSettingsPanel.swift）
@@ -425,5 +435,47 @@ struct LongScreenshotIcon: View {
         arrow.addLine(to: p(8, 11.2))
         arrow.addLine(to: p(10.3, 8.9))
         return (top, bottom, arrow)
+    }
+}
+
+// MARK: - 工具栏按钮的悬停 / 按压反馈
+
+/// 截图工具栏按钮：悬停叠一层模块色薄底、按下缩到 0.88 松手回弹。
+/// 标签的着色 / 尺寸 / 命中区全由调用方决定，这里只叠反馈
+struct ShotToolbarButtonStyle: ButtonStyle {
+    /// 选中态自带高亮胶囊的按钮（工具按钮）关掉悬停底，免得两层叠色
+    var highlightOnHover = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        // macOS 的 ButtonStyleConfiguration 不是泛型，标签以闭包传进带状态的子视图
+        ShotToolbarButtonBody(
+            isPressed: configuration.isPressed,
+            highlightOnHover: highlightOnHover
+        ) {
+            configuration.label
+        }
+    }
+}
+
+private struct ShotToolbarButtonBody<Label: View>: View {
+    let isPressed: Bool
+    let highlightOnHover: Bool
+    @ViewBuilder let label: () -> Label
+    @State private var hovering = false
+    @Environment(\.appPalette) private var palette
+    @Environment(\.dsExpressive) private var expressive
+
+    var body: some View {
+        label()
+            .background {
+                if highlightOnHover {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.halo.opacity(hovering ? 0.14 : 0))
+                }
+            }
+            .scaleEffect(isPressed && expressive ? 0.88 : 1)
+            .animation(DS.Motion.quick, value: hovering)
+            .animation(isPressed ? DS.Motion.quick : DS.Motion.lively, value: isPressed)
+            .onHover { hovering = $0 }
     }
 }

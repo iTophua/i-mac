@@ -50,13 +50,10 @@ extension ScreenshotEditorView {
         }
         .frame(width: Self.settingsPanelWidth, alignment: .leading)
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-        // 同工具栏：不用 material（macOS 材质无视 light 环境、透暗遮罩），
-        // 用不透明白底保证悬在暗遮罩上依然浅色可读
-        .background(Color.white.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.08))
-        }
-        .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
+        // 主题外壳（截图模块的浅色面孔，色晕压到半档）：与工具栏同一副样子，
+        // 顺带把模块色注入子树（色板选中环 / 滑杆 / 开关跟着变品红）。
+        // 不用 material：macOS 材质无视 light 环境、透暗遮罩
+        .themedPanel(.screenshot, chrome: .float, breathing: false, radius: 12, haloStrength: 0.5)
         .onHover { hovering in
             settingsPanelHover = hovering
             if hovering {
@@ -125,11 +122,7 @@ extension ScreenshotEditorView {
         }
         .frame(width: Self.settingsPanelWidth, alignment: .leading)
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-        .background(Color.white.opacity(0.97), in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.08))
-        }
-        .shadow(color: DS.floatShadow.color, radius: 10, y: 4)
+        .themedPanel(.screenshot, chrome: .float, breathing: false, radius: 12, haloStrength: 0.5)
         .environment(\.colorScheme, .light)
     }
 

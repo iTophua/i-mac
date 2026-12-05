@@ -63,6 +63,12 @@ struct ScreenshotEditorView: View {
     @State var settingsDismissTask: Task<Void, Never>?
     /// 各工具三角在编辑器坐标系的位置（面板水平对齐到触发三角正上方）
     @State var chevronFrames: [AnnotationViewModel.Tool: CGRect] = [:]
+    /// 工具栏选中高亮的滑动空间（选中胶囊在工具按钮之间滑过去）
+    @Namespace var shotToolHighlight
+    /// 工具栏 / 设置面板的主题外壳注入的调色板（只在工具栏子树里读）
+    @Environment(\.appPalette) var shotPalette
+    /// 动效「生动」档（系统「减弱动态效果」或设置选了精简时为 false）
+    @Environment(\.dsExpressive) var shotExpressive
 
     // MARK: 主体状态（遮罩布局 + 区域调整 + 文字输入）
 
@@ -113,10 +119,10 @@ struct ScreenshotEditorView: View {
     /// 无工具拖动选中标注时的目标与上次位置（归一化）
     @State private var annotationDragID: UUID?
     @State private var annotationDragPoint: CGPoint?
-    /// 选区边框颜色（与遮罩阶段一致）
-    @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = "3478F6"
+    /// 选区边框颜色（与遮罩阶段一致；默认模块品红）
+    @AppStorage("screenshot.selectionBorderColor") private var borderColorHex = ShotBorder.defaultHex
     private var selectionBorderColor: Color {
-        Color(hex: borderColorHex) ?? .blue
+        Color(hex: borderColorHex) ?? ModuleIdentity.screenshot.dark.halo
     }
     /// Esc 兜底监听（onKeyPress 依赖焦点链，按钮/滑杆持焦时可能收不到）
     @State private var escMonitor: Any?
@@ -369,12 +375,18 @@ struct ScreenshotEditorView: View {
                 // 会与翻上去的提示条叠字）。系统式 .help tooltip 延迟长且
                 // 位置跟着鼠标漂，工具栏已弃用
                 if settingsTool == nil {
-                    Text(statusHint)
-                        .font(.caption2)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(.black.opacity(0.6)))
+                    HStack(spacing: 5) {
+                        // 提示条前的模块色小点：与工具栏的品红色晕同源
+                        Circle()
+                            .fill(ModuleIdentity.screenshot.dark.halo)
+                            .frame(width: 4, height: 4)
+                        Text(statusHint)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.6)))
                         .position(x: toolbarCenterInWindow.x, y: hintBarCenterY)
                         .allowsHitTesting(false)
                         .animation(.easeInOut(duration: 0.12), value: statusHint)
@@ -656,6 +668,8 @@ struct ScreenshotEditorView: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: 2)
                             .strokeBorder(selectionBorderColor, lineWidth: 2)
+                            // 同色微光：与选区阶段的边框同一副样子
+                            .shadow(color: selectionBorderColor.opacity(0.4), radius: 4)
                     }
 
                 // 识别态：取词浮层是独立窗口（盖在选区上，事件不进 SwiftUI
@@ -1370,8 +1384,9 @@ struct ScreenshotEditorView: View {
                     )
             )
             .overlay {
+                // 文字输入的焦点环：截图模块色（与选区边框 / 工具栏同源）
                 RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5)
+                    .strokeBorder(ModuleIdentity.screenshot.dark.halo.opacity(0.9), lineWidth: 1.5)
             }
             .focused($textFocused)
             // 左上角对齐落点（.position 给的是中心）：提交后的文字从落点起排，

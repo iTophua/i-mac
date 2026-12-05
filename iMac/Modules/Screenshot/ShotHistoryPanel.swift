@@ -247,6 +247,8 @@ private struct ThumbnailCell: View {
 
     @State private var hovering = false
     @State private var image: NSImage?
+    /// moduleTint 注入的截图模块调色板（悬停描边）
+    @Environment(\.appPalette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
@@ -316,19 +318,20 @@ private struct ThumbnailCell: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay {
-            // 悬停/选中不用缩放表达（放大渲染会叠到相邻卡），改 accent 描边
+            // 悬停不用缩放表达（放大渲染会叠到相邻卡），改模块色描边
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(
-                    hovering ? Color.accentColor.opacity(0.55) : DS.hairline,
+                    hovering ? Color.accentColor.opacity(0.8) : palette.cardBorder,
                     lineWidth: hovering ? 1.5 : 1
                 )
         }
+        // 悬停 = 模块色光晕把缩略图托起来；平时是中性投影
         .shadow(
-            color: .black.opacity(hovering ? 0.18 : 0.07),
-            radius: hovering ? 6 : 3,
+            color: hovering ? Color.accentColor.opacity(0.4) : .black.opacity(0.07),
+            radius: hovering ? 9 : 3,
             y: hovering ? 3 : 1
         )
-        .animation(.easeInOut(duration: 0.12), value: hovering)
+        .dsAnimate(DS.Motion.quick, value: hovering)
         .frame(width: 220)
         .task {
             image = ShotHistoryStore.shared.cellThumbnail(for: item)

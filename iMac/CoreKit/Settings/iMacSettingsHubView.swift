@@ -416,8 +416,14 @@ private struct ModuleDetailPage: View {
                 moduleHeader(module)
                 // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）。
                 // 不包 ScrollView：内嵌页自带滚动/表格布局，外包会塌陷高度并被吸顶条遮挡。
+                // 有身份色的模块：页内开关 / 滑杆 / 选择器的着色点都走模块色，
+                // 与头部磁贴、总开关一致
                 if let view = module.settingsView {
-                    view
+                    if let identity {
+                        view.moduleTint(identity)
+                    } else {
+                        view
+                    }
                 } else {
                     Text("该模块暂无专属设置。")
                         .foregroundStyle(.secondary)

@@ -152,12 +152,24 @@ struct iMacClipboardPanelView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
+        // 主题卡片：聚焦时描边转模块色并带一圈同色光晕（与翻译输入框同一副焦点态）
+        .background {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(palette.cardFill)
+                .shadow(
+                    color: searchFocused ? palette.accent.opacity(0.3) : .black.opacity(palette.isDark ? 0.22 : 0.05),
+                    radius: searchFocused ? 8 : 7,
+                    y: 2
+                )
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(searchFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(
+                    searchFocused ? palette.accent.opacity(0.8) : palette.cardBorder,
+                    lineWidth: searchFocused ? 1.5 : 1
+                )
         }
-        .animation(.easeInOut(duration: 0.15), value: searchFocused)
+        .dsAnimate(DS.Motion.quick, value: searchFocused)
         .animation(.easeInOut(duration: 0.15), value: clearArmed)
         // 待确认态 3 秒后自动退出；token 变化会取消上一次计时
         .task(id: clearArmToken) {
@@ -382,6 +394,8 @@ struct iMacClipboardPanelView: View {
 /// 描边 + 淡彩底 + 光晕。不缩放卡片（相邻渲染叠压观感差，以光晕表达选中）。
 struct ClipCardView: View {
     @Environment(\.colorScheme) private var scheme
+    /// 面板根注入的调色板：选中底 / 选中光晕取模块色
+    @Environment(\.appPalette) private var palette
 
     let item: iMacClipboardItem
     let isSelected: Bool
@@ -400,9 +414,9 @@ struct ClipCardView: View {
     static let cardHeight: CGFloat = 196
     private var cornerRadius: CGFloat { 16 }
 
-    /// 卡片底：浅色 = 纯白（亮于面板）、深色 = 亮灰；hover 再叠一层提亮
+    /// 卡片底：浅色 = 纯白（亮于面板）、深色 = 亮灰；选中 = 模块色薄染
     private var cardFill: Color {
-        if isSelected { return Color.accentColor.opacity(0.13) }
+        if isSelected { return palette.halo.opacity(scheme == .dark ? 0.20 : 0.16) }
         return scheme == .dark ? Color(white: 0.19) : Color.white
     }
 
@@ -435,7 +449,8 @@ struct ClipCardView: View {
                 )
         }
         .shadow(
-            color: isSelected ? Color.accentColor.opacity(scheme == .dark ? 0.4 : 0.3) : .black.opacity(scheme == .dark ? 0.45 : (hover ? 0.16 : 0.09)),
+            // 选中 = 模块色光晕把卡片托起来；平时 / 悬停是中性投影
+            color: isSelected ? palette.halo.opacity(scheme == .dark ? 0.5 : 0.4) : .black.opacity(scheme == .dark ? 0.45 : (hover ? 0.16 : 0.09)),
             radius: isSelected ? 14 : (hover ? 9 : 4),
             y: isSelected ? 5 : (hover ? 3 : 1)
         )
