@@ -74,7 +74,7 @@ struct LauncherSettingsView: View {
         .buttonStyle(.plain)
     }
 
-    /// 主题缩略样片：面板底色 + 「伞点护苹果」微缩母题，浅色 / 深色各一枚
+    /// 主题缩略样片：面板底色 + 光晕 + 「伞点护苹果」微缩母题，浅色 / 深色各一枚
     private func swatch(_ theme: LauncherTheme, scheme: ColorScheme) -> some View {
         let p = theme.palette(for: scheme)
         return RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -83,6 +83,23 @@ struct LauncherSettingsView: View {
                 if let tint = p.panelTint {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint)
                 }
+            }
+            .overlay {
+                // 迷你光晕：与真实面板同一组 glows（深空的霓虹性格）
+                ZStack {
+                    ForEach(p.glows) { glow in
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [glow.color.opacity(min(glow.opacity * 2.5, 0.45)), .clear],
+                                    center: .center, startRadius: 0, endRadius: 14
+                                )
+                            )
+                            .frame(width: 24, height: 24)
+                            .position(x: 40 * glow.center.x, y: 26 * glow.center.y)
+                    }
+                }
+                .frame(width: 40, height: 26)
             }
             .overlay {
                 VStack(spacing: 3) {

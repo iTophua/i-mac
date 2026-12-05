@@ -38,7 +38,7 @@ struct LauncherPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchBar
-            Divider().opacity(0.35)
+            themeDivider
             if let plugin = viewModel.activePlugin {
                 // 插件态（uTools 式）：输入条保留为 query 源，结果区换插件页
                 PluginRunnerView(
@@ -58,11 +58,11 @@ struct LauncherPanelView: View {
             } else {
                 collapsedGrid
                     .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                Divider().opacity(0.35)
+                themeDivider
                 expandFooter
             }
             if viewModel.activePlugin == nil, isSearching || expanded {
-                Divider().opacity(0.35)
+                themeDivider
             }
             footerBar
         }
@@ -71,19 +71,29 @@ struct LauncherPanelView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: viewModel.activePlugin != nil)
         .animation(.spring(response: 0.32, dampingFraction: 0.88), value: viewModel.pluginPanelWidth)
-        // 主题氛围叠层（深空夜幕 = 材质上的藏青渐变）：先挂 background 才能垫在
-        // 内容之后、chrome 底之前——panelChrome 的底在其后再挂一层
+        // 主题质感层（线性氛围 + 霓虹光晕 + 噪点）：panelChrome 只画
+        // panelBase（材质/实色），这些层依次叠在其上、内容之下
         .background {
-            if let tint = palette.panelTint {
-                RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                    .fill(tint)
-            }
+            LauncherPanelBackground(palette: palette)
         }
         .panelChrome(.compact, background: palette.panelBase)
+        .overlay {
+            // 上缘受光：top→bottom 1px 内高光——玻璃面板的厚度感；
+            // 深色主题里它是主描边（chrome 的深色 hairline 在暗底上不可见）
+            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [palette.edgeTop, palette.edgeBottom],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+                .padding(0.5) // 收进 chrome hairline 内侧，成双描边
+        }
         .environment(\.launcherPalette, palette)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
-        // 紧凑投影 12pt 即可。窗口尺寸来自 fittingSize，padding 自动计入
+        // 紧凑投影余量 20pt（r14 + y6 的大软影）。窗口尺寸来自 fittingSize，padding 自动计入
         .padding(DS.compactShadow.margin)
         .onAppear {
             viewModel.refresh()
@@ -126,6 +136,16 @@ struct LauncherPanelView: View {
     private func notifyLayoutChange() {
         DispatchQueue.main.async { [onLayoutStateChanged] in
             onLayoutStateChanged?()
+        }
+    }
+
+    /// 主题分隔线：深空给主题色（系统 Divider 在藏青玻璃上发黑），经典用系统
+    @ViewBuilder
+    private var themeDivider: some View {
+        if let divider = palette.divider {
+            Rectangle().fill(divider).frame(height: 1)
+        } else {
+            Divider()
         }
     }
 
@@ -514,6 +534,14 @@ struct LauncherCardView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(selectionFill)
                 .padding(.horizontal, 4)
+        }
+        .overlay {
+            // 选中块的内高光描边（0.5px，贴合高亮块）：玻璃按压的立体感
+            if isSelected, let stroke = palette.selectedStroke {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(stroke, lineWidth: 0.5)
+                    .padding(.horizontal, 4)
+            }
         }
         .overlay {
             if case .command(let command) = item {
