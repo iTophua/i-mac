@@ -93,7 +93,7 @@ struct LauncherPanelView: View {
         .environment(\.launcherPalette, palette)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
-        // 紧凑投影余量 20pt（r14 + y6 的大软影）。窗口尺寸来自 fittingSize，padding 自动计入
+        // 紧凑投影余量 12pt（r10 + y4 软影）。窗口尺寸来自 fittingSize，padding 自动计入
         .padding(DS.compactShadow.margin)
         .onAppear {
             viewModel.refresh()

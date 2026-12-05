@@ -42,9 +42,10 @@ enum DS {
     )
     /// 紧凑浮层投影 + 所需窗口余量（启动台等贴屏元素）。
     /// 余量必须容纳投影 radius+y 的可见主体，否则被无边框窗口切硬边。
-    /// 2026-12-05 质感升级：更深更柔的大软影（浮起感）——.compact 现仅启动台在用
+    /// 2026-12-05 两调：先升级大软影（14/6/20）用户嫌四周透明边太宽，
+    /// 收敛为 10/4/12——保住悬浮感、透明环从 20pt 减到 12pt。.compact 仅启动台在用
     static let compactShadow: (color: Color, radius: CGFloat, y: CGFloat, margin: CGFloat) = (
-        .black.opacity(0.28), 14, 6, 20
+        .black.opacity(0.26), 10, 4, 12
     )
     /// 卡片微投影
     static let cardShadow: (radius: CGFloat, y: CGFloat) = (4, 1)

@@ -36,46 +36,45 @@ struct LauncherSettingsView: View {
 
     private func themeOption(_ theme: LauncherTheme) -> some View {
         let isSelected = selectedTheme == theme
-        return Button {
-            themeRaw = theme.rawValue
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 5) {
-                    swatch(theme, scheme: .light)
-                    swatch(theme, scheme: .dark)
+        // 不用 Button：grouped Form 对行内 Button 有自己的点击路由，且透明底
+        // 不参与命中——直接在整个合成后的磁贴上挂 tap 手势，命中形状最后声明
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                swatch(theme, scheme: .light)
+                swatch(theme, scheme: .dark)
+            }
+            HStack(spacing: 4) {
+                Text(theme.displayName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor)
                 }
-                HStack(spacing: 4) {
-                    Text(theme.displayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-                Text(theme.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            .padding(6)
-            // 未选中态背景是 .clear——plain Button 的命中区域跟随可见内容，
-            // 透明底整个tile点不动（经典非选中时只有文字/样片那一小块能点）。
-            // 显式声明命中形状让整块可点，与是否选中无关
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.08) : .clear)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.accentColor.opacity(0.5) : DS.hairline,
-                        lineWidth: isSelected ? 1.5 : 1
-                    )
-            }
+            Text(theme.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .padding(6)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.08) : .clear)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Color.accentColor.opacity(0.5) : DS.hairline,
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onTapGesture {
+            themeRaw = theme.rawValue
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel("主题：\(theme.displayName)")
     }
 
     /// 主题缩略样片：面板底色 + 光晕 + 「伞点护苹果」微缩母题，浅色 / 深色各一枚
