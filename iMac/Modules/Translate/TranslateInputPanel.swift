@@ -93,8 +93,8 @@ private enum PanelMetrics {
     /// 标题行 16 + 两处间距 16 + 动作行 16 ≈ 71，留 ~2pt 缓冲。此前 82 多算
     /// 约 11pt，叠加 baseHeight 的误差，「复制」行下方累计空出 22pt（用户两次反馈）。
     static let resultChrome: CGFloat = 73
-    static let resultMin: CGFloat = 48
-    static let resultMax: CGFloat = 340
+    static let resultMin: CGFloat = 72
+    static let resultMax: CGFloat = 400
     /// 结果区正文可用宽度（视图侧 = 主体宽 - 面板左右边距 16×2 - 结果块内边距 20）
     static let resultTextWidth: CGFloat = materialWidth - 16 * 2 - 20
     /// 失败态内的固定开销：提示文案与「重试」按钮之间的间距 + small
@@ -105,7 +105,7 @@ private enum PanelMetrics {
     /// 降级提示行（caption2 Label）行高 + 与正文间距
     static let fallbackNoteHeight: CGFloat = 22
     /// 多引擎对比：结果区的上限（整块内部滚动）；单块正文封顶 200
-    static let compareMax: CGFloat = 520
+    static let compareMax: CGFloat = 560
     static let compareBlockMax: CGFloat = 220
     /// 对比块正文可用宽度（块内边距 8×2）
     static let compareTextWidth: CGFloat = materialWidth - 16 * 2 - 8 * 2
@@ -970,7 +970,7 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 失败态文字高度（.callout ≈ 13pt），夹在 [48, 340]
+    /// 失败态文字高度（.callout ≈ 13pt），夹在 [72, 400]
     private func measureFailure(_ message: String) {
         let width = PanelMetrics.resultTextWidth - PanelMetrics.failureIconWidth
         let height = ceil(Self.textHeight(message, width: width, size: 13))
@@ -990,7 +990,7 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
     }
 
     /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 15pt），
-    /// 夹在 [48, 340]：超出走结果区内部滚动
+    /// 夹在 [72, 400]：短译文也给足阅读区（72），长文 400 后内部滚动
     private func measureResult() {
         let width = PanelMetrics.resultTextWidth
         let measured = ceil(Self.textHeight(viewModel.resultText, width: width, size: 15))
