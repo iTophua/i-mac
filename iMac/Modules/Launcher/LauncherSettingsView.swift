@@ -59,6 +59,10 @@ struct LauncherSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(6)
+            // 未选中态背景是 .clear——plain Button 的命中区域跟随可见内容，
+            // 透明底整个tile点不动（经典非选中时只有文字/样片那一小块能点）。
+            // 显式声明命中形状让整块可点，与是否选中无关
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? Color.accentColor.opacity(0.08) : .clear)
