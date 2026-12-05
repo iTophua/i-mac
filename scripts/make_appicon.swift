@@ -60,7 +60,10 @@ func drawBackground(ctx: CGContext, shadow: CGColor, stops: [CGColor],
                     from: CGPoint, to: CGPoint,
                     glows: [(CGPoint, Double, CGColor)],
                     rimStrength: Double, strokeStrength: Double) {
-    let sq = squirclePath(inset: 100, radius: 186)
+    // 圆角 240/1024（23.4%）：macOS 26 观感比 Big Sur 旧规范（186）明显更圆，
+    // 40pt 设置侧栏直读原始 art 时若仍用旧半径会读成「方角」（Dock 有系统遮罩
+    // 看不出来，直读路径没有）——2026-12-05 用户实测反馈
+    let sq = squirclePath(inset: 100, radius: 240)
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 36, color: shadow)
     ctx.setFillColor(shadow.copy(alpha: 1)!)
