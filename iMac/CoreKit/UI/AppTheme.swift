@@ -368,3 +368,19 @@ struct DSTile: View {
         }
     }
 }
+
+// MARK: - 轻按压
+
+/// 图标按钮的按压反馈：按下缩到 0.86，松手带一点回弹。样式本体透明，
+/// 着色 / 尺寸仍由调用方的 label 决定（与 .plain 等价，只多一层缩放）
+struct DSPressButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.86
+    @Environment(\.dsExpressive) private var expressive
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed && expressive ? scale : 1)
+            .animation(configuration.isPressed ? DS.Motion.quick : DS.Motion.lively, value: configuration.isPressed)
+    }
+}

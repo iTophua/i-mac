@@ -2451,6 +2451,9 @@ struct MemoryRingGauge: View {
                     .font(.system(size: valueFontSize, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.5)
                     .padding(.horizontal, 6)
+                    // 采样每 2 秒跳一次：数字逐位滚动，而不是整串闪变
+                    .contentTransition(.numericText())
+                    .dsAnimate(DS.Motion.quick, value: centerValue)
                 Text(centerLabel)
                     .font(.system(size: 11))
                     .foregroundStyle(CMM.textSub)

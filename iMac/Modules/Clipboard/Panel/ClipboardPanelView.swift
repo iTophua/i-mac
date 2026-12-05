@@ -21,6 +21,10 @@ struct iMacClipboardPanelView: View {
     @State private var clearArmToken = 0
     /// 面板根（themedPanel）注入的调色板
     @Environment(\.appPalette) private var palette
+    /// 动效「生动」档（系统「减弱动态效果」或设置选了精简时为 false）
+    @Environment(\.dsExpressive) private var expressive
+    /// 筛选 chips 的滑动高亮：选中的那块胶囊在 chips 之间滑过去
+    @Namespace private var chipHighlight
 
     init(viewModel: ClipboardPanelViewModel) {
         self.viewModel = viewModel
@@ -186,8 +190,17 @@ struct iMacClipboardPanelView: View {
                     }
                 }
             }
+            // 选中胶囊在 chips 间滑动（matchedGeometry 的插入 / 移除要在同一个
+            // 动画事务里），所以动画挂在整条上、以「当前选中项」为驱动值
+            .animation(expressive ? DS.Motion.glide : nil, value: chipSelectionKey)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// 当前选中的筛选项（全部 / 📌 / 某一类型），作为滑动高亮的动画驱动值
+    private var chipSelectionKey: String {
+        if viewModel.pinnedOnly { return "pinned" }
+        return viewModel.typeFilter.map { "\($0)" } ?? "all"
     }
 
     /// 清空历史按钮（两步确认）：平时是普通工具钮，armed 后换成红色
@@ -231,7 +244,7 @@ struct iMacClipboardPanelView: View {
                         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
                 }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle())
         .help(tip)
     }
 
@@ -242,17 +255,25 @@ struct iMacClipboardPanelView: View {
                 .foregroundStyle(isActive ? .white : .secondary)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(
-                    Capsule().fill(isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.06)))
-                )
+                .background {
+                    ZStack {
+                        Capsule().fill(Color.primary.opacity(isActive ? 0 : 0.06))
+                        if isActive {
+                            // 滑动高亮：模块色渐变胶囊 + 同色光晕
+                            Capsule()
+                                .fill(LinearGradient(colors: palette.gradient, startPoint: .top, endPoint: .bottom))
+                                .shadow(color: palette.halo.opacity(0.45), radius: 6, y: 2)
+                                .matchedGeometryEffect(id: "active", in: chipHighlight)
+                        }
+                    }
+                }
                 .overlay {
                     if !isActive {
                         Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
                     }
                 }
         }
-        .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.12), value: isActive)
+        .buttonStyle(DSPressButtonStyle(scale: 0.92))
     }
 
     // MARK: - 中部：横向大卡带
@@ -664,7 +685,7 @@ struct ClipCardView: View {
                 .frame(width: 25, height: 25)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(scale: 0.82))
         .help(tip)
     }
 

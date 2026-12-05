@@ -8,12 +8,21 @@ import SwiftUI
 struct iMacSettingsHubView: View {
     @ObservedObject private var registry = ModuleRegistry.shared
     @ObservedObject private var router = iMacSettingsRouter.shared
+    /// 动效档位：精简时换页直接切换
+    @AppStorage(MotionSettings.storageKey) private var motionLevel = MotionSettings.full
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationSplitView(columnVisibility: sidebarVisibility) {
             sidebar
         } detail: {
             detail
+                // 换页：淡入 + 一点侧滑（精简档 / 系统「减弱动态效果」下直接切换）
+                .transition(.opacity.combined(with: .offset(x: 10)))
+                .animation(
+                    reduceMotion || motionLevel == MotionSettings.reduced ? nil : DS.Motion.quick,
+                    value: router.selectedID
+                )
         }
         // 右上角退出按钮（全局可用，不限模块页）
         .toolbar {

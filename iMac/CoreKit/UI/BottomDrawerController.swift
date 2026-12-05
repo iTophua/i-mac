@@ -96,8 +96,10 @@ final class BottomDrawerController: NSObject {
         panel.alphaValue = 0
         // 非激活面板可成为 key 窗口：接收键盘而不抢当前 app 焦点
         panel.makeKeyAndOrderFront(nil)
+        // 上滑 + 淡入之外再叠一层弹性缩放（全 app 共用的出场配方）
+        DS.Motion.popIn(layer: panel.contentView?.layer)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
+            context.duration = 0.24
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(target, display: true)
             panel.animator().alphaValue = 1

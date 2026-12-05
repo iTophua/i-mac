@@ -163,23 +163,12 @@ final class LauncherModule: AppModule {
         viewModel?.focusRequestToken += 1
         // 隐藏期间暂停的开发态文件监听随即恢复
         PluginRuntime.shared.setPanelVisible(true)
-        // 出现动效：fade + scale 弹出（0.97→1 spring）
+        // 出现动效：fade + 弹性缩放（全 app 共用的一条配方，见 DS.Motion.popIn）
         panel?.alphaValue = 0
         panel?.makeKeyAndOrderFront(nil)
-        if let layer = panel?.contentView?.layer {
-            layer.transform = CATransform3DMakeScale(0.97, 0.97, 1)
-            let pop = CASpringAnimation(keyPath: "transform.scale")
-            pop.fromValue = 0.97
-            pop.toValue = 1.0
-            pop.damping = 20
-            pop.stiffness = 220
-            pop.mass = 1.0
-            pop.duration = 0.3
-            layer.add(pop, forKey: "launcherPop")
-            layer.transform = CATransform3DIdentity
-        }
+        DS.Motion.popIn(layer: panel?.contentView?.layer)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.1
+            context.duration = 0.16
             panel?.animator().alphaValue = 1
         }
         installOutsideClickMonitor()

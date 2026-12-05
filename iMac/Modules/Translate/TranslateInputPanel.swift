@@ -732,8 +732,10 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         // 不 NSApp.activate（新系统对后台 app 抢焦点不可靠，且会引发
         // 焦点战）：nonactivating panel 成为 key 即可接收键盘
         panel.makeKeyAndOrderFront(nil)
+        // 淡入之外叠一层弹性缩放（全 app 共用的出场配方）
+        DS.Motion.popIn(layer: panel.contentView?.layer)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
+            context.duration = 0.16
             panel.animator().alphaValue = 1
         }
         viewModel.requestFocus()
@@ -784,13 +786,16 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         panel.becomesKeyOnlyIfNeeded = false
         panel.isMovableByWindowBackground = true
         panel.delegate = self
-        panel.contentView = NSHostingView(
+        let hosting = NSHostingView(
             rootView: TranslateInputPanelView(
                 viewModel: viewModel,
                 onClose: { [weak self] in self?.hide() },
                 onDragEnded: { [weak self] frame in self?.rememberPosition(frame) }
             )
         )
+        // 出场弹性缩放作用在内容视图的 layer 上（与底部抽屉同一做法）
+        hosting.wantsLayer = true
+        panel.contentView = hosting
         self.panel = panel
         placeDefault()
         installKeyMonitor()
@@ -1038,6 +1043,10 @@ struct TranslateInputPanelView: View {
     @FocusState private var inputFocused: Bool
     /// 面板根（themedPanel）注入的调色板
     @Environment(\.appPalette) private var palette
+    /// 动效「生动」档（系统「减弱动态效果」或设置选了精简时为 false）
+    @Environment(\.dsExpressive) private var expressive
+    /// 回译箭头的翻转计数（每点一次 +180°）
+    @State private var swapFlip = 0
 
     // 面板拖动：isMovableByWindowBackground 在 NSHostingView 下不生效
     //（SwiftUI 吃掉鼠标事件），头部整条作为拖拽把手
@@ -1140,12 +1149,16 @@ struct TranslateInputPanelView: View {
             targetMenu
 
             Button {
+                swapFlip += 1
                 viewModel.swap()
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 10, weight: .semibold))
+                    // 回译 = 语种对调：箭头每点一次翻半圈
+                    .rotationEffect(.degrees(Double(swapFlip) * 180))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle())
+            .animation(expressive ? DS.Motion.lively : nil, value: swapFlip)
             .foregroundStyle(viewModel.canSwap ? Color.primary : Color(nsColor: .tertiaryLabelColor))
             .disabled(!viewModel.canSwap)
             .help("回译：译文作为新输入，目标切换为源语种")
@@ -1156,7 +1169,7 @@ struct TranslateInputPanelView: View {
                 Image(systemName: "square.split.2x1")
                     .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle())
             .foregroundStyle(viewModel.compareMode ? palette.accent : .secondary)
             .help(viewModel.compareMode
                   ? "多引擎对比已开：所有可用引擎同时翻译、结果上下排列（点击关闭）"
@@ -1170,8 +1183,10 @@ struct TranslateInputPanelView: View {
                 Image(systemName: viewModel.pinned ? "pin.fill" : "pin")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(viewModel.pinned ? palette.accent : .secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: expressive && viewModel.pinned)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle())
             .help(viewModel.pinned ? "已钉住：点击其他位置不隐藏" : "钉住后点击其他位置不隐藏")
 
             Button(action: onClose) {
@@ -1179,7 +1194,7 @@ struct TranslateInputPanelView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle())
             .help("关闭 (esc)")
         }
         .frame(height: 28)
@@ -1482,15 +1497,26 @@ struct TranslateInputPanelView: View {
         }
     }
 
+    /// 刚复制的译文：对应的那一枚「复制」短暂变成 ✓（对比态下各块独立）
+    @State private var copiedText: String?
+
     private func copyButton(_ text: String) -> some View {
-        Button {
+        let justCopied = copiedText == text
+        return Button {
             viewModel.copy(text)
+            copiedText = text
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                // 期间又复制了别的块，就让那一枚接管，这里不动
+                if copiedText == text { copiedText = nil }
+            }
         } label: {
-            Label("复制", systemImage: "doc.on.doc")
+            Label(justCopied ? "已复制" : "复制", systemImage: justCopied ? "checkmark" : "doc.on.doc")
                 .font(.caption)
+                .foregroundStyle(justCopied ? Color.accentColor : Color.secondary)
+                .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .buttonStyle(DSPressButtonStyle())
+        .animation(expressive ? DS.Motion.lively : nil, value: justCopied)
         .help("复制译文")
     }
 
@@ -1501,7 +1527,7 @@ struct TranslateInputPanelView: View {
             Label("朗读", systemImage: "speaker.wave.2")
                 .font(.caption)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle())
         .foregroundStyle(.secondary)
         .help("朗读译文")
     }

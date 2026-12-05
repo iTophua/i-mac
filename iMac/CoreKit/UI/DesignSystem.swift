@@ -47,6 +47,33 @@ enum DS {
         static let glide = Animation.spring(response: 0.38, dampingFraction: 0.8)
         /// 氛围色晕呼吸的半周期（秒）
         static let breathe: TimeInterval = 5
+
+        /// 当前是否走「生动」档：设置没选精简、且系统没开「减弱动态效果」。
+        /// 窗口级出场动画在 SwiftUI 环境之外，模块从这里取
+        @MainActor
+        static var expressive: Bool {
+            UserDefaults.standard.string(forKey: MotionSettings.storageKey) != MotionSettings.reduced
+                && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        }
+
+        /// 面板出场的弹性缩放：0.94 → 1 带一点回弹（启动台 / 翻译 / 底部抽屉
+        /// 共用这一条配方）。模型值直接落到 1，过渡交给 Core Animation 的
+        /// spring；淡入由调用方自己做。精简档下不缩放
+        @MainActor
+        static func popIn(layer: CALayer?) {
+            guard expressive, let layer else { return }
+            let from: CGFloat = 0.94
+            layer.transform = CATransform3DMakeScale(from, from, 1)
+            let pop = CASpringAnimation(keyPath: "transform.scale")
+            pop.fromValue = from
+            pop.toValue = 1.0
+            pop.damping = 17
+            pop.stiffness = 200
+            pop.mass = 1.0
+            pop.duration = 0.5
+            layer.add(pop, forKey: "ds.motion.popIn")
+            layer.transform = CATransform3DIdentity
+        }
     }
 
     // MARK: - 投影
