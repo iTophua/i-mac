@@ -280,3 +280,58 @@ struct DSGradientButtonStyle: ButtonStyle {
             .contentShape(Capsule())
     }
 }
+
+// MARK: - 图标磁贴
+
+/// 设置里图标磁贴的取色方式
+enum TileStyle {
+    /// 模块身份色
+    case identity(ModuleIdentity)
+    /// 单色（权限 = 蓝、灵动岛 = 黑）
+    case tinted(Color)
+    /// 中性灰（通用 / 关于）
+    case neutral
+}
+
+/// 图标磁贴：渐变圆角底 + 白色符号 + 同色微光。设置侧栏（22pt）与模块
+/// 详情页头部（40pt）共用，模块色在这两处天然一致
+struct DSTile: View {
+    let symbol: String
+    let style: TileStyle
+    var size: CGFloat = 22
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.55, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: glow, radius: size * 0.22, y: 1.5)
+    }
+
+    private var colors: [Color] {
+        switch style {
+        case .identity(let identity):
+            return identity.face(isDark: colorScheme == .dark).gradient
+        case .tinted(let color):
+            return [color.opacity(0.95), color.opacity(0.72)]
+        case .neutral:
+            return [Color(white: 0.58), Color(white: 0.40)]
+        }
+    }
+
+    private var glow: Color {
+        switch style {
+        case .identity(let identity):
+            return identity.face(isDark: colorScheme == .dark).halo.opacity(0.4)
+        case .tinted(let color):
+            return color.opacity(0.25)
+        case .neutral:
+            return .black.opacity(0.15)
+        }
+    }
+}

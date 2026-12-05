@@ -55,18 +55,20 @@ struct iMacSettingsHubView: View {
             }
 
             Section("通用设置") {
-                row("imac.general", title: "通用", icon: "gearshape", tint: .gray)
-                row("imac.permissions", title: "权限与授权", icon: "lock.shield", tint: .blue) {
+                row("imac.general", title: "通用", icon: "gearshape", tile: .neutral)
+                row("imac.permissions", title: "权限与授权", icon: "lock.shield", tile: .tinted(.blue)) {
                     if permissionIssueCount > 0 {
                         Circle().fill(Color.red).frame(width: 8, height: 8)
                     }
                 }
-                row("imac.about", title: "关于与更新", icon: "info.circle", tint: .secondary)
+                row("imac.about", title: "关于与更新", icon: "info.circle", tile: .neutral)
             }
 
             Section("功能模块") {
                 ForEach(registry.modules, id: \.id) { module in
-                    row(module.id, title: module.displayName, icon: module.symbolName, tint: Self.tints[module.id] ?? .accentColor) {
+                    // 有身份色的模块走模块色（与面板色晕同源）；灵动岛不参与，保持黑磁贴
+                    let tile: TileStyle = ModuleIdentity.forModule(module.id).map { .identity($0) } ?? .tinted(.black)
+                    row(module.id, title: module.displayName, icon: module.symbolName, tile: tile) {
                         Circle()
                             .fill(registry.isEnabled(module.id) ? Color.green : Color.secondary.opacity(0.4))
                             .frame(width: 7, height: 7)
@@ -102,24 +104,12 @@ struct iMacSettingsHubView: View {
         _ id: String,
         title: String,
         icon: String,
-        tint: Color,
+        tile: TileStyle,
         @ViewBuilder trailing: () -> some View = { EmptyView() }
     ) -> some View {
         HStack(spacing: 9) {
-            // 彩色圆角图标底板（系统设置风格）
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 5.5)
-                        .fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.9), tint.opacity(0.65)],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                        )
-                )
+            // 图标磁贴（模块身份色 / 单色 / 中性灰），与详情页头部同一组件
+            DSTile(symbol: icon, style: tile)
             Text(title)
                 .lineLimit(1)
                 // 防压缩/截断：文字按理想宽度渲染，不随可用宽度缩水
@@ -185,12 +175,6 @@ struct iMacSettingsHubView: View {
         let permissions = PermissionManager.shared
         return (permissions.accessibilityGranted ? 0 : 1) + (permissions.screenRecordingGranted ? 0 : 1)
     }
-
-    private static let tints: [String: Color] = [
-        "clipboard": .blue, "launcher": .orange, "terminal": .gray,
-        "screenshot": .purple, "translate": .green,
-        "systemcare": .red, "notch": .black,
-    ]
 }
 
 // MARK: - 通用页（合并共用项）
@@ -402,44 +386,25 @@ private struct PermissionsSettingsPage: View {
 
 private struct ModuleDetailPage: View {
     @ObservedObject private var registry = ModuleRegistry.shared
+    @Environment(\.colorScheme) private var colorScheme
     let moduleID: String
 
     private var module: AppModule? {
         registry.module(id: moduleID)
     }
 
+    /// 这个模块的身份色（灵动岛等没有身份色的模块为 nil）
+    private var identity: ModuleIdentity? {
+        ModuleIdentity.forModule(moduleID)
+    }
+
     var body: some View {
         if let module {
             VStack(spacing: 0) {
-                // 模块头（名称 + 摘要 + 总开关，吸顶）
-                HStack(spacing: 12) {
-                    Image(systemName: module.symbolName)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(module.displayName)
-                            .font(.title3.weight(.semibold))
-                        Text(iMacSettingsRouter.summary(for: module.id) ?? module.displayName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle(
-                        "启用\(module.displayName)",
-                        isOn: Binding(
-                            get: { registry.isEnabled(module.id) },
-                            set: { registry.setEnabled(module.id, $0) }
-                        )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(.bar)
-                .overlay(Divider(), alignment: .bottom)
-
+                // 模块头（大磁贴 + 名称 + 摘要 + 总开关，吸顶）。
+                // 有身份色的模块：头部吃一层模块色晕，底部一条模块色渐变线——
+                // 切到哪个模块，页面换一种温度；表单本体保持中性
+                moduleHeader(module)
                 // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）。
                 // 不包 ScrollView：内嵌页自带滚动/表格布局，外包会塌陷高度并被吸顶条遮挡。
                 if let view = module.settingsView {
@@ -456,50 +421,162 @@ private struct ModuleDetailPage: View {
                 .foregroundStyle(.secondary)
         }
     }
+
+    private func moduleHeader(_ module: AppModule) -> some View {
+        let isDark = colorScheme == .dark
+        let face = identity?.face(isDark: isDark)
+        return HStack(spacing: 12) {
+            if let identity {
+                DSTile(symbol: module.symbolName, style: .identity(identity), size: 40)
+            } else {
+                Image(systemName: module.symbolName)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(module.displayName)
+                    .font(.title3.weight(.semibold))
+                Text(iMacSettingsRouter.summary(for: module.id) ?? module.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle(
+                "启用\(module.displayName)",
+                isOn: Binding(
+                    get: { registry.isEnabled(module.id) },
+                    set: { registry.setEnabled(module.id, $0) }
+                )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(face?.accent ?? .accentColor)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background {
+            if let face {
+                // 模块色晕：从左上的磁贴处散开
+                RadialGradient(
+                    colors: [face.halo.opacity(isDark ? 0.26 : 0.2), .clear],
+                    center: UnitPoint(x: 0.08, y: 0.0),
+                    startRadius: 0,
+                    endRadius: 330
+                )
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) {
+            if let face {
+                LinearGradient(
+                    colors: [face.halo.opacity(0.75), .clear],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(height: 1.5)
+            } else {
+                Divider()
+            }
+        }
+    }
 }
 
 // MARK: - 关于与更新页
 
 private struct AboutPage: View {
-    var body: some View {
-        Form {
-            Section("版本") {
-                LabeledContent("iMac") {
-                    Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
-                        .foregroundStyle(.secondary)
-                }
-            }
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-"
+    }
 
-            Section {
+    var body: some View {
+        VStack(spacing: 0) {
+            // 品牌头：深空底 + 青、粉两颗品牌光（图标伞点同源）。
+            // 全 app 只有这里让两个品牌色同框
+            VStack(spacing: 8) {
+                Image(nsImage: AppBrandIcon.image)
+                    .resizable()
+                    .frame(width: 88, height: 88)
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                Text("iMac")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("版本 \(version)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.65))
                 Button("检查更新") {
                     SettingsWindowController.shared.updater?.updater.checkForUpdates()
                 }
-            } header: {
-                Text("更新")
-            } footer: {
-                Text("基于 Sparkle。开发期可手动检查；发布渠道配置后自动提醒。")
+                .buttonStyle(BrandGlassButtonStyle())
+                .padding(.top, 4)
+                .help("基于 Sparkle。开发期可手动检查；发布渠道配置后自动提醒。")
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 22)
+            .background {
+                ZStack {
+                    LinearGradient(
+                        colors: [dsHex(0x0E1424), dsHex(0x1B2A4A)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    )
+                    RadialGradient(
+                        colors: [dsHex(0x22D3EE).opacity(0.5), .clear],
+                        center: UnitPoint(x: 0.1, y: 0.0), startRadius: 0, endRadius: 420
+                    )
+                    RadialGradient(
+                        colors: [dsHex(0xEC4899).opacity(0.45), .clear],
+                        center: UnitPoint(x: 0.95, y: 1.05), startRadius: 0, endRadius: 420
+                    )
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [dsHex(0x22D3EE).opacity(0.6), .white.opacity(0.1), dsHex(0xEC4899).opacity(0.6)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            }
+            .padding(20)
 
-            Section("开源致谢") {
-                LabeledContent("Atoll（DynamicIsland）") {
-                    Text("GPL-3.0 · 灵动岛")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("Thaw / Ice") {
-                    Text("GPL-3.0 · 菜单栏管理")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("SwiftTerm / Defaults / Pow / KeyboardShortcuts / Sparkle") {
-                    Text("各自许可证")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Form {
+                Section("开源致谢") {
+                    LabeledContent("Atoll（DynamicIsland）") {
+                        Text("GPL-3.0 · 灵动岛")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Thaw / Ice") {
+                        Text("GPL-3.0 · 菜单栏管理")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("SwiftTerm / Defaults / Pow / KeyboardShortcuts / Sparkle") {
+                        Text("各自许可证")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
         .navigationTitle("关于与更新")
+    }
+}
+
+/// 品牌头上的按钮：白字 + 半透明白胶囊 + 白色发丝描边（品牌底上的玻璃感）
+private struct BrandGlassButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(.white.opacity(configuration.isPressed ? 0.28 : 0.16)))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+            .contentShape(Capsule())
     }
 }
 

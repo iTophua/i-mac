@@ -1470,10 +1470,7 @@ struct TranslateInputPanelView: View {
         }
         .scrollIndicators(.never)
         .frame(height: viewModel.resultHeight)
-        .background(
-            RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                .fill(palette.cardFill)
-        )
+        .themedCard()
     }
 
     /// 「复制 / 朗读」：单结果时在结果区底部一行，对比时拆开跟在每一块上
@@ -1544,10 +1541,7 @@ struct TranslateInputPanelView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.s2)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                            .fill(palette.cardFill)
-                    )
+                    .themedCard()
             }
         }
     }
