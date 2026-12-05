@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ScreenCaptureKit
 import SwiftUI
 
 /// 启动台模块：⌥Space 全局呼出居中面板；应用索引 + 命令面板统一入口。
@@ -369,14 +370,24 @@ final class LauncherModule: AppModule {
 
 #if DEBUG
     /// 自检通道：imac://launcher-debugshot?path=/tmp/… 截当前面板存 PNG。
-    /// 走本 app 的 CaptureEngine（SCK 授权复用截图模块的），验证主题/布局用；
-    /// rect 用 AppKit 坐标（streamSetup 内部做 AppKit→CG 转换）
+    /// 必须走 desktopIndependentWindow——CaptureEngine 的屏幕区域抓取会排除
+    /// 本进程窗口，截到的只是面板后面的桌面
     func debugShotSelf(path: String) {
         guard let panel, panel.isVisible else { return }
-        let rect = panel.frame
+        let windowNumber = panel.windowNumber
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 600_000_000) // 渲染落定
-            guard let image = await CaptureEngine.captureImage(rect: rect, frozenFrames: [:]),
+            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let scWindow = content?.windows.first(where: { $0.windowID == CGWindowID(windowNumber) }),
+                  let image = try? await SCScreenshotManager.captureImage(
+                      contentFilter: SCContentFilter(desktopIndependentWindow: scWindow),
+                      configuration: {
+                          let c = SCStreamConfiguration()
+                          c.width = Int(scWindow.frame.width) * 2 // Retina
+                          c.height = Int(scWindow.frame.height) * 2
+                          c.showsCursor = false
+                          return c
+                      }()),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
             else { return }
             try? png.write(to: URL(fileURLWithPath: path))
