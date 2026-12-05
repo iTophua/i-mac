@@ -728,6 +728,8 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         hideToken = UUID()
         ensurePanel()
         guard let panel else { return }
+        // 每次呼出都重算落点：跟鼠标所在屏（创建时那一次定位只在首次生效）
+        placeDefault()
         panel.alphaValue = 0
         // 不 NSApp.activate（新系统对后台 app 抢焦点不可靠，且会引发
         // 焦点战）：nonactivating panel 成为 key 即可接收键盘
@@ -807,15 +809,27 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
 
     // MARK: 位置
 
+    /// 老版本的全局位置键（只有一份、不分屏幕）。仍兼容读取：它落在哪块屏上
+    /// 就归哪块屏，并迁到按屏存的键
     private static let positionKey = "translate.input.position"
 
-    /// 记住面板左上角（结果区长高是向下长的，左上角才是用户摆的那个点），
-    /// 下次启动沿用
-    private func rememberPosition(_ frame: NSRect) {
-        UserDefaults.standard.set("\(Int(frame.minX)),\(Int(frame.maxY))", forKey: Self.positionKey)
+    /// 按屏存的位置键：后缀是屏幕的全局 frame（重连 / 分辨率变了自然失效）。
+    /// 每块屏幕各记各的——在这块屏拖到哪儿，下次还在这块屏出现时就在那儿
+    private static func screenPositionKey(for screen: NSScreen) -> String {
+        let frame = screen.frame
+        return "\(positionKey).\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"
     }
 
-    /// 记住的位置还落在某块屏幕的可视区里才沿用（至少露出 120×60——别只留
+    /// 记住面板左上角（结果区长高是向下长的，左上角才是用户摆的那个点），
+    /// 记在面板所在的那块屏幕名下
+    private func rememberPosition(_ frame: NSRect) {
+        let anchor = NSPoint(x: frame.minX + 1, y: frame.maxY - 1)
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(anchor, $0.frame, false) })
+                ?? ScreenPicker.preferred() else { return }
+        UserDefaults.standard.set("\(Int(frame.minX)),\(Int(frame.maxY))", forKey: Self.screenPositionKey(for: screen))
+    }
+
+    /// 记住的位置还落在给定可视区里才沿用（至少露出 120×60——别只留
     /// 一个角在屏上；外接屏拔了 / 分辨率变了就回默认位）
     static func restoredOrigin(x: CGFloat, top: CGFloat, size: NSSize, visibleFrames: [NSRect]) -> NSPoint? {
         let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
@@ -828,29 +842,54 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         return nil
     }
 
-    /// 上次拖到过的位置优先；没有（或已不在任何屏幕上）就放首选屏幕顶部居中（Bob 唤起位）
+    private static func rememberedOrigin(_ text: String, on visible: NSRect, size: NSSize) -> NSPoint? {
+        let parts = text.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2 else { return nil }
+        return restoredOrigin(x: parts[0], top: parts[1], size: size, visibleFrames: [visible])
+    }
+
+    /// 每次呼出都落到**鼠标所在屏**（与启动台 / 剪贴板同一套选屏逻辑）：多屏下
+    /// 人在哪块屏干活，面板就出现在哪块屏。此前只在创建面板时定位一次，且只
+    /// 要有「上次拖过的位置」就无条件恢复——面板永远停在第一次 / 拖过的那块屏
+    ///（用户反馈：启动台和剪贴板跟屏，只有翻译不跟）
     private func placeDefault() {
-        let size = panel?.frame.size ?? NSSize(width: PanelMetrics.width, height: PanelMetrics.baseHeight)
-        let remembered = (UserDefaults.standard.string(forKey: Self.positionKey) ?? "")
-            .split(separator: ",")
-            .compactMap { Double($0) }
-        if remembered.count == 2,
-           let origin = Self.restoredOrigin(
-               x: remembered[0], top: remembered[1], size: size,
-               visibleFrames: NSScreen.screens.map(\.visibleFrame)
-           )
-        {
-            panel?.setFrameOrigin(origin)
-            return
-        }
+        guard let panel else { return }
+        let size = panel.frame.size
         guard let screen = ScreenPicker.preferred() ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        panel?.setFrameOrigin(
-            NSPoint(
-                x: visible.midX - size.width / 2,
-                y: visible.maxY - size.height - 48
-            )
+        if let origin = rememberedOrigin(on: screen, visible: visible, size: size) {
+            panel.setFrameOrigin(origin)
+            return
+        }
+        panel.setFrameOrigin(Self.defaultOrigin(in: visible, size: size))
+    }
+
+    /// 这块屏幕上上次的位置：优先读按屏存的键；老版本的全局位置落在哪块屏上
+    /// 就归哪块屏
+    private func rememberedOrigin(on screen: NSScreen, visible: NSRect, size: NSSize) -> NSPoint? {
+        let defaults = UserDefaults.standard
+        if let text = defaults.string(forKey: Self.screenPositionKey(for: screen)),
+           let origin = Self.rememberedOrigin(text, on: visible, size: size) {
+            return origin
+        }
+        if let text = defaults.string(forKey: Self.positionKey),
+           let origin = Self.rememberedOrigin(text, on: visible, size: size) {
+            // 迁到按屏存的键，之后每块屏各记各的
+            defaults.set(text, forKey: Self.screenPositionKey(for: screen))
+            return origin
+        }
+        return nil
+    }
+
+    /// 首选屏幕顶部居中（Bob 唤起位），并保证整块面板落在可视区内——结果区
+    /// 很高 / 屏幕矮时不探底，左右各留 12pt
+    static func defaultOrigin(in visible: NSRect, size: NSSize) -> NSPoint {
+        let x = min(
+            max(visible.midX - size.width / 2, visible.minX + 12),
+            max(visible.minX + 12, visible.maxX - size.width - 12)
         )
+        let y = max(visible.maxY - size.height - 48, visible.minY + 12)
+        return NSPoint(x: x, y: y)
     }
 
     // MARK: 键盘
@@ -1189,7 +1228,12 @@ struct TranslateInputPanelView: View {
             .buttonStyle(DSPressButtonStyle())
             .help(viewModel.pinned ? "已钉住：点击其他位置不隐藏" : "钉住后点击其他位置不隐藏")
 
-            Button(action: onClose) {
+            Button {
+                // 关闭按钮收面板 = 这轮用完了：钉住态一并复位，否则下次呼出还
+                // 钉着、点别处不收（用户反馈）
+                viewModel.pinned = false
+                onClose()
+            } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
