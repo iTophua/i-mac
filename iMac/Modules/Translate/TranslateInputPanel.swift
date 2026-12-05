@@ -87,8 +87,9 @@ private enum PanelMetrics {
     static let materialWidth: CGFloat = 500
     static let width: CGFloat = materialWidth
     /// 无结果时窗口高度 = 实际内容（头 28 + 输入 126 + 提示行 29 + 上下
-    /// padding 16 ≈ 203）+ ~1pt 缓冲（2026-12-05 面板加大：宽 500 / 输入 116）
-    static let baseHeight: CGFloat = 204
+    /// padding 16 ≈ 205，主题按钮行高比原 small 高 ~3pt）+ 缓冲
+    /// （2026-12-05 面板加大：宽 500 / 输入 116 / 正文 15）
+    static let baseHeight: CGFloat = 206
     /// 结果区除正文外的固定开销 = 结果包裹 12 + 分隔线 1 + 区内上边距 10 +
     /// 标题行 16 + 两处间距 16 + 动作行 16 ≈ 71，留 ~2pt 缓冲。此前 82 多算
     /// 约 11pt，叠加 baseHeight 的误差，「复制」行下方累计空出 22pt（用户两次反馈）。
@@ -1035,14 +1036,8 @@ struct TranslateInputPanelView: View {
     var onDragEnded: ((NSRect) -> Void)? = nil
 
     @FocusState private var inputFocused: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    /// 当前主题（设置页改动经 @AppStorage KVO 传到这里，开着即换装）
-    @AppStorage(TranslateTheme.storageKey) private var themeRaw = TranslateTheme.classic.rawValue
-
-    /// 当前主题在当前外观下的调色板
-    private var palette: TranslatePalette {
-        (TranslateTheme(rawValue: themeRaw) ?? .classic).palette(for: colorScheme)
-    }
+    /// 面板根（themedPanel）注入的调色板
+    @Environment(\.appPalette) private var palette
 
     // 面板拖动：isMovableByWindowBackground 在 NSHostingView 下不生效
     //（SwiftUI 吃掉鼠标事件），头部整条作为拖拽把手
@@ -1078,25 +1073,9 @@ struct TranslateInputPanelView: View {
         .padding(.top, DS.Space.s3)
         .padding(.bottom, DS.Space.s1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 主题质感层（氛围 tint + 氛围光）：panelChrome 只画 panelBase
-        .background {
-            TranslatePanelBackground(palette: palette)
-        }
-        // 实色面板外壳走设计系统：主题底 + 圆角 + 内容裁剪 + 细描边。
-        // 阴影交给宿主 NSPanel（.host 不自绘），四周零透明余量
-        .panelChrome(.host, background: palette.panelBase)
-        .overlay {
-            // 上缘受光：top→bottom 1px 内高光（玻璃面板的厚度感）
-            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [palette.edgeTop, palette.edgeBottom],
-                        startPoint: .top, endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-                .padding(0.5) // 收进 chrome hairline 内侧，成双描边
-        }
+        // 主题外壳：墨纸底 + 紫罗兰模块色晕 + 发光描边。阴影交给宿主 NSPanel
+        //（.host 不自绘），四周零透明余量
+        .themedPanel(.translate, chrome: .host)
         // 整窗空白区可拖：手势挂在根上，AppKit 控件（输入框/语种菜单/
         // 按钮/结果滚动区）自己消费鼠标事件，拖拽只落在空白处——
         // 顶部与四周余量、头部空白、标签行都能拖
@@ -1108,14 +1087,9 @@ struct TranslateInputPanelView: View {
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
     }
 
-    /// 主题分隔线：深空给主题色（系统 Divider 在墨玉玻璃上发黑），经典用系统
-    @ViewBuilder
+    /// 主题分隔线：发丝线色取自调色板
     private var themeDivider: some View {
-        if let divider = palette.divider {
-            Rectangle().fill(divider).frame(height: 1)
-        } else {
-            Divider()
-        }
+        Rectangle().fill(palette.divider).frame(height: 1)
     }
 
     // MARK: 面板拖动
@@ -1183,7 +1157,7 @@ struct TranslateInputPanelView: View {
                     .font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(viewModel.compareMode ? Color.accentColor : .secondary)
+            .foregroundStyle(viewModel.compareMode ? palette.accent : .secondary)
             .help(viewModel.compareMode
                   ? "多引擎对比已开：所有可用引擎同时翻译、结果上下排列（点击关闭）"
                   : "多引擎对比：所有可用引擎同时翻译、结果上下排列")
@@ -1195,7 +1169,7 @@ struct TranslateInputPanelView: View {
             } label: {
                 Image(systemName: viewModel.pinned ? "pin.fill" : "pin")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(viewModel.pinned ? Color.accentColor : .secondary)
+                    .foregroundStyle(viewModel.pinned ? palette.accent : .secondary)
             }
             .buttonStyle(.plain)
             .help(viewModel.pinned ? "已钉住：点击其他位置不隐藏" : "钉住后点击其他位置不隐藏")
@@ -1290,15 +1264,22 @@ struct TranslateInputPanelView: View {
                 // 此前整列预留 26pt 右侧留白，每行文字到按钮都空一大块
                 // （用户反馈）；scrollView 因此占满输入框宽，滚动条天然贴右缘
                 .frame(height: 116)
-                .background(
+                // 主题卡片：聚焦时描边转模块色，并带一圈同色光晕（投影画在
+                // 背景形状上——NSTextView 内容加 shadow 会发虚）
+                .background {
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                        .fill(palette.fieldFill)
-                )
+                        .fill(palette.cardFill)
+                        .shadow(
+                            color: inputFocused ? palette.accent.opacity(0.25) : .black.opacity(palette.isDark ? 0.22 : 0.05),
+                            radius: 7,
+                            y: 2
+                        )
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
                         .strokeBorder(
-                            inputFocused ? palette.accent.opacity(0.55) : DS.hairline,
-                            lineWidth: inputFocused ? 1.2 : 1
+                            inputFocused ? palette.accent.opacity(0.75) : palette.cardBorder,
+                            lineWidth: inputFocused ? 1.5 : 1
                         )
                 }
                 // 占位符已移入 NSTextView 自身（见 PlaceholderTextView）：
@@ -1339,14 +1320,10 @@ struct TranslateInputPanelView: View {
             .disabled(!viewModel.canSpeakSource)
             .help("朗读原文")
             enginePicker
-            Button {
+            Button("翻译") {
                 viewModel.submit()
-            } label: {
-                Text("翻译")
-                    .font(.callout)
             }
-            .controlSize(.small)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(DSGradientButtonStyle())
             .disabled(!viewModel.canSubmit)
         }
     }
@@ -1382,7 +1359,7 @@ struct TranslateInputPanelView: View {
                 if !viewModel.isComparing {
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(Color.purple)
+                            .fill(palette.accent)
                             .frame(width: 5, height: 5)
                         // 显示实际完成翻译的引擎：降级后与首选不同，避免误导
                         Text(viewModel.servedEngineName)
@@ -1495,7 +1472,7 @@ struct TranslateInputPanelView: View {
         .frame(height: viewModel.resultHeight)
         .background(
             RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                .fill(palette.resultFill)
+                .fill(palette.cardFill)
         )
     }
 
@@ -1569,7 +1546,7 @@ struct TranslateInputPanelView: View {
                     .padding(DS.Space.s2)
                     .background(
                         RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                            .fill(palette.resultFill)
+                            .fill(palette.cardFill)
                     )
             }
         }

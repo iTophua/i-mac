@@ -1,15 +1,13 @@
 import SwiftUI
 
-/// 翻译设置页：LLM API（GLM/OpenAI 兼容）、DeepL、目标语种锁定、prompt 预设
+/// 翻译设置页：LLM API（GLM/OpenAI 兼容）、DeepL、目标语种锁定、prompt 预设。
+/// 外观主题是全 app 一套（墨纸底 + 模块色晕），没有模块级开关；
+/// 动效强度在「通用 → 动态效果」
 struct TranslateSettingsView: View {
     @ObservedObject private var llm = ObservableLLMConfig.shared
     @AppStorage("translate.deeplKey") private var deeplKey = ""
     @AppStorage("translate.lockedTarget") private var lockedTarget = ""
     @AppStorage("translate.llmPreset") private var llmPreset = LLMTranslationService.Preset.standard.rawValue
-    @AppStorage(TranslateTheme.storageKey) private var themeRaw = TranslateTheme.classic.rawValue
-    /// 选中视觉镜像：@AppStorage 在写入它的这个 Form 视图里不触发重渲染
-    /// （macOS 26 实测，同 LauncherSettingsView），@State 必然重渲染
-    @State private var selectedTheme: TranslateTheme = .classic
     @State private var connectionTest: String?
     @State private var testingConnection = false
 
@@ -49,16 +47,6 @@ struct TranslateSettingsView: View {
         Form {
             // 快捷键置于首项：与截图/剪贴板/终端等模块统一（全局约定）
             ModuleHotkeySection(moduleID: "translate", entries: ModuleHotkeys.entries(for: "translate"))
-
-            Section {
-                ForEach(TranslateTheme.allCases) { theme in
-                    themeRow(theme)
-                }
-            } header: {
-                Text("外观")
-            } footer: {
-                Text("两套主题均自动跟随系统浅色 / 深色外观，切换即时生效。")
-            }
 
             Section("AI 翻译（主力引擎）") {
                 TextField("API 地址（任意 OpenAI 兼容厂商）", text: $llm.baseURL)
@@ -113,89 +101,6 @@ struct TranslateSettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("翻译")
-        .onAppear {
-            selectedTheme = TranslateTheme(rawValue: themeRaw) ?? .classic
-        }
-    }
-
-    // MARK: 主题行（一格一行 Button + @State 镜像，同 LauncherSettingsView）
-
-    private func themeRow(_ theme: TranslateTheme) -> some View {
-        let isSelected = selectedTheme == theme
-        return Button {
-            selectedTheme = theme          // 先驱本视图选中视觉（@State 必然重渲染）
-            themeRaw = theme.rawValue      // 再落盘（面板经 KVO 即时换装）
-        } label: {
-            HStack(spacing: 10) {
-                HStack(spacing: 5) {
-                    swatch(theme, scheme: .light)
-                    swatch(theme, scheme: .dark)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(theme.displayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    Text(theme.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("主题：\(theme.displayName)")
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    }
-
-    /// 主题缩略样片：面板底色 + 氛围光 + 「伞点护苹果」微缩母题，浅色 / 深色各一枚
-    private func swatch(_ theme: TranslateTheme, scheme: ColorScheme) -> some View {
-        let p = theme.palette(for: scheme)
-        return RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(p.panelBase)
-            .overlay {
-                if let tint = p.panelTint {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint)
-                }
-            }
-            .overlay {
-                // 迷你氛围光（墨玉的那颗青）
-                ZStack {
-                    ForEach(p.glows) { glow in
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [glow.color.opacity(min(glow.opacity * 2.5, 0.45)), .clear],
-                                    center: .center, startRadius: 0, endRadius: 14
-                                )
-                            )
-                            .frame(width: 24, height: 24)
-                            .position(x: 40 * glow.center.x, y: 26 * glow.center.y)
-                    }
-                }
-                .frame(width: 40, height: 26)
-            }
-            .overlay {
-                VStack(spacing: 3) {
-                    HStack(spacing: 2.5) {
-                        Circle().fill(p.swatchCanopy[0]).frame(width: 3.5, height: 3.5)
-                        Circle().fill(p.swatchCanopy[1]).frame(width: 4.5, height: 4.5)
-                        Circle().fill(p.swatchCanopy[2]).frame(width: 3.5, height: 3.5)
-                    }
-                    Circle().fill(p.swatchApple).frame(width: 5, height: 5)
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(DS.hairline, lineWidth: 1)
-            }
-            .frame(width: 40, height: 26)
     }
 }
 

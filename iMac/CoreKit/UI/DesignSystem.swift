@@ -31,6 +31,24 @@ enum DS {
         static let s5: CGFloat = 20
     }
 
+    // MARK: - 动效令牌
+
+    /// 全 app 共用四个节奏（此前 62 处动画各写各的时长）。回弹类只在
+    /// dsExpressive 为真时才该被用到——精简档 / 系统「减弱动态效果」下退回
+    /// standard 或直接切换
+    enum Motion {
+        /// 轻：悬停 / 颜色 / 透明度
+        static let quick = Animation.easeOut(duration: 0.14)
+        /// 标准：布局 / 展开 / 收起
+        static let standard = Animation.spring(response: 0.34, dampingFraction: 0.82)
+        /// 强调：带一点回弹——按压回弹 / 到位反馈 / 出场
+        static let lively = Animation.spring(response: 0.42, dampingFraction: 0.68)
+        /// 滑动高亮：跟手又带一点惯性
+        static let glide = Animation.spring(response: 0.38, dampingFraction: 0.8)
+        /// 氛围色晕呼吸的半周期（秒）
+        static let breathe: TimeInterval = 5
+    }
+
     // MARK: - 投影
 
     /// 浮层投影（毛玻璃必须有阴影才悬浮）
@@ -103,15 +121,23 @@ extension View {
             // 阴影交给宿主 NSPanel（系统按窗口形状绘制在窗口外，不被裁剪）
             return AnyView(base)
         case .float, .compact, .drawer:
-            let shadow: (color: Color, radius: CGFloat, y: CGFloat) = {
-                switch style {
-                case .float: return (DS.floatShadow.color, DS.floatShadow.radius, DS.floatShadow.y)
-                case .compact: return (DS.compactShadow.color, DS.compactShadow.radius, DS.compactShadow.y)
-                case .drawer: return (DS.drawerShadow.color, DS.drawerShadow.radius, DS.drawerShadow.y)
-                case .host: return (DS.floatShadow.color, DS.floatShadow.radius, DS.floatShadow.y)
-                }
-            }()
-            return AnyView(base.shadow(color: shadow.color, radius: shadow.radius, y: shadow.y))
+            return AnyView(base.dsPanelShadow(style))
+        }
+    }
+
+    /// 面板投影：panelChrome 与 themedPanel 共用的同一组参数。
+    /// 自绘投影出界部分会被无边框窗口裁掉，宿主要自带领对应的余量
+    @ViewBuilder
+    func dsPanelShadow(_ style: DSPanelChrome) -> some View {
+        switch style {
+        case .host:
+            self
+        case .float:
+            shadow(color: DS.floatShadow.color, radius: DS.floatShadow.radius, y: DS.floatShadow.y)
+        case .compact:
+            shadow(color: DS.compactShadow.color, radius: DS.compactShadow.radius, y: DS.compactShadow.y)
+        case .drawer:
+            shadow(color: DS.drawerShadow.color, radius: DS.drawerShadow.radius, y: DS.drawerShadow.y)
         }
     }
 

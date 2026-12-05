@@ -212,6 +212,9 @@ enum AppBrandIcon {
 private struct GeneralSettingsPage: View {
     @AppStorage("tray.displayMode") private var trayDisplayMode = "cpu"
     @State private var launchAtLogin = false
+    /// 动效档位的选中镜像：macOS 26 下在 Form 里写 @AppStorage 不重渲染，
+    /// 选中视觉由 @State 驱动，落盘另写 UserDefaults（同主题选择页的教训）
+    @State private var lively = true
 
     var body: some View {
         Form {
@@ -243,21 +246,34 @@ private struct GeneralSettingsPage: View {
                 Text("左键点托盘图标打开监控面板，右键打开功能菜单。温度取自 SMC 传感器、电池仅笔记本有，读不到时这两项都会自动回退为 CPU 占用。")
             }
 
-            Section("界面") {
-                LabeledContent("窗口外观") {
-                    Text("跟随系统（明亮/暗黑自动切换）")
+            Section {
+                LabeledContent("外观") {
+                    Text("墨纸底 + 模块色晕，跟随系统浅色 / 深色")
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("语言") {
-                    Text("跟随系统（中文优先）")
-                        .foregroundStyle(.secondary)
+                Picker("动态效果", selection: $lively) {
+                    Text("精简").tag(false)
+                    Text("生动").tag(true)
                 }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 220)
+                .onChange(of: lively) { _, isLively in
+                    UserDefaults.standard.set(
+                        isLively ? MotionSettings.full : MotionSettings.reduced,
+                        forKey: MotionSettings.storageKey
+                    )
+                }
+            } header: {
+                Text("界面")
+            } footer: {
+                Text("「生动」带出场回弹、按压缩放和面板色晕呼吸；系统开启「减弱动态效果」时自动按精简处理。")
             }
         }
         .formStyle(.grouped)
         .navigationTitle("通用")
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
+            lively = UserDefaults.standard.string(forKey: MotionSettings.storageKey) != MotionSettings.reduced
         }
     }
 

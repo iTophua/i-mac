@@ -9,9 +9,8 @@ struct LauncherPanelView: View {
     @ObservedObject var viewModel: LauncherViewModel
     @ObservedObject private var appIndex: AppIndex
     @FocusState private var searchFocused: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    /// 当前主题（设置页改动经 @AppStorage KVO 传到这里，开着即换装）
-    @AppStorage(LauncherTheme.storageKey) private var themeRaw = LauncherTheme.classic.rawValue
+    /// 面板根（themedPanel）注入的调色板
+    @Environment(\.appPalette) private var palette
 
     @State private var expanded = false
     @State private var expandHovered = false
@@ -28,11 +27,6 @@ struct LauncherPanelView: View {
 
     private var isSearching: Bool {
         !viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    /// 当前主题在当前外观下的调色板（面板根算好，环境注入给卡片 / 底栏）
-    private var palette: LauncherPalette {
-        (LauncherTheme(rawValue: themeRaw) ?? .classic).palette(for: colorScheme)
     }
 
     var body: some View {
@@ -71,30 +65,10 @@ struct LauncherPanelView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: viewModel.activePlugin != nil)
         .animation(.spring(response: 0.32, dampingFraction: 0.88), value: viewModel.pluginPanelWidth)
-        // 主题质感层（线性氛围 + 霓虹光晕 + 噪点）：panelChrome 只画
-        // panelBase（材质/实色），这些层依次叠在其上、内容之下
-        .background {
-            LauncherPanelBackground(palette: palette)
-        }
-        .panelChrome(.compact, background: palette.panelBase)
-        .overlay {
-            // 上缘受光：top→bottom 1px 内高光——玻璃面板的厚度感；
-            // 深色主题里它是主描边（chrome 的深色 hairline 在暗底上不可见）
-            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [palette.edgeTop, palette.edgeBottom],
-                        startPoint: .top, endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-                .padding(0.5) // 收进 chrome hairline 内侧，成双描边
-        }
-        .environment(\.launcherPalette, palette)
-        // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
-        // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
-        // 紧凑投影余量 6pt（r5 + y2 原始紧凑影；用户两次反馈宽边不可接受）。
-        // 窗口尺寸来自 fittingSize，padding 自动计入
+        // 主题外壳：墨纸底 + 青色模块色晕 + 发光描边 + 紧凑投影，并把调色板
+        // 注入子树。紧凑投影余量 6pt（r5 + y2；用户两次反馈宽边不可接受）：
+        // 无边框窗口裁掉一切出界绘制，窗口尺寸来自 fittingSize，padding 自动计入
+        .themedPanel(.launcher, chrome: .compact)
         .padding(DS.compactShadow.margin)
         .onAppear {
             viewModel.refresh()
@@ -140,14 +114,9 @@ struct LauncherPanelView: View {
         }
     }
 
-    /// 主题分隔线：深空给主题色（系统 Divider 在藏青玻璃上发黑），经典用系统
-    @ViewBuilder
+    /// 主题分隔线：发丝线色取自调色板
     private var themeDivider: some View {
-        if let divider = palette.divider {
-            Rectangle().fill(divider).frame(height: 1)
-        } else {
-            Divider()
-        }
+        Rectangle().fill(palette.divider).frame(height: 1)
     }
 
     // MARK: - 搜索区
@@ -158,7 +127,7 @@ struct LauncherPanelView: View {
             placeholder: searchPlaceholder,
             scale: .hero,
             focus: $searchFocused,
-            iconColor: palette.searchIcon
+            iconColor: palette.accent
         ) { press in
             handleKeyPress(press)
         }
@@ -513,8 +482,8 @@ struct LauncherCardView: View {
     var highlight: String = ""
 
     @State private var hover = false
-    /// 面板根注入的当前主题调色板
-    @Environment(\.launcherPalette) private var palette
+    /// 面板根注入的调色板
+    @Environment(\.appPalette) private var palette
 
     var body: some View {
         VStack(spacing: 6) {
@@ -556,10 +525,9 @@ struct LauncherCardView: View {
         .onHover { hover = $0 }
     }
 
-    /// 高亮底：选中 > hover > 透明（颜色来自当前主题调色板；
-    /// 经典 = accent 实色，深空 = 青→粉渐变）
+    /// 高亮底：选中 > hover > 透明。选中 = 模块色半透明圆角底
     private var selectionFill: AnyShapeStyle {
-        if isSelected { return palette.selectedFill }
+        if isSelected { return AnyShapeStyle(palette.selectedFill) }
         if hover { return AnyShapeStyle(palette.hoverFill) }
         return AnyShapeStyle(.clear)
     }
