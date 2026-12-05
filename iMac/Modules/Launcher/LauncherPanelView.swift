@@ -93,7 +93,8 @@ struct LauncherPanelView: View {
         .environment(\.launcherPalette, palette)
         // 投影余量：无边框窗口裁掉一切出界绘制，投影需要完整余量，
         // 否则贴窗口边被切成硬边灰角（翻译面板 outerMargin 同款做法）。
-        // 紧凑投影余量 12pt（r10 + y4 软影）。窗口尺寸来自 fittingSize，padding 自动计入
+        // 紧凑投影余量 6pt（r5 + y2 原始紧凑影；用户两次反馈宽边不可接受）。
+        // 窗口尺寸来自 fittingSize，padding 自动计入
         .padding(DS.compactShadow.margin)
         .onAppear {
             viewModel.refresh()
@@ -534,14 +535,6 @@ struct LauncherCardView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(selectionFill)
                 .padding(.horizontal, 4)
-        }
-        .overlay {
-            // 选中块的内高光描边（0.5px，贴合高亮块）：玻璃按压的立体感
-            if isSelected, let stroke = palette.selectedStroke {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(stroke, lineWidth: 0.5)
-                    .padding(.horizontal, 4)
-            }
         }
         .overlay {
             if case .command(let command) = item {

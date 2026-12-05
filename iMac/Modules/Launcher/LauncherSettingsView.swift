@@ -8,10 +8,8 @@ struct LauncherSettingsView: View {
         Form {
             ModuleHotkeySection(moduleID: "launcher", entries: ModuleHotkeys.entries(for: "launcher"))
             Section {
-                HStack(alignment: .top, spacing: DS.Space.s3) {
-                    ForEach(LauncherTheme.allCases) { theme in
-                        themeOption(theme)
-                    }
+                ForEach(LauncherTheme.allCases) { theme in
+                    themeRow(theme)
                 }
             } header: {
                 Text("外观")
@@ -32,49 +30,40 @@ struct LauncherSettingsView: View {
         LauncherTheme(rawValue: themeRaw) ?? .classic
     }
 
-    // MARK: 主题选项（样片 + 名称，选中描 accent 边）
+    // MARK: 主题行（一格一行 Button——Form 行按钮是设置页的原生可点模式；
+    // 此前的「同排两磁贴」无论 Button 还是 tap 手势都只有选中项可点，见 a96203e）
 
-    private func themeOption(_ theme: LauncherTheme) -> some View {
+    private func themeRow(_ theme: LauncherTheme) -> some View {
         let isSelected = selectedTheme == theme
-        // 不用 Button：grouped Form 对行内 Button 有自己的点击路由，且透明底
-        // 不参与命中——直接在整个合成后的磁贴上挂 tap 手势，命中形状最后声明
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                swatch(theme, scheme: .light)
-                swatch(theme, scheme: .dark)
-            }
-            HStack(spacing: 4) {
-                Text(theme.displayName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+        return Button {
+            themeRaw = theme.rawValue
+        } label: {
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    swatch(theme, scheme: .light)
+                    swatch(theme, scheme: .dark)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(theme.displayName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    Text(theme.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 13))
                         .foregroundStyle(Color.accentColor)
                 }
             }
-            Text(theme.subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
         }
-        .padding(6)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.08) : .clear)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    isSelected ? Color.accentColor.opacity(0.5) : DS.hairline,
-                    lineWidth: isSelected ? 1.5 : 1
-                )
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .onTapGesture {
-            themeRaw = theme.rawValue
-        }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .buttonStyle(.plain)
         .accessibilityLabel("主题：\(theme.displayName)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     /// 主题缩略样片：面板底色 + 光晕 + 「伞点护苹果」微缩母题，浅色 / 深色各一枚
