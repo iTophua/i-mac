@@ -84,14 +84,21 @@ struct ShotHistoryView: View {
 
     @ObservedObject private var store = ShotHistoryStore.shared
     @State private var confirmClear = false
+    /// moduleTint 注入的截图模块调色板
+    @Environment(\.appPalette) private var palette
 
     var body: some View {
         ZStack {
             gridPane
         }
-        // 实色底：标准 titled 窗自带不透明 windowBackgroundColor，
-        // 不再叠 Material——玻璃半透明会让整窗发灰、对比度随壁纸漂移
+        // 标准 titled 窗：保留系统窗口底色，不叠 Material——玻璃半透明会让
+        // 整窗发灰、对比度随壁纸漂移。模块色只落在两处：内容区顶部的品红色晕
+        //（不呼吸）与缩略图悬停环 / 按钮的着色（moduleTint）
+        .background {
+            PanelBackdrop(palette: palette, breathing: false)
+        }
         .background(Color(nsColor: .windowBackgroundColor))
+        .moduleTint(.screenshot)
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()

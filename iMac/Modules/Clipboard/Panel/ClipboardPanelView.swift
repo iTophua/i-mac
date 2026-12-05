@@ -4,7 +4,7 @@ import SwiftUI
 /// 剪贴板面板：CopyX 式横向大卡片带。
 ///
 /// 设计基调（v4，跟随系统深浅色）：
-/// - 面板 = 系统窗口底色（浅色=暖灰、深色=黑），近不透明、四角大圆角；
+/// - 面板 = 主题墨纸底 + 蓝色模块色晕（全 app 单一主题），四角大圆角；
 ///   卡片比面板亮一档（浅色=白、深色=亮灰），靠阴影与细描边浮起。
 /// - 色彩只出现在两处：类型徽标（每类一块高饱和小色标）与选中 accent；
 ///   文字全走 semantic（primary/secondary），深浅模式自适应。
@@ -19,6 +19,8 @@ struct iMacClipboardPanelView: View {
     /// 3 秒内再点才执行——清空不可撤销，误触一次不能代价这么大
     @State private var clearArmed = false
     @State private var clearArmToken = 0
+    /// 面板根（themedPanel）注入的调色板
+    @Environment(\.appPalette) private var palette
 
     init(viewModel: ClipboardPanelViewModel) {
         self.viewModel = viewModel
@@ -48,10 +50,10 @@ struct iMacClipboardPanelView: View {
             footerBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 面板外壳走设计系统：背景/圆角/内容裁剪/描边/投影一处定义。
+        // 面板外壳走主题：墨纸底 + 蓝色模块色晕 + 发光描边 + 投影一处定义。
         // .drawer = 宿主 NSPanel 自带系统窗口阴影、窗口高度固定（316）不再
         // 为投影留余量 padding（留了会压缩卡带可视区）
-        .panelChrome(.drawer)
+        .themedPanel(.clipboard, chrome: .drawer)
         .overlay {
             grabHandle()
         }
@@ -115,10 +117,12 @@ struct iMacClipboardPanelView: View {
                 text: $viewModel.searchText,
                 placeholder: "搜索剪贴板…",
                 scale: .compact,
-                focus: $searchFocused
-            ) { press in
-                handleKeyPress(press)
-            }
+                focus: $searchFocused,
+                onKeyPress: { press in
+                    handleKeyPress(press)
+                },
+                iconColor: palette.accent
+            )
             // 搜索限宽：工具条一行里 chips 与工具钮优先拿到想要的宽度，
             // 搜索在 180~300 之间伸缩（原先不限宽，会把 chips 挤成一坨）
             .frame(minWidth: 180, maxWidth: 300)

@@ -155,7 +155,33 @@ struct ThemedPanelModifier: ViewModifier {
     }
 }
 
-/// 主题的质感层：顶部居中一颗模块色大光晕、对角一颗副色、顶部受光
+/// 只取模块强调色、不换面板外壳：标准窗口（截图历史）这类保留系统窗口
+/// 底色的面，只让选中环 / 按钮等着色点变成模块色
+extension View {
+    func moduleTint(_ identity: ModuleIdentity) -> some View {
+        modifier(ModuleTintModifier(identity: identity))
+    }
+}
+
+struct ModuleTintModifier: ViewModifier {
+    let identity: ModuleIdentity
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let palette = AppPalette(identity: identity, isDark: colorScheme == .dark)
+        content
+            .environment(\.appPalette, palette)
+            .environment(\.moduleIdentity, identity)
+            .tint(palette.accent)
+    }
+}
+
+/// 主题的质感层：顶部居中一颗模块色大光晕、对角一颗副色、顶部受光。
+///
+/// 光晕半径取「宽度的 0.72」与「高度的 1.6」里较小的那个——又宽又矮的
+/// 抽屉（剪贴板卡带 88% 屏宽 × 316）若只按宽度算，整条抽屉会被均匀染色、
+/// 看不出渐变；收半径的同时把光晕横向拉宽（最多 2.4 倍），仍是一条横贯
+/// 顶部的光。启动台 / 翻译这类接近方形的面板不受影响（拉伸比为 1）
 struct PanelBackdrop: View {
     let palette: AppPalette
     var breathing = false
@@ -163,19 +189,26 @@ struct PanelBackdrop: View {
 
     var body: some View {
         GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+            let radius = min(width * 0.72, height * 1.6)
+            let stretch = radius > 0 ? max(1, min(width / (radius * 2) * 1.2, 2.4)) : 1
             ZStack {
                 RadialGradient(
                     colors: [palette.halo.opacity(palette.haloAlpha * intensity), .clear],
-                    center: UnitPoint(x: 0.5, y: breathing && clock.inhale ? -0.08 : -0.14),
+                    center: .center,
                     startRadius: 0,
-                    endRadius: geo.size.width * 0.72
+                    endRadius: radius
                 )
+                .frame(width: radius * 2, height: radius * 2)
+                .scaleEffect(x: stretch, y: 1)
+                .position(x: width / 2, y: height * (breathing && clock.inhale ? -0.08 : -0.14))
                 .animation(.easeInOut(duration: DS.Motion.breathe), value: clock.inhale)
                 RadialGradient(
                     colors: [palette.gradient[1].opacity(palette.secondAlpha), .clear],
                     center: UnitPoint(x: 1.04, y: 1.06),
                     startRadius: 0,
-                    endRadius: geo.size.width * 0.62
+                    endRadius: min(width * 0.62, height * 1.5)
                 )
                 LinearGradient(
                     stops: [

@@ -988,7 +988,17 @@ struct TerminalTabsView: View {
         .padding(.horizontal, DS.Space.s3)
         .padding(.top, 10)
         .padding(.bottom, 7)
-        .background(Color.white.opacity(0.045))
+        // 标签栏吃一层终端绿（模块身份色）：终端正文区是刻意的常驻深色满铺，
+        // 模块色只落在这一条上
+        .background {
+            RadialGradient(
+                colors: [ModuleIdentity.terminal.dark.halo.opacity(0.20), .clear],
+                center: UnitPoint(x: 0.5, y: -0.5),
+                startRadius: 0,
+                endRadius: 520
+            )
+            .background(Color.white.opacity(0.045))
+        }
     }
 
     /// 标签条：唯一的弹性元素（maxWidth 吃剩余宽度），标签自然横向铺开，
@@ -1134,10 +1144,12 @@ struct TerminalTabsView: View {
 
     private func tabChip(_ session: TerminalSessionsViewModel.Session) -> some View {
         let isSelected = viewModel.selectedID == session.id
+        // 终端绿（深色面孔）：选中标签着模块色，与标签栏的绿色晕同源
+        let identity = ModuleIdentity.terminal.dark
         return HStack(spacing: 6) {
             Text(session.title)
                 .font(.caption)
-                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.55))
+                .foregroundStyle(isSelected ? identity.accent : Color.white.opacity(0.55))
                 .lineLimit(1)
                 .frame(maxWidth: 140)
             Button {
@@ -1153,10 +1165,13 @@ struct TerminalTabsView: View {
         .padding(.horizontal, DS.Space.s2)
         .padding(.vertical, 4)
         .background(
-            Capsule().fill(
-                isSelected ? Color.white.opacity(0.16) : Color.white.opacity(0.05)
-            )
+            Capsule().fill(isSelected ? identity.halo.opacity(0.20) : Color.white.opacity(0.05))
         )
+        .overlay {
+            if isSelected {
+                Capsule().strokeBorder(identity.halo.opacity(0.5), lineWidth: 1)
+            }
+        }
         .contentShape(Capsule())
         .onTapGesture { viewModel.select(session.id) }
         .animation(.easeInOut(duration: 0.12), value: viewModel.selectedID)

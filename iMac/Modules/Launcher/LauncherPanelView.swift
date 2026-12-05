@@ -127,10 +127,11 @@ struct LauncherPanelView: View {
             placeholder: searchPlaceholder,
             scale: .hero,
             focus: $searchFocused,
+            onKeyPress: { press in
+                handleKeyPress(press)
+            },
             iconColor: palette.accent
-        ) { press in
-            handleKeyPress(press)
-        }
+        )
         .padding(.horizontal, DS.Space.s4)
         .padding(.vertical, DS.Space.s3)
     }

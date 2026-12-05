@@ -325,6 +325,8 @@ struct TranslateHistoryView: View {
     var onClear: () -> Void
 
     @FocusState private var searchFocused: Bool
+    /// 面板根（themedPanel）注入的调色板
+    @Environment(\.appPalette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
@@ -333,13 +335,15 @@ struct TranslateHistoryView: View {
                     text: $viewModel.search,
                     placeholder: "搜索翻译历史…",
                     scale: .compact,
-                    focus: $searchFocused
-                ) { press in
-                    // esc：有内容先清掉搜索词（不到关闭抽屉这一级）
-                    guard press.key == .escape, !viewModel.search.isEmpty else { return .ignored }
-                    viewModel.search = ""
-                    return .handled
-                }
+                    focus: $searchFocused,
+                    onKeyPress: { press in
+                        // esc：有内容先清掉搜索词（不到关闭抽屉这一级）
+                        guard press.key == .escape, !viewModel.search.isEmpty else { return .ignored }
+                        viewModel.search = ""
+                        return .handled
+                    },
+                    iconColor: palette.accent
+                )
 
                 Button("清空历史") {
                     onClear()
@@ -360,12 +364,15 @@ struct TranslateHistoryView: View {
                         }
                     }
                     .listStyle(.plain)
+                    // 列表区不铺系统底色，让主题的墨纸底与色晕透上来
+                    .scrollContentBackground(.hidden)
                 }
             }
         }
-        // .drawer：与剪贴板同款——宿主是 BottomDrawerController（窗口高度固定 280，
-        // 不为投影留余量），容器 NSPanel 自带系统窗口阴影，这里补一层更深的软影
-        .panelChrome(.drawer)
+        // 主题外壳（墨纸底 + 紫罗兰色晕）走 .drawer：宿主是 BottomDrawerController
+        //（窗口高度固定 280，不为投影留余量），容器 NSPanel 自带系统窗口阴影，
+        // 这里补一层更深的软影
+        .themedPanel(.translate, chrome: .drawer)
         .overlay {
             grabHandle()
         }
