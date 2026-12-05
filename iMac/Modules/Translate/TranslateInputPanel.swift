@@ -84,17 +84,17 @@ private enum PanelMetrics {
     /// 视图四周不再留透明边（用户明确要求"透明边框去掉"）。
     static let outerMargin: CGFloat = 0
     /// 面板主体宽（即窗口宽，内容实际宽度）
-    static let materialWidth: CGFloat = 460
+    static let materialWidth: CGFloat = 500
     static let width: CGFloat = materialWidth
-    /// 无结果时窗口高度 = 实际内容（头 28 + 输入 102 + 提示行 29 + 上下
-    /// padding 16 ≈ 175）+ ~5pt 缓冲。此前 186 多算约 11pt，提示行下方空一块。
-    static let baseHeight: CGFloat = 180
+    /// 无结果时窗口高度 = 实际内容（头 28 + 输入 126 + 提示行 29 + 上下
+    /// padding 16 ≈ 203）+ ~1pt 缓冲（2026-12-05 面板加大：宽 500 / 输入 116）
+    static let baseHeight: CGFloat = 204
     /// 结果区除正文外的固定开销 = 结果包裹 12 + 分隔线 1 + 区内上边距 10 +
     /// 标题行 16 + 两处间距 16 + 动作行 16 ≈ 71，留 ~2pt 缓冲。此前 82 多算
     /// 约 11pt，叠加 baseHeight 的误差，「复制」行下方累计空出 22pt（用户两次反馈）。
     static let resultChrome: CGFloat = 73
-    static let resultMin: CGFloat = 44
-    static let resultMax: CGFloat = 320
+    static let resultMin: CGFloat = 48
+    static let resultMax: CGFloat = 340
     /// 结果区正文可用宽度（视图侧 = 主体宽 - 面板左右边距 16×2 - 结果块内边距 20）
     static let resultTextWidth: CGFloat = materialWidth - 16 * 2 - 20
     /// 失败态内的固定开销：提示文案与「重试」按钮之间的间距 + small
@@ -105,8 +105,8 @@ private enum PanelMetrics {
     /// 降级提示行（caption2 Label）行高 + 与正文间距
     static let fallbackNoteHeight: CGFloat = 22
     /// 多引擎对比：结果区的上限（整块内部滚动）；单块正文封顶 200
-    static let compareMax: CGFloat = 480
-    static let compareBlockMax: CGFloat = 200
+    static let compareMax: CGFloat = 520
+    static let compareBlockMax: CGFloat = 220
     /// 对比块正文可用宽度（块内边距 8×2）
     static let compareTextWidth: CGFloat = materialWidth - 16 * 2 - 8 * 2
     /// 对比态的结果区固定开销：标题行 + 分隔线 + 上下边距（没有底部动作行）
@@ -970,7 +970,7 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 失败态文字高度（.callout ≈ 13pt），夹在 [44, 320]
+    /// 失败态文字高度（.callout ≈ 13pt），夹在 [48, 340]
     private func measureFailure(_ message: String) {
         let width = PanelMetrics.resultTextWidth - PanelMetrics.failureIconWidth
         let height = ceil(Self.textHeight(message, width: width, size: 13))
@@ -989,11 +989,11 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
         return rect.height
     }
 
-    /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 13pt），
-    /// 夹在 [44, 320]：超出走结果区内部滚动
+    /// 用 NSAttributedString 量正文自然高度（SwiftUI Text 同为系统 15pt），
+    /// 夹在 [48, 340]：超出走结果区内部滚动
     private func measureResult() {
         let width = PanelMetrics.resultTextWidth
-        let measured = ceil(Self.textHeight(viewModel.resultText, width: width, size: 14))
+        let measured = ceil(Self.textHeight(viewModel.resultText, width: width, size: 15))
         measuredResultHeight = min(max(measured + 6, PanelMetrics.resultMin), PanelMetrics.resultMax)
         viewModel.resultHeight = measuredResultHeight
     }
@@ -1018,7 +1018,7 @@ final class TranslateInputController: NSObject, NSWindowDelegate {
             let height = ceil(textHeight(message, width: PanelMetrics.compareTextWidth - PanelMetrics.failureIconWidth, size: 13))
             return captionRow + 6 + height
         case .done(let text):
-            let height = ceil(textHeight(text, width: PanelMetrics.compareTextWidth, size: 14)) + 16
+            let height = ceil(textHeight(text, width: PanelMetrics.compareTextWidth, size: 15)) + 16
             return captionRow + 6 + min(height, PanelMetrics.compareBlockMax)
         }
     }
@@ -1035,6 +1035,14 @@ struct TranslateInputPanelView: View {
     var onDragEnded: ((NSRect) -> Void)? = nil
 
     @FocusState private var inputFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    /// 当前主题（设置页改动经 @AppStorage KVO 传到这里，开着即换装）
+    @AppStorage(TranslateTheme.storageKey) private var themeRaw = TranslateTheme.classic.rawValue
+
+    /// 当前主题在当前外观下的调色板
+    private var palette: TranslatePalette {
+        (TranslateTheme(rawValue: themeRaw) ?? .classic).palette(for: colorScheme)
+    }
 
     // 面板拖动：isMovableByWindowBackground 在 NSHostingView 下不生效
     //（SwiftUI 吃掉鼠标事件），头部整条作为拖拽把手
@@ -1050,7 +1058,7 @@ struct TranslateInputPanelView: View {
                 .padding(.top, 8)
             if viewModel.phase != .idle {
                 VStack(spacing: 0) {
-                    Divider()
+                    themeDivider
                     resultSection
                         .padding(.top, 10)
                 }
@@ -1070,9 +1078,25 @@ struct TranslateInputPanelView: View {
         .padding(.top, DS.Space.s3)
         .padding(.bottom, DS.Space.s1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 实色面板外壳走设计系统：白/黑底跟随深浅色 + 圆角 + 内容裁剪 +
-        // 细描边。阴影交给宿主 NSPanel（.host 不自绘），四周零透明余量
-        .panelChrome(.host)
+        // 主题质感层（氛围 tint + 氛围光）：panelChrome 只画 panelBase
+        .background {
+            TranslatePanelBackground(palette: palette)
+        }
+        // 实色面板外壳走设计系统：主题底 + 圆角 + 内容裁剪 + 细描边。
+        // 阴影交给宿主 NSPanel（.host 不自绘），四周零透明余量
+        .panelChrome(.host, background: palette.panelBase)
+        .overlay {
+            // 上缘受光：top→bottom 1px 内高光（玻璃面板的厚度感）
+            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [palette.edgeTop, palette.edgeBottom],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+                .padding(0.5) // 收进 chrome hairline 内侧，成双描边
+        }
         // 整窗空白区可拖：手势挂在根上，AppKit 控件（输入框/语种菜单/
         // 按钮/结果滚动区）自己消费鼠标事件，拖拽只落在空白处——
         // 顶部与四周余量、头部空白、标签行都能拖
@@ -1082,6 +1106,16 @@ struct TranslateInputPanelView: View {
         .dsAnimate(.easeOut(duration: 0.16), value: viewModel.phase)
         .onAppear { inputFocused = true }
         .onChange(of: viewModel.focusToken) { _, _ in inputFocused = true }
+    }
+
+    /// 主题分隔线：深空给主题色（系统 Divider 在墨玉玻璃上发黑），经典用系统
+    @ViewBuilder
+    private var themeDivider: some View {
+        if let divider = palette.divider {
+            Rectangle().fill(divider).frame(height: 1)
+        } else {
+            Divider()
+        }
     }
 
     // MARK: 面板拖动
@@ -1121,7 +1155,7 @@ struct TranslateInputPanelView: View {
         HStack(spacing: DS.Space.s2) {
             Image(systemName: "character.book.closed")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.tint)
+                .foregroundStyle(palette.accent)
 
             sourceChip
 
@@ -1255,15 +1289,15 @@ struct TranslateInputPanelView: View {
                 // exclusionPaths 处理（只首行绕开按钮区，其余行铺满整宽）。
                 // 此前整列预留 26pt 右侧留白，每行文字到按钮都空一大块
                 // （用户反馈）；scrollView 因此占满输入框宽，滚动条天然贴右缘
-                .frame(height: 92)
+                .frame(height: 116)
                 .background(
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                        .fill(Color.primary.opacity(0.045))
+                        .fill(palette.fieldFill)
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
                         .strokeBorder(
-                            inputFocused ? Color.accentColor.opacity(0.55) : DS.hairline,
+                            inputFocused ? palette.accent.opacity(0.55) : DS.hairline,
                             lineWidth: inputFocused ? 1.2 : 1
                         )
                 }
@@ -1452,7 +1486,7 @@ struct TranslateInputPanelView: View {
     private var resultScroll: some View {
         ScrollView(.vertical) {
             Text(viewModel.resultText)
-                .font(.system(size: 14))
+                .font(.system(size: 15))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DS.Space.s2)
@@ -1461,7 +1495,7 @@ struct TranslateInputPanelView: View {
         .frame(height: viewModel.resultHeight)
         .background(
             RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
+                .fill(palette.resultFill)
         )
     }
 
@@ -1529,13 +1563,13 @@ struct TranslateInputPanelView: View {
                     .foregroundStyle(.orange)
             case .done(let text):
                 Text(text)
-                    .font(.system(size: 14))
+                    .font(.system(size: 15))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.s2)
                     .background(
                         RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                            .fill(Color.primary.opacity(0.05))
+                            .fill(palette.resultFill)
                     )
             }
         }
@@ -1578,7 +1612,7 @@ private struct InputTextView: NSViewRepresentable {
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = .systemFont(ofSize: 14)
+        textView.font = .systemFont(ofSize: 15)
         textView.textColor = .labelColor
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -1664,7 +1698,7 @@ private final class PlaceholderTextView: NSTextView {
         // 组词内容不在 string 里，只判 string.isEmpty 仍会与组词内容重影
         guard string.isEmpty, markedRange().location == NSNotFound else { return }
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: self.font ?? NSFont.systemFont(ofSize: 14),
+            .font: self.font ?? NSFont.systemFont(ofSize: 15),
             .foregroundColor: NSColor.tertiaryLabelColor
         ]
         // textContainerInset 与真实文字起点一致（10,10），逐像素对齐

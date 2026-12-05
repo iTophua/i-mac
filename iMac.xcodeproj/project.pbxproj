@@ -263,6 +263,7 @@
 		7ED7858C9A04A6314287FDE1 /* ListItemPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C8ED02C9F6EBF86242C5750 /* ListItemPopover.swift */; };
 		7EDD177B78AC73FB696E83D6 /* NotchLLMUsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70196821E67C999C73123BA /* NotchLLMUsageView.swift */; };
 		7F1F5F971EF7CCBC8143A511 /* generic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9468F52A0EB9E67D2971CB55 /* generic.swift */; };
+		7F8650F26D07734A687A3FB3 /* TranslateTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 366F47C6E77316AAEA37DD9F /* TranslateTheme.swift */; };
 		7FF10776DE3358BC075B5828 /* LockScreenReminderWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDB54B07EEBFC406FB46E82F /* LockScreenReminderWidget.swift */; };
 		7FFC8A0AB18DB8C03ED5EA3A /* DynamicIslandBattery.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA640BB59DC80CDAC76BDD0C /* DynamicIslandBattery.swift */; };
 		80FAA8B0B6A635E76050D6B0 /* CoreBrightnessDisplayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1774AD1A223CC74D8B6CF9D3 /* CoreBrightnessDisplayClient.swift */; };
@@ -645,6 +646,7 @@
 		34627EE8F7B8120D6623FD77 /* SystemTimerBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemTimerBridge.swift; sourceTree = "<group>"; };
 		349BAAC7D0DAF68C3229190E /* PerAppVolumeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerAppVolumeManager.swift; sourceTree = "<group>"; };
 		35B2DEB3740A2360E5F9FF34 /* VerticalHUDView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerticalHUDView.swift; sourceTree = "<group>"; };
+		366F47C6E77316AAEA37DD9F /* TranslateTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateTheme.swift; sourceTree = "<group>"; };
 		37F15423F72E0312117FF6FC /* SelectionOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionOverlayView.swift; sourceTree = "<group>"; };
 		37FD778BD3395970D0FAC4D1 /* PrivacyLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyLiveActivity.swift; sourceTree = "<group>"; };
 		39CFDF8891B2AB77050682A0 /* MusicControllerSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicControllerSelectionView.swift; sourceTree = "<group>"; };
@@ -1798,6 +1800,7 @@
 				A7726C1712497A04095B7ED9 /* TranslateModule.swift */,
 				5D4310EA659CC21EF9FE61E9 /* TranslateSettingsView.swift */,
 				3D73EE82E224718D0785ED05 /* TranslateStore.swift */,
+				366F47C6E77316AAEA37DD9F /* TranslateTheme.swift */,
 				41C613DDDB990BA1963E2E67 /* TranslationEngines.swift */,
 			);
 			path = Translate;
@@ -2924,6 +2927,7 @@
 				0CF5262862DE92D1D967F9B8 /* TranslateModule.swift in Sources */,
 				725BE103D04CA1D05CD546E5 /* TranslateSettingsView.swift in Sources */,
 				48DFE984B6435E27FD4ED948 /* TranslateStore.swift in Sources */,
+				7F8650F26D07734A687A3FB3 /* TranslateTheme.swift in Sources */,
 				064E3FC9246BBDE98A38F631 /* TranslationEngines.swift in Sources */,
 				8E088C44DF746614033E8375 /* TrayDrop.swift in Sources */,
 				DDA13899093695D82D2F6864 /* URL+SecurityScoped.swift in Sources */,
