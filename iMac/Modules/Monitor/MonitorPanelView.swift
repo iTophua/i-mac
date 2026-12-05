@@ -260,12 +260,19 @@ private struct MainPanel: View {
                 )
                 .frame(width: 128, height: 128)
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                    HStack(alignment: .firstTextBaseline) {
                         Text("内存压力").font(.system(size: 13, weight: .semibold))
-                        Spacer()
                         Text("\(pressurePercent)%")
                             .font(.system(size: 13, weight: .bold).monospacedDigit())
                             .foregroundStyle(pressureTint)
+                        Spacer(minLength: DS.Space.s2)
+                        // 可用内存 = 总量 − 已用（与二级页环形图的「可用空间」同一口径）。
+                        // 与压力百分比并排一行：卡片高度不变，主面板布局不用动
+                        Text("可用内存").font(.system(size: 12)).foregroundStyle(CMM.textSub)
+                        Text(formatBytes(availableMemory))
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .dsAnimate(DS.Motion.quick, value: availableMemory)
                     }
                     PressureAreaChart(values: memoryUsageHistory(window))
                         .frame(height: 58)
@@ -888,6 +895,11 @@ private struct MainPanel: View {
     private var pressurePercent: Int {
         let total = max(1, collector.latest.memoryTotal)
         return min(100, Int(Double(collector.latest.memoryUsed) / Double(total) * 100))
+    }
+
+    /// 可用内存 = 总量 − 已用（采样里「已用 = 总量 − 空闲 − 投机 − 非活跃」）
+    private var availableMemory: Int64 {
+        max(0, collector.latest.memoryTotal - collector.latest.memoryUsed)
     }
 
     private var batteryPercentText: String {
