@@ -3,6 +3,11 @@ import SwiftUI
 /// 启动台设置页（设置中心 → 启动台）：快捷键 + 外观主题 + 使用说明。
 struct LauncherSettingsView: View {
     @AppStorage(LauncherTheme.storageKey) private var themeRaw = LauncherTheme.classic.rawValue
+    /// 选中视觉镜像：macOS 26 实测 @AppStorage 在本视图内写入后**状态翻转了
+    /// 但视图不重渲染**（面板等其它观察者正常更新，唯独写它的这个 Form 页
+    /// 选中态不动，用户看到「点了没反应」）。@State 写入必然重渲染——
+    /// 选中视觉由它驱动，落盘仍走 themeRaw（面板经 KVO 即时换装）
+    @State private var selectedTheme: LauncherTheme = .classic
 
     var body: some View {
         Form {
@@ -24,10 +29,9 @@ struct LauncherSettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("启动台")
-    }
-
-    private var selectedTheme: LauncherTheme {
-        LauncherTheme(rawValue: themeRaw) ?? .classic
+        .onAppear {
+            selectedTheme = LauncherTheme(rawValue: themeRaw) ?? .classic
+        }
     }
 
     // MARK: 主题行（一格一行 Button——Form 行按钮是设置页的原生可点模式；
@@ -36,7 +40,8 @@ struct LauncherSettingsView: View {
     private func themeRow(_ theme: LauncherTheme) -> some View {
         let isSelected = selectedTheme == theme
         return Button {
-            themeRaw = theme.rawValue
+            selectedTheme = theme          // 先驱本视图选中视觉（@State 必然重渲染）
+            themeRaw = theme.rawValue      // 再落盘（面板经 KVO 即时换装）
         } label: {
             HStack(spacing: 10) {
                 HStack(spacing: 5) {
