@@ -6,6 +6,10 @@ import IOBluetooth
 /// - 面板打开 → 立即读一次 + 切换 2s 高频（连接状态即时反映，"耳机连上没显示"不回退）；
 /// - 面板关闭 → 回到 30s。
 /// 数据源是 IOBluetooth 内存查询 + 两个轻量读取，2s 一次成本可忽略。
+///
+/// 读数没变就不发布（见 apply）：这里三个属性各自都是 @Published，观察它的
+/// 主面板每收到一次变更通知就整页重算。原先每拍无条件赋三个值再加一次
+/// updatedAt，等于每 2 秒逼着面板重画四遍——其实绝大多数拍里什么都没变
 @MainActor
 final class BluetoothStore: ObservableObject {
     static let shared = BluetoothStore()
@@ -14,7 +18,8 @@ final class BluetoothStore: ObservableObject {
     @Published private(set) var prefsBatteries: [String: Int] = [:]
     /// 系统配件电源快照（控制中心同源；单电池设备的电量以它为准，见 BluetoothBatteryReader）
     @Published private(set) var accessories: [BluetoothBatteryReader.Accessory] = []
-    @Published private(set) var updatedAt: Date?
+    /// 最近一次读完的时刻（自检日志用；不是展示数据，不发布）
+    private(set) var updatedAt: Date?
 
     private static let backgroundInterval: TimeInterval = 30
     private static let panelInterval: TimeInterval = 2
@@ -77,11 +82,20 @@ final class BluetoothStore: ObservableObject {
                     BluetoothBatteryReader.accessoryBatteries()
                 )
             }.value
-            devices = snapshot
-            if !prefs.isEmpty { prefsBatteries = prefs }
-            accessories = accessorySnapshot
-            updatedAt = Date()
             pollRunning = false
+            apply(devices: snapshot, prefs: prefs, accessories: accessorySnapshot)
         }
+    }
+
+    private func apply(
+        devices snapshot: [BluetoothDeviceInfo],
+        prefs: [String: Int],
+        accessories accessorySnapshot: [BluetoothBatteryReader.Accessory]
+    ) {
+        // 赋值本身就是一次变更通知：相等就别赋
+        if devices != snapshot { devices = snapshot }
+        if !prefs.isEmpty, prefsBatteries != prefs { prefsBatteries = prefs }
+        if accessories != accessorySnapshot { accessories = accessorySnapshot }
+        updatedAt = Date()
     }
 }

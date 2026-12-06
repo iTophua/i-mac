@@ -91,7 +91,7 @@ final class MenuBarCoordinator: NSObject {
 
         // 托盘标题按显示模式（设置 → 通用：仅图标/CPU/内存/网速/温度/电池），
         // 监控模块启用时生效
-        let titleSink = MetricsCollector.shared.$latest
+        let titleSink = MetricsCollector.shared.latestUpdates
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshTrayTitle() }
         titleSink.store(in: &cancellables)

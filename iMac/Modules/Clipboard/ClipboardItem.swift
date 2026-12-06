@@ -136,7 +136,10 @@ struct ClipboardSourceIcon: View {
     @State private var icon: NSImage?
 
     /// bundleID → 图标。卡片带里同一来源的卡片很多，懒加载的卡片滚出
-    /// 视野再滚回来 @State 就重置了，不缓存就反复去 LaunchServices 取
+    /// 视野再滚回来 @State 就重置了，不缓存就反复去 LaunchServices 取。
+    /// 进缓存前先缩到 40px：NSWorkspace 的图标带着全套表示（最大 1024px），
+    /// 原样缓存等于每个来源 app 都常驻一份完整图标（画出来后被 AppKit 解码，
+    /// 每个几百 KB），而图标在卡面上只有 13pt——缩完每个 ≈6KB
     private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 256
@@ -160,12 +163,34 @@ struct ClipboardSourceIcon: View {
             }
             let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
                 guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-                return NSWorkspace.shared.icon(forFile: url.path)
+                return Self.rasterize(NSWorkspace.shared.icon(forFile: url.path), pixels: 40)
             }.value
             if let loaded {
                 Self.cache.setObject(loaded, forKey: bundleID as NSString)
             }
             icon = loaded
         }
+    }
+
+    /// 画进固定像素位图再包回 NSImage：缓存不再引用原图全套表示
+    nonisolated private static func rasterize(_ image: NSImage, pixels: Int) -> NSImage {
+        let size = NSSize(width: pixels, height: pixels)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixels, pixelsHigh: pixels,
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return image }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.current = nil
+        NSGraphicsContext.restoreGraphicsState()
+        let small = NSImage(size: size)
+        small.addRepresentation(rep)
+        return small
     }
 }

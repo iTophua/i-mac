@@ -321,13 +321,27 @@ struct SeverityDot: View {
 /// 存进缓存前先栅格化到显示尺寸（40px）：NSWorkspace 图标带着全套
 /// 表示（最大 1024px），AppKit 按需解码后每个图标常驻几百 KB——
 /// 列表实际只用 18pt@2x，缩完每个 ≈6KB
+///
+/// 满了淘汰最久没用的一张。原先是「超过 128 张就整表清空」：进程表有
+/// 几百行，往下滚一段、换几次筛选就攒满 128 个键，之后每清一次，再滚
+/// 回去的行全要重新栅格化（每张都要同步等 IconServices），表格越用越卡
 @MainActor
 enum ProcessIconCache {
     private static var icons: [String: NSImage] = [:]
+    /// 每个键最近一次被取用的序号：淘汰时挑最小的
+    private static var lastUsed: [String: UInt64] = [:]
+    private static var tick: UInt64 = 0
+    /// 上限 ≈ 2MB（每张 40×40 的位图加 NSImage 自身）；进程表一屏只摆
+    /// 二十来行，这个余量足够一次筛选 / 一段滚动不重复栅格化
+    private static let capacity = 300
     private static let rasterPixelSize = 40
 
     static func icon(for entry: ProcessEntry) -> NSImage {
-        if let cached = icons[entry.appKey] { return cached }
+        tick &+= 1
+        if let cached = icons[entry.appKey] {
+            lastUsed[entry.appKey] = tick
+            return cached
+        }
         let source: NSImage
         if let bundlePath = entry.bundlePath {
             source = NSWorkspace.shared.icon(forFile: bundlePath)
@@ -336,14 +350,20 @@ enum ProcessIconCache {
                 ?? NSWorkspace.shared.icon(forFile: entry.executablePath)
         }
         let image = Self.rasterize(source, pixels: rasterPixelSize)
-        if icons.count > 128 { icons.removeAll(keepingCapacity: true) }
+        if icons.count >= capacity,
+           let oldest = lastUsed.min(by: { $0.value < $1.value })?.key {
+            icons[oldest] = nil
+            lastUsed[oldest] = nil
+        }
         icons[entry.appKey] = image
+        lastUsed[entry.appKey] = tick
         return image
     }
 
     /// 内存压力告警时全量清空（MetricsCollector 调用）
     static func purge() {
         icons.removeAll(keepingCapacity: false)
+        lastUsed.removeAll(keepingCapacity: false)
     }
 
     /// 画进固定像素位图再包回 NSImage：后续绘制不再引用原图全套表示

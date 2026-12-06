@@ -109,8 +109,16 @@ final class MonitorCenterStore: ObservableObject {
     private var netByPID: [Int32: NetRate] = [:]
     /// 系统磁盘活动的差分基线
     private var storageBaseline: (bytes: ProcessDiskBytes, time: Date)?
+    /// 上一拍处理过的全量进程 / 快照时刻（同一拍的通知可能来多次，别重复落点）
+    private var lastCensus = ProcessCensus.empty
+    private var lastSnapshotAt: Date?
     /// 曲线点数：120 点 × 2s ≈ 最近 4 分钟
     private static let seriesLimit = 120
+    /// 排序时并列项的稳定次序用名称 / 用户的本地化名次（见 refreshRanks）
+    private var nameRanks: [String: Int] = [:]
+    private var nameRankSource: Set<String> = []
+    private var userRanks: [String: Int] = [:]
+    private var userRankSource: Set<String> = []
 
     private struct NetRate {
         var receivedPerSec: Double?
@@ -178,17 +186,30 @@ final class MonitorCenterStore: ObservableObject {
     }
 
     private func observe() {
+        // 采集器一轮采样只发一次对象变更通知（不再逐属性发布）：跟着通知重取
+        // 当前的全量进程与最新快照，各自与上一拍相同就跳过
+        MetricsCollector.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+        // 页刚打开：曲线先落历史里的最后一点，之后的点来自实时快照
+        if let snapshot = MetricsCollector.shared.history.last {
+            lastSnapshotAt = snapshot.timestamp
+            append(snapshot)
+        }
+        refresh()
+    }
+
+    private func refresh() {
         let collector = MetricsCollector.shared
-        collector.$census
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] census in self?.apply(census) }
-            .store(in: &cancellables)
-        collector.$latest
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] snapshot in self?.append(snapshot) }
-            .store(in: &cancellables)
-        apply(collector.census)
-        if let snapshot = collector.history.last {
+        let census = collector.census
+        if census != lastCensus {
+            lastCensus = census
+            apply(census)
+        }
+        let snapshot = collector.latest
+        if snapshot.timestamp != lastSnapshotAt {
+            lastSnapshotAt = snapshot.timestamp
             append(snapshot)
         }
     }
@@ -196,19 +217,25 @@ final class MonitorCenterStore: ObservableObject {
     // MARK: - 数据更新
 
     private func apply(_ census: ProcessCensus) {
-        stats.processCount = census.groups.count
-        stats.appCount = census.groups.filter(\.isApp).count
-        stats.threadCount = census.extras.values.reduce(0) { $0 + ($1.threads ?? 0) }
-        stats.powerMilliwatts = census.extras.values.reduce(0) { $0 + ($1.powerMilliwatts ?? 0) }
+        // 改完再整体赋一次：stats 是 @Published，逐字段赋四次就是四次变更通知
+        var next = stats
+        next.processCount = census.groups.count
+        next.appCount = census.groups.filter(\.isApp).count
+        next.threadCount = census.extras.values.reduce(0) { $0 + ($1.threads ?? 0) }
+        next.powerMilliwatts = census.extras.values.reduce(0) { $0 + ($1.powerMilliwatts ?? 0) }
+        if next != stats { stats = next }
         recompute()
     }
 
     /// 每 2s 一拍：记一个曲线点，顺带读 GPU 与系统磁盘活动（IOKit，微秒级）
     private func append(_ snapshot: MetricsSnapshot) {
-        stats.snapshot = snapshot
-        stats.gpu = ProcessDetailReader.gpuStatistics()
+        let gpu = ProcessDetailReader.gpuStatistics()
+        var nextStats = stats
+        nextStats.snapshot = snapshot
+        nextStats.gpu = gpu
+        if nextStats != stats { stats = nextStats }
         var point = Self.seriesPoint(from: snapshot)
-        point.gpu = stats.gpu?.utilization ?? 0
+        point.gpu = gpu?.utilization ?? 0
         if let bytes = ProcessDetailReader.storageBytes() {
             if let baseline = storageBaseline {
                 let elapsed = max(0.5, Date().timeIntervalSince(baseline.time))
@@ -314,8 +341,11 @@ final class MonitorCenterStore: ObservableObject {
             }
         }
 
+        refreshRanks(&nameRanks, source: &nameRankSource, keys: rows.map(\.entry.name))
+        refreshRanks(&userRanks, source: &userRankSource, keys: rows.map(\.user))
         rows.sort(by: precedes)
-        self.rows = rows
+        // rows 是 @Published，行一个没变（多见于网络那一拍）就别触发整表刷新
+        if rows != self.rows { self.rows = rows }
         if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }
@@ -361,9 +391,9 @@ final class MonitorCenterStore: ObservableObject {
         let order: ComparisonResult
         switch sortKey {
         case .name:
-            order = lhs.entry.name.localizedStandardCompare(rhs.entry.name)
+            order = Self.compare(nameRanks[lhs.entry.name], nameRanks[rhs.entry.name])
         case .user:
-            order = lhs.user.localizedStandardCompare(rhs.user)
+            order = Self.compare(userRanks[lhs.user], userRanks[rhs.user])
         default:
             let left = value(of: lhs)
             let right = value(of: rhs)
@@ -371,9 +401,29 @@ final class MonitorCenterStore: ObservableObject {
         }
         guard order != .orderedSame else {
             // 同值按名称稳定排序：数值每 4s 一跳，并列的一批不该每轮乱序
-            return lhs.entry.name.localizedStandardCompare(rhs.entry.name) == .orderedAscending
+            return Self.compare(nameRanks[lhs.entry.name], nameRanks[rhs.entry.name]) == .orderedAscending
         }
         return ascending ? order == .orderedAscending : order == .orderedDescending
+    }
+
+    private static func compare(_ lhs: Int?, _ rhs: Int?) -> ComparisonResult {
+        let left = lhs ?? .max, right = rhs ?? .max
+        return left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
+    }
+
+    /// 一批字符串按 localizedStandardCompare 的先后名次。排序时并列的行要靠
+    /// 名称定稳定次序：按 CPU 排时大半进程都是 0、两两并列，一轮 sort 要调
+    /// 几千次本地化比较（每次几十微秒）。进程名 / 用户名的集合基本不变，
+    /// 名次算一次缓存起来，之后每轮只查表；集合真变了才重算
+    private func refreshRanks(_ ranks: inout [String: Int], source: inout Set<String>, keys: [String]) {
+        let names = Set(keys)
+        guard names != source else { return }
+        source = names
+        ranks.removeAll(keepingCapacity: true)
+        let ordered = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        for (index, name) in ordered.enumerated() {
+            ranks[name] = index
+        }
     }
 
     /// 排序键对应的数值；读不到的（—）记 -1，降序时排在最后

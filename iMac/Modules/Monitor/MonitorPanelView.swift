@@ -337,8 +337,6 @@ private struct MainPanel: View {
                         Text("可用内存").font(.system(size: 12)).foregroundStyle(CMM.textSub)
                         Text(formatBytes(availableMemory))
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .contentTransition(.numericText())
-                            .dsAnimate(DS.Motion.quick, value: availableMemory)
                     }
                     PressureAreaChart(values: memoryUsageHistory(window))
                         .frame(height: 58)
@@ -905,9 +903,10 @@ private struct MainPanel: View {
         state.selectedCard = (state.selectedCard == card) ? nil : card
     }
 
-    private var hostName: String {
-        Host.current().localizedName ?? "Mac"
-    }
+    /// 读一次就够：Host.current() 每次都要走一遍系统查询，而它挂在一个
+    /// 每次采样都会重算的页头上
+    private static let hostName = Host.current().localizedName ?? "Mac"
+    private var hostName: String { Self.hostName }
 
     private func level(_ severity: MonitorHealth.Severity) -> SeverityDot.Level {
         switch severity {
@@ -956,7 +955,9 @@ private struct MainPanel: View {
         if s.batteryCharging { return "充电中" }
         // 接着电源、没在充电（充满了或涓流间隙）：不是放电
         if s.batteryPowerSource == "电源适配器" { return "电源已接通" }
-        if let t = CMMonitorBattery.timeRemainingText { return "剩余 \(t)" }
+        if let t = CMMonitorBattery.timeRemainingText(minutes: s.batteryTimeRemainingMinutes) {
+            return "剩余 \(t)"
+        }
         return "放电中"
     }
 
@@ -1634,7 +1635,7 @@ private struct BatteryDetail: View {
         if s.batteryPowerSource == "电源适配器" {
             return "电源已接通 · 未在充电"
         }
-        if let t = CMMonitorBattery.timeRemainingText {
+        if let t = CMMonitorBattery.timeRemainingText(minutes: s.batteryTimeRemainingMinutes) {
             return "放电中 · 预计还能使用 \(t)"
         }
         return "放电中 · 剩余时间计算中"
@@ -2138,7 +2139,7 @@ private struct NetworkDetail: View {
         rateCancellable?.cancel()
         connectedSince = Date()
         lastTickAt = nil
-        rateCancellable = collector.$latest
+        rateCancellable = collector.latestUpdates
             .receive(on: RunLoop.main)
             .sink { sample in
                 let now = Date()
@@ -2506,9 +2507,11 @@ struct MemoryRingGauge: View {
                     .font(.system(size: valueFontSize, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.5)
                     .padding(.horizontal, 6)
-                    // 采样每 2 秒跳一次：数字逐位滚动，而不是整串闪变
-                    .contentTransition(.numericText())
-                    .dsAnimate(DS.Motion.quick, value: centerValue)
+                    // 这里原先挂着数字逐位滚动（contentTransition(.numericText()) +
+                    // 0.14s 动画）。别加回来：采样每 2 秒跳一次，每跳一次 SwiftUI
+                    // 要连着几十帧重排、重画这块文字所在的整层（环、辉光一起），
+                    // 面板开着什么都不干也要多吃约 8% CPU（2026-12-06 探针实测，
+                    // 把文字单独成层也省不下来）。数字直接换，每跳只要几毫秒
                 Text(centerLabel)
                     .font(.system(size: 11))
                     .foregroundStyle(CMM.textSub)
@@ -2712,11 +2715,11 @@ struct DeviceGauge: View {
 
 @MainActor
 enum CMMonitorBattery {
-    /// 系统剩余时间估算（IOPSGetTimeRemainingEstimate：系统按近期负载
-    /// 动态计算；nil = 计算中或接电源不限时——旧实现读描述字典的
-    /// "Time Remaining" 键并不可靠）
-    static var timeRemainingText: String? {
-        let minutes = IOPSGetTimeRemainingEstimate()
+    /// 系统剩余时间估算的展示文案。分钟数由采样线程经 IOPSGetTimeRemainingEstimate
+    /// 取好放进快照（系统按近期负载动态计算；<0 = 计算中或接电源不限时——
+    /// 旧实现读描述字典的 "Time Remaining" 键并不可靠）。原先在这里现查，
+    /// 等于每次刷新都同步问一遍 powerd
+    static func timeRemainingText(minutes: Int) -> String? {
         guard minutes >= 0 else { return nil }
         let m = Int(minutes)
         let h = m / 60
@@ -2734,9 +2737,20 @@ enum CMMonitorBattery {
     }
 }
 
+@MainActor
 enum WiFiInfo {
+    /// 最近一次读到的 Wi-Fi 名称与时刻。读它是跟 wifid 的一次同步往返，
+    /// 而它挂在每次刷新都重算的卡片标题上——换网不至于在乎这 20 秒
+    private static var ssidCache: (name: String?, at: Date)?
+    /// 加密方式同理
+    private static var securityCache: (mode: CWSecurity?, at: Date)?
+    private static let cacheTTL: TimeInterval = 20
+
     static var ssid: String? {
-        CWWiFiClient.shared().interface()?.ssid()
+        if let ssidCache, Date().timeIntervalSince(ssidCache.at) < cacheTTL { return ssidCache.name }
+        let name = CWWiFiClient.shared().interface()?.ssid()
+        ssidCache = (name, Date())
+        return name
     }
 
     /// 加密强度档位：卡片按它给结论与配色
@@ -2764,8 +2778,15 @@ enum WiFiInfo {
     /// 当前 Wi-Fi 的加密方式与档位。**读不到就返回 nil**，不再拿
     /// "WPA2 Personal" 当兜底：连没连上都说成 WPA2 等于在编数据，
     /// 而这一行是用户判断要不要换网络用的
+    private static var cachedSecurity: CWSecurity? {
+        if let securityCache, Date().timeIntervalSince(securityCache.at) < cacheTTL { return securityCache.mode }
+        let mode = CWWiFiClient.shared().interface()?.security()
+        securityCache = (mode, Date())
+        return mode
+    }
+
     static var security: (text: String, level: SecurityLevel)? {
-        guard let mode = CWWiFiClient.shared().interface()?.security() else { return nil }
+        guard let mode = cachedSecurity else { return nil }
         switch mode {
         case .dynamicWEP: return ("WEP", .risky)
         case .wpaPersonal: return ("WPA Personal", .weak)
@@ -2870,7 +2891,7 @@ enum DevicesInfo {
 /// 只做只读读取（名称/地址/连接态/电量）供列表展示：下面的 disconnect/connect
 /// 是对 IOBluetooth 的一层封装，目前详情页并未暴露任何入口，也不构成
 /// "管理设备"——主面板的「管理设备」按钮只是跳到设备详情页
-struct BluetoothDeviceInfo: Identifiable {
+struct BluetoothDeviceInfo: Identifiable, Equatable {
     var id: String { addressString }
     let addressString: String
     let displayName: String
@@ -2906,4 +2927,16 @@ struct BluetoothDeviceInfo: Identifiable {
 
     func disconnect() { device.closeConnection() }
     func connect() { device.openConnection() }
+
+    /// 展示用的那几个读数相同即视为同一台设备（下面的 device 是 IOBluetooth
+    /// 对象，没有稳定的相等语义；轮询每次都新建一组包装）
+    static func == (lhs: BluetoothDeviceInfo, rhs: BluetoothDeviceInfo) -> Bool {
+        lhs.addressString == rhs.addressString
+            && lhs.displayName == rhs.displayName
+            && lhs.isConnected == rhs.isConnected
+            && lhs.batterySingle == rhs.batterySingle
+            && lhs.batteryLeft == rhs.batteryLeft
+            && lhs.batteryRight == rhs.batteryRight
+            && lhs.batteryCase == rhs.batteryCase
+    }
 }

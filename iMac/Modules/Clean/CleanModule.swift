@@ -472,6 +472,15 @@ final class CleanModule: AppModule {
             )
             scanWindow = window
         }
+        // 关窗时内容视图已经拆掉（见下面关窗回调）：每次打开重建视图树。
+        // 扫描结果留在 windowScanner 里，重开不用重扫
+        if let window = scanWindow, window.contentView == nil {
+            let scanner = windowScanner ?? CleanScanner()
+            windowScanner = scanner
+            window.contentView = NSHostingView(
+                rootView: CleanScanView(scanner: scanner, router: router)
+            )
+        }
         // 每次打开都居中到鼠标所在屏（不残留上次位置/左下角）。记下的尺寸来自
         // 更大的屏时收回到本屏可视区内
         if let window = scanWindow,
@@ -505,6 +514,14 @@ final class CleanModule: AppModule {
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 self.windowDelegate = nil
+                // 八页常驻的整棵视图树关窗后没人看，留在内存里要占几十 MB
+                //（SwiftUI 每个视图节点都带着自己的存储）。拆掉，下次打开在
+                // openCenterWindow 里重建；窗口和扫描器留着，尺寸记位、扫描
+                // 结果都不受影响。延后一拍：windowWillClose 期间 AppKit 还在收尾
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.scanWindow?.isVisible != true else { return }
+                    self.scanWindow?.contentView = nil
+                }
             }
             windowDelegate = box
             scanWindow?.delegate = box

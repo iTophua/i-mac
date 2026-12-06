@@ -1,3 +1,4 @@
+import Combine
 import Darwin
 import Foundation
 import IOKit
@@ -39,6 +40,9 @@ struct MetricsSnapshot: Codable, Equatable {
     var batteryAmperage: Int = 0
     var batteryTemperature: Double = -1 // °C
     var batteryWatts: Double = 0        // 正=放电, 负=充电
+    /// 系统估的还能用多久（分钟；<0 = 计算中或接电源不限时）。由采样线程问
+    /// powerd 取好，面板只读字段——不在每次刷新时现查
+    var batteryTimeRemainingMinutes: Int = -1
     // SMC（温度/风扇；0 或空 = 无传感器）
     var cpuTemperature: Double = 0      // °C
     var fanSpeeds: [Int] = []           // rpm
@@ -105,10 +109,20 @@ enum MetricsTier: Int {
 final class MetricsCollector: ObservableObject {
     static let shared = MetricsCollector()
 
-    @Published private(set) var latest = MetricsSnapshot()
-    @Published private(set) var topProcesses: [ProcessEntry] = []
+    /// 最新一次快照。
+    ///
+    /// 为什么不是 @Published：ObservableObject 的变更通知是整个对象的，发一次
+    /// 观察它的全部视图都要重算——包括面板关掉后仍常驻在隐藏窗口里的那些。
+    /// 后台 15 秒一拍，藏着的监控面板和仪表盘每拍都要整页重画（约 0.3 秒
+    /// CPU），没有任何人看得到。现在快照照常更新，要不要通知 SwiftUI 由
+    /// notifyViews 按「有没有可见的消费者」决定
+    private(set) var latest = MetricsSnapshot()
+    /// 每一轮采样后的新快照（后台采样也发）。给托盘标题这类按值消费、不画
+    /// SwiftUI 视图的订阅者；原先是 `$latest`
+    let latestUpdates = CurrentValueSubject<MetricsSnapshot, Never>(MetricsSnapshot())
+    private(set) var topProcesses: [ProcessEntry] = []
     /// 全量进程 + 附加读数（监控中心用）：只在有 detail 消费者时更新
-    @Published private(set) var census = ProcessCensus.empty
+    private(set) var census = ProcessCensus.empty
     /// 历史环形缓冲（约 24h @10s 间隔 + 后台 15s 混合，保留 8640 点）
     private(set) var history: [MetricsSnapshot] = []
     /// 与 history 平行的时间轴（供压力图时间刻度）
@@ -178,6 +192,9 @@ final class MetricsCollector: ObservableObject {
         visibleConsumerCount += 1
         tierCounts[tier.rawValue] += 1
         startForegroundSampling()
+        // 面板 / 窗口打开（或从别的页切回仪表盘）时先按最近一次后台快照重算一遍：
+        // 没有可见消费者的那段时间里视图是停在旧值上的，等首拍新采样要 2 秒
+        notifyViews()
         // 后台模式已停采进程榜；首个消费者出现立即补一轮，
         // 面板打开即可见数据（否则要等 2s 定时器首跳）
         if becameVisible { sample() }
@@ -191,6 +208,14 @@ final class MetricsCollector: ObservableObject {
             tierCounts = [0, 0, 0]
             stopForegroundSampling()
         }
+    }
+
+    /// 通知 SwiftUI 观察者「数据变了」。只在有可见消费者（面板开着、监控维护
+    /// 中心停在要读数的页）时发；都关着的时候藏着的视图不必重算，快照与历史
+    /// 在采集器里照常更新，下次打开时 addConsumer 会先补一次通知
+    private func notifyViews() {
+        guard visibleConsumerCount > 0 else { return }
+        objectWillChange.send()
     }
 
     /// 有没有可见消费者要进程榜 / 全量进程
@@ -443,6 +468,7 @@ final class MetricsCollector: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.latest = result.snapshot
+                self.latestUpdates.send(result.snapshot)
                 self.lastTotalTicks = result.newTotal
                 self.lastIdleTicks = result.newIdle
                 self.lastUserTicks = result.newUser
@@ -457,21 +483,13 @@ final class MetricsCollector: ObservableObject {
                     // 的配套时间戳，若后台（未采榜）也刷新，重开面板时 elapsed
                     // 只有几秒而 cputime 差是几小时 → 进程 CPU 算出天文数字
                     self.lastProcTime = Date()
-                    // 榜单没变化就不触发 @Published（空闲机器上数值稳定，
-                    // 少一次 objectWillChange 就少一整轮面板重算）。
-                    // 只在真实采到进程榜的轮次发布：隔帧空采轮要是把空数组
-                    // 发出去，列表每 4s 闪一次"暂无数据"
-                    let processes = Self.topEntries(sample.groups)
-                    if processes != self.topProcesses {
-                        self.topProcesses = processes
-                    }
+                    // 只在真实采到进程榜的轮次更新：隔帧空采轮要是把空数组
+                    // 写进去，列表每 4s 闪一次"暂无数据"
+                    self.topProcesses = Self.topEntries(sample.groups)
                     if let extras = sample.extras, let usageNow = sample.usage {
                         self.lastUsage = usageNow
                         self.lastUsageTime = Date()
-                        let census = ProcessCensus(groups: sample.groups, extras: extras)
-                        if census != self.census {
-                            self.census = census
-                        }
+                        self.census = ProcessCensus(groups: sample.groups, extras: extras)
                     }
                 }
                 self.history.append(result.snapshot)
@@ -485,6 +503,9 @@ final class MetricsCollector: ObservableObject {
                     // 这里宁可让曲线短暂退化（切片函数有等长守卫），也不崩
                     self.historyDates.removeFirst(min(excess, self.historyDates.count))
                 }
+                // 一轮采样只通知一次（快照、进程榜、历史都落定之后）：原先 latest /
+                // topProcesses / census 三个 @Published 各发各的，一拍最多三次变更通知
+                self.notifyViews()
                 // 告警评估（含节流）
                 MonitorAlerts.shared.evaluate(snapshot: result.snapshot)
                 // 低频落盘（桥接层内部按 ~2 分钟节流，这里无条件调）
@@ -670,6 +691,8 @@ final class MetricsCollector: ObservableObject {
         // ---- 电池 ----
         snapshot.batteryPercent = Self.batteryPercent(charging: &snapshot.batteryCharging, source: &snapshot.batteryPowerSource)
         Self.fillBatteryDetails(&snapshot)
+        let timeRemaining = IOPSGetTimeRemainingEstimate()
+        snapshot.batteryTimeRemainingMinutes = timeRemaining >= 0 ? Int(timeRemaining) : -1
 
         // ---- SMC：CPU 温度 + 风扇（IOKit 直读，微秒级）----
         if let temperature = SMCSensors.cpuTemperature() {
