@@ -14,6 +14,10 @@ struct SnapshotPane: View {
                 header
                 content
             }
+            // 卡片不贴着窗口的底边 / 右边框：底部与右侧各留一条边距（同磁盘可视化页）。
+            // 加在内容上而不是整个面板上——底部圆钮仍按窗口底边定位，和别的页同一高度
+            .padding(.bottom, DS.Space.s3)
+            .padding(.trailing, DS.Space.s4)
             bottomButton
         }
         .task { store.load() }
