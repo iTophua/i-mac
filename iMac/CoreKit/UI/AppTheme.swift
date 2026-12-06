@@ -148,7 +148,7 @@ enum Ink {
 // MARK: - 动效档位
 
 /// 设置 → 通用 → 动态效果。「精简」与系统「减弱动态效果」等效：不做出场回弹、
-/// 按压缩放、色晕呼吸，只保留直接切换
+/// 按压缩放，只保留直接切换（色晕呼吸已整个去掉，见 PanelBackdrop）
 enum MotionSettings {
     static let storageKey = "ui.motionLevel"
     static let full = "full"
@@ -195,7 +195,8 @@ extension View {
     /// 面板根：算出该模块在当前外观下的调色板，画主题外壳（墨纸底 + 模块色晕
     /// + 顶部受光 + 发光描边 + 投影），并把调色板 / 模块身份 / 强调色注入子树。
     /// - Parameter chrome: 投影预设，语义同 panelChrome（.compact 需宿主留余量）
-    /// - Parameter breathing: 面板可见时色晕缓慢呼吸（「生动」档才生效）
+    /// - Parameter breathing: 色晕是否「呼吸」。参数保留是为了调用方写法不变，但色晕
+    ///   已经不再动——原因见 PanelBackdrop 的类型注释
     /// - Parameter haloStrength: 色晕强度系数（1 = 整档）。又矮又长的小浮岛
     ///   （截图工具栏）整个落在色晕最浓的顶部，按整档会染得太艳，压低用
     func themedPanel(
@@ -232,10 +233,7 @@ struct ThemedPanelModifier: ViewModifier {
         content
             // 质感层（色晕 + 受光）：画在底色之上、内容之下，被下面的 clipShape 锁进圆角
             .background {
-                PanelBackdrop(
-                    palette: palette, breathing: breathing && expressive,
-                    strength: haloStrength, cornerRadius: radius
-                )
+                PanelBackdrop(palette: palette, breathing: breathing && expressive, strength: haloStrength)
             }
             .background(palette.base, in: shape)
             .clipShape(shape)
@@ -343,13 +341,19 @@ struct ThemedSurfaceModifier: ViewModifier {
 /// 抽屉（剪贴板卡带 88% 屏宽 × 316）若只按宽度算，整条抽屉会被均匀染色、
 /// 看不出渐变；收半径的同时把光晕横向拉宽（最多 2.4 倍），仍是一条横贯
 /// 顶部的光。启动台 / 翻译这类接近方形的面板不受影响（拉伸比为 1）
+///
+/// 色晕不呼吸。原先大光晕每 5 秒在 0.88–1.12 倍浓度间补间一次，是 SwiftUI 动画：
+/// 补间的每一帧都要在主线程重算属性图、重排显示列表、再把整层重画一遍，面板
+/// 开着什么都不干也要约 18% CPU；面板关掉后窗口只是 orderOut，动画还在看不见
+/// 的窗口里继续跑（2026-12-06 实测）。试过把补间挪给 Core Animation（CALayer 位图），
+/// CPU 是降到 0 了，但托盘监控面板第二次打开时整块画不出来——那种做法已经撤掉，
+/// 色晕回到 SwiftUI 自己画、停在满档
 struct PanelBackdrop: View {
     let palette: AppPalette
+    /// 兼容旧调用方的占位参数：色晕不再呼吸，传什么都不影响
     var breathing = false
     /// 色晕强度系数（1 = 整档；小浮岛压低用）
     var strength: Double = 1
-    /// 容器的圆角半径：色晕要裁进这个圆角（0 = 方角，只按边界裁）
-    var cornerRadius: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -358,18 +362,15 @@ struct PanelBackdrop: View {
             let radius = min(width * 0.72, height * 1.6)
             let stretch = radius > 0 ? max(1, min(width / (radius * 2) * 1.2, 2.4)) : 1
             ZStack {
-                // 大光晕与它的呼吸见 BreathingHalo；位置的两个值在 SwiftUI 里是
-                // 自顶边量的（-0.14h / -0.08h），图层坐标自底边量，这里换算好再传
-                BreathingHalo(
-                    halo: palette.halo,
-                    alpha: palette.haloAlpha * strength,
-                    radius: radius,
-                    stretch: stretch,
-                    centerYExhale: height * 1.14,
-                    centerYInhale: height * 1.08,
-                    cornerRadius: cornerRadius,
-                    breathing: breathing
+                RadialGradient(
+                    colors: [palette.halo.opacity(palette.haloAlpha * strength), .clear],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: radius
                 )
+                .frame(width: radius * 2, height: radius * 2)
+                .scaleEffect(x: stretch, y: 1)
+                .position(x: width / 2, y: height * -0.14)
                 RadialGradient(
                     colors: [palette.gradient[1].opacity(palette.secondAlpha * strength), .clear],
                     center: UnitPoint(x: 1.04, y: 1.06),
@@ -387,177 +388,6 @@ struct PanelBackdrop: View {
                 .frame(maxHeight: .infinity, alignment: .top)
             }
         }
-    }
-}
-
-/// 呼吸色晕的载体：一颗模块色径向渐变圆，呼吸的补间交给 Core Animation。
-///
-/// 为什么不让 SwiftUI 自己补间：SwiftUI 的动画每一帧都要在主线程重算
-/// 属性图、重排显示列表、再把整层重画一遍。2026-12-06 实测，监控面板
-/// 只是开着、数字都没变，主线程就有约 18%；面板关掉后窗口只是 orderOut，
-/// 这段动画还在看不见的窗口里继续跑。CALayer 的位置 / 不透明度动画由
-/// 窗口服务器合成，app 一帧都不用画，窗口藏起来后也不花任何东西。
-/// 渐变本身只栅格化一次（半分辨率位图，平滑渐变放大不失真），换外观 /
-/// 换尺寸 / 开关呼吸时才重画
-private struct BreathingHalo: NSViewRepresentable {
-    let halo: Color
-    /// 色晕浓度（满档，呼吸在 0.88–1.12 倍之间起伏）
-    let alpha: Double
-    let radius: CGFloat
-    /// 横向拉伸比
-    let stretch: CGFloat
-    /// 呼气时的圆心 y（图层坐标，自底边量）；吸气时上移到 centerYInhale
-    let centerYExhale: CGFloat
-    let centerYInhale: CGFloat
-    let cornerRadius: CGFloat
-    let breathing: Bool
-
-    func makeNSView(context: Context) -> HaloView { HaloView() }
-
-    func updateNSView(_ view: HaloView, context: Context) {
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
-        if let rgb = NSColor(halo).usingColorSpace(.sRGB) {
-            rgb.getRed(&red, green: &green, blue: &blue, alpha: nil)
-        }
-        view.apply(HaloView.Style(
-            red: red, green: green, blue: blue, alpha: CGFloat(alpha),
-            radius: radius, stretch: stretch,
-            centerYExhale: centerYExhale, centerYInhale: centerYInhale,
-            cornerRadius: cornerRadius, breathing: breathing
-        ))
-    }
-}
-
-@MainActor
-private final class HaloView: NSView {
-    struct Style: Equatable {
-        var red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
-        var radius: CGFloat, stretch: CGFloat
-        var centerYExhale: CGFloat, centerYInhale: CGFloat
-        var cornerRadius: CGFloat
-        var breathing: Bool
-
-        /// 决定位图内容的那几个值：其余变化只挪图层、不重画
-        var bitmapKey: String {
-            "\(red),\(green),\(blue),\(alpha),\(radius),\(breathing)"
-        }
-    }
-
-    private let disk = CALayer()
-    private let mask = CAShapeLayer()
-    private var style: Style?
-
-    /// 呼气时的不透明度：满档位图按吸气的 1.12 倍浓度画，呼气落回 0.88
-    private static let exhaleOpacity: Float = 0.88 / 1.12
-    private static let opacityKey = "imac.halo.opacity"
-    private static let riseKey = "imac.halo.rise"
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        // 圆心在容器上沿之上，大半个圆在界外：一律按边界裁，圆角再叠一层形状蒙版
-        layer?.masksToBounds = true
-        disk.contentsGravity = .resize
-        disk.minificationFilter = .linear
-        disk.magnificationFilter = .linear
-        layer?.addSublayer(disk)
-    }
-
-    required init?(coder: NSCoder) { fatalError("HaloView 不从 xib 创建") }
-
-    override func layout() {
-        super.layout()
-        relayoutMask()
-        layoutDisk()
-    }
-
-    func apply(_ new: Style) {
-        let old = style
-        style = new
-        // 父视图每次刷新都会调到这里：位图只在内容真的变了时重画
-        if old?.bitmapKey != new.bitmapKey {
-            disk.contents = new.radius > 0 ? Self.render(new) : nil
-        }
-        if new.cornerRadius > 0, layer?.mask !== mask {
-            layer?.mask = mask
-        } else if new.cornerRadius <= 0 {
-            layer?.mask = nil
-        }
-        relayoutMask()
-        layoutDisk()
-        disk.removeAnimation(forKey: Self.opacityKey)
-        disk.removeAnimation(forKey: Self.riseKey)
-        guard new.breathing, new.radius > 0 else { return }
-        disk.add(Self.breathAnimation(keyPath: "opacity", to: 1), forKey: Self.opacityKey)
-        disk.add(Self.breathAnimation(keyPath: "position.y", to: new.centerYInhale), forKey: Self.riseKey)
-    }
-
-    private func relayoutMask() {
-        mask.frame = bounds
-        guard let style, style.cornerRadius > 0 else {
-            mask.path = nil
-            return
-        }
-        mask.path = RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-            .path(in: bounds)
-            .cgPath
-    }
-
-    /// 图层的模型值停在呼气态，呼吸动画从这里出发（关掉动画就落在呼气位，
-    /// 不呼吸的面板满档显示）
-    private func layoutDisk() {
-        guard let style, style.radius > 0 else {
-            disk.isHidden = true
-            return
-        }
-        disk.isHidden = false
-        disk.bounds = CGRect(x: 0, y: 0, width: style.radius * 2, height: style.radius * 2)
-        disk.position = CGPoint(x: bounds.midX, y: style.centerYExhale)
-        disk.transform = CATransform3DMakeScale(style.stretch, 1, 1)
-        disk.opacity = style.breathing ? Self.exhaleOpacity : 1
-    }
-
-    /// 呼气的半个周期 5 秒、来回往复（autoreverses），与旧的 SwiftUI 补间同一节奏
-    private static func breathAnimation(keyPath: String, to value: Any) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: keyPath)
-        animation.toValue = value
-        animation.duration = DS.Motion.breathe
-        animation.autoreverses = true
-        animation.repeatCount = .infinity
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        return animation
-    }
-
-    /// 径向渐变位图：满档浓度画在圆心、向外淡到透明。外圈必须是「同色、
-    /// 不透明度 0」——SwiftUI 的 RadialGradient(colors: [c, .clear]) 就是这么
-    /// 插值的（离屏逐点半径标定过，七个采样点逐通道相同）；换成透明的黑，
-    /// 半径过半就明显发暗
-    ///
-    /// 按半分辨率栅格化：这是一条非常平滑的渐变，放大一倍看不出差别，
-    /// 位图却小四倍
-    private static func render(_ style: Style) -> CGImage? {
-        let peak = style.breathing ? 1.12 : 1
-        let pixels = max(16, Int((style.radius * 2 * 0.5).rounded()))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ),
-              let gradient = CGGradient(
-                colorsSpace: space,
-                colors: [
-                    CGColor(srgbRed: style.red, green: style.green, blue: style.blue, alpha: style.alpha * peak),
-                    CGColor(srgbRed: style.red, green: style.green, blue: style.blue, alpha: 0),
-                ] as CFArray,
-                locations: [0, 1]
-              )
-        else { return nil }
-        let center = CGPoint(x: CGFloat(pixels) / 2, y: CGFloat(pixels) / 2)
-        context.drawRadialGradient(
-            gradient, startCenter: center, startRadius: 0,
-            endCenter: center, endRadius: CGFloat(pixels) / 2, options: []
-        )
-        return context.makeImage()
     }
 }
 
