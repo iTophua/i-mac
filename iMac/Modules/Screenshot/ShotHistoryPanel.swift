@@ -38,7 +38,7 @@ final class ShotHistoryPanelController {
         // （clip / 换 NSImageView）都拦不住容器级越界绘制。现用实色底
         //（windowBackgroundColor），不透明、对比度稳定
         let hosting = NSHostingView(rootView: ShotHistoryView(onClose: { [weak window] in
-            ShotHistoryQuickLook.shared.hide()
+            FileQuickLook.shared.hide()
             window?.orderOut(nil)
         }))
         window.contentView = hosting
@@ -47,34 +47,6 @@ final class ShotHistoryPanelController {
         NSApp.activate(ignoringOtherApps: true)
         ModuleSettingsShortcut.install(for: window, moduleID: "screenshot")
         self.window = window
-    }
-}
-
-/// 系统快速预览（QuickLook）：真实尺寸 + 滚轮/捏合缩放 + 全库翻页
-@MainActor
-final class ShotHistoryQuickLook: NSObject, QLPreviewPanelDataSource {
-    static let shared = ShotHistoryQuickLook()
-    private var items: [URL] = []
-
-    /// 从第 index 张打开全库预览
-    func show(items: [URL], at index: Int) {
-        self.items = items
-        guard let panel = QLPreviewPanel.shared() else { return }
-        panel.dataSource = self
-        panel.reloadData()
-        panel.currentPreviewItemIndex = min(max(0, index), max(0, items.count - 1))
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func hide() {
-        QLPreviewPanel.shared()?.close()
-    }
-
-    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel) -> Int { MainActor.assumeIsolated { items.count } }
-
-    nonisolated func previewPanel(_ panel: QLPreviewPanel, previewItemAt index: Int) -> QLPreviewItem {
-        MainActor.assumeIsolated { items[index] as NSURL }
     }
 }
 
@@ -102,7 +74,7 @@ struct ShotHistoryView: View {
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()
-                ShotHistoryQuickLook.shared.hide()
+                FileQuickLook.shared.hide()
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -123,7 +95,7 @@ struct ShotHistoryView: View {
                             ThumbnailCell(
                                 item: item,
                                 onPreview: {
-                                    ShotHistoryQuickLook.shared.show(
+                                    FileQuickLook.shared.show(
                                         items: store.items.map(\.fileURL),
                                         at: index
                                     )
@@ -133,7 +105,7 @@ struct ShotHistoryView: View {
                                 onSave: { save(item) },
                                 onDelete: {
                                     store.remove(item)
-                                    ShotHistoryQuickLook.shared.hide()
+                                    FileQuickLook.shared.hide()
                                 }
                             )
                         }

@@ -121,6 +121,8 @@ struct CareActionButton: View {
     var tint: Tint = .accent
     var size: Size = .small
     var enabled = true
+    /// 右半边的「▾」菜单：次要的相关动作（移到废纸篓 ▾ → 永久删除）。nil = 普通按钮
+    var menuItems: (() -> AnyView)? = nil
     let action: () -> Void
 
     @Environment(\.dsExpressive) private var expressive
@@ -128,35 +130,74 @@ struct CareActionButton: View {
 
     init(
         _ title: String, systemImage: String? = nil, tint: Tint = .accent, size: Size = .small,
-        enabled: Bool = true, action: @escaping () -> Void
+        enabled: Bool = true, menuItems: (() -> AnyView)? = nil, action: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
         self.tint = tint
         self.size = size
         self.enabled = enabled
+        self.menuItems = menuItems
         self.action = action
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let systemImage {
-                    Image(systemName: systemImage)
+        Group {
+            if let menuItems {
+                // 分体：左半边是主动作，右半边的「▾」拉开次要的相关动作。
+                // 胶囊画在两个按钮外面共用，按下时只有字和图标回弹
+                HStack(spacing: 0) {
+                    Button(action: action) {
+                        label
+                            .padding(.leading, horizontalPadding)
+                            .padding(.trailing, DS.Space.s1 + 2)
+                            .padding(.vertical, verticalPadding)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DSPressButtonStyle(scale: 0.95))
+                    Menu { menuItems() } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: isSmall ? 8 : 9, weight: .bold))
+                            .foregroundStyle(enabled ? foreground : CMM.textDim)
+                            .frame(width: isSmall ? 16 : 20)
+                            .padding(.vertical, verticalPadding)
+                            .contentShape(Rectangle())
+                    }
+                    // 这台系统上 borderlessButton 样式不认自定义标签，用 app 里通行的写法
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .disabled(!enabled)
+                    .accessibilityLabel("更多操作")
                 }
-                Text(title)
+                // 胶囊只包着内容：别让「▾」在竖方向上撑开
+                .fixedSize(horizontal: false, vertical: true)
+                .background(Capsule().fill(background))
+            } else {
+                Button(action: action) {
+                    label
+                        .padding(.horizontal, horizontalPadding)
+                        .padding(.vertical, verticalPadding)
+                        .background(Capsule().fill(background))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(DSPressButtonStyle(scale: 0.95))
             }
-            .font(.system(size: fontSize, weight: isSmall ? .medium : .semibold))
-            .foregroundStyle(enabled ? foreground : CMM.textDim)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
-            .background(Capsule().fill(background))
-            .contentShape(Capsule())
         }
-        .buttonStyle(DSPressButtonStyle(scale: 0.95))
         .disabled(!enabled)
         .onHover { hover = $0 }
         .animation(expressive ? DS.Motion.quick : nil, value: hover)
+    }
+
+    private var label: some View {
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+            }
+            Text(title)
+        }
+        .font(.system(size: fontSize, weight: isSmall ? .medium : .semibold))
+        .foregroundStyle(enabled ? foreground : CMM.textDim)
     }
 
     private var isSmall: Bool { size == .small }

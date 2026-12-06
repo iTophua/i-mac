@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - 容量格式化（Formatter 复用）
 
-/// 树图里每个方块、状态条每次悬停都要格式化一次容量：复用同一个实例
+/// 清单的行、环形图的标注、状态条每次悬停都要格式化一次容量：复用同一个实例
 /// （ByteCountFormatter 不是 Sendable，只在主线程的视图层用）
 private enum LensFormat {
     static let fileBytes: ByteCountFormatter = {
@@ -14,13 +14,13 @@ private enum LensFormat {
     }()
 }
 
-private func formatLensBytes(_ bytes: Int64) -> String {
+func formatLensBytes(_ bytes: Int64) -> String {
     LensFormat.fileBytes.string(fromByteCount: bytes)
 }
 
 // MARK: - 内容类型
 
-/// 方块的颜色：文件夹一律是模块紫（点进去还能看），文件看扩展名，包（.app 这类）
+/// 扇区 / 色块的颜色：文件夹一律是模块紫（点进去还能看），文件看扩展名，包（.app 这类）
 /// 整体算一样东西。
 ///
 /// 试过「文件夹按里面占比最大的内容着色」（DaisyDisk 的做法），在这台机器上
@@ -51,7 +51,7 @@ enum LensKind: CaseIterable, Hashable {
         }
     }
 
-    /// 方块底色。块上的字恒为白色，所以九种都取中深色（白字对比不低于 4.5:1），
+    /// 底色。上面的字恒为白色，所以九种都取中深色（白字对比不低于 4.5:1），
     /// 浅色 / 深色外观下是同一组——浅色的纸片上够沉，深色的纸片上够艳
     var color: Color {
         switch self {
@@ -64,6 +64,17 @@ enum LensKind: CaseIterable, Hashable {
         case .archives: return dsHex(0xBE123C)
         case .code: return dsHex(0x0F766E)
         case .other: return dsHex(0x475569)
+        }
+    }
+
+    /// 环形图里往外几环的底色：文件夹一环比一环浅，读得出层级（白字对比仍不低于 4:1）；
+    /// 文件在哪一环都是类型色
+    func ringColor(depth: Int) -> Color {
+        guard self == .folder else { return color }
+        switch depth {
+        case 1: return color
+        case 2: return dsHex(0x7C3EDD)
+        default: return dsHex(0x874FE0)
         }
     }
 
@@ -466,9 +477,38 @@ final class LensScanner: @unchecked Sendable {
     }
 }
 
+// MARK: - 永久删除
+
+/// 不经过废纸篓的删除。只有一条路能走到这里：用户勾选了条目、又在确认框里
+/// 点了「永久删除」——删掉的东西找不回来，调用方必须先确认
+enum PermanentDeleter {
+    #if DEBUG
+    /// 离线测试的注入点：不去真的删
+    nonisolated(unsafe) static var override: (([URL]) -> Set<String>)?
+    #endif
+
+    /// 同步删，放后台线程调。返回确实删掉的路径。
+    /// 符号链接只删链接本身、不动指向的文件（`removeItem` 本来就这样）
+    static func delete(_ urls: [URL]) -> Set<String> {
+        #if DEBUG
+        if let override { return override(urls) }
+        #endif
+        let manager = FileManager.default
+        var deleted = Set<String>()
+        for url in urls {
+            // 本来就不在的不算；断掉的符号链接 fileExists 看不见，得问 attributes
+            guard (try? manager.attributesOfItem(atPath: url.path)) != nil else { continue }
+            // 目录里夹着删不掉的条目时 removeItem 会一边删一边报错：以「还在不在」为准
+            try? manager.removeItem(at: url)
+            if (try? manager.attributesOfItem(atPath: url.path)) == nil { deleted.insert(url.path) }
+        }
+        return deleted
+    }
+}
+
 // MARK: - 视图模型
 
-/// 磁盘可视化的状态：当前在第几层、面包屑、扫描的启停。
+/// 磁盘可视化的状态：当前在第几层、面包屑、清单的排序与筛选、勾选、扫描的启停。
 ///
 /// 没展开的目录（只量了大小）点进去现扫，扫完的结果沿着面包屑写回各级祖先，
 /// 所以「返回上一级」看到的大小始终和里面的一致
@@ -494,6 +534,10 @@ final class LensViewModel: ObservableObject {
         var isUnsized: Bool { sizeBytes == 0 && isPartial && !isExpanded }
         /// 点了有反应：聚合块（没有路径）除外
         var isEnterable: Bool { !path.isEmpty }
+        /// 根目录下一级的系统目录（把整个磁盘当目录扫时才看得到）：不给勾选
+        var isSystemFolder: Bool { (path as NSString).deletingLastPathComponent == "/" }
+        /// 可以勾选，进而移到废纸篓 / 永久删除
+        var isCheckable: Bool { isEnterable && !isUnreadable && !isSystemFolder }
         /// 给人看的名字：应用包不带 .app（访达也不显示）
         var displayName: String {
             pathExtension.lowercased() == "app" ? String(name.dropLast(4)) : name
@@ -507,19 +551,19 @@ final class LensViewModel: ObservableObject {
             return (isPartial ? "≥ " : "") + formatLensBytes(sizeBytes)
         }
 
+        /// 占这一级的百分比：「41%」「8.2%」「<1%」；大小是 0 时没有
+        func percentText(levelBytes: Int64) -> String? {
+            guard levelBytes > 0, sizeBytes > 0 else { return nil }
+            let percent = Double(sizeBytes) / Double(levelBytes) * 100
+            if percent >= 10 { return String(format: "%.0f%%", percent) }
+            if percent >= 1 { return String(format: "%.1f%%", percent) }
+            return "<1%"
+        }
+
         /// 「12.3 GB · 38%」
         func detailText(levelBytes: Int64) -> String {
-            guard !isUnreadable, !isUnsized, levelBytes > 0 else { return sizeText }
-            let percent = Double(sizeBytes) / Double(levelBytes) * 100
-            let number: String
-            if percent >= 10 {
-                number = String(format: "%.0f%%", percent)
-            } else if percent >= 1 {
-                number = String(format: "%.1f%%", percent)
-            } else {
-                number = "<1%"
-            }
-            return "\(sizeText) · \(number)"
+            guard !isUnreadable, !isUnsized, let percent = percentText(levelBytes: levelBytes) else { return sizeText }
+            return "\(sizeText) · \(percent)"
         }
 
         /// 把子项换成新版，自己的大小跟着重算（已列出的目录，大小 = 各子项之和）
@@ -530,6 +574,16 @@ final class LensViewModel: ObservableObject {
             copy.sizeBytes = copy.children.reduce(0) { $0 + $1.sizeBytes }
             copy.isPartial = copy.children.contains { $0.isPartial }
             return copy
+        }
+
+        /// 把某个后代换成新版：沿着路径一级级换下去，沿途的大小都重算。
+        /// 不是这个节点的后代就原样返回
+        func replacing(descendant other: Node) -> Node {
+            guard other.path.hasPrefix(path + "/") else { return self }
+            if let index = children.firstIndex(where: { other.path.hasPrefix($0.path + "/") }) {
+                return replacing(child: children[index].replacing(descendant: other))
+            }
+            return self
         }
     }
 
@@ -559,6 +613,23 @@ final class LensViewModel: ObservableObject {
         case done
     }
 
+    /// 清单的排序：大小是从大到小，名称是从 A 到 Z
+    enum Sort: Hashable {
+        case size, name
+
+        var title: String { self == .size ? "大小" : "名称" }
+        /// 排序标题后的箭头
+        var indicator: String { self == .size ? "chevron.down" : "chevron.up" }
+    }
+
+    /// 移除的方式
+    enum Removal {
+        /// 移到废纸篓（找得回来）
+        case trash
+        /// 永久删除
+        case permanent
+    }
+
     /// 单次扫描的时间预算（秒）。到点先出图，没量完的可以续扫。
     /// 旧值 20：这台机器的家目录离线测 17 秒扫完，但 app 里和别的活抢资源会慢一点，
     /// 真实进程实测每次都差一点点撞线，一进页面就挂着「1 项没量完」的提示
@@ -577,26 +648,22 @@ final class LensViewModel: ObservableObject {
     }
     /// 一层最多画这么多块
     nonisolated static let displayLimit = 200
-    /// 大头至少画这么多块，才开始收「其余」
+    /// 大头至少画这么多块，才开始按累计比例收「其余」
     nonisolated private static let shownMinimum = 12
-    /// 大小未知的目录单独留这么多个（见 refreshStats）
-    nonisolated private static let unsizedLimit = 12
+    /// 画够这么多块之后，剩下的都是细条就可以整批收起来
+    nonisolated private static let tailMinimum = 8
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var current: Node?
     @Published private(set) var breadcrumbs: [Node] = []
-    /// 当前这一级画得出来的条目：树图、图例、悬停读数共用，免得每悬停一次重算
+    /// 环形图第一环画的条目：大头 + 「其余」聚合块。清单里一项不少，图上只画大头
     @Published private(set) var visible: [Node] = []
-    /// 画出来的方块合计（算「占本级百分比」用）
+    /// 画出来的扇区合计（算「占本级百分比」用）
     @Published private(set) var visibleBytes: Int64 = 0
     /// 被收进「其余 N 项」聚合块的条目
     @Published private(set) var remainder: [Node] = []
-    /// 正在看的是「其余 N 项」那一层（同一个目录，换一批方块；点返回回到本级的图）
-    @Published private(set) var showsRemainder = false
-    /// 「其余」那一层里小到没画的条目数
-    @Published private(set) var hiddenCount = 0
     @Published private(set) var stats = LevelStats()
-    /// 当前这一级的内容换了一次就 +1：树图靠它判断要不要重排
+    /// 当前这一级的内容换了一次就 +1：环形图靠它判断要不要重排
     @Published private(set) var revision = 0
     @Published private(set) var progress = ScanProgress()
     /// 这一级的扫描器还挂着（停在了时限上）——「继续扫描」能直接接着扫
@@ -604,11 +671,33 @@ final class LensViewModel: ObservableObject {
     @Published private(set) var isTrashing = false
     @Published private(set) var feedback: Feedback?
 
+    /// 清单里的行：当前这一级的全部条目，过了搜索 / 类型筛选、排好序
+    @Published private(set) var rows: [Node] = []
+    /// 这一级出现过的类型（筛选菜单用）
+    @Published private(set) var kinds: [LensKind] = []
+    /// 要在清单里高亮定位的条目（环形图上点了文件）
+    @Published private(set) var highlight: String?
+    /// 勾选的条目（路径）。各层级各记各的，进别的目录转一圈回来还在
+    @Published private(set) var checked: Set<String> = []
+    @Published var sort = Sort.size {
+        didSet { if oldValue != sort { refreshRows() } }
+    }
+    /// 搜索词：只看名称
+    @Published var query = "" {
+        didSet { if oldValue != query { refreshRows() } }
+    }
+    /// 类型筛选；nil = 全部
+    @Published var kindFilter: LensKind? {
+        didSet { if oldValue != kindFilter { refreshRows() } }
+    }
+
     private var scanTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
+    private var highlightTask: Task<Void, Never>?
     private var activeScanner: LensScanner?
     private var pausedScanner: LensScanner?
     private var scanToken = UUID()
+    private var checkedByLevel: [String: Set<String>] = [:]
 
     var isScanning: Bool {
         if case .scanning = phase { return true }
@@ -621,7 +710,8 @@ final class LensViewModel: ObservableObject {
     func scan(directory: URL) {
         interruptScan()
         breadcrumbs.removeAll()
-        showsRemainder = false
+        checkedByLevel.removeAll()
+        checked = []
         #if DEBUG
         // 自检：把「开始扫描」记进 -clean.debugStateLog，验证这一页是进了才扫
         CleanModule.debugNote("[lens-debug] scan-start \(directory.path)")
@@ -634,12 +724,11 @@ final class LensViewModel: ObservableObject {
         startScan(placeholder)
     }
 
-    /// 进入一个方块。已展开的直接看；没展开的现扫
+    /// 进入一个目录。已展开的直接看；没展开的现扫
     func drill(into node: Node) {
         guard node.isEnterable, node.isDirectory, let parent = current else { return }
         interruptScan()
-        showsRemainder = false
-        // 点的是当前一层的直接子项时只进一级；万一隔着几层（同一棵预扫出来的树里跳），
+        // 点的是当前一层的直接子项时只进一级；环形图外圈能直接点到两三层下的目录，
         // 中间几级也要进面包屑，路径才是真的
         var level = parent
         while level.path != node.path,
@@ -659,15 +748,7 @@ final class LensViewModel: ObservableObject {
 
     /// 回到上一级；传下标则回到面包屑里的某一级
     func goBack(to index: Int? = nil) {
-        // 「其余 N 项」不是真的目录：先退回本级的图
-        if index == nil, showsRemainder {
-            interruptScan()
-            showsRemainder = false
-            refreshStats()
-            return
-        }
         interruptScan()
-        showsRemainder = false
         guard let index = index ?? breadcrumbs.indices.last, breadcrumbs.indices.contains(index) else { return }
         let node = breadcrumbs[index]
         breadcrumbs.removeSubrange(index...)
@@ -684,14 +765,6 @@ final class LensViewModel: ObservableObject {
         } else {
             startScan(current)
         }
-    }
-
-    /// 点聚合块「其余 N 项」：换到看这些条目的那一层
-    func showRemainder() {
-        guard !remainder.isEmpty, !showsRemainder else { return }
-        interruptScan()
-        showsRemainder = true
-        refreshStats()
     }
 
     /// 离开这一页：扫描别空跑。已经量到的部分由任务装回树里，回来接着看
@@ -757,6 +830,7 @@ final class LensViewModel: ObservableObject {
         commit(node)
     }
 
+    /// 把当前这一级的新内容装回树里，并沿着面包屑把祖先手里的副本逐级刷新
     private func commit(_ node: Node) {
         current = node
         var child = node
@@ -769,6 +843,8 @@ final class LensViewModel: ObservableObject {
 
     /// 换到另一级：只换当前节点和面包屑之外的派生状态
     private func show(_ node: Node) {
+        if let level = current { checkedByLevel[level.path] = checked }
+        checked = node.isEnterable ? (checkedByLevel[node.path] ?? []) : []
         current = node
         refreshStats()
     }
@@ -778,42 +854,31 @@ final class LensViewModel: ObservableObject {
             visible = []
             visibleBytes = 0
             remainder = []
-            hiddenCount = 0
             stats = LevelStats()
+            refreshRows()
             revision += 1
             return
         }
-        let unsized = node.children.filter(\.isUnsized)
-        let shownUnsized = Array(unsized.prefix(Self.unsizedLimit))
-        let (head, rest) = Self.head(of: node.children.filter { !$0.isUnsized })
-        remainder = rest + Array(unsized.dropFirst(shownUnsized.count))
-        if showsRemainder, remainder.isEmpty { showsRemainder = false }
-
-        var shown: [Node]
-        if showsRemainder {
-            // 「其余」自己也有长尾：同样只画大头，太小的如实报个数
-            let (inner, dropped) = Self.head(of: remainder)
-            shown = inner
-            hiddenCount = dropped.count
-        } else {
-            hiddenCount = 0
-            shown = head + shownUnsized
-            if !remainder.isEmpty {
-                shown.append(Self.aggregate(of: remainder))
-            }
+        // 图上只画大头，长尾和没量到的收进「其余」；清单里一项不少
+        let (head, rest) = Self.head(of: node.children.filter { $0.sizeBytes > 0 })
+        remainder = rest + node.children.filter { $0.sizeBytes <= 0 }
+        visible = remainder.isEmpty ? head : head + [Self.aggregate(of: remainder)]
+        visibleBytes = visible.reduce(0) { $0 + $1.sizeBytes }
+        // 列出子项之后，勾选里已经不在这一级的（被别的程序删了）顺手清掉
+        if node.isExpanded {
+            checked = checked.filter { path in node.children.contains { $0.path == path } }
         }
-        visible = shown
-        visibleBytes = shown.reduce(0) { $0 + $1.sizeBytes }
         var stats = LevelStats()
         stats.bytes = node.sizeBytes
         stats.count = node.children.count
         stats.partial = node.children.filter(\.isPartial).count
         stats.unreadable = node.children.filter(\.isUnreadable).count
         self.stats = stats
+        refreshRows()
         revision += 1
     }
 
-    /// 「其余 N 项」聚合块：没有路径、不能进，点了换到「其余」那一层
+    /// 「其余 N 项」聚合块：没有路径、不能进，读数看悬停
     nonisolated static func aggregate(of rest: [Node]) -> Node {
         var node = Node(
             path: "", name: "其余 \(rest.count) 项",
@@ -824,9 +889,10 @@ final class LensViewModel: ObservableObject {
     }
 
     /// 从大到小画到大头画完为止（累计够 99.2%，且至少 `shownMinimum` 块，至多 `displayLimit` 块），
-    /// 再往后的每一块都不到千分之八——家目录顶层这种长尾会把右下角挤成一片点不到的噪点。
-    /// 返回（画出来的，其余的），条目必须已从大到小排好。
-    /// 大小未知的目录不在这里管：它们排不进比例，单独留位（见 refreshStats）
+    /// 再往后的每一块都不到千分之八——家目录顶层这种长尾在环形图上会挤成一片细条。
+    /// 画够 `tailMinimum` 块之后，如果下一块就不到 1.6%（不到 6°）、而且剩下的加起来不到 8%，
+    /// 也整批收进「其余」；剩下的还占大头时不能收，否则「其余」自己成了最大的一块。
+    /// 返回（画出来的，其余的），条目必须已从大到小排好
     nonisolated static func head(of sorted: [Node]) -> (head: [Node], rest: [Node]) {
         let total = sorted.reduce(0) { $0 + $1.sizeBytes }
         var running: Int64 = 0
@@ -836,35 +902,200 @@ final class LensViewModel: ObservableObject {
             count = index + 1
             if count >= displayLimit { break }
             if count >= shownMinimum, running >= total - total / 125 { break }
+            if count >= tailMinimum, index + 1 < sorted.count,
+               Double(sorted[index + 1].sizeBytes) < Double(total) * 0.016, total - running < total / 12 {
+                break
+            }
         }
         return (Array(sorted.prefix(count)), Array(sorted.dropFirst(count)))
     }
 
-    // MARK: 清理
+    // MARK: 清单
 
-    /// 移到废纸篓（能找回，所以不另加确认——确认只留给「清空废纸篓」）。
+    /// 筛出来的行里能勾选的那些
+    var checkableRows: [Node] { rows.filter(\.isCheckable) }
+    /// 筛出来的可勾选行全勾上了
+    var allRowsChecked: Bool { !checkableRows.isEmpty && checkableRows.allSatisfy { checked.contains($0.path) } }
+    /// 勾了一部分（表头的全选框画成横线）
+    var someRowsChecked: Bool { !allRowsChecked && checkableRows.contains { checked.contains($0.path) } }
+    /// 勾选着的条目：当前这一级的直接子项
+    var checkedNodes: [Node] { current?.children.filter { checked.contains($0.path) } ?? [] }
+    var checkedBytes: Int64 { checkedNodes.reduce(0) { $0 + $1.sizeBytes } }
+
+    private func refreshRows() {
+        guard let node = current else {
+            rows = []
+            kinds = []
+            return
+        }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var items = node.children
+        if let kindFilter { items = items.filter { $0.kind == kindFilter } }
+        if !needle.isEmpty { items = items.filter { $0.displayName.localizedStandardContains(needle) } }
+        rows = Self.sorted(items, by: sort)
+        kinds = LensKind.allCases.filter { kind in node.children.contains { $0.kind == kind } }
+    }
+
+    /// 清单的排序。同样大的按名称排，免得每次扫完顺序跳动
+    static func sorted(_ items: [Node], by sort: Sort) -> [Node] {
+        switch sort {
+        case .size:
+            return items.sorted {
+                $0.sizeBytes != $1.sizeBytes
+                    ? $0.sizeBytes > $1.sizeBytes
+                    : $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+            }
+        case .name:
+            return items.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        }
+    }
+
+    func toggleChecked(_ node: Node) {
+        guard node.isCheckable else { return }
+        if checked.contains(node.path) { checked.remove(node.path) } else { checked.insert(node.path) }
+    }
+
+    /// 表头的全选框：筛出来的行全勾上，已经全勾上了就全取消
+    func toggleAllChecked() {
+        let paths = Set(checkableRows.map(\.path))
+        checked = allRowsChecked ? checked.subtracting(paths) : checked.union(paths)
+    }
+
+    func clearChecked() {
+        checked = []
+    }
+
+    /// 拷贝路径（多条时一行一条）
+    func copyPaths(_ nodes: [Node]) {
+        let paths = nodes.map(\.path).joined(separator: "\n")
+        guard !paths.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(paths, forType: .string)
+        notify(nodes.count == 1 ? "已拷贝路径" : "已拷贝 \(nodes.count) 条路径", kind: .success)
+    }
+
+    /// 环形图上点了一个扇区：文件夹进入，文件在清单里定位
+    func activate(_ node: Node) {
+        guard node.isEnterable else { return }
+        if node.isDirectory {
+            drill(into: node)
+        } else {
+            locate(node)
+        }
+    }
+
+    /// 定位一个文件所在的行：它就在当前这级，直接高亮；在更深层，先进入它所在的那一级
+    func locate(_ node: Node) {
+        guard node.isEnterable, let level = current else { return }
+        // 搜索 / 类型筛选可能正把它挡着：先撤掉
+        query = ""
+        kindFilter = nil
+        if level.children.contains(where: { $0.path == node.path }) {
+            flash(node.path)
+            return
+        }
+        let parentPath = (node.path as NSString).deletingLastPathComponent
+        if let parent = Self.descendant(at: parentPath, in: level) {
+            drill(into: parent)
+            flash(node.path)
+        }
+    }
+
+    private func flash(_ path: String) {
+        withAnimation(DS.Motion.standard) { highlight = path }
+        highlightTask?.cancel()
+        highlightTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard let self, !Task.isCancelled else { return }
+            self.highlight = nil
+        }
+    }
+
+    private static func descendant(at path: String, in node: Node) -> Node? {
+        for child in node.children {
+            if child.path == path { return child }
+            if path.hasPrefix(child.path + "/"), let found = descendant(at: path, in: child) { return found }
+        }
+        return nil
+    }
+
+    // MARK: 移除
+
+    /// 移到废纸篓（能找回，单个文件不另加确认——确认只留给多个条目 / 文件夹 / 永久删除）。
     /// 树只在东西确实移走之后才改，移不动的原样留着
-    func trash(_ node: Node) {
-        guard node.isEnterable, !isTrashing else { return }
-        let url = node.url
+    func trash(_ node: Node) { remove([node], how: .trash) }
+
+    func trash(_ nodes: [Node]) { remove(nodes, how: .trash) }
+
+    /// 永久删除（界面必须先确认）
+    func deletePermanently(_ nodes: [Node]) { remove(nodes, how: .permanent) }
+
+    /// 把一批条目移走 / 删掉。只收当前这一级的直接子项——面包屑里的祖先、聚合块、
+    /// 别的层的节点、系统目录都拦下
+    private func remove(_ nodes: [Node], how: Removal) {
+        guard !isTrashing, let level = current else { return }
+        let wanted = Set(nodes.map(\.path))
+        let targets = level.children.filter { wanted.contains($0.path) && $0.isCheckable }
+        guard !targets.isEmpty else {
+            notify("只能处理当前这一级里的条目", kind: .warning)
+            return
+        }
+        let levelPath = level.path
+        let urls = targets.map(\.url)
         isTrashing = true
         Task { @MainActor in
-            let outcome = await TrashRecycler.recycle([url])
+            let removedPaths: Set<String>
+            switch how {
+            case .trash:
+                removedPaths = Set((await TrashRecycler.recycle(urls)).recycled.map(\.path))
+            case .permanent:
+                removedPaths = await Task.detached(priority: .userInitiated) { PermanentDeleter.delete(urls) }.value
+            }
             isTrashing = false
-            guard outcome.recycled.contains(where: { $0.path == url.path }) else {
-                notify("没能移到废纸篓：可能没有权限，或正在使用", kind: .warning)
-                return
+            let removed = targets.filter { removedPaths.contains($0.path) }
+            if !removed.isEmpty, let latest = current {
+                // 等待期间用户可能已经换了地方：还在这一级就改这一级；已经回到上面的某一级，
+                // 就改它手里拿着的那份旧副本（回去看到的才是移走之后的样子）
+                if latest.path == levelPath {
+                    commit(Self.removing(removedPaths, from: latest))
+                } else if let stale = Self.descendant(at: levelPath, in: latest) {
+                    commit(latest.replacing(descendant: Self.removing(removedPaths, from: stale)))
+                }
             }
-            // 等待期间用户可能已经换到别的一级：那一层没有这一项就什么都不动
-            if let level = current, let index = level.children.firstIndex(where: { $0.path == node.path }) {
-                var updated = level
-                let removed = updated.children.remove(at: index)
-                updated.sizeBytes = max(0, updated.sizeBytes - removed.sizeBytes)
-                updated.isPartial = updated.children.contains { $0.isPartial }
-                commit(updated)
+            if !removedPaths.isEmpty {
+                checkedByLevel[levelPath]?.subtract(removedPaths)
+                if current?.path == levelPath { checked.subtract(removedPaths) }
             }
-            notify("已移到废纸篓：\(node.displayName)（\(node.sizeText)）", kind: .success)
+            notify(
+                Self.removalFeedback(
+                    how: how, removed: removed.map(\.displayName), removedBytes: removed.reduce(0) { $0 + $1.sizeBytes },
+                    failed: targets.count - removed.count
+                ),
+                kind: removed.isEmpty ? .warning : .success
+            )
         }
+    }
+
+    private static func removing(_ paths: Set<String>, from level: Node) -> Node {
+        var updated = level
+        let removed = updated.children.filter { paths.contains($0.path) }
+        updated.children.removeAll { paths.contains($0.path) }
+        updated.sizeBytes = max(0, updated.sizeBytes - removed.reduce(0) { $0 + $1.sizeBytes })
+        updated.isPartial = updated.children.contains { $0.isPartial }
+        return updated
+    }
+
+    nonisolated static func removalFeedback(how: Removal, removed: [String], removedBytes: Int64, failed: Int) -> String {
+        let verb = how == .trash ? "已移到废纸篓" : "已永久删除"
+        let noun = how == .trash ? "移到废纸篓" : "删除"
+        if removed.isEmpty {
+            return failed == 1 ? "没能\(noun)：可能没有权限，或正在使用" : "\(failed) 项没能\(noun)：可能没有权限，或正在使用"
+        }
+        var text = removed.count == 1
+            ? "\(verb)：\(removed[0])（\(formatLensBytes(removedBytes))）"
+            : "\(verb) \(removed.count) 项（\(formatLensBytes(removedBytes))）"
+        if failed > 0 { text += "，另有 \(failed) 项没能\(noun)" }
+        return text
     }
 
     private func notify(_ text: String, kind: ToastKind) {
@@ -880,911 +1111,5 @@ final class LensViewModel: ObservableObject {
     deinit {
         activeScanner?.cancel()
         pausedScanner?.cancel()
-    }
-}
-
-// MARK: - 页面
-
-/// 磁盘可视化页：工具条（面包屑 + 动作）+ 树图卡片 + 状态条（读数 / 图例）。
-///
-/// 交互：点方块——文件是选中（工具条出「移到废纸篓」），文件夹是进入；
-/// 按住 ⌥ 点文件夹才是选中它（整个文件夹送废纸篓不该是点一下就发生的事）。
-/// 清理入口只有工具栏按钮，树图上没有 contextMenu
-struct SpaceLensView: View {
-    @ObservedObject var router: CleanWindowRouter
-    @StateObject private var viewModel = LensViewModel()
-    /// 选中的方块（按路径记：树刷新之后还能对上）
-    @State private var selectedPath: String?
-    @State private var hoveredPath: String?
-    /// 慢扫描才转圈：0.25 秒内扫完的不闪一下转圈
-    @State private var spinnerVisible = false
-    @State private var spinnerTask: Task<Void, Never>?
-    @Environment(\.dsExpressive) private var expressive
-
-    private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-    }
-
-    var body: some View {
-        VStack(spacing: DS.Space.s3) {
-            toolbar
-            mapCard
-            statusBar
-        }
-        .padding(.top, DS.Space.s2)
-        .padding(.bottom, DS.Space.s3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // 进入这一页才开始扫（否则一开窗就扫整个家目录）。这一页和别的页一样常驻在
-        // ZStack 里靠透明度切换，onAppear 在开窗时就会触发，所以挂在页切换上
-        .onChange(of: router.page, initial: true) { _, page in
-            if page == .spaceLens {
-                startScanIfNeeded()
-            } else {
-                viewModel.suspendScan()
-            }
-        }
-        // 已经停在这一页时再从大文件行跳过来：页不变，靠请求变化接住
-        .onChange(of: router.lensRequest) { _, _ in startScanIfNeeded() }
-        .onChange(of: viewModel.phase) { _, phase in
-            guard case .scanning = phase else {
-                spinnerTask?.cancel()
-                spinnerVisible = false
-                return
-            }
-            spinnerTask?.cancel()
-            spinnerTask = Task {
-                try? await Task.sleep(for: .seconds(0.25))
-                if !Task.isCancelled { spinnerVisible = true }
-            }
-        }
-    }
-
-    private var isScanning: Bool { viewModel.isScanning }
-
-    /// 页切换与定位请求共用一个入口：切页 + 定位在同一次更新里到达时，
-    /// 第一个处理器消费掉请求并开扫，第二个看到正在扫描，什么也不做
-    private func startScanIfNeeded() {
-        guard router.page == .spaceLens else { return }
-        if let request = router.lensRequest {
-            router.lensRequest = nil
-            viewModel.scan(directory: request.url)
-        } else if case .idle = viewModel.phase {
-            viewModel.scan(directory: FileManager.default.homeDirectoryForCurrentUser)
-        }
-    }
-
-    // MARK: 工具条
-
-    private var toolbar: some View {
-        HStack(spacing: DS.Space.s2) {
-            backButton
-            pathBar
-            Spacer(minLength: DS.Space.s2)
-            // 窗口窄的时候动作按钮不让位，让路径去截断
-            if let node = selectedNode {
-                selectionActions(node)
-                    .layoutPriority(1)
-            }
-            revealCurrentButton
-            CareActionButton("选择目录…", systemImage: "folder", tint: .neutral, enabled: !isScanning) {
-                chooseDirectory()
-            }
-            .layoutPriority(1)
-            CareActionButton("重新扫描", systemImage: "arrow.clockwise", enabled: !isScanning) {
-                viewModel.continueScan()
-            }
-            .layoutPriority(1)
-        }
-        .animation(expressive ? DS.Motion.quick : nil, value: selectedPath)
-    }
-
-    /// 当前文件夹在 Finder 里显示——没选中方块时，这是去 Finder 的唯一一条路
-    ///（「其余」里太小的条目、长尾都靠它兜底）
-    private var revealCurrentButton: some View {
-        Button {
-            if let current = viewModel.current {
-                NSWorkspace.shared.activateFileViewerSelecting([current.url])
-            }
-        } label: {
-            Image(systemName: "magnifyingglass.circle")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(CMM.accent)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(CMM.pill))
-                .contentShape(Circle())
-        }
-        .buttonStyle(DSPressButtonStyle())
-        .help("在 Finder 中显示当前文件夹")
-        .accessibilityLabel("在 Finder 中显示当前文件夹")
-        .layoutPriority(1)
-    }
-
-    private var backButton: some View {
-        Button {
-            selectedPath = nil
-            viewModel.goBack()
-        } label: {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(viewModel.breadcrumbs.isEmpty && !viewModel.showsRemainder ? CMM.textDim : CMM.accent)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(CMM.pill))
-                .contentShape(Circle())
-        }
-        .buttonStyle(DSPressButtonStyle())
-        .disabled(viewModel.breadcrumbs.isEmpty && !viewModel.showsRemainder)
-        .help("返回上一级")
-        .accessibilityLabel("返回上一级")
-    }
-
-    /// 面包屑。路径最多亮出三级（根 + 最近两级），再往中间的收进「⋯」菜单——
-    /// 文字先于布局被截断，靠「放不下再换一版」的写法实际永远走不到第二版
-    @ViewBuilder
-    private var pathBar: some View {
-        if let current = viewModel.current {
-            // 看「其余 N 项」时，当前目录退成可以点的一级
-            let ancestors = viewModel.showsRemainder ? viewModel.breadcrumbs + [current] : viewModel.breadcrumbs
-            let steps = Array(ancestors.enumerated())
-            // 下标是原数组里的位置（goBack 用它）
-            let shown = ancestors.count > 3
-                ? [steps[0]] + Array(steps.suffix(2))
-                : steps
-            let omitted = ancestors.count > 3 ? Array(steps.dropFirst().dropLast(2)) : []
-
-            HStack(spacing: 2) {
-                ForEach(shown, id: \.offset) { index, node in
-                    if index == ancestors.count - 2, !omitted.isEmpty {
-                        omittedMenu(omitted)
-                        crumbSeparator
-                    }
-                    PathCrumb(node: node) { viewModel.goBack(to: index) }
-                    crumbSeparator
-                }
-                if viewModel.showsRemainder {
-                    levelTitle("其余 \(viewModel.remainder.count) 项")
-                } else {
-                    currentCrumb(current)
-                }
-            }
-        }
-    }
-
-    /// 被收起来的中间几级
-    private func omittedMenu(_ steps: [(offset: Int, element: LensViewModel.Node)]) -> some View {
-        Menu {
-            ForEach(steps, id: \.offset) { index, node in
-                Button(node.displayName) { viewModel.goBack(to: index) }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(CMM.textSub)
-                .frame(width: 22, height: 20)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("中间的 \(steps.count) 级")
-    }
-
-    private var crumbSeparator: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(CMM.textDim)
-            .accessibilityHidden(true)
-    }
-
-    private func currentCrumb(_ node: LensViewModel.Node) -> some View {
-        HStack(spacing: 5) {
-            if isHome(node) {
-                Image(systemName: "house.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(CMM.accent)
-                    .accessibilityHidden(true)
-            }
-            levelTitle(node.displayName)
-        }
-    }
-
-    /// 当前这一级的名字。窗口窄的时候它先让位（动作按钮不让）
-    private func levelTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: 260, alignment: .leading)
-    }
-
-    private func isHome(_ node: LensViewModel.Node) -> Bool {
-        node.path == FileManager.default.homeDirectoryForCurrentUser.path
-    }
-
-    @ViewBuilder
-    private func selectionActions(_ node: LensViewModel.Node) -> some View {
-        if node.isExpanded {
-            CareActionButton("进入", systemImage: "chevron.right") {
-                selectedPath = nil
-                viewModel.drill(into: node)
-            }
-        }
-        CareActionButton("在 Finder 中显示", systemImage: "magnifyingglass", tint: .neutral) {
-            NSWorkspace.shared.activateFileViewerSelecting([node.url])
-        }
-        CareActionButton("移到废纸篓", systemImage: "trash", tint: .danger, enabled: !viewModel.isTrashing) {
-            selectedPath = nil
-            viewModel.trash(node)
-        }
-    }
-
-    // MARK: 树图卡片
-
-    private var mapCard: some View {
-        ZStack {
-            cardShape.fill(CMM.card)
-            mapContent
-        }
-        .overlay { cardShape.strokeBorder(CMM.cardBorder, lineWidth: 1) }
-        .overlay(alignment: .bottom) {
-            if let message = viewModel.feedback {
-                DSToast(text: message.text, kind: message.kind)
-                    .padding(.bottom, DS.Space.s3)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-        }
-        .clipShape(cardShape)
-    }
-
-    @ViewBuilder
-    private var mapContent: some View {
-        let node = viewModel.current
-        switch viewModel.phase {
-        case .idle:
-            placeholderView(
-                symbol: "chart.pie", title: "选择一个目录开始",
-                description: "方块按大小画、按内容着色，点击文件夹逐层看下去"
-            )
-        case .scanning(let name):
-            if let node, node.isExpanded {
-                // 重扫 / 续扫：旧图先留着（压暗、不可点），顶上一条进度
-                treemap(node)
-                    .opacity(0.5)
-                    .overlay(alignment: .top) { scanningBanner(name) }
-            } else if spinnerVisible {
-                scanningView(name)
-            }
-        case .done:
-            if let node {
-                if node.children.isEmpty {
-                    if node.isUnreadable {
-                        placeholderView(
-                            symbol: "lock.fill", title: "无法读取这个目录",
-                            description: "iMac 没有访问权限，可在 系统设置 → 隐私与安全性 → 完全磁盘访问 中开启"
-                        )
-                    } else if !node.isExpanded, node.isPartial {
-                        interruptedView
-                    } else {
-                        placeholderView(symbol: "tray", title: "空目录", description: "这里没有占空间的内容")
-                    }
-                } else {
-                    treemap(node)
-                }
-            }
-        }
-    }
-
-    private func treemap(_ node: LensViewModel.Node) -> some View {
-        TreemapView(
-            blocks: viewModel.visible,
-            levelBytes: viewModel.visibleBytes,
-            revision: viewModel.revision,
-            selectedPath: selectedPath,
-            hoveredPath: hoveredPath,
-            interactive: !isScanning,
-            onTap: { hit in
-                if hit.path.isEmpty {
-                    // 聚合块：进去看被收起来的这一批
-                    selectedPath = nil
-                    viewModel.showRemainder()
-                } else if hit.isDirectory {
-                    // 整个文件夹送废纸篓不该是点一下就发生的事：⌥ 点按才是选中它
-                    if NSEvent.modifierFlags.contains(.option) {
-                        selectedPath = hit.path
-                    } else {
-                        selectedPath = nil
-                        viewModel.drill(into: hit)
-                    }
-                } else {
-                    selectedPath = hit.path
-                }
-            },
-            onHover: { hoveredPath = $0?.path }
-        )
-        .padding(DS.Space.s2)
-    }
-
-    private func scanningView(_ name: String) -> some View {
-        VStack(spacing: DS.Space.s3) {
-            ProgressView()
-                .controlSize(.large)
-                .tint(CMM.accent)
-            Text("正在扫描「\(name)」…")
-                .font(.system(size: 14, weight: .semibold))
-            Text(progressText)
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(CMM.textSub)
-        }
-        .padding(DS.Space.s4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func scanningBanner(_ name: String) -> some View {
-        HStack(spacing: DS.Space.s2) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(CMM.accent)
-            Text("正在重新扫描「\(name)」… \(progressText)")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Capsule().fill(CMM.cardHover))
-        .overlay { Capsule().strokeBorder(CMM.cardBorder, lineWidth: 1) }
-        .padding(.top, DS.Space.s3)
-    }
-
-    private var progressText: String {
-        "已查看 \(viewModel.progress.files.formatted()) 个文件 · \(formatLensBytes(viewModel.progress.bytes)) · 最多 \(Int(LensViewModel.effectiveBudget)) 秒"
-    }
-
-    private var interruptedView: some View {
-        VStack(spacing: DS.Space.s3) {
-            Image(systemName: "clock.badge.exclamationmark")
-                .font(.system(size: 28))
-                .foregroundStyle(CMM.orange)
-                .accessibilityHidden(true)
-            Text("扫描被中断，还没量到内容")
-                .font(.system(size: 14, weight: .semibold))
-            CareActionButton("重新扫描", systemImage: "arrow.clockwise", size: .regular) {
-                viewModel.continueScan()
-            }
-        }
-        .padding(DS.Space.s4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func placeholderView(symbol: String, title: String, description: String) -> some View {
-        VStack(spacing: DS.Space.s2) {
-            Image(systemName: symbol)
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(CMM.textDim)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-            Text(description)
-                .font(.system(size: 12))
-                .foregroundStyle(CMM.textSub)
-        }
-        .multilineTextAlignment(.center)
-        .padding(DS.Space.s4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: 状态条
-
-    private var statusBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DS.Space.s3) {
-                statusDetail
-                Spacer(minLength: DS.Space.s2)
-                legend
-            }
-            VStack(alignment: .leading, spacing: DS.Space.s1) {
-                statusDetail
-                legend
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// 悬停的优先，其次是选中的，都没有就读这一级的合计
-    @ViewBuilder
-    private var statusDetail: some View {
-        if let node = highlightedNode {
-            HStack(spacing: 6) {
-                LensSwatch(kind: node.kind, unknown: node.isUnsized)
-                Text(node.displayName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 280, alignment: .leading)
-                Text(node.detailText(levelBytes: viewModel.visibleBytes))
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(CMM.textSub)
-                if hoveredPath != nil {
-                    Text(hoverHint(node))
-                        .font(.system(size: 11))
-                        .foregroundStyle(CMM.textDim)
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-        } else if let node = viewModel.current, case .done = viewModel.phase {
-            levelSummary(node)
-        }
-    }
-
-    private func hoverHint(_ node: LensViewModel.Node) -> String {
-        if !node.isEnterable { return "点击查看这一批" }
-        if node.isDirectory { return node.isExpanded ? "点击进入" : "点击展开" }
-        return "点击选中"
-    }
-
-    private var highlightedNode: LensViewModel.Node? {
-        let path = hoveredPath ?? selectedPath
-        return path.flatMap { target in viewModel.visible.first { $0.path == target } }
-    }
-
-    private var selectedNode: LensViewModel.Node? {
-        selectedPath.flatMap { target in viewModel.visible.first { $0.path == target } }
-    }
-
-    @ViewBuilder
-    private func levelSummary(_ node: LensViewModel.Node) -> some View {
-        if viewModel.showsRemainder {
-            HStack(spacing: 6) {
-                Text("其余 \(viewModel.remainder.count) 项")
-                    .font(.system(size: 12, weight: .semibold))
-                Text("· 共 \(formatLensBytes(viewModel.visibleBytes))")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(CMM.textSub)
-                if viewModel.hiddenCount > 0 {
-                    Text("· 另有 \(viewModel.hiddenCount) 项太小没画出，可用「在 Finder 中显示」查看")
-                        .font(.system(size: 11))
-                        .foregroundStyle(CMM.textDim)
-                        .lineLimit(1)
-                }
-            }
-        } else {
-            levelSummaryBody(node)
-        }
-    }
-
-    private func levelSummaryBody(_ node: LensViewModel.Node) -> some View {
-        HStack(spacing: DS.Space.s2) {
-            Text("合计")
-                .font(.system(size: 12))
-                .foregroundStyle(CMM.textSub)
-            Text(node.sizeText)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-            Text("· \(viewModel.stats.count) 项")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(CMM.textSub)
-
-            if viewModel.stats.partial > 0 {
-                Image(systemName: "clock.badge.exclamationmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(CMM.orange)
-                    .accessibilityHidden(true)
-                Text(incompleteText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(CMM.orange)
-                    .lineLimit(1)
-                CareActionButton("继续扫描", systemImage: "arrow.clockwise") {
-                    viewModel.continueScan()
-                }
-                .fixedSize()
-                if viewModel.stats.unreadable > 0 {
-                    CareActionButton("去开启", tint: .neutral) {
-                        if let url = PermissionManager.fullDiskAccessSettingsURL {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .fixedSize()
-                }
-            } else {
-                Text("点击文件夹进入 · 按住 ⌥ 点按可选中文件夹")
-                    .font(.system(size: 11))
-                    .foregroundStyle(CMM.textDim)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private var incompleteText: String {
-        let partial = viewModel.stats.partial
-        let unreadable = viewModel.stats.unreadable
-        if unreadable > 0 {
-            return "\(partial) 项没量完，其中 \(unreadable) 项没有读取权限"
-        }
-        return "\(partial) 项没量完（扫描到 \(Int(LensViewModel.effectiveBudget)) 秒时限）"
-    }
-
-    private var legend: some View {
-        HStack(spacing: DS.Space.s2) {
-            ForEach(LensKind.allCases, id: \.self) { kind in
-                if viewModel.visible.contains(where: { $0.kind == kind }) {
-                    HStack(spacing: 4) {
-                        LensSwatch(kind: kind)
-                        Text(kind.title)
-                            .font(.system(size: 11))
-                            .foregroundStyle(CMM.textSub)
-                            .fixedSize()
-                    }
-                    .help("文件夹都是模块紫；文件按类型着色")
-                }
-            }
-        }
-    }
-
-    // MARK: 杂项
-
-    private func chooseDirectory() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        selectedPath = nil
-        viewModel.scan(directory: url)
-    }
-}
-
-/// 面包屑里可以点的一级
-private struct PathCrumb: View {
-    let node: LensViewModel.Node
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(node.displayName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(hover ? CMM.accent : CMM.textSub)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 150, alignment: .leading)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(hover ? CMM.pillHover : .clear))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .accessibilityLabel("回到 \(node.displayName)")
-    }
-}
-
-/// 图例 / 读数前的色块
-private struct LensSwatch: View {
-    let kind: LensKind
-    /// 没量到的目录在图上是斜纹格，不是类型色
-    var unknown = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-            .fill(unknown ? CMM.trackStrong : kind.color)
-            .frame(width: 9, height: 9)
-            .accessibilityHidden(true)
-    }
-}
-
-// MARK: - 矩形树图
-
-/// 矩形树图（squarified treemap，Canvas 渲染）：方块面积 = 大小，
-/// 颜色 = 内容类型，悬停提亮、选中有白边
-struct TreemapView: View {
-    /// 这一级要画的方块（已按大小取前若干、其余聚合）
-    let blocks: [LensViewModel.Node]
-    /// 这一级的合计大小：算「占本级百分比」用
-    let levelBytes: Int64
-    /// 当前这一级的内容版本（见 LensViewModel.revision）
-    let revision: Int
-    var selectedPath: String?
-    var hoveredPath: String?
-    var interactive = true
-    let onTap: (LensViewModel.Node) -> Void
-    let onHover: (LensViewModel.Node?) -> Void
-
-    struct Placed {
-        let node: LensViewModel.Node
-        let rect: CGRect
-        /// 排布时就截好的名字：不等到每帧绘制再去量
-        let label: String
-        let detail: String
-        /// 聚合块「其余 N 项」：通常只有一小条宽，名字拆成上下两行
-        var isAggregate = false
-    }
-
-    struct TreemapItem {
-        let node: LensViewModel.Node
-        let area: Double
-    }
-
-    /// 排布只在这些输入变了时才重做（悬停 / 选中每帧都会重画，不能每次重排）
-    private final class LayoutCache {
-        var revision = -1
-        var size = CGSize.zero
-        var placed: [Placed] = []
-    }
-    @State private var cache = LayoutCache()
-
-    private static let nameFont = Font.system(size: 10, weight: .semibold)
-    /// 聚合块里的字
-    private static let aggregateFont = Font.system(size: 9, weight: .semibold)
-    private static let detailFont = Font.system(size: 9)
-
-    var body: some View {
-        GeometryReader { geometry in
-            Canvas { context, _ in
-                for item in placed(in: geometry.size) { draw(item, in: &context) }
-            }
-            // 排布在画布回调里按需做，不挂 onAppear：那一拍在有些宿主里不来
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                guard interactive else { return }
-                switch phase {
-                case .active(let point): onHover(hit(at: point))
-                case .ended: onHover(nil)
-                }
-            }
-            .onTapGesture(coordinateSpace: .local) { point in
-                guard interactive, let node = hit(at: point) else { return }
-                onTap(node)
-            }
-        }
-        // 指到方块上是手型；空隙与不可点的时候是普通的箭头
-        .pointerStyle(interactive && hoveredPath != nil ? .link : .default)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("磁盘占用图")
-        .accessibilityValue("\(blocks.count) 块，合计 \(formatLensBytes(levelBytes))")
-    }
-
-    // MARK: 排布
-
-    private func placed(in size: CGSize) -> [Placed] {
-        guard size.width > 10, size.height > 10 else { return [] }
-        if cache.revision != revision || cache.size != size {
-            cache.revision = revision
-            cache.size = size
-            cache.placed = Self.layout(blocks, levelBytes: levelBytes, in: CGRect(origin: .zero, size: size))
-        }
-        return cache.placed
-    }
-
-    private func hit(at point: CGPoint) -> LensViewModel.Node? {
-        placed(in: cache.size).last { $0.rect.contains(point) }?.node
-    }
-
-    static func layout(
-        _ blocks: [LensViewModel.Node], levelBytes: Int64, in rect: CGRect
-    ) -> [Placed] {
-        let unknown = blocks.filter { $0.sizeBytes <= 0 }
-        let sized = blocks.filter { $0.sizeBytes > 0 }
-        var result: [Placed] = []
-        var mapRect = rect
-
-        // 大小未知 / 读不了的目录排不进比例（按名义面积排会成一条点不到的细缝）。
-        // 给它们在右边留一列方格，每一格都点得到
-        let gap: CGFloat = 6
-        if !unknown.isEmpty, rect.width > 220, rect.height > 100 {
-            let slot = min(76, max(28, ((rect.height + gap) / CGFloat(unknown.count)).rounded(.down) - gap))
-            mapRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width - slot - gap, height: rect.height)
-            for (index, node) in unknown.enumerated() {
-                let frame = CGRect(
-                    x: rect.maxX - slot,
-                    y: min(rect.minY + CGFloat(index) * (slot + gap), rect.maxY - slot),
-                    width: slot, height: slot
-                )
-                result.append(place(node, in: frame, levelBytes: levelBytes))
-            }
-        }
-        let items = sized.map { TreemapItem(node: $0, area: Double($0.sizeBytes)) }
-        result += squarify(items, in: mapRect).map { place($0.node, in: $0.rect, levelBytes: levelBytes) }
-        return result
-    }
-
-    private static func place(_ node: LensViewModel.Node, in frame: CGRect, levelBytes: Int64) -> Placed {
-        let aggregate = node.path.isEmpty
-        return Placed(
-            node: node, rect: frame,
-            label: fittingLabel(node.displayName, width: frame.width),
-            // 聚合块的第二行是「83 项」，不是大小（放不下；大小看悬停读数）。
-            // 普通方块的读数放不下就只留大小，再放不下就不画——溢出会被后画的邻块盖掉半截
-            detail: aggregate
-                ? String(node.name.dropFirst(3))
-                : fittedDetail(node.detailText(levelBytes: levelBytes), fallback: node.sizeText, width: frame.width),
-            isAggregate: aggregate
-        )
-    }
-
-    /// 排布时就量好第二行读数放不放得下
-    private static func fittedDetail(_ text: String, fallback: String, width: CGFloat) -> String {
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9)]
-        let available = width - 12
-        if text.size(withAttributes: attributes).width <= available { return text }
-        if fallback.size(withAttributes: attributes).width <= available { return fallback }
-        return ""
-    }
-
-    /// squarified treemap（Bruls / Dijk / van Wijk / van Oostrum，2000）：每一行沿
-    /// 剩余矩形的短边排，往行里加下一项，只要行内最差的长宽比不变差就继续加，
-    /// 否则这一行定稿。条目必须从大到小传入。
-    ///
-    /// 旧实现打分时把每一项的另一条边也算成了「和行长成比例」，分数只取决于
-    /// 各项的占比——加一项分数必降，于是所有子项被塞进同一行，画出来是一摞
-    /// 整宽的横条（这台机器上长宽比到 118:1）
-    static func squarify(_ items: [TreemapItem], in rect: CGRect) -> [(node: LensViewModel.Node, rect: CGRect)] {
-        guard !items.isEmpty, rect.width > 0, rect.height > 0 else { return [] }
-        let sum = items.reduce(0) { $0 + $1.area }
-        guard sum > 0 else { return [] }
-        let scale = Double(rect.width * rect.height) / sum
-
-        var pending = items.map { (node: $0.node, area: $0.area * scale) }
-        var bounds = rect
-        var row: [(node: LensViewModel.Node, area: Double)] = []
-        var result: [(node: LensViewModel.Node, rect: CGRect)] = []
-
-        /// 这一行排进短边为 side 的矩形后，最差的长宽比（越接近 1 越方正）
-        func worst(_ row: [(node: LensViewModel.Node, area: Double)], side: Double) -> Double {
-            let total = row.reduce(0) { $0 + $1.area }
-            guard total > 0, side > 0 else { return .infinity }
-            let largest = row.map(\.area).max() ?? 0
-            let smallest = row.map(\.area).min() ?? 0
-            return max(side * side * largest / (total * total), total * total / (side * side * smallest))
-        }
-        func placeRow() {
-            guard !row.isEmpty, bounds.width > 0, bounds.height > 0 else {
-                row = []
-                return
-            }
-            let total = row.reduce(0) { $0 + $1.area }
-            if bounds.width >= bounds.height {
-                // 竖条：贴着左边排满高
-                let width = total / Double(bounds.height)
-                var y = bounds.minY
-                for item in row {
-                    let height = item.area / width
-                    result.append((item.node, CGRect(x: bounds.minX, y: y, width: width, height: height)))
-                    y += height
-                }
-                bounds = CGRect(
-                    x: bounds.minX + width, y: bounds.minY, width: bounds.width - width, height: bounds.height
-                )
-            } else {
-                // 横条：贴着上边排满宽
-                let height = total / Double(bounds.width)
-                var x = bounds.minX
-                for item in row {
-                    let width = item.area / height
-                    result.append((item.node, CGRect(x: x, y: bounds.minY, width: width, height: height)))
-                    x += width
-                }
-                bounds = CGRect(
-                    x: bounds.minX, y: bounds.minY + height, width: bounds.width, height: bounds.height - height
-                )
-            }
-            row = []
-        }
-
-        while !pending.isEmpty {
-            // 剩下的角落连一条边都放不下了：余下的全塞进去（都是看不见的小块）
-            guard min(bounds.width, bounds.height) > 0.5 else { break }
-            let side = Double(min(bounds.width, bounds.height))
-            let next = pending.removeFirst()
-            if row.isEmpty || worst(row + [next], side: side) <= worst(row, side: side) {
-                row.append(next)
-            } else {
-                placeRow()
-                row = [next]
-            }
-        }
-        placeRow()
-        for item in pending { result.append((item.node, bounds)) }
-        return result
-    }
-
-    /// 截到放得进方块宽度为止。用 AppKit 的同一套字体量，和 Canvas 里画出来的一致
-    static func fittingLabel(_ name: String, width: CGFloat) -> String {
-        let available = width - 12
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .semibold)]
-        guard available > 14, name.size(withAttributes: attributes).width > available else { return name }
-        var low = 1
-        var high = name.count
-        while low < high {
-            let mid = (low + high + 1) / 2
-            if (String(name.prefix(mid)) + "…").size(withAttributes: attributes).width <= available {
-                low = mid
-            } else {
-                high = mid - 1
-            }
-        }
-        return String(name.prefix(max(low, 1))) + "…"
-    }
-
-    // MARK: 绘制
-
-    /// 方块里的白圈（悬停 / 选中）。贴着边画会和外缝的纸色连成一片，所以往里收一圈
-    private static func ring(_ rect: CGRect, inset: CGFloat) -> Path {
-        let inset = min(inset, min(rect.width, rect.height) / 4)
-        return Path(roundedRect: rect.insetBy(dx: inset, dy: inset), cornerRadius: 4, style: .continuous)
-    }
-
-    private func draw(_ item: Placed, in context: inout GraphicsContext) {
-        let node = item.node
-        let rect = item.rect
-        guard rect.width > 1.5, rect.height > 1.5 else { return }
-        let tiny = rect.width < 9 || rect.height < 9
-        let inner = rect.insetBy(dx: tiny ? 0.5 : 1, dy: tiny ? 0.5 : 1)
-        let path = Path(roundedRect: inner, cornerRadius: tiny ? 1.5 : 5, style: .continuous)
-
-        if node.isUnsized || node.isUnreadable {
-            // 大小未知 / 读不了：中性底 + 斜纹，和量过的方块一眼分得开
-            context.fill(path, with: .color(CMM.trackStrong))
-            context.drawLayer { layer in
-                layer.clip(to: path)
-                var stripes = Path()
-                var x = inner.minX - inner.height
-                while x < inner.maxX {
-                    stripes.move(to: CGPoint(x: x, y: inner.maxY))
-                    stripes.addLine(to: CGPoint(x: x + inner.height, y: inner.minY))
-                    x += 6
-                }
-                layer.stroke(stripes, with: .color(CMM.pillHover), lineWidth: 1)
-            }
-        } else {
-            context.fill(path, with: .color(node.kind.color))
-            // 顶部受光：和主题的纸片同一个方向
-            context.fill(
-                path,
-                with: .linearGradient(
-                    Gradient(colors: [.white.opacity(0.14), .white.opacity(0)]),
-                    startPoint: CGPoint(x: inner.minX, y: inner.minY),
-                    endPoint: CGPoint(x: inner.minX, y: inner.midY)
-                )
-            )
-        }
-
-        if hoveredPath == node.path {
-            context.fill(path, with: .color(.white.opacity(0.1)))
-            context.stroke(Self.ring(rect, inset: 2), with: .color(.white.opacity(0.9)), lineWidth: 1.5)
-        }
-        if selectedPath == node.path {
-            context.stroke(Self.ring(rect, inset: 3), with: .color(.white), lineWidth: 2)
-        }
-
-        if tiny { return }
-        let origin = CGPoint(x: inner.minX + 6, y: inner.minY + 6)
-
-        if item.isAggregate {
-            // 「其余」/「83 项」上下两行：聚合块通常只有一小条宽，一行放不下。
-            // 它是中性底，所以用墨色字
-            let ink: Color = CMM.textSub
-            if rect.width > 40, rect.height > 16 {
-                context.draw(Text("其余").font(Self.aggregateFont).foregroundColor(ink), at: origin, anchor: .topLeading)
-            }
-            if rect.width > 40, rect.height > 30 {
-                context.draw(
-                    Text(item.detail).font(Self.aggregateFont).foregroundColor(ink),
-                    at: CGPoint(x: origin.x, y: origin.y + 13), anchor: .topLeading
-                )
-            }
-            return
-        }
-
-        // 字色：量过的方块是白字；未知的方块是中性底，用墨色
-        let ink: Color = (node.isUnsized || node.isUnreadable) ? CMM.textSub : .white
-        if rect.width > 44, rect.height > 16 {
-            context.draw(Text(item.label).font(Self.nameFont).foregroundColor(ink), at: origin, anchor: .topLeading)
-        }
-        // 第二行：够高、且排布时量过放得下才画。靠字号区分，不叠透明度
-        //（叠了小字对比度掉到 3:1 以下）
-        if rect.height > 32, !item.detail.isEmpty {
-            context.draw(
-                Text(item.detail).font(Self.detailFont).foregroundColor(ink),
-                at: CGPoint(x: origin.x, y: origin.y + 14), anchor: .topLeading
-            )
-        }
     }
 }

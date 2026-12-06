@@ -158,6 +158,7 @@
 		464A929BFAB263BD9A31F7B0 /* MonitorPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */; };
 		46D135131E4CA5B8B555CA90 /* ScrollCaptureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8FFE51169B5856802630CD /* ScrollCaptureController.swift */; };
 		48DFE984B6435E27FD4ED948 /* TranslateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D73EE82E224718D0785ED05 /* TranslateStore.swift */; };
+		48E3C74C23B105C9D4910087 /* SpaceLensPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B58B0A3E58970D77BA03F467 /* SpaceLensPage.swift */; };
 		49F8661DEDD262AB49916709 /* Pow in Frameworks */ = {isa = PBXBuildFile; productRef = 4808864C1F8A3363183942C8 /* Pow */; };
 		4AF68124F5E50240E7C32F13 /* SoftwareUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA335880704BB09DCF2501F5 /* SoftwareUpdater.swift */; };
 		4B9A375DF4E421A308860113 /* SkyLightWindow in Frameworks */ = {isa = PBXBuildFile; productRef = EE2A9381CDA4E5FEF8D003EF /* SkyLightWindow */; };
@@ -506,6 +507,7 @@
 		F0DE5AC4CF286D5662A3B1DE /* AppleMusicAirPlayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2F8C939B488E8293C83C80 /* AppleMusicAirPlayManager.swift */; };
 		F142CC572268415557A3B094 /* ModelPricing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABFC1A90FA2ADF6303194CE /* ModelPricing.swift */; };
 		F170E1C916E3F238D1ECDB11 /* LockIconAnimationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3A0437B80F9E5C6FB6DE2C /* LockIconAnimationView.swift */; };
+		F1C53FDD462E0886D9549A9E /* FileQuickLook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27656F815D9DFB8247920AB0 /* FileQuickLook.swift */; };
 		F21006B11F90C0513AE4D31E /* ExtensionXPCService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E1B12F434DB380CAE0863C /* ExtensionXPCService.swift */; };
 		F23B4A92B0A85FBBC4D095DB /* ChatPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABEBB389EC1574D7ABD2324E /* ChatPanels.swift */; };
 		F38334972A4F92F96F6A4389 /* LiveActivityModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90632BFFD7BD8BF323FE148F /* LiveActivityModifier.swift */; };
@@ -607,6 +609,7 @@
 		246EA45264B5014C20669153 /* AppleScriptRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleScriptRunner.swift; sourceTree = "<group>"; };
 		24E0B409AC8F419B68C45BF1 /* NSMenu+AssociatedObject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSMenu+AssociatedObject.swift"; sourceTree = "<group>"; };
 		24E9372AF75E82FDC975301D /* Ext+NSImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Ext+NSImage.swift"; sourceTree = "<group>"; };
+		27656F815D9DFB8247920AB0 /* FileQuickLook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileQuickLook.swift; sourceTree = "<group>"; };
 		279BED6B3166BD480E975EA9 /* ColorPickerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerPanel.swift; sourceTree = "<group>"; };
 		27A99291257E6B14B0E1FFD3 /* WebcamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebcamView.swift; sourceTree = "<group>"; };
 		27D1B8D4886FA258FD2EF5CF /* SpotifyOAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyOAuthService.swift; sourceTree = "<group>"; };
@@ -895,6 +898,7 @@
 		B3BB1F7C7D38C209253E2C93 /* SnapshotPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotPane.swift; sourceTree = "<group>"; };
 		B3C204545EEF2EFFF26ADCD9 /* DownloadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadView.swift; sourceTree = "<group>"; };
 		B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockPolicyManager.swift; sourceTree = "<group>"; };
+		B58B0A3E58970D77BA03F467 /* SpaceLensPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceLensPage.swift; sourceTree = "<group>"; };
 		B5AED86E2C34EA997BBC629D /* ColorCodedProgressBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorCodedProgressBar.swift; sourceTree = "<group>"; };
 		B5B4D6B8EBDBFA5CFBDEE537 /* PickedColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickedColor.swift; sourceTree = "<group>"; };
 		B615955B9745290D683CDA6A /* ThumbnailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailService.swift; sourceTree = "<group>"; };
@@ -1130,6 +1134,7 @@
 				B3BB1F7C7D38C209253E2C93 /* SnapshotPane.swift */,
 				435ED80D41A08B2F50E77796 /* SnapshotStore.swift */,
 				EECA7E9257D6EDB85FF605B0 /* SpaceLens.swift */,
+				B58B0A3E58970D77BA03F467 /* SpaceLensPage.swift */,
 				3E38C0FC38FFA3F24A32F8D6 /* UninstallerService.swift */,
 				E2769771AC5573FF2AE784B9 /* UninstallPane.swift */,
 			);
@@ -1933,6 +1938,7 @@
 			children = (
 				545229264BCB3F933D4B1CCF /* AppDisplayName.swift */,
 				2FFD58DC8F38827A61F600EA /* CaffeineManager.swift */,
+				27656F815D9DFB8247920AB0 /* FileQuickLook.swift */,
 			);
 			path = System;
 			sourceTree = "<group>";
@@ -2655,6 +2661,7 @@
 				F21006B11F90C0513AE4D31E /* ExtensionXPCService.swift in Sources */,
 				4C5B2427A2810ECFBF3D8EBF /* ExtensionXPCServiceHost.swift in Sources */,
 				ADC072B869EEF9AE4EC0583A /* ExtensionsSettings.swift in Sources */,
+				F1C53FDD462E0886D9549A9E /* FileQuickLook.swift in Sources */,
 				6EEF07BB1F0BB1BAAB485FD7 /* FileSearchProvider.swift in Sources */,
 				08E09729188058185E7B66DA /* FileShareView.swift in Sources */,
 				94481FCA03E0CE20CC955F75 /* FlyoutFrameCalculator.swift in Sources */,
@@ -2876,6 +2883,7 @@
 				37033FF86BCC7AFAE53E4016 /* SnapshotStore.swift in Sources */,
 				4AF68124F5E50240E7C32F13 /* SoftwareUpdater.swift in Sources */,
 				B421E846965FBA613CE9A0E6 /* SpaceLens.swift in Sources */,
+				48E3C74C23B105C9D4910087 /* SpaceLensPage.swift in Sources */,
 				BA56E7C43F3C1659DD6EBC4B /* SparkleView.swift in Sources */,
 				ABF2E55D8C28AABF7D586087 /* SpeedTestService.swift in Sources */,
 				216FA1D1D97BFFB63769C19E /* SpinningCircleDownloadView.swift in Sources */,
