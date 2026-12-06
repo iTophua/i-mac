@@ -1,30 +1,85 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 主题（CleanMyMac 式深紫）
+// MARK: - 调色板
 
-/// 监控模块的视觉常量。
+/// 监控面板 / 监控中心 / 监控维护中心共用的取色出口。名字沿用自最早的
+/// 「CleanMyMac 式深紫」主题——2026-12-05 起值全部来自全 app 的单一主题
+/// 「墨纸底 + 模块色晕」：监控与清理中心同属「系统维护」这一个身份，模块色
+/// 取 `ModuleIdentity.systemcare`（此前两处各用一种紫，现在合一）。每个值
+/// 浅色 / 深色各一副面孔、跟随系统外观自动切换。
 ///
-/// 为什么从 MonitorPanelView.swift 里搬到这里：详情面板的增补视图（磁盘健康、
-/// 风扇、告警、Top 流量）落在各自的文件里，而 palette 原先是 `private enum`，
-/// 跨文件不可见——每个新文件各抄一份颜色常量必然漂移。这里作为模块内的统一出口。
+/// 为什么从 MonitorPanelView.swift 里搬出来：详情面板的增补视图（磁盘健康、
+/// 风扇、告警、Top 流量）落在各自的文件里，palette 原先是 `private enum`，
+/// 跨文件不可见——每个新文件各抄一份颜色常量必然漂移。这里作为统一出口。
+///
+/// 为什么是静态常量而不是 `@Environment(\.appPalette)`：这里有 180 多处取色，
+/// 图表（Canvas）、跨视图共用的片段（infoCard / processRow）和列表行里读不到
+/// 环境；`AdaptiveColor` 按绘制时的外观解析，调用点写法不变
 enum CMM {
-    static let bgTop = Color(red: 0.20, green: 0.08, blue: 0.48)
-    static let bgMid = Color(red: 0.19, green: 0.06, blue: 0.35)
-    static let bgBottom = Color(red: 0.06, green: 0.02, blue: 0.17)
-    static let card = Color.white.opacity(0.07)
-    static let cardHover = Color.white.opacity(0.13)
-    static let cardBorder = Color.white.opacity(0.09)
-    static let accent = Color(red: 0.42, green: 0.66, blue: 1.0)
-    static let green = Color(red: 0.25, green: 0.85, blue: 0.65)
-    /// 文字一律白色系（CleanMyMac：主文字纯白，次要文字白 55%）
-    static let textSub = Color.white.opacity(0.55)
-    static let textDim = Color.white.opacity(0.40)
+    // MARK: 模块色
 
-    /// 卡片背景渐变（主/详两卡共用，保证两窗拼接时看不出接缝）
-    static let backgroundGradient = LinearGradient(
-        colors: [bgTop, bgMid, bgBottom], startPoint: .top, endPoint: .bottom
-    )
+    /// 文字 / 图标 / 选中描边用的强调色（浅色底上压暗一档才读得出）
+    static let accent = AdaptiveColor(
+        light: ModuleIdentity.systemcare.light.accent,
+        dark: ModuleIdentity.systemcare.dark.accent
+    ).color
+    /// 曲线 / 量条 / 刻度点：深色下比 accent 更饱和，细线才立得住
+    static let accentVivid = AdaptiveColor(0x7C3AED, 0xC084FC).color
+    /// 选中胶囊 / 大圆钮的渐变
+    static let gradient: [Color] = [
+        AdaptiveColor(0xA855F7, 0xC084FC).color,
+        AdaptiveColor(0x6366F1, 0x818CF8).color,
+    ]
+    static let halo = AdaptiveColor(0xA855F7, 0xA855F7).color
+
+    // MARK: 状态 / 图表色相
+
+    /// 正常 / 健康；内存、电池曲线
+    static let green = AdaptiveColor(0x0A8560, 0x40D9A6).color
+    /// 偏高 / 上传 / 联动内存。不用系统橙：浅色底上对比度只有 2.3，文字读不清
+    static let orange = AdaptiveColor(0xC96A08, 0xFF9F0A).color
+    /// 告警 / 危险；系统态 CPU
+    static let red = AdaptiveColor(0xD12F2F, 0xFF6369).color
+    /// 磁盘读取
+    static let cyan = AdaptiveColor(0x0E8FB0, 0x66D9F2).color
+    /// GPU 利用率 / 被压缩的内存
+    static let pink = AdaptiveColor(0xDB2777, 0xF472B6).color
+    /// 卸载这类不可逆的动作（应用卸载页的圆钮）
+    static let danger = AdaptiveColor(0xE0344E, 0xF25966).color
+
+    // MARK: 文字
+
+    static let textSub = Ink.textSub.color
+    static let textDim = Ink.textDim.color
+
+    // MARK: 表面
+
+    /// 浮在色晕上的纸片
+    static let card = Ink.card.color
+    /// 浅色下悬停把纸片提到更白，深色下提亮一档
+    static let cardHover = AdaptiveColor(
+        light: NSColor(white: 1, alpha: 0.95),
+        dark: NSColor(white: 1, alpha: 0.12)
+    ).color
+    static let cardBorder = Ink.cardBorder.color
+    static let cardShadow = Ink.cardShadow.color
+    static let hoverFill = Ink.hoverFill.color
+    /// 叠在纸片上的选中色（薄薄一层模块色；0xA855F7 = systemcare 的色晕色）
+    static let selectedFill = AdaptiveColor(tint: 0xA855F7, alphaLight: 0.13, alphaDark: 0.20).color
+    static let selectedStroke = AdaptiveColor(tint: 0xA855F7, alphaLight: 0.55, alphaDark: 0.55).color
+    /// 图表底轨 / 进度槽
+    static let track = Ink.track.color
+    /// 量条、刻度环这类要读得出边界的槽
+    static let trackStrong = Ink.trackStrong.color
+    /// 胶囊（筛选 / 徽标）
+    static let pill = Ink.pill.color
+    static let pillHover = Ink.pillHover.color
+    static let divider = Ink.hairline.color
+    /// 表格的斑马纹：比底轨还淡一档
+    static let zebra = AdaptiveColor(inkAlpha: 0.025, whiteAlpha: 0.025).color
+    /// 存储环里的「系统与其他」这类不归任何分类的中性段
+    static let neutral = AdaptiveColor(inkAlpha: 0.24, whiteAlpha: 0.35).color
 }
 
 // MARK: - 格式化
@@ -66,12 +121,14 @@ func formatRate(_ bytesPerSec: Double) -> String {
 
 // MARK: - 共用片段
 
-/// 卡片容器：整卡可点击（padding 在按钮内部，无死区）+ 悬停高亮 + 选中描边
+/// 卡片容器：主题纸片（浮在色晕上，带一层软影）+ 悬停提亮 + 选中时叠一层
+/// 模块色并描边。整卡可点击（padding 在点击区内，无死区）
 struct CMCard<Content: View>: View {
     var selected = false
     var tap: (() -> Void)?
     @ViewBuilder let content: Content
     @State private var hover = false
+    @Environment(\.dsExpressive) private var expressive
 
     var body: some View {
         Group {
@@ -87,16 +144,22 @@ struct CMCard<Content: View>: View {
     }
 
     private var label: some View {
-        content
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return content
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(selected ? CMM.cardHover : (hover ? CMM.cardHover : CMM.card))
-            )
+            .background {
+                ZStack {
+                    shape.fill(selected ? CMM.card : (hover ? CMM.cardHover : CMM.card))
+                        .animation(expressive ? DS.Motion.quick : nil, value: hover)
+                    if selected {
+                        shape.fill(CMM.selectedFill)
+                    }
+                }
+                .shadow(color: CMM.cardShadow, radius: 6, y: 2)
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? CMM.accent : CMM.cardBorder, lineWidth: selected ? 1.5 : 1)
+                shape.strokeBorder(selected ? CMM.accent : CMM.cardBorder, lineWidth: selected ? 1.5 : 1)
             )
     }
 }
@@ -109,7 +172,7 @@ struct ThinBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.18))
+                Capsule().fill(CMM.trackStrong)
                 Capsule().fill(color)
                     .frame(width: geo.size.width * CGFloat(max(0, min(1, value))))
             }
@@ -152,7 +215,7 @@ func bigStat(_ value: String, _ label: String, _ color: Color) -> some View {
 /// 还被 Console 模块复用，改它的默认值会影响那边。
 struct MiniTrend: View {
     let values: [Double]
-    var color: Color = CMM.accent
+    var color: Color = CMM.accentVivid
 
     var body: some View {
         Canvas { context, size in
@@ -237,9 +300,9 @@ struct SeverityDot: View {
 
     private var color: Color {
         switch level {
-        case .low: return Color.cyan
-        case .medium: return Color.orange
-        case .high: return Color.red
+        case .low: return CMM.cyan
+        case .medium: return CMM.orange
+        case .high: return CMM.red
         }
     }
 }

@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// 清理中心窗口（CleanMyMac 主界面式）：
-/// 深紫渐变全屏背景 + 左栏主菜单（仪表盘/监控中心/智能扫描/垃圾清理/应用卸载/重复文件/快照空间/磁盘可视化）
-/// + 主区内容 + 底部中央发光扫描圆钮。
+/// 监控维护中心窗口（对外名；类名沿用「清理中心」）：
+/// 全 app 单一主题底（墨纸渐变 + 系统维护色晕，浅色 / 深色自动切换）
+/// + 左栏主菜单（仪表盘/监控中心/智能扫描/垃圾清理/应用卸载/重复文件/快照空间/磁盘可视化）
+/// + 主区内容 + 底部中央大圆钮。
 /// 原独立「主控制台」已并入（2026-12-03）：仪表盘与磁盘可视化两页搬进来，
 /// 不再有第二个窗口，所有入口（菜单/启动台/监控面板/设置）都到这一个窗口。
 struct CleanScanView: View {
@@ -50,17 +51,6 @@ struct CleanScanView: View {
     init(scanner: CleanScanner, router: CleanWindowRouter) {
         self.scanner = scanner
         self.router = router
-    }
-
-    // MARK: 主题（CleanMyMac 紫系）
-
-    fileprivate enum CM {
-        static let bgTop = Color(red: 0.55, green: 0.18, blue: 0.82)
-        static let bgMid = Color(red: 0.34, green: 0.10, blue: 0.62)
-        static let bgBottom = Color(red: 0.12, green: 0.03, blue: 0.24)
-        static let textSub = Color.white.opacity(0.6)
-        static let buttonTop = Color(red: 0.76, green: 0.23, blue: 1.0)
-        static let buttonBottom = Color(red: 0.48, green: 0.18, blue: 0.97)
     }
 
     /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定四类）
@@ -113,17 +103,17 @@ struct CleanScanView: View {
     }
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [CM.bgTop, CM.bgMid, CM.bgBottom], startPoint: .top, endPoint: .bottom)
-            HStack(spacing: 0) {
-                sidebar
-                mainArea
-            }
-            .padding(.top, 28) // 红绿灯/标题栏区留白
+        HStack(spacing: 0) {
+            sidebar
+            mainArea
         }
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
-        // 渐变铺满整窗（含标题栏区域）——否则 safe area 上方露出透明底
+        .padding(.top, 28) // 红绿灯/标题栏区留白
+        // 主题底（墨纸渐变 + 模块色晕）。大窗口不呼吸：几千平方点的渐变若一直
+        // 补间，整窗都要逐帧重绘；色晕压到六成——这里长时间停留、上面铺满表格
+        // 和列表，整档会把内容区染得太艳
+        .themedSurface(.systemcare, haloStrength: 0.6)
+        // 渐变铺满整窗（含标题栏区域）——否则 safe area 上方露出透明底。
+        // 外观跟随系统：以前深紫渐变下这里强制 dark + 白字，没有浅色版
         .ignoresSafeArea()
         .confirmationDialog(
             "确认清理",
@@ -186,6 +176,9 @@ struct CleanScanView: View {
 
     // MARK: - 左栏（主菜单 + 智能扫描的范围选择）
 
+    @Namespace private var pageHighlight
+    @Environment(\.dsExpressive) private var expressive
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Page.allCases) { page in
@@ -196,34 +189,39 @@ struct CleanScanView: View {
         .padding(.leading, 24)
         .padding(.trailing, 20)
         .frame(width: 216)
+        .animation(expressive ? DS.Motion.glide : nil, value: router.page)
     }
 
     private func pageRow(_ page: Page) -> some View {
         let isSelected = router.page == page
         return Button {
+            // 主区各页靠这个动画事务做透明度交叉淡入；左栏的滑动高亮由下面的
+            // .animation(value:) 接管，两者不冲突
             withAnimation(.easeInOut(duration: 0.18)) {
                 router.page = page
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: page.symbolName)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(pageTint(page).opacity(isSelected ? 0.85 : 0.3))
-                    )
+                GradientTile(systemImage: page.symbolName, colors: Self.pageGradient(page), size: 26)
                 Text(page.rawValue)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.primary : CMM.textSub)
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(isSelected ? 0.16 : 0.0))
-            )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background {
+                // 选中行：纸片上叠一层模块色，在菜单项之间滑动
+                if isSelected {
+                    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    ZStack {
+                        shape.fill(CMM.card)
+                        shape.fill(CMM.selectedFill)
+                    }
+                    .overlay(shape.strokeBorder(CMM.selectedStroke, lineWidth: 1))
+                    .matchedGeometryEffect(id: "page", in: pageHighlight)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -233,16 +231,18 @@ struct CleanScanView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : AccessibilityTraits())
     }
 
-    private func pageTint(_ page: Page) -> Color {
+    /// 左栏磁贴的渐变：一页一个色相（系统设置左栏的做法，便于定位），中明度，
+    /// 白色符号在浅色 / 深色底上都立得住
+    private static func pageGradient(_ page: Page) -> [Color] {
         switch page {
-        case .dashboard: return Color(red: 0.25, green: 0.72, blue: 0.92)
-        case .monitorCenter: return Color(red: 0.98, green: 0.36, blue: 0.42)
-        case .smartScan: return Color(red: 0.76, green: 0.23, blue: 1.0)
-        case .junkClean: return Color(red: 0.30, green: 0.78, blue: 0.45)
-        case .appUninstall: return Color(red: 0.30, green: 0.62, blue: 0.95)
-        case .duplicates: return Color(red: 0.95, green: 0.55, blue: 0.15)
-        case .snapshots: return Color(red: 0.35, green: 0.65, blue: 0.85)
-        case .spaceLens: return Color(red: 0.64, green: 0.52, blue: 0.95)
+        case .dashboard: return [dsHex(0x818CF8), dsHex(0x4F46E5)]
+        case .monitorCenter: return [dsHex(0xFB7185), dsHex(0xE11D48)]
+        case .smartScan: return CMM.gradient
+        case .junkClean: return [dsHex(0x34D399), dsHex(0x059669)]
+        case .appUninstall: return [dsHex(0x38BDF8), dsHex(0x0284C7)]
+        case .duplicates: return [dsHex(0xFBBF24), dsHex(0xD97706)]
+        case .snapshots: return [dsHex(0x2DD4BF), dsHex(0x0D9488)]
+        case .spaceLens: return [dsHex(0xE879F9), dsHex(0xC026D3)]
         }
     }
 
@@ -268,6 +268,11 @@ struct CleanScanView: View {
         }
     }
 
+    /// 类别磁贴的渐变：本色压到略深一档
+    private static func categoryGradient(_ color: Color) -> [Color] {
+        [color, color.opacity(0.74)]
+    }
+
     // MARK: - 主区
 
     /// 当前页生效的扫描类别（智能扫描=全部；垃圾清理=固定四类）
@@ -289,7 +294,7 @@ struct CleanScanView: View {
                 .accessibilityHidden(!cleanActive)
             // 仪表盘 / 磁盘可视化：原主控制台的两页并入，与其它页同一套常驻切换。
             // 监控中心：全量进程表，采样由 MonitorCenterStore 按「页可见」自己启停
-            DashboardView(router: router, accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+            DashboardView(router: router)
                 .padding(.leading, 16)
                 .padding(.trailing, 36)
                 .opacity(router.page == .dashboard ? 1 : 0)
@@ -301,17 +306,17 @@ struct CleanScanView: View {
                 .opacity(router.page == .monitorCenter ? 1 : 0)
                 .allowsHitTesting(router.page == .monitorCenter)
                 .accessibilityHidden(router.page != .monitorCenter)
-            UninstallPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+            UninstallPane()
                 .padding(.leading, 8)
                 .opacity(router.page == .appUninstall ? 1 : 0)
                 .allowsHitTesting(router.page == .appUninstall)
                 .accessibilityHidden(router.page != .appUninstall)
-            DuplicatesPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+            DuplicatesPane()
                 .padding(.leading, 8)
                 .opacity(router.page == .duplicates ? 1 : 0)
                 .allowsHitTesting(router.page == .duplicates)
                 .accessibilityHidden(router.page != .duplicates)
-            SnapshotPane(accentTop: CM.buttonTop, accentBottom: CM.buttonBottom)
+            SnapshotPane()
                 .padding(.leading, 8)
                 .opacity(router.page == .snapshots ? 1 : 0)
                 .allowsHitTesting(router.page == .snapshots)
@@ -369,14 +374,14 @@ struct CleanScanView: View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.shield.fill")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(CMM.orange)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("未开启全盘访问")
                     .font(.system(size: 12, weight: .semibold))
                 Text("废纸篓等位置无法扫描，结果可能偏小")
                     .font(.system(size: 11))
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.textSub)
             }
             Spacer()
             Button("去开启") {
@@ -386,16 +391,16 @@ struct CleanScanView: View {
             }
             .font(.system(size: 12, weight: .semibold))
             .buttonStyle(.plain)
-            .foregroundStyle(CM.buttonTop)
+            .foregroundStyle(CMM.accent)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.orange.opacity(0.15))
+                .fill(CMM.orange.opacity(0.12))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+                        .strokeBorder(CMM.orange.opacity(0.35), lineWidth: 1)
                 )
         )
         .padding(.bottom, 14)
@@ -422,35 +427,32 @@ struct CleanScanView: View {
                         .font(.system(size: 34, weight: .bold))
                     Text(pageSubtitle)
                         .font(.system(size: 15))
-                        .foregroundStyle(CM.textSub)
+                        .foregroundStyle(CMM.textSub)
                         .lineSpacing(4)
                     if let last = history.lastRecord {
                         Text("上次清理：\(Self.shortDate(last.date)) · 释放 \(ByteCountFormatter.string(fromByteCount: last.freedBytes, countStyle: .file)) · 累计 \(history.totalCount) 次共 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
                             .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.45))
+                            .foregroundStyle(CMM.textDim)
                     }
                     if let stale = scanner.lastScanTime(categories: categoriesForCurrentPage) {
                         Text("上次扫描 \(ScanAgeText.since(stale)) · 结果已超过 12 小时失效")
                             .font(.system(size: 12))
-                            .foregroundStyle(Color.orange.opacity(0.75))
+                            .foregroundStyle(CMM.orange)
                     }
                 }
                 .padding(.bottom, 30)
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(effectiveCategories) { category in
                         HStack(spacing: 12) {
-                            Image(systemName: category.symbolName)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(categoryColor(category).opacity(0.9))
-                                )
-                                .accessibilityHidden(true)
+                            GradientTile(
+                                systemImage: category.symbolName,
+                                colors: Self.categoryGradient(categoryColor(category)),
+                                size: 28
+                            )
+                            .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(category.rawValue).font(.system(size: 14, weight: .semibold))
-                                Text(category.summary).font(.system(size: 12)).foregroundStyle(CM.textSub)
+                                Text(category.summary).font(.system(size: 12)).foregroundStyle(CMM.textSub)
                             }
                         }
                         .opacity(1)
@@ -463,24 +465,17 @@ struct CleanScanView: View {
         }
     }
 
-    /// 底部中央发光圆钮（扫描 / 清理所选 / 完成反馈）
+    /// 底部中央大圆钮（扫描 / 清理所选 / 完成反馈）
     private var scanButton: some View {
         Button {
             handleScanButton()
         } label: {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(colors: [CM.buttonTop, CM.buttonBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.5), lineWidth: 2)
+            CareOrb(enabled: scanButtonEnabled) {
                 buttonContent
             }
-            .frame(width: 92, height: 92)
-            .shadow(color: CM.buttonTop.opacity(0.65), radius: 22, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(scale: 0.92))
         .disabled(!scanButtonEnabled)
-        .opacity(scanButtonEnabled ? 1 : 0.5)
         // 圆钮内容随阶段变化（扫描 / 已发现 X / 清理 / 完成），图标本身不表意：
         // 统一给一句可朗读的语义，避免只读到数字或 SF 符号名
         .accessibilityElement(children: .ignore)
@@ -586,11 +581,11 @@ struct CleanScanView: View {
                     HStack(spacing: 8) {
                         Text("当前类别：\(currentCategory)")
                             .font(.system(size: 15))
-                            .foregroundStyle(CM.textSub)
+                            .foregroundStyle(CMM.textSub)
                         if scanner.foundBytes > 0 {
                             Text("· 已发现 \(ByteCountFormatter.string(fromByteCount: scanner.foundBytes, countStyle: .file))")
                                 .font(.system(size: 15).monospacedDigit())
-                                .foregroundStyle(Color.white.opacity(0.85))
+                                .foregroundStyle(Color.primary)
                         }
                     }
                 }
@@ -614,10 +609,10 @@ struct CleanScanView: View {
         return HStack(spacing: 12) {
             Group {
                 switch state {
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
-                case .running: ProgressView().controlSize(.small).tint(.white)
-                case .pending: Image(systemName: "circle.dashed").foregroundStyle(.white.opacity(0.35))
-                case .skipped: Image(systemName: "minus.circle").foregroundStyle(.white.opacity(0.25))
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(CMM.green)
+                case .running: ProgressView().controlSize(.small).tint(CMM.accent)
+                case .pending: Image(systemName: "circle.dashed").foregroundStyle(CMM.textDim)
+                case .skipped: Image(systemName: "minus.circle").foregroundStyle(CMM.trackStrong)
                 }
             }
             .frame(width: 22)
@@ -625,12 +620,12 @@ struct CleanScanView: View {
             .accessibilityLabel(stateSpokenText(state))
             Text(category.rawValue)
                 .font(.system(size: 14, weight: state == .running ? .semibold : .regular))
-                .foregroundStyle(state == .skipped ? CM.textSub.opacity(0.5) : .white)
+                .foregroundStyle(state == .skipped ? CMM.textDim : Color.primary)
             Spacer()
             if bytes > 0 {
                 Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.textSub)
             }
         }
     }
@@ -673,12 +668,12 @@ struct CleanScanView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 52))
-                            .foregroundStyle(Color.green.opacity(0.9))
+                            .foregroundStyle(CMM.green)
                         Text("很干净")
                             .font(.system(size: 26, weight: .bold))
                         Text("没有发现可清理的内容")
                             .font(.system(size: 14))
-                            .foregroundStyle(CM.textSub)
+                            .foregroundStyle(CMM.textSub)
                     }
                     .frame(maxWidth: .infinity)
                     Spacer()
@@ -691,7 +686,7 @@ struct CleanScanView: View {
                             if let scannedAt = scanner.scannedAt {
                                 Text("上次扫描 \(ScanAgeText.since(scannedAt))")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(Color.white.opacity(0.45))
+                                    .foregroundStyle(CMM.textDim)
                             }
                             Spacer()
                             Button {
@@ -699,11 +694,12 @@ struct CleanScanView: View {
                             } label: {
                                 Label("重新扫描", systemImage: "arrow.clockwise")
                                     .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(CMM.accent)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                                    .background(Capsule().fill(CMM.accent.opacity(0.12)))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(DSPressButtonStyle(scale: 0.95))
                             .accessibilityHint("重新执行本次扫描")
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -711,7 +707,7 @@ struct CleanScanView: View {
                                 .font(.system(size: 24, weight: .bold, design: .rounded))
                             Text("可回收 · \(scanner.findings.count) 项，已勾选 \(ByteCountFormatter.string(fromByteCount: summary.selectedBytes, countStyle: .file))")
                                 .font(.system(size: 13))
-                                .foregroundStyle(CM.textSub)
+                                .foregroundStyle(CMM.textSub)
                         }
                     }
                     .padding(.bottom, 18)
@@ -747,7 +743,7 @@ struct CleanScanView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.accent)
                     scanButton
                 }
             }
@@ -770,21 +766,21 @@ struct CleanScanView: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: category.symbolName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(categoryColor(category).gradient))
+                    GradientTile(
+                        systemImage: category.symbolName,
+                        colors: Self.categoryGradient(categoryColor(category)),
+                        size: 32
+                    )
                     VStack(alignment: .leading, spacing: 1) {
                         Text(category.rawValue).font(.system(size: 14, weight: .semibold))
-                        Text("\(items.count) 项").font(.system(size: 12)).foregroundStyle(CM.textSub)
+                        Text("\(items.count) 项").font(.system(size: 12)).foregroundStyle(CMM.textSub)
                     }
                     Spacer()
                     Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                         .font(.system(size: 14, weight: .semibold).monospacedDigit())
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(CM.textSub)
+                        .foregroundStyle(CMM.textSub)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
@@ -806,7 +802,7 @@ struct CleanScanView: View {
                     if scanner.truncatedCategories.contains(category) {
                         Label("目录较大，此类别未在时限内扫完——以上为部分结果", systemImage: "clock.badge.exclamationmark")
                             .font(.system(size: 10))
-                            .foregroundStyle(.orange.opacity(0.85))
+                            .foregroundStyle(CMM.orange)
                             .padding(.horizontal, 6)
                             .padding(.bottom, 6)
                     }
@@ -817,11 +813,12 @@ struct CleanScanView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.09))
+                .fill(CMM.card)
+                .shadow(color: CMM.cardShadow, radius: 6, y: 2)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                .strokeBorder(CMM.cardBorder, lineWidth: 1)
         )
     }
 
@@ -842,7 +839,7 @@ struct CleanScanView: View {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.app.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(CMM.textSub)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(finding.title)
@@ -850,18 +847,18 @@ struct CleanScanView: View {
                         .lineLimit(1)
                     Text(finding.path)
                         .font(.system(size: 11))
-                        .foregroundStyle(CM.textSub)
+                        .foregroundStyle(CMM.textSub)
                         .lineLimit(1)
                 }
                 Spacer()
                 if let lastUsed = finding.modifiedAt {
                     Text("上次使用 \(Self.shortDate(lastUsed))")
                         .font(.system(size: 12))
-                        .foregroundStyle(CM.textSub)
+                        .foregroundStyle(CMM.textSub)
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.textSub)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 6)
@@ -886,7 +883,6 @@ struct CleanScanView: View {
                 }
             ))
             .labelsHidden()
-            .tint(CM.buttonTop)
             // labelsHidden 去掉了可见标题，VoiceOver 会读到一个无名开关，这里补回语义
             .accessibilityLabel("勾选 \(finding.title)")
             .accessibilityHint("所在路径：\(finding.path)")
@@ -896,7 +892,7 @@ struct CleanScanView: View {
                     .lineLimit(1)
                 Text(finding.path)
                     .font(.system(size: 11))
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.textSub)
                     .lineLimit(1)
             }
             // 运行中应用标记：默认不勾选（退出后清理更稳）
@@ -905,8 +901,8 @@ struct CleanScanView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.orange.opacity(0.3)))
-                    .foregroundStyle(.orange.opacity(0.9))
+                    .background(Capsule().fill(CMM.orange.opacity(0.18)))
+                    .foregroundStyle(CMM.orange)
                     .help("该应用正在运行，清理其缓存建议先退出应用")
                     .accessibilityLabel("所属应用正在运行")
             }
@@ -914,19 +910,19 @@ struct CleanScanView: View {
             if finding.category == .largeFiles, let modified = finding.modifiedAt {
                 Text(Self.shortDate(modified))
                     .font(.system(size: 11))
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.textSub)
                     .help("修改时间")
             }
             Text(ByteCountFormatter.string(fromByteCount: finding.sizeBytes, countStyle: .file))
                 .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(CM.textSub)
+                .foregroundStyle(CMM.textSub)
             if finding.category == .largeFiles {
                 Button {
                     revealInFinder(finding)
                 } label: {
                     Image(systemName: "magnifyingglass.circle")
                         .font(.system(size: 13))
-                        .foregroundStyle(CM.textSub)
+                        .foregroundStyle(CMM.textSub)
                 }
                 .buttonStyle(.plain)
                 .help("在 Finder 中显示")
@@ -936,7 +932,7 @@ struct CleanScanView: View {
                 } label: {
                     Image(systemName: "chart.pie.fill")
                         .font(.system(size: 13))
-                        .foregroundStyle(CM.textSub)
+                        .foregroundStyle(CMM.textSub)
                 }
                 .buttonStyle(.plain)
                 .help("用磁盘可视化查看所在目录")
@@ -979,26 +975,26 @@ struct CleanScanView: View {
             Spacer()
             ZStack {
                 Circle()
-                    .fill(Color.green.opacity(0.18))
+                    .fill(CMM.green.opacity(0.15))
                 Circle()
-                    .strokeBorder(Color.green.opacity(0.5), lineWidth: 2)
+                    .strokeBorder(CMM.green.opacity(0.5), lineWidth: 2)
                 Image(systemName: "checkmark")
                     .font(.system(size: 38, weight: .bold))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(CMM.green)
                     .accessibilityHidden(true)
             }
             .frame(width: 100, height: 100)
-            .shadow(color: .green.opacity(0.4), radius: 20)
+            .shadow(color: CMM.green.opacity(0.35), radius: 20)
             VStack(spacing: 6) {
                 Text("已释放 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))")
                     .font(.system(size: 26, weight: .bold))
                 Text("成功 \(result.deletedCount) 项" + (result.failedCount > 0 ? "，失败 \(result.failedCount) 项（可能被占用）" : ""))
                     .font(.system(size: 14))
-                    .foregroundStyle(CM.textSub)
+                    .foregroundStyle(CMM.textSub)
                 if history.totalCount > 1 {
                     Text("累计清理 \(history.totalCount) 次 · 共释放 \(ByteCountFormatter.string(fromByteCount: history.totalFreedBytes, countStyle: .file))")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.45))
+                        .foregroundStyle(CMM.textDim)
                         .padding(.top, 4)
                 }
             }
@@ -1011,9 +1007,9 @@ struct CleanScanView: View {
                 Text("继续扫描")
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 24).padding(.vertical, 10)
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .background(Capsule().fill(CMM.pillHover))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(scale: 0.95))
             .padding(.bottom, 30)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

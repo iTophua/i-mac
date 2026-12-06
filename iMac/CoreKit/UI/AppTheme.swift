@@ -31,20 +31,116 @@ struct AppPalette: Equatable {
     var keyLight: Color { isDark ? .white.opacity(0.06) : .white.opacity(0.7) }
     /// 发光描边的上缘：吃到模块色，往下退成中性发丝线
     var rimTop: Color { halo.opacity(isDark ? 0.8 : 0.65) }
-    var hairline: Color { isDark ? .white.opacity(0.11) : .black.opacity(0.08) }
+    var hairline: Color { Ink.hairline.fixed(isDark: isDark) }
 
     // MARK: 内容层
 
+    // 这几个中性色按调色板自己的 isDark 取固定的一份，而不是用动态色：
+    // 截图工具栏这类面会在深色窗口里强制浅色环境（.environment(\.colorScheme, .light)），
+    // 动态色按真实绘制外观解析会让纸片 / 发丝线与这里的底色对不上
     /// 浮在色晕上的「纸片」：输入区 / 译文区 / 列表行
-    var cardFill: Color { isDark ? .white.opacity(0.07) : .white.opacity(0.78) }
-    var cardBorder: Color { isDark ? .white.opacity(0.10) : .black.opacity(0.06) }
-    var hoverFill: Color { isDark ? .white.opacity(0.09) : .black.opacity(0.05) }
+    var cardFill: Color { Ink.card.fixed(isDark: isDark) }
+    var cardBorder: Color { Ink.cardBorder.fixed(isDark: isDark) }
+    var hoverFill: Color { Ink.hoverFill.fixed(isDark: isDark) }
     var selectedFill: Color { halo.opacity(isDark ? 0.22 : 0.18) }
     var selectedStroke: Color { halo.opacity(0.55) }
     var divider: Color { hairline }
     /// 「展开全部」这类胶囊
-    var pillFill: Color { isDark ? .white.opacity(0.07) : .black.opacity(0.04) }
-    var pillHoverFill: Color { isDark ? .white.opacity(0.12) : .black.opacity(0.08) }
+    var pillFill: Color { Ink.pill.fixed(isDark: isDark) }
+    var pillHoverFill: Color { Ink.pillHover.fixed(isDark: isDark) }
+    /// 次要文字（标签、说明）
+    var textSub: Color { Ink.textSub.fixed(isDark: isDark) }
+    /// 更淡一层的注释（时间刻度、计数）
+    var textDim: Color { Ink.textDim.fixed(isDark: isDark) }
+    /// 图表底轨 / 进度槽
+    var track: Color { Ink.track.fixed(isDark: isDark) }
+    /// 量条、刻度环这类要读得出边界的槽
+    var trackStrong: Color { Ink.trackStrong.fixed(isDark: isDark) }
+}
+
+// MARK: - 随外观解析的颜色
+
+/// 浅色 / 深色各一份的颜色，包成动态 NSColor：按**绘制时**的外观解析。
+///
+/// 主题里不随模块变的中性色（次要文字、底轨、纸片）用它定义一次，
+/// Canvas / 渐变 / 跨视图共用的片段里都能直接取——这些地方读不到 SwiftUI
+/// 环境；而 `Color.white.opacity(0.07)` 这种写死的白色在浅色外观下不会翻转
+struct AdaptiveColor {
+    let light: NSColor
+    let dark: NSColor
+
+    init(light: NSColor, dark: NSColor) {
+        self.light = light
+        self.dark = dark
+    }
+
+    /// 两个固定色（#RRGGBB）
+    init(_ light: UInt32, _ dark: UInt32) {
+        self.init(light: Self.rgb(light), dark: Self.rgb(dark))
+    }
+
+    /// 中性墨色：浅色外观下是黑、深色下是白，各带自己的不透明度。
+    /// 同一个数值白叠在深底上比黑叠在浅底上更显，所以两边可以不对称
+    init(inkAlpha: CGFloat, whiteAlpha: CGFloat) {
+        self.init(light: NSColor(white: 0, alpha: inkAlpha), dark: NSColor(white: 1, alpha: whiteAlpha))
+    }
+
+    /// 两个已在别处定义的固定 SwiftUI 颜色（按分量桥接成 NSColor）
+    init(light: Color, dark: Color) {
+        self.init(light: NSColor(light), dark: NSColor(dark))
+    }
+
+    /// 同一个固定色（#RRGGBB）在两种外观下各带一个不透明度（叠在纸片上的选中色）
+    init(tint hex: UInt32, alphaLight: CGFloat, alphaDark: CGFloat) {
+        self.init(light: Self.rgb(hex, alpha: alphaLight), dark: Self.rgb(hex, alpha: alphaDark))
+    }
+
+    var color: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? self.dark : self.light
+        })
+    }
+
+    /// 明暗已知时取固定的一份（不随绘制外观变）：给读得到环境的调色板用，
+    /// 视图强制了 colorScheme 的面也能跟着环境走
+    func fixed(isDark: Bool) -> Color {
+        Color(nsColor: isDark ? dark : light)
+    }
+
+    private static func rgb(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
+}
+
+/// 单一主题的中性内容色（不随模块变）。调色板 `AppPalette` 与各模块的
+/// 取色出口都从这里取，保证「纸片」「次要文字」在全 app 是同一个值
+enum Ink {
+    /// 发丝线：卡片 / 分隔线 / 面板描边的中性段
+    static let hairline = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.11)
+    /// 纸片：浮在色晕上的内容卡
+    static let card = AdaptiveColor(light: NSColor(white: 1, alpha: 0.78), dark: NSColor(white: 1, alpha: 0.07))
+    static let cardBorder = AdaptiveColor(inkAlpha: 0.06, whiteAlpha: 0.10)
+    static let hoverFill = AdaptiveColor(inkAlpha: 0.05, whiteAlpha: 0.09)
+    static let pill = AdaptiveColor(inkAlpha: 0.04, whiteAlpha: 0.07)
+    static let pillHover = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.12)
+    /// 次要文字
+    static let textSub = AdaptiveColor(inkAlpha: 0.55, whiteAlpha: 0.55)
+    /// 更淡一层的注释
+    static let textDim = AdaptiveColor(inkAlpha: 0.42, whiteAlpha: 0.40)
+    /// 图表底轨 / 进度槽
+    static let track = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.08)
+    /// 量条、刻度环这类要读得出边界的槽
+    static let trackStrong = AdaptiveColor(inkAlpha: 0.12, whiteAlpha: 0.15)
+    /// 纸片压在底上的那层软影：浅色下是一圈淡灰，深色下加深周围
+    static let cardShadow = AdaptiveColor(
+        light: NSColor(white: 0, alpha: 0.05),
+        dark: NSColor(white: 0, alpha: 0.22)
+    )
 }
 
 // MARK: - 动效档位
@@ -154,10 +250,24 @@ struct ThemedPanelModifier: ViewModifier {
             .dsPanelShadow(chrome)
             .environment(\.appPalette, palette)
             .environment(\.moduleIdentity, identity)
-            // 子树里所有 Color.accentColor / 系统控件着色跟着换成模块色：
-            // 选中态 / 开关 / 命中高亮不用逐处改
-            .tint(palette.accent)
+            // 子树里的强调色跟着换成模块色（见 moduleAccent）
+            .moduleAccent(palette)
             .environment(\.dsExpressive, expressive)
+    }
+}
+
+private extension View {
+    /// 主题向子树注入模块强调色。两个修饰符各管一半，缺一不可（离屏实测，
+    /// 2026-12-06）：
+    /// - `.tint` 只染系统控件（开关 / 进度 / 按钮）；
+    /// - `Color.accentColor` **不认 `.tint`**——形状填充、Canvas、渐变、文字里的
+    ///   强调色只跟着 `.accentColor` 走。它已弃用、没有非弃用的替代（环境键的
+    ///   setter 是 package 级的），所以这里继续用它。
+    /// 此前只写了 `.tint`，各面板里 `Color.accentColor` 画的选中勾 / 停留环
+    /// 一直是系统强调色
+    func moduleAccent(_ palette: AppPalette) -> some View {
+        tint(palette.accent)
+            .accentColor(palette.accent)
     }
 }
 
@@ -178,7 +288,47 @@ struct ModuleTintModifier: ViewModifier {
         content
             .environment(\.appPalette, palette)
             .environment(\.moduleIdentity, identity)
-            .tint(palette.accent)
+            .moduleAccent(palette)
+    }
+}
+
+// MARK: - 标准窗口的主题底
+
+extension View {
+    /// 标准窗口的主题底：墨纸渐变 + 模块色晕，注入调色板 / 模块身份 / 强调色。
+    /// 与 themedPanel 的区别：不裁圆角、不画描边和投影（窗口自己有系统
+    /// chrome），内容层的安全区也不动——fullSizeContentView 窗口在调用处
+    /// 自己 `.ignoresSafeArea()`。给长时间停留的大窗口用（监控维护中心）
+    /// - Parameter breathing: 大窗口默认不呼吸：几千平方点的渐变若一直
+    ///   补间，整窗都要逐帧重绘
+    func themedSurface(
+        _ identity: ModuleIdentity,
+        breathing: Bool = false,
+        haloStrength: Double = 1
+    ) -> some View {
+        modifier(ThemedSurfaceModifier(identity: identity, breathing: breathing, haloStrength: haloStrength))
+    }
+}
+
+struct ThemedSurfaceModifier: ViewModifier {
+    let identity: ModuleIdentity
+    let breathing: Bool
+    let haloStrength: Double
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MotionSettings.storageKey) private var motionLevel = MotionSettings.full
+
+    func body(content: Content) -> some View {
+        let palette = AppPalette(identity: identity, isDark: colorScheme == .dark)
+        let expressive = !reduceMotion && motionLevel != MotionSettings.reduced
+        content
+            .background { PanelBackdrop(palette: palette, breathing: breathing && expressive, strength: haloStrength) }
+            .background(palette.base)
+            .environment(\.appPalette, palette)
+            .environment(\.moduleIdentity, identity)
+            .moduleAccent(palette)
+            .environment(\.dsExpressive, expressive)
     }
 }
 
@@ -285,11 +435,7 @@ struct ThemedCardModifier: ViewModifier {
         content
             .background {
                 shape.fill(palette.cardFill)
-                    .shadow(
-                        color: glow ?? .black.opacity(palette.isDark ? 0.22 : 0.05),
-                        radius: glow == nil ? 7 : 8,
-                        y: 2
-                    )
+                    .shadow(color: glow ?? Ink.cardShadow.fixed(isDark: palette.isDark), radius: glow == nil ? 7 : 8, y: 2)
             }
             .overlay { shape.strokeBorder(palette.cardBorder, lineWidth: 1) }
     }

@@ -417,6 +417,7 @@
 		C8498553B2E2BD355EC97736 /* SpotifyAuthSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF8C5AE155D34442D9C40ACF /* SpotifyAuthSettingsSection.swift */; };
 		C854FEB86DF4E5F59C852D6E /* ProfileSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33C2801DB8C8A8D90BB60A2 /* ProfileSelectionView.swift */; };
 		C91739E91F714277E3CEE272 /* Image+InternalSystemName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EF72724D96F1E85E805A09A /* Image+InternalSystemName.swift */; };
+		CA7E304FB65A1D2A5E0E987D /* CleanComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398E90DB05479206830B7D03 /* CleanComponents.swift */; };
 		CA96D2612ED50AC8AF3ED81A /* HoverButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EE8DCA1FC6E33403D865B7 /* HoverButton.swift */; };
 		CAA326C8F672D33F5879B619 /* PluginSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D690852F3567AD13E0CA29 /* PluginSettingsView.swift */; };
 		CAA9D42E2B1F9595D5BCEAE6 /* AnnotationCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B669E7CF22E0097BA1496453 /* AnnotationCanvas.swift */; };
@@ -648,6 +649,7 @@
 		35B2DEB3740A2360E5F9FF34 /* VerticalHUDView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerticalHUDView.swift; sourceTree = "<group>"; };
 		37F15423F72E0312117FF6FC /* SelectionOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionOverlayView.swift; sourceTree = "<group>"; };
 		37FD778BD3395970D0FAC4D1 /* PrivacyLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyLiveActivity.swift; sourceTree = "<group>"; };
+		398E90DB05479206830B7D03 /* CleanComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanComponents.swift; sourceTree = "<group>"; };
 		39CFDF8891B2AB77050682A0 /* MusicControllerSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicControllerSelectionView.swift; sourceTree = "<group>"; };
 		3A37832CF241884C1DC98BAF /* AlbumArtFlipModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArtFlipModifier.swift; sourceTree = "<group>"; };
 		3B89D03D126A7FA237E31200 /* LyricsMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsMetadata.swift; sourceTree = "<group>"; };
@@ -1116,6 +1118,7 @@
 			isa = PBXGroup;
 			children = (
 				CBF9BCF2AED6593D3FBBF1D9 /* CleanCenterPages.swift */,
+				398E90DB05479206830B7D03 /* CleanComponents.swift */,
 				1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */,
 				EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */,
 				B2C1EAD3B69D061A2354A893 /* CleanModule.swift */,
@@ -2371,7 +2374,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					9A13B676AEC2C93664DFEF6A = {
 						ProvisioningStyle = Manual;
@@ -2551,6 +2554,7 @@
 				F0A93A3BAD312800CA864E78 /* ClaudeQuotaClient.swift in Sources */,
 				1D90954E96F371CABABBB30D /* ClaudeUsageProvider.swift in Sources */,
 				62E22F6C042BBC10271E8680 /* CleanCenterPages.swift in Sources */,
+				CA7E304FB65A1D2A5E0E987D /* CleanComponents.swift in Sources */,
 				2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */,
 				02BFAD66C8C47CD82F16C221 /* CleanModels.swift in Sources */,
 				595746431337C16F9101783D /* CleanModule.swift in Sources */,

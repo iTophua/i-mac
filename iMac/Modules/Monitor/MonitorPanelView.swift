@@ -23,30 +23,39 @@ private struct TrendWindow {
 /// 改了、那个页面没跟上」的不一致。
 private struct TrendRangePicker: View {
     @ObservedObject private var state = MonitorPanelState.shared
+    @Namespace private var highlight
+    @Environment(\.dsExpressive) private var expressive
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 ForEach(MonitorTrendRange.allCases) { range in
+                    let selected = range == state.trendRange
                     Button {
                         state.trendRange = range
                     } label: {
                         Text(range.rawValue)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(range == state.trendRange ? .white : CMM.textSub)
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.white : CMM.textSub)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(
-                                Capsule().fill(range == state.trendRange ? CMM.accent.opacity(0.30) : Color.white.opacity(0.06))
-                            )
+                            .background {
+                                // 选中块是一颗模块色渐变胶囊，在选项间滑动
+                                if selected {
+                                    Capsule()
+                                        .fill(LinearGradient(colors: CMM.gradient, startPoint: .top, endPoint: .bottom))
+                                        .matchedGeometryEffect(id: "range", in: highlight)
+                                }
+                            }
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .help("把趋势图的时间范围切换到 \(range.rawValue)")
                     .accessibilityLabel("时间范围 \(range.rawValue)")
-                    .accessibilityValue(range == state.trendRange ? "已选中" : "未选中")
+                    .accessibilityValue(selected ? "已选中" : "未选中")
                 }
             }
+            .animation(expressive ? DS.Motion.glide : nil, value: state.trendRange)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("趋势图时间范围")
@@ -127,8 +136,9 @@ struct MonitorPanelView: View {
                 // 时从主卡边缘渗出的卡片阴影
                 DetailPanel(card: card, collector: collector)
                     .frame(width: MonitorPanelState.detailWidth)
-                    .background(CMM.backgroundGradient)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // 每张卡各是一块主题面板（墨纸底 + 模块色晕）；投影交给宿主
+                    // NSPanel——窗口框与卡片重合，自绘阴影会被贴边裁掉
+                    .themedPanel(.systemcare, chrome: .host)
                     .transition(
                         .offset(x: MonitorPanelState.detailWidth + MonitorPanelState.gap, y: 0)
                             .combined(with: .opacity)
@@ -139,8 +149,7 @@ struct MonitorPanelView: View {
             }
             MainPanel(collector: collector)
                 .frame(width: MonitorPanelState.mainWidth)
-                .background(CMM.backgroundGradient)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .themedPanel(.systemcare, chrome: .host)
                 .background(cardFrameReporter { state.mainCardFrame = $0 })
         }
         // 顺序很关键（曾因此出直角底边 bug）：
@@ -159,8 +168,8 @@ struct MonitorPanelView: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .dsAnimate(.easeInOut(duration: 0.28), value: state.selectedCard)
-        // 紫底自绘背景下强制 dark 解析：默认 .primary 文字渲染为白色
-        .environment(\.colorScheme, .dark)
+        // 外观跟随系统：深浅色由上面的 themedPanel 按宿主视图的外观解析。
+        // 以前紫底自绘背景下这里强制 dark（.primary 才会渲染成白色），没有浅色版
         // 与状态栏的间隔不再用窗口内边距实现（曾 .padding(.top, 8)）：
         // 内边距让窗口框比可视卡片高出一条透明带，截图窗口检测框顶部
         // 高出卡片、截出的图也带一条背景条。间隔改由窗口定位偏移承载
@@ -187,6 +196,63 @@ struct MonitorPanelView: View {
 }
 
 // MARK: - 主面板
+
+/// 模块色文字 + 薄模块色底的胶囊面：卡内操作、待处理清单的动作都用它。
+/// 只管画，不带手势——清单里的胶囊由外层 Button 包着，里面不能再嵌一颗
+/// 按钮（点击会被内层吃掉）
+private struct TintPillFace: View {
+    let title: String
+    var size: CGFloat = 12
+    var showProgress = false
+    /// 撑满所在卡片的宽度
+    var expands = false
+    var enabled = true
+    /// 底色浓度（悬停时加深）
+    var fillAlpha: Double = 0.13
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if showProgress {
+                ProgressView()
+                    .controlSize(.mini)
+            }
+            Text(title)
+                .font(.system(size: size, weight: .semibold))
+        }
+        .foregroundStyle(enabled ? CMM.accent : CMM.textDim)
+        .padding(.horizontal, expands ? 0 : 10)
+        .padding(.vertical, expands ? 5 : 4)
+        .frame(maxWidth: expands ? .infinity : nil)
+        .background(Capsule().fill(CMM.accent.opacity(fillAlpha)))
+        .contentShape(Capsule())
+    }
+}
+
+/// 可点的胶囊：悬停加深、按压回弹
+private struct TintPillButton: View {
+    let title: String
+    var size: CGFloat = 12
+    var showProgress = false
+    var expands = false
+    var enabled = true
+    let action: () -> Void
+
+    @Environment(\.dsExpressive) private var expressive
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            TintPillFace(
+                title: title, size: size, showProgress: showProgress, expands: expands,
+                enabled: enabled, fillAlpha: hover ? 0.22 : 0.13
+            )
+            .animation(expressive ? DS.Motion.quick : nil, value: hover)
+        }
+        .buttonStyle(DSPressButtonStyle(scale: 0.96))
+        .disabled(!enabled || showProgress)
+        .onHover { hover = $0 }
+    }
+}
 
 private struct MainPanel: View {
     @ObservedObject var collector: MetricsCollector
@@ -287,8 +353,8 @@ private struct MainPanel: View {
 
     private var pressureTint: Color {
         switch collector.latest.memoryPressureLevel {
-        case 4: return .red
-        case 2: return .orange
+        case 4: return CMM.red
+        case 2: return CMM.orange
         default: return CMM.green
         }
     }
@@ -340,11 +406,11 @@ private struct MainPanel: View {
         HStack(alignment: .top, spacing: 10) {
             Group {
                 if bluetoothIcon {
-                    BluetoothGlyph(size: 17, color: .white.opacity(0.85))
+                    BluetoothGlyph(size: 17, color: CMM.accent)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(CMM.accent)
                 }
             }
             .frame(width: 24)
@@ -360,23 +426,7 @@ private struct MainPanel: View {
     /// 全宽操作胶囊（真 Button：SwiftUI Button 手势优先于整卡 onTapGesture，
     /// 点击只触发按钮动作）
     private func actionPill(_ title: String, showProgress: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if showProgress {
-                    ProgressView()
-                        .controlSize(.mini)
-                }
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(CMM.accent)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(CMM.accent.opacity(0.15)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(showProgress)
+        TintPillButton(title: title, showProgress: showProgress, expands: true, action: action)
     }
 
     /// 释放胶囊标题：空闲/释放中/完成反馈。
@@ -411,7 +461,7 @@ private struct MainPanel: View {
                 cardBody(icon: "internaldrive.fill", title: "Macintosh HD") {
                     Text("\(formatBytes(collector.latest.diskTotal - collector.latest.diskFree)) / \(formatBytes(collector.latest.diskTotal))")
                         .font(.system(size: 12).monospacedDigit())
-                    ThinBar(value: usedRatio, color: CMM.accent)
+                    ThinBar(value: usedRatio, color: CMM.accentVivid)
                     Text("可用 \(formatBytes(collector.latest.diskFree))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
                 }
@@ -469,7 +519,7 @@ private struct MainPanel: View {
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 Text(cpuTempText == "—" ? "温度未知" : "温度 \(cpuTempText)")
                     .font(.system(size: 11)).foregroundStyle(CMM.textSub)
-                MiniTrend(values: window.snapshots.map(\.cpuUsage), color: CMM.accent)
+                MiniTrend(values: window.snapshots.map(\.cpuUsage), color: CMM.accentVivid)
                     .frame(height: 18)
                     .padding(.top, 2)
             }
@@ -484,7 +534,7 @@ private struct MainPanel: View {
                         .font(.system(size: 12).monospacedDigit())
                     Text("↑ \(formatRate(collector.latest.networkUpBytesPerSec))")
                         .font(.system(size: 11)).foregroundStyle(CMM.textSub)
-                    MiniTrend(values: window.snapshots.map(\.networkDownBytesPerSec), color: Color.orange)
+                    MiniTrend(values: window.snapshots.map(\.networkDownBytesPerSec), color: CMM.orange)
                         .frame(height: 16)
                         .padding(.top, 2)
                 }
@@ -499,7 +549,7 @@ private struct MainPanel: View {
     }
 
     private var batteryTrendTint: Color {
-        collector.latest.batteryPercent < 20 ? Color.orange : CMM.green
+        collector.latest.batteryPercent < 20 ? CMM.orange : CMM.green
     }
 
     private var devicesCard: some View {
@@ -518,7 +568,7 @@ private struct MainPanel: View {
                                 if let percent = item.gaugePercent {
                                     Text("\(percent)%")
                                         .font(.system(size: 11).monospacedDigit())
-                                        .foregroundStyle(percent <= 20 ? Color.orange : CMM.textSub)
+                                        .foregroundStyle(percent <= 20 ? CMM.orange : CMM.textSub)
                                 } else {
                                     Text(item.batteryDetail ?? "已连接")
                                         .font(.system(size: 10).monospacedDigit())
@@ -648,36 +698,30 @@ private struct MainPanel: View {
             } label: {
                 actionChip(releasePillTitle, enabled: !state.purgeState.isRunning)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(scale: 0.94))
             .disabled(state.purgeState.isRunning)
         case .junkClean:
             Button {
                 CleanModule.shared.openScanWindowPublic(page: .junkClean)
                 MonitorModule.shared.dismissPanel()
             } label: { actionChip("清理") }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(scale: 0.94))
         case .smartScan:
             Button {
                 CleanModule.shared.openScanWindowPublic(page: .smartScan)
                 MonitorModule.shared.dismissPanel()
             } label: { actionChip("扫描") }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(scale: 0.94))
         case .openBattery:
             Button { select(.battery) } label: { actionChip("查看") }
-            .buttonStyle(.plain)
+            .buttonStyle(DSPressButtonStyle(scale: 0.94))
         case .none:
             EmptyView()
         }
     }
 
     private func actionChip(_ title: String, enabled: Bool = true) -> some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(enabled ? CMM.accent : CMM.textDim)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(CMM.accent.opacity(0.15)))
-            .contentShape(Capsule())
+        TintPillFace(title: title, size: 11, enabled: enabled)
     }
 
     /// 问题 → 对应详情卡：让用户能从「是什么问题」一步跳到「看细节」。
@@ -716,7 +760,7 @@ private struct MainPanel: View {
                                 .font(.system(size: 10, weight: .bold))
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.red.opacity(0.6)))
+                                .background(Capsule().fill(CMM.red.opacity(0.85)))
                         }
                     }
                     .foregroundStyle(CMM.textSub)
@@ -737,7 +781,7 @@ private struct MainPanel: View {
                         Text(alerts.isMuted ? "已静音" : "静音 1 小时")
                             .font(.system(size: 11))
                     }
-                    .foregroundStyle(alerts.isMuted ? Color.orange : CMM.textSub)
+                    .foregroundStyle(alerts.isMuted ? CMM.orange : CMM.textSub)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -777,7 +821,7 @@ private struct MainPanel: View {
                     ForEach(Array(alerts.recent.prefix(Self.alertsListLimit))) { record in
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
-                                Circle().fill(Color.orange).frame(width: 6, height: 6)
+                                Circle().fill(CMM.orange).frame(width: 6, height: 6)
                                     .accessibilityHidden(true)
                                 Text(record.type.title).font(.system(size: 11, weight: .semibold))
                                 Spacer(minLength: 4)
@@ -942,9 +986,9 @@ private struct DetailPanel: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(CMM.textDim)
+                        .foregroundStyle(CMM.textSub)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DSPressButtonStyle())
                 .help("收起详情（Esc）")
                 .accessibilityLabel("收起详情")
                 .accessibilityHint("关闭 \(card.rawValue) 详情页")
@@ -955,7 +999,6 @@ private struct DetailPanel: View {
             content.padding(.bottom, 6)
         }
         .padding(MonitorPanelState.outerPadding)
-        .background(CMM.backgroundGradient)
     }
 
     /// 页面自然高度自报：必须每页各自挂（不能挂在 ZStack 上——过渡期
@@ -1164,9 +1207,9 @@ private struct StorageDetail: View {
         }
         if allResolved {
             let system = max(0, used - measuredSum)
-            if system > 0 { list.append(Row(name: "系统与其他", color: Color.white.opacity(0.35), value: .bytes(system))) }
+            if system > 0 { list.append(Row(name: "系统与其他", color: CMM.neutral, value: .bytes(system))) }
         } else if !store.states.isEmpty {
-            list.append(Row(name: "系统与其他", color: Color.white.opacity(0.35), value: .pending))
+            list.append(Row(name: "系统与其他", color: CMM.neutral, value: .pending))
         }
         list.append(Row(name: "可用空间", color: CMM.green, value: .bytes(collector.latest.diskFree)))
         return list
@@ -1240,7 +1283,7 @@ private struct StorageDetail: View {
             if case .failing = diskHealth?.status {
                 Text("SMART 报告存在故障迹象，请尽快备份重要数据。")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(CMM.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1321,7 +1364,7 @@ private struct StorageDetail: View {
                     .frame(width: 42, alignment: .trailing)
             }
             Text(sizeText(row.value)).font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(row.value == .failed ? CMM.textSub : .white)
+                .foregroundStyle(row.value == .failed ? CMM.textSub : Color.primary)
                 .frame(width: 78, alignment: .trailing)
         }
         .frame(height: 22)
@@ -1460,7 +1503,7 @@ private struct MemoryDetail: View {
                             .foregroundStyle(CMM.textDim)
                             .accessibilityHidden(true)
                         Text("交换").font(.system(size: 10)).foregroundStyle(CMM.textDim)
-                        ChartView(values: normalizedRate(swap), lineColor: .orange)
+                        ChartView(values: normalizedRate(swap), lineColor: CMM.orange)
                             .frame(height: 24)
                     }
                     .accessibilityElement(children: .ignore)
@@ -1682,9 +1725,9 @@ private struct CPUDetail: View {
                     ChartView(values: userSeries, secondaryValues: systemSeries)
                         .frame(height: 110)
                     HStack(spacing: 14) {
-                        Circle().fill(CMM.accent).frame(width: 7, height: 7)
+                        Circle().fill(CMM.accentVivid).frame(width: 7, height: 7)
                         Text("用户").font(.system(size: 11)).foregroundStyle(CMM.textSub)
-                        Circle().fill(Color.red).frame(width: 7, height: 7)
+                        Circle().fill(CMM.red).frame(width: 7, height: 7)
                         Text("系统").font(.system(size: 11)).foregroundStyle(CMM.textSub)
                         Spacer()
                         // 峰值按所选范围算：跨 6 小时看历史峰值才有意义，
@@ -1700,7 +1743,7 @@ private struct CPUDetail: View {
                     HStack(spacing: 16) {
                         bigStat("\(Int((1 - collector.latest.cpuUsage) * 100))%", "可用", CMM.green)
                         bigStat(String(format: "%.1f%%", collector.latest.cpuUserUsage * 100), "用户", CMM.accent)
-                        bigStat(String(format: "%.1f%%", collector.latest.cpuSystemUsage * 100), "系统", Color.red)
+                        bigStat(String(format: "%.1f%%", collector.latest.cpuSystemUsage * 100), "系统", CMM.red)
                     }
                 }
             }
@@ -1788,7 +1831,7 @@ private struct CPUDetail: View {
         if collector.latest.cpuTemperature >= Self.thermalWarning {
             HStack(spacing: 6) {
                 Image(systemName: "thermometer.sun.fill")
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(CMM.red)
                     .accessibilityHidden(true)
                 Text("CPU 温度 \(Int(collector.latest.cpuTemperature))°C，接近降频阈值")
                     .font(.system(size: 11, weight: .medium))
@@ -1799,7 +1842,7 @@ private struct CPUDetail: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.red.opacity(0.20)))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CMM.red.opacity(0.12)))
             .accessibilityElement(children: .combine)
             .accessibilityHint("建议检查散热风道与高负载进程")
         }
@@ -1829,7 +1872,7 @@ private struct CPUDetail: View {
                 } else {
                     ForEach(Array(collector.latest.fanSpeeds.enumerated()), id: \.offset) { index, rpm in
                         HStack(spacing: 6) {
-                            Circle().fill(CMM.accent).frame(width: 6, height: 6)
+                            Circle().fill(CMM.accentVivid).frame(width: 6, height: 6)
                                 .accessibilityHidden(true)
                             Text("风扇 \(index + 1)").font(.system(size: 12))
                             Spacer()
@@ -1920,11 +1963,11 @@ private struct NetworkDetail: View {
                 trafficCard("下载", total: downTotal,
                             rate: collector.latest.networkDownBytesPerSec,
                             history: normalizedRate(window.snapshots.map(\.networkDownBytesPerSec)),
-                            color: CMM.accent)
+                            color: CMM.accentVivid)
                 trafficCard("上传", total: upTotal,
                             rate: collector.latest.networkUpBytesPerSec,
                             history: normalizedRate(window.snapshots.map(\.networkUpBytesPerSec)),
-                            color: Color.orange)
+                            color: CMM.orange)
             }
             TrendRangeLabels(dates: window.dates)
 
@@ -2050,11 +2093,11 @@ private struct NetworkDetail: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(String(format: "%.0f ms", r.pingMillis)).font(.system(size: 12).monospacedDigit()).foregroundStyle(CMM.textSub)
                                 Text("↓ \(SpeedTestService.mbpsToMBText(r.downloadMbps)) MB/s").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(CMM.accent)
-                                Text("↑ \(SpeedTestService.mbpsToMBText(r.uploadMbps)) MB/s").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.orange)
+                                Text("↑ \(SpeedTestService.mbpsToMBText(r.uploadMbps)) MB/s").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(CMM.orange)
                             }
                         } else if speedTestFailed {
                             Text("测速失败：这 6 秒里没能从测速节点收到任何数据，请检查网络连接后重试。")
-                                .font(.system(size: 11)).foregroundStyle(Color.orange)
+                                .font(.system(size: 11)).foregroundStyle(CMM.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if speedTestRunning {
                             Text("\(speedTestPhaseLabel)…")
@@ -2179,8 +2222,8 @@ private struct SpeedtestGauge: View {
                         let dotSize: CGFloat = i % 4 == 0 ? 5 : 3.2
                         let rect = CGRect(x: point.x - dotSize / 2, y: point.y - dotSize / 2, width: dotSize, height: dotSize)
                         let color: Color = done || i < lit
-                            ? CMM.accent.opacity(done ? 0.9 : 1)
-                            : Color.white.opacity(0.12)
+                            ? CMM.accentVivid.opacity(done ? 0.9 : 1)
+                            : CMM.trackStrong
                         context.fill(Path(ellipseIn: rect), with: .color(color))
                     }
                 }
@@ -2390,7 +2433,7 @@ private struct DevicesDetail: View {
 
 struct BluetoothGlyph: View {
     var size: CGFloat = 13
-    var color: Color = .white
+    var color: Color = CMM.textSub
 
     var body: some View {
         Canvas { context, canvasSize in
@@ -2437,7 +2480,7 @@ struct MemoryRingGauge: View {
         ZStack {
             Circle()
                 .trim(from: 0, to: sweep)
-                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 24, lineCap: .round))
+                .stroke(CMM.track, style: StrokeStyle(lineWidth: 24, lineCap: .round))
                 .rotationEffect(.degrees(135))
             ForEach(0..<segments.count, id: \.self) { i in
                 let seg = segments[i]
@@ -2508,7 +2551,7 @@ struct DonutChart: View {
                     let total = max(0.0001, referenceTotal ?? segments.reduce(0) { $0 + max(0, $1.value) })
                     var track = Path()
                     track.addArc(center: center, radius: radius, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
-                    context.stroke(track, with: .color(.white.opacity(0.08)), lineWidth: lineWidth)
+                    context.stroke(track, with: .color(CMM.track), lineWidth: lineWidth)
                     var start = Angle.degrees(-90)
                     for segment in segments {
                         let value = max(0, segment.value)
@@ -2551,7 +2594,7 @@ struct TickGauge: View {
                 var path = Path()
                 path.move(to: inner)
                 path.addLine(to: outer)
-                let color: Color = i < filled ? CMM.green : Color.white.opacity(0.18)
+                let color: Color = i < filled ? CMM.green : CMM.trackStrong
                 context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 5, lineCap: .round))
             }
         }
@@ -2575,7 +2618,7 @@ private struct PressureAreaChart: View {
                 var grid = Path()
                 grid.move(to: CGPoint(x: 0, y: y))
                 grid.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(grid, with: .color(.white.opacity(0.08)), lineWidth: 1)
+                context.stroke(grid, with: .color(CMM.track), lineWidth: 1)
             }
             guard values.count > 1 else { return }
             var path = Path()
@@ -2600,9 +2643,9 @@ private struct PressureAreaChart: View {
 /// 折线图（CPU/流量）；secondaryValues 有值时叠加第二条线（CPU 用户/系统）
 struct ChartView: View {
     let values: [Double]
-    var lineColor: Color = CMM.accent
+    var lineColor: Color = CMM.accentVivid
     var secondaryValues: [Double]? = nil
-    var secondaryColor: Color = .red
+    var secondaryColor: Color = CMM.red
 
     var body: some View {
         Canvas { context, size in
@@ -2650,11 +2693,11 @@ struct DeviceGauge: View {
 
     var body: some View {
         ZStack {
-            Circle().strokeBorder(Color.white.opacity(0.15), lineWidth: 3)
+            Circle().strokeBorder(CMM.trackStrong, lineWidth: 3)
             if known {
                 Circle()
                     .trim(from: 0, to: max(0, min(1, Double(percent) / 100)))
-                    .stroke(percent <= 20 ? Color.orange : CMM.green, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .stroke(percent <= 20 ? CMM.orange : CMM.green, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             Image(systemName: symbol)
@@ -2712,8 +2755,8 @@ enum WiFiInfo {
         var color: Color {
             switch self {
             case .strong, .good: return CMM.green
-            case .weak: return Color.orange
-            case .risky: return Color.red
+            case .weak: return CMM.orange
+            case .risky: return CMM.red
             }
         }
     }

@@ -37,9 +37,8 @@ private func formatConsoleRate(_ bytesPerSec: Double) -> String {
 // MARK: - 仪表盘 / 磁盘可视化（原主控制台的两页并入清理中心）
 
 /// 清理中心的「仪表盘」「磁盘可视化」两页——原独立主控制台并入（2026-12-03
-/// 定的方向：智能扫描打开的窗口就是控制台，不再有第二个窗口）。与卸载器/
-/// 重复文件页同构：品牌色由外层传入，背景沿用窗口的深紫渐变，卡片的
-/// cardChrome / Sparkline 走 Color.primary / accentColor，深色下自动适配。
+/// 定的方向：智能扫描打开的窗口就是控制台，不再有第二个窗口）。卡片是主题
+/// 纸片，曲线走主题注入的模块色，浅色 / 深色自动适配
 
 struct DashboardView: View {
     /// 仪表盘卡片最小列宽：网格用 adaptive 列，宽窗口多列、窄窗口自动减列，
@@ -50,10 +49,6 @@ struct DashboardView: View {
     private static let sparklineHeight: CGFloat = 34
 
     @ObservedObject var router: CleanWindowRouter
-    /// 主按钮渐变色（清理中心品牌紫，外层传入）
-    let accentTop: Color
-    let accentBottom: Color
-
     @ObservedObject private var collector = MetricsCollector.shared
 
     var body: some View {
@@ -101,13 +96,14 @@ struct DashboardView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
-                            .background(
-                                Capsule().fill(
-                                    LinearGradient(colors: [accentTop, accentBottom], startPoint: .top, endPoint: .bottom)
-                                )
-                            )
+                            .background {
+                                // 模块色渐变主按钮 + 同色光晕
+                                Capsule()
+                                    .fill(LinearGradient(colors: CMM.gradient, startPoint: .top, endPoint: .bottom))
+                                    .shadow(color: CMM.halo.opacity(0.4), radius: 8, y: 3)
+                            }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DSPressButtonStyle(scale: 0.97))
 
                     Button {
                         // 菜单 / 监控面板 / 这里共用同一个入口：先确认再清空
@@ -115,12 +111,12 @@ struct DashboardView: View {
                     } label: {
                         Label("清空废纸篓", systemImage: "trash")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
-                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                            .background(Capsule().fill(CMM.pillHover))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DSPressButtonStyle(scale: 0.97))
                 }
                 .padding(.top, DS.Space.s2)
             }
@@ -152,7 +148,7 @@ struct DashboardView: View {
         }
         .padding(DS.Space.s3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cardChrome()
+        .themedCard(radius: DS.Radius.card)
     }
 }
 

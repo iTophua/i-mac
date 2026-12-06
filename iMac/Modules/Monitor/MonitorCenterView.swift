@@ -170,14 +170,6 @@ enum MonitorCenterFormat {
     }
 }
 
-/// 监控中心的语义色（状态色沿用 CMM）
-private enum MonitorCenterTint {
-    static let warm = Color(red: 0.98, green: 0.60, blue: 0.25)
-    static let hot = Color(red: 1.0, green: 0.42, blue: 0.36)
-    static let cool = Color(red: 0.40, green: 0.85, blue: 0.95)
-    static let violet = Color(red: 0.80, green: 0.55, blue: 1.0)
-}
-
 // MARK: - 页面
 
 /// 监控维护中心的「监控中心」页：全量进程表（CPU / 内存 / 能耗 / 磁盘 / 网络
@@ -204,25 +196,39 @@ struct MonitorCenterView: View {
 
 private struct MonitorCenterToolbar: View {
     @ObservedObject var store: MonitorCenterStore
+    @Namespace private var highlight
+    @Environment(\.dsExpressive) private var expressive
+    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(MonitorCenterStore.Tab.allCases) { tab in
-                let active = store.tab == tab
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { store.selectTab(tab) }
-                } label: {
-                    Text(tab.rawValue)
-                        .font(.system(size: 13, weight: active ? .semibold : .regular))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(active ? CMM.accent : Color.white.opacity(0.10)))
+        HStack(spacing: 6) {
+            // 视角切换：选中块是一颗模块色渐变胶囊，在视角间滑动
+            HStack(spacing: 2) {
+                ForEach(MonitorCenterStore.Tab.allCases) { tab in
+                    let active = store.tab == tab
+                    Button {
+                        store.selectTab(tab)
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 13, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? Color.white : Color.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(LinearGradient(colors: CMM.gradient, startPoint: .top, endPoint: .bottom))
+                                        .matchedGeometryEffect(id: "tab", in: highlight)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(tab.rawValue) 视角")
+                    .accessibilityAddTraits(active ? .isSelected : AccessibilityTraits())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(tab.rawValue) 视角")
-                .accessibilityAddTraits(active ? .isSelected : AccessibilityTraits())
             }
+            .animation(expressive ? DS.Motion.glide : nil, value: store.tab)
 
             Spacer(minLength: 8)
 
@@ -246,12 +252,12 @@ private struct MonitorCenterToolbar: View {
                 Text("退出进程")
                     .font(.system(size: 12))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Capsule().fill(access == .unavailable ? Color.white.opacity(0.05) : Color.white.opacity(0.10)))
+            .background(Capsule().fill(CMM.pill))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(scale: 0.95))
         .disabled(access == nil || access == .unavailable)
         .opacity(access == .unavailable || access == nil ? 0.4 : 1)
         .help(quitHelp(access))
@@ -293,10 +299,10 @@ private struct MonitorCenterToolbar: View {
                     .accessibilityHidden(true)
             }
             .font(.system(size: 12))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .background(Capsule().fill(CMM.pill))
         }
         // 默认的菜单按钮带一圈系统描边，与旁边的胶囊不是一路
         .menuStyle(.borderlessButton)
@@ -309,7 +315,7 @@ private struct MonitorCenterToolbar: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11))
-                .foregroundStyle(CMM.textSub)
+                .foregroundStyle(focused ? CMM.accent : CMM.textSub)
                 .accessibilityHidden(true)
             TextField("搜索进程或 PID", text: Binding(
                 get: { store.searchText },
@@ -317,7 +323,8 @@ private struct MonitorCenterToolbar: View {
             ))
             .textFieldStyle(.plain)
             .font(.system(size: 12))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
+            .focused($focused)
             .frame(width: 128)
             .accessibilityLabel("搜索进程")
             if !store.searchText.isEmpty {
@@ -334,7 +341,16 @@ private struct MonitorCenterToolbar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Capsule().fill(Color.white.opacity(0.10)))
+        // 聚焦：纸片提亮 + 模块色光环 + 同色描边
+        .background {
+            Capsule()
+                .fill(focused ? CMM.cardHover : CMM.card)
+                .shadow(color: focused ? CMM.halo.opacity(0.35) : .clear, radius: focused ? 7 : 0)
+        }
+        .overlay {
+            Capsule().strokeBorder(focused ? CMM.accent.opacity(0.75) : CMM.cardBorder, lineWidth: focused ? 1.5 : 1)
+        }
+        .dsAnimate(DS.Motion.quick, value: focused)
     }
 }
 
@@ -353,7 +369,7 @@ private struct MonitorProcessTable: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+            Rectangle().fill(CMM.divider).frame(height: 1)
             if store.rows.isEmpty {
                 emptyState
             } else {
@@ -361,13 +377,11 @@ private struct MonitorProcessTable: View {
             }
         }
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(CMM.card))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(CMM.cardBorder))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .popover(item: $detailRow, arrowEdge: .bottom) { row in
-            // 弹窗是另一个窗口：外层强制的深色环境带不过去，这里自己定
             MonitorProcessDetail(row: row, totalMemory: store.stats.snapshot.memoryTotal)
-                .preferredColorScheme(.dark)
         }
     }
 
@@ -389,7 +403,7 @@ private struct MonitorProcessTable: View {
                         }
                     }
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(active ? Color.white : CMM.textSub)
+                    .foregroundStyle(active ? CMM.accent : CMM.textSub)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -415,7 +429,7 @@ private struct MonitorProcessTable: View {
                         hovered: hoveredID == row.id, selected: store.selectedID == row.id
                     )
                     .frame(height: rowHeight)
-                    .background(index.isMultiple(of: 2) ? Color.white.opacity(0.025) : Color.clear)
+                    .background(index.isMultiple(of: 2) ? CMM.zebra : Color.clear)
                     .contentShape(Rectangle())
                     .onTapGesture { store.toggleSelection(row) }
                     .onTapGesture(count: 2) { detailRow = row }
@@ -493,7 +507,7 @@ private struct MonitorProcessRow: View {
         .frame(maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? Color.white.opacity(0.17) : (hovered ? Color.white.opacity(0.10) : Color.clear))
+                .fill(selected ? CMM.accent.opacity(0.18) : (hovered ? CMM.hoverFill : Color.clear))
         )
         .padding(.horizontal, 4)
         .accessibilityElement(children: .ignore)
@@ -510,14 +524,14 @@ private struct MonitorProcessRow: View {
                 fraction: row.entry.cpuPercent / 100,
                 value: String(format: "%.1f", row.entry.cpuPercent),
                 tint: row.entry.cpuPercent >= 90
-                    ? MonitorCenterTint.hot
-                    : (row.entry.cpuPercent >= 50 ? MonitorCenterTint.warm : CMM.accent)
+                    ? CMM.red
+                    : (row.entry.cpuPercent >= 50 ? CMM.orange : CMM.accentVivid)
             )
         case .memory:
             meter(
                 fraction: Double(row.entry.memoryBytes) / Double(max(1, peakMemory)),
                 value: formatBytes(row.entry.memoryBytes),
-                tint: CMM.accent
+                tint: CMM.accentVivid
             )
         case .cpuTime:
             text(MonitorCenterFormat.cpuTime(row.entry.cpuSeconds))
@@ -579,13 +593,13 @@ private struct MonitorProcessRow: View {
     /// 数值胶囊：底上一条按比例填充的细条，数字右对齐
     private func meter(fraction: Double, value: String, tint: Color) -> some View {
         ZStack(alignment: .leading) {
-            Capsule().fill(Color.white.opacity(0.10))
+            Capsule().fill(CMM.trackStrong)
             Capsule()
                 .fill(tint.opacity(0.50))
                 .frame(width: 68 * CGFloat(max(0, min(1, fraction))))
             Text(value)
                 .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: 15)
@@ -594,7 +608,7 @@ private struct MonitorProcessRow: View {
     private func text(_ value: String, dim: Bool = false) -> some View {
         Text(value)
             .font(.system(size: 12).monospacedDigit())
-            .foregroundStyle(dim ? CMM.textDim : Color.white)
+            .foregroundStyle(dim ? CMM.textDim : Color.primary)
     }
 
     private func rate(_ value: Double?) -> some View {
@@ -691,7 +705,7 @@ private struct MonitorSystemStrip: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(CMM.card))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(CMM.cardBorder))
         .frame(height: 84)
     }
@@ -709,8 +723,8 @@ private struct MonitorSystemStrip: View {
     private var subtitleColor: Color {
         guard store.tab == .memory else { return CMM.textSub }
         switch store.stats.snapshot.memoryPressureLevel {
-        case 4: return MonitorCenterTint.hot
-        case 2: return MonitorCenterTint.warm
+        case 4: return CMM.red
+        case 2: return CMM.orange
         default: return CMM.green
         }
     }
@@ -763,7 +777,7 @@ private struct MonitorSystemStrip: View {
             let idle = max(0, 100 - percent(snapshot.cpuUserUsage) - percent(snapshot.cpuSystemUsage))
             return [
                 Stat(value: "\(idle)%", label: "空闲", color: CMM.green),
-                Stat(value: gpuPercent, label: "GPU", color: MonitorCenterTint.violet),
+                Stat(value: gpuPercent, label: "GPU", color: CMM.pink),
                 Stat(value: "\(store.stats.processCount)", label: "进程", color: CMM.accent),
                 Stat(value: "\(store.stats.threadCount)", label: "线程", color: CMM.accent),
             ]
@@ -773,29 +787,29 @@ private struct MonitorSystemStrip: View {
             return [
                 Stat(value: formatBytes(snapshot.memoryUsed), label: "已使用", color: CMM.accent),
                 Stat(value: formatBytes(max(0, snapshot.memoryTotal - snapshot.memoryUsed)), label: "可用", color: CMM.green),
-                Stat(value: formatBytes(snapshot.memoryCompressed), label: "已压缩", color: MonitorCenterTint.violet),
+                Stat(value: formatBytes(snapshot.memoryCompressed), label: "已压缩", color: CMM.pink),
                 Stat(value: formatBytes(snapshot.swapUsed), label: "交换", color: CMM.textSub),
             ]
         case .energy:
             let gpu = store.stats.gpu
             return [
-                Stat(value: gpuPercent, label: "整体利用", color: MonitorCenterTint.violet),
+                Stat(value: gpuPercent, label: "整体利用", color: CMM.pink),
                 Stat(value: gpu?.memoryInUse.map { formatBytes(Int64($0)) } ?? MonitorCenterFormat.unavailable, label: "显存占用", color: CMM.accent),
                 Stat(value: gpu?.memoryAllocated.map { formatBytes(Int64($0)) } ?? MonitorCenterFormat.unavailable, label: "显存分配", color: CMM.textSub),
-                Stat(value: MonitorCenterFormat.power(store.stats.powerMilliwatts), label: "进程功率", color: MonitorCenterTint.warm),
+                Stat(value: MonitorCenterFormat.power(store.stats.powerMilliwatts), label: "进程功率", color: CMM.orange),
             ]
         case .network:
             let active = store.rows.filter { ($0.netInPerSec ?? 0) > 0 || ($0.netOutPerSec ?? 0) > 0 }.count
             return [
                 Stat(value: MonitorCenterFormat.rate(snapshot.networkDownBytesPerSec), label: "下行", color: CMM.green),
-                Stat(value: MonitorCenterFormat.rate(snapshot.networkUpBytesPerSec), label: "上行", color: MonitorCenterTint.warm),
+                Stat(value: MonitorCenterFormat.rate(snapshot.networkUpBytesPerSec), label: "上行", color: CMM.orange),
                 Stat(value: "\(active)", label: "收发中的进程", color: CMM.accent),
             ]
         case .disk:
             let active = store.rows.filter { ($0.diskReadPerSec ?? 0) > 0 || ($0.diskWritePerSec ?? 0) > 0 }.count
             return [
-                Stat(value: diskRate(\.diskRead), label: "读取", color: MonitorCenterTint.cool),
-                Stat(value: diskRate(\.diskWrite), label: "写入", color: MonitorCenterTint.warm),
+                Stat(value: diskRate(\.diskRead), label: "读取", color: CMM.cyan),
+                Stat(value: diskRate(\.diskWrite), label: "写入", color: CMM.orange),
                 Stat(value: "\(active)", label: "读写中的进程", color: CMM.accent),
                 Stat(value: formatBytes(snapshot.diskFree), label: "启动卷可用", color: CMM.accent),
             ]
@@ -833,7 +847,7 @@ private struct MonitorSystemGraph: View {
                 var grid = Path()
                 grid.move(to: CGPoint(x: 0, y: size.height * fraction))
                 grid.addLine(to: CGPoint(x: size.width, y: size.height * fraction))
-                context.stroke(grid, with: .color(.white.opacity(0.08)), lineWidth: 0.5)
+                context.stroke(grid, with: .color(CMM.track), lineWidth: 0.5)
             }
             guard series.count > 1 else { return }
             let step = size.width / CGFloat(series.count - 1)
@@ -868,32 +882,32 @@ private struct MonitorSystemGraph: View {
                 // 与活动监视器同一口径：下方系统态、上方用户态
                 let system = curve { $0.cpuSystem }
                 let user = curve { min(1, $0.cpuUser + $0.cpuSystem) }
-                context.fill(area(user), with: .color(CMM.accent.opacity(0.35)))
-                context.stroke(user, with: .color(CMM.accent), lineWidth: 1.2)
-                context.fill(area(system), with: .color(MonitorCenterTint.hot.opacity(0.60)))
-                context.stroke(system, with: .color(MonitorCenterTint.hot), lineWidth: 1.2)
+                context.fill(area(user), with: .color(CMM.accentVivid.opacity(0.35)))
+                context.stroke(user, with: .color(CMM.accentVivid), lineWidth: 1.2)
+                context.fill(area(system), with: .color(CMM.red.opacity(0.60)))
+                context.stroke(system, with: .color(CMM.red), lineWidth: 1.2)
             case .memory:
                 // 下层联动内存，其上是其余已用，顶部留白即可用
                 let total = Double(series.map(\.memoryTotal).max() ?? 1)
                 let wired = curve { Double($0.memoryWired) / total }
                 let used = curve { Double($0.memoryUsed) / total }
-                context.fill(area(used), with: .color(CMM.accent.opacity(0.30)))
-                context.stroke(used, with: .color(CMM.accent), lineWidth: 1.2)
-                context.fill(area(wired), with: .color(MonitorCenterTint.warm.opacity(0.55)))
-                context.stroke(wired, with: .color(MonitorCenterTint.warm), lineWidth: 1.2)
+                context.fill(area(used), with: .color(CMM.accentVivid.opacity(0.30)))
+                context.stroke(used, with: .color(CMM.accentVivid), lineWidth: 1.2)
+                context.fill(area(wired), with: .color(CMM.orange.opacity(0.55)))
+                context.stroke(wired, with: .color(CMM.orange), lineWidth: 1.2)
             case .energy:
                 let line = curve { $0.gpu }
-                context.fill(area(line), with: .color(MonitorCenterTint.violet.opacity(0.30)))
-                context.stroke(line, with: .color(MonitorCenterTint.violet), lineWidth: 1.2)
+                context.fill(area(line), with: .color(CMM.pink.opacity(0.30)))
+                context.stroke(line, with: .color(CMM.pink), lineWidth: 1.2)
             case .network:
                 let down = curve { $0.netDown / scale }
                 let up = curve { $0.netUp / scale }
                 context.fill(area(down), with: .color(CMM.green.opacity(0.25)))
                 context.stroke(down, with: .color(CMM.green), lineWidth: 1.2)
-                context.stroke(up, with: .color(MonitorCenterTint.warm), lineWidth: 1.2)
+                context.stroke(up, with: .color(CMM.orange), lineWidth: 1.2)
             case .disk:
-                context.stroke(curve { $0.diskRead / scale }, with: .color(MonitorCenterTint.cool), lineWidth: 1.2)
-                context.stroke(curve { $0.diskWrite / scale }, with: .color(MonitorCenterTint.warm), lineWidth: 1.2)
+                context.stroke(curve { $0.diskRead / scale }, with: .color(CMM.cyan), lineWidth: 1.2)
+                context.stroke(curve { $0.diskWrite / scale }, with: .color(CMM.orange), lineWidth: 1.2)
             }
         }
         // 纵轴刻度：比例尺类是 100% / 总量，速率类是取整后的峰值档
@@ -985,9 +999,8 @@ private struct MonitorProcessDetail: View {
         }
         .padding(16)
         .frame(width: 380)
-        .foregroundStyle(.white)
-        // 自带底色：不依赖弹窗材质的明暗
-        .background(Color(red: 0.16, green: 0.07, blue: 0.28))
+        // 自带主题底（墨纸 + 色晕）：不依赖弹窗材质的明暗，浅色深色都读得清
+        .themedSurface(.systemcare, haloStrength: 0.6)
     }
 
     private var kindText: String {

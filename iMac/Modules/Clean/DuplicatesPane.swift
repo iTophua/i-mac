@@ -4,9 +4,6 @@ import SwiftUI
 /// 重复文件面板（清理中心主题专用）：三级哈希找内容完全相同的文件，
 /// 每组默认保留最新一份、勾选其余进废纸篓。
 struct DuplicatesPane: View {
-    let accentTop: Color
-    let accentBottom: Color
-
     @StateObject private var finder = DuplicateFinder()
     @State private var expandedGroups: Set<UUID> = []
     @State private var selectedPaths: Set<String> = []
@@ -16,9 +13,7 @@ struct DuplicatesPane: View {
     /// 扫描配置（目录 + 最小大小），持久化；变更后缓存自动失效
     @State private var config: DuplicateScanConfig
 
-    init(accentTop: Color, accentBottom: Color) {
-        self.accentTop = accentTop
-        self.accentBottom = accentBottom
+    init() {
         if let data = UserDefaults.standard.data(forKey: "clean.duplicates.config"),
            let saved = try? JSONDecoder().decode(DuplicateScanConfig.self, from: data) {
             _config = State(initialValue: saved)
@@ -26,8 +21,6 @@ struct DuplicatesPane: View {
             _config = State(initialValue: DuplicateScanConfig.default)
         }
     }
-
-    private let textSub = Color.white.opacity(0.6)
 
     private var selectedWastedBytes: Int64 {
         var total: Int64 = 0
@@ -94,46 +87,30 @@ struct DuplicatesPane: View {
             HStack(spacing: 6) {
                 Text("目录")
                     .font(.system(size: 12))
-                    .foregroundStyle(textSub)
+                    .foregroundStyle(CMM.textSub)
                 ForEach(DuplicateScanConfig.availableRoots, id: \.self) { root in
                     let display = Self.rootDisplayName(root)
                     let isActive = config.roots.contains(root)
-                    Button {
+                    CareChip(title: display, isSelected: isActive) {
                         config.roots = isActive
                             ? config.roots.filter { $0 != root }
                             : (DuplicateScanConfig.availableRoots.filter { config.roots.contains($0) || $0 == root })
-                    } label: {
-                        Text(display)
-                            .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(isActive ? accentTop.opacity(0.65) : Color.white.opacity(0.10)))
                     }
-                    .buttonStyle(.plain)
                     // 最后一个目录不许取消：全不选时扫描会悄悄退回默认四目录，
                     // 界面上却显示「什么都没选」
                     .disabled(isActive && config.roots.count == 1)
                     .opacity(isActive && config.roots.count == 1 ? 0.6 : 1)
-                    .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
                 }
                 Spacer()
             }
             HStack(spacing: 6) {
                 Text("大于")
                     .font(.system(size: 12))
-                    .foregroundStyle(textSub)
+                    .foregroundStyle(CMM.textSub)
                 ForEach(Self.minSizeOptions, id: \.self) { size in
-                    let isActive = config.minSize == size
-                    Button {
+                    CareChip(title: Self.minSizeLabel(size), isSelected: config.minSize == size) {
                         config.minSize = size
-                    } label: {
-                        Text(Self.minSizeLabel(size))
-                            .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(isActive ? accentTop.opacity(0.65) : Color.white.opacity(0.10)))
                     }
-                    .buttonStyle(.plain)
                 }
                 Spacer()
             }
@@ -157,25 +134,11 @@ struct DuplicatesPane: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 14) {
-                Image(systemName: "doc.on.doc.fill")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(LinearGradient(colors: [accentTop, accentBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    )
-                    .shadow(color: accentTop.opacity(0.5), radius: 12, y: 3)
-                    .accessibilityHidden(true)
-                Text("重复文件")
-                    .font(.system(size: 34, weight: .bold))
-            }
-            Text("在下载、文稿、桌面、影片等目录中查找内容完全相同的文件（逐字节校验），每组默认保留最新一份，其余可回收。")
-                .font(.system(size: 14))
-                .foregroundStyle(textSub)
-        }
+        CarePageHeader(
+            symbol: "doc.on.doc.fill",
+            title: "重复文件",
+            subtitle: "在下载、文稿、桌面、影片等目录中查找内容完全相同的文件（逐字节校验），每组默认保留最新一份，其余可回收。"
+        )
     }
 
     @ViewBuilder
@@ -186,13 +149,13 @@ struct DuplicatesPane: View {
                 Spacer()
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 40))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(CMM.textDim)
                     .accessibilityHidden(true)
                 Text("查找内容重复的文件")
                     .font(.system(size: 17, weight: .semibold))
                 Text("大文件散落多份是磁盘空间的隐形杀手——安装包、视频、备份")
                     .font(.system(size: 13))
-                    .foregroundStyle(textSub)
+                    .foregroundStyle(CMM.textSub)
                 scanConfigControls
                 Spacer()
             }
@@ -200,14 +163,14 @@ struct DuplicatesPane: View {
         case .scanning:
             VStack(spacing: 14) {
                 Spacer()
-                ProgressView().controlSize(.large).tint(.white)
+                ProgressView().controlSize(.large).tint(CMM.accent)
                 if case .scanning(let step) = finder.phase {
-                    Text(step).font(.system(size: 14)).foregroundStyle(textSub)
+                    Text(step).font(.system(size: 14)).foregroundStyle(CMM.textSub)
                 }
                 if finder.wastedBytes > 0 {
                     Text("已确认可释放 \(ByteCountFormatter.string(fromByteCount: finder.wastedBytes, countStyle: .file))")
                         .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Color.primary)
                 }
                 Spacer()
             }
@@ -218,7 +181,7 @@ struct DuplicatesPane: View {
                     Spacer()
                     Image(systemName: finder.timedOut ? "clock.badge.exclamationmark" : "checkmark.seal.fill")
                         .font(.system(size: 40))
-                        .foregroundStyle(finder.timedOut ? .orange : Color.green.opacity(0.85))
+                        .foregroundStyle(finder.timedOut ? CMM.orange : CMM.green)
                         .accessibilityHidden(true)
                     Text(finder.timedOut ? "目录太大，未在时限内扫完" : "没有发现重复文件")
                         .font(.system(size: 17, weight: .semibold))
@@ -226,10 +189,10 @@ struct DuplicatesPane: View {
                         ? "已扫部分没有发现重复；可清理下载/文稿等大目录后重试"
                         : "内容完全相同的文件才会被认定，误报率为零")
                         .font(.system(size: 13))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                     Button("重新扫描") { finder.startScan(config: config) }
                         .font(.system(size: 13))
-                        .buttonStyle(.link)
+                        .buttonStyle(CareLinkButtonStyle())
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -242,19 +205,19 @@ struct DuplicatesPane: View {
                             if let scannedAt = finder.scannedAt {
                                 Text("· 上次扫描 \(ScanAgeText.since(scannedAt))")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(textSub)
+                                    .foregroundStyle(CMM.textSub)
                             }
                             Spacer()
                             Button("重新扫描") { finder.startScan(config: config) }
                                 .font(.system(size: 12))
-                                .buttonStyle(.link)
+                                .buttonStyle(CareLinkButtonStyle())
                         }
                         .padding(.horizontal, 4)
 
                         if finder.timedOut {
                             Label("目录较大未全部扫完，以上为部分结果", systemImage: "clock.badge.exclamationmark")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(CMM.orange)
                                 .padding(.horizontal, 4)
                                 .padding(.bottom, 2)
                         }
@@ -266,7 +229,7 @@ struct DuplicatesPane: View {
                         if let feedback {
                             Label(feedback, systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 13))
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(CMM.green)
                                 .padding(.horizontal, 4)
                         }
                     }
@@ -275,7 +238,7 @@ struct DuplicatesPane: View {
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
+                        .fill(CMM.card)
                 )
             }
         }
@@ -290,25 +253,21 @@ struct DuplicatesPane: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "doc.on.doc.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(accentTop.opacity(0.85)))
+                    GradientTile(systemImage: "doc.on.doc.fill", colors: CMM.gradient, size: 30)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(group.files.count) 份 × \(ByteCountFormatter.string(fromByteCount: group.sizeBytes, countStyle: .file))")
                             .font(.system(size: 13, weight: .semibold))
                         Text("内容完全相同 · 按修改时间保留最新")
                             .font(.system(size: 11))
-                            .foregroundStyle(textSub)
+                            .foregroundStyle(CMM.textSub)
                     }
                     Spacer()
                     Text("可释放 \(ByteCountFormatter.string(fromByteCount: group.wastedBytes, countStyle: .file))")
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
@@ -333,11 +292,11 @@ struct DuplicatesPane: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.09))
+                .fill(CMM.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                .strokeBorder(CMM.cardBorder, lineWidth: 1)
         )
     }
 
@@ -355,7 +314,7 @@ struct DuplicatesPane: View {
             } label: {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? accentTop : .white.opacity(0.35))
+                    .foregroundStyle(isSelected ? CMM.accent : CMM.textDim)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -365,17 +324,17 @@ struct DuplicatesPane: View {
                 .font(.system(size: 11).monospaced())
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
             Spacer()
             Text(Self.dateText(file.modifiedAt))
                 .font(.system(size: 11))
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.white.opacity(0.07) : Color.clear)
+                .fill(isSelected ? CMM.selectedFill : Color.clear)
         )
     }
 
@@ -402,14 +361,7 @@ struct DuplicatesPane: View {
                 }
             }
         } label: {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(
-                        colors: canAct ? [accentTop, accentBottom] : [Color.white.opacity(0.14), Color.white.opacity(0.10)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ))
-                Circle()
-                    .strokeBorder(Color.white.opacity(canAct ? 0.5 : 0.2), lineWidth: 2)
+            CareOrb(enabled: canAct) {
                 VStack(spacing: 2) {
                     if isCleaning {
                         ProgressView().controlSize(.small).tint(.white)
@@ -423,14 +375,10 @@ struct DuplicatesPane: View {
                             .minimumScaleFactor(0.7)
                     }
                 }
-                .foregroundStyle(.white)
             }
-            .frame(width: 92, height: 92)
-            .shadow(color: canAct ? accentTop.opacity(0.6) : .clear, radius: 20, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(scale: 0.92))
         .disabled(!canAct)
-        .opacity(canAct ? 1 : 0.5)
         .dsAnimate(.easeInOut(duration: 0.2), value: canAct)
         .accessibilityLabel(accessibilityText)
         .padding(.bottom, 26)

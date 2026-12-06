@@ -130,10 +130,10 @@ enum MonitorHealth {
     /// 评级由"是否出现某档问题"决定而非分数加权：加权分数会让两条 low
     /// 折抵掉一条 high，掩盖真正需要马上处理的事情。
     static func grade(for issues: [Issue]) -> (String, Color) {
-        if issues.isEmpty { return ("出色", .green) }
-        if issues.contains(where: { $0.severity == .high }) { return ("较差", .red) }
-        if issues.contains(where: { $0.severity == .medium }) { return ("一般", .orange) }
-        return ("良好", .cyan)
+        if issues.isEmpty { return ("出色", CMM.green) }
+        if issues.contains(where: { $0.severity == .high }) { return ("较差", CMM.red) }
+        if issues.contains(where: { $0.severity == .medium }) { return ("一般", CMM.orange) }
+        return ("良好", CMM.cyan)
     }
 
     // MARK: - 单项判定

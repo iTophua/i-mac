@@ -10,14 +10,6 @@ struct UninstallPane: View {
         case leftovers = "残留清理"
     }
 
-    let accentTop: Color
-    let accentBottom: Color
-
-    init(accentTop: Color, accentBottom: Color) {
-        self.accentTop = accentTop
-        self.accentBottom = accentBottom
-    }
-
     @State private var mode: Mode = .uninstall
 
     // 应用卸载
@@ -59,8 +51,6 @@ struct UninstallPane: View {
     /// 残留清理的结果反馈（成功几项 / 哪些没移成）
     @State private var leftoverFeedback: String?
 
-    private let textSub = Color.white.opacity(0.6)
-    private let danger = Color(red: 0.95, green: 0.35, blue: 0.40)
 
     /// 按勾选顺序展开的应用（批量卸载目标）
     private var selectedApps: [UninstallerService.AppRecord] {
@@ -174,35 +164,20 @@ struct UninstallPane: View {
     // MARK: 页头 + 模式切换
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 14) {
-                Image(systemName: "arrow.down.app.fill")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(LinearGradient(colors: [accentTop, accentBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    )
-                    .shadow(color: accentTop.opacity(0.5), radius: 12, y: 3)
-                    .accessibilityHidden(true)
-                Text(mode == .uninstall ? "应用卸载" : "残留清理")
-                    .font(.system(size: 34, weight: .bold))
-            }
-            Text(mode == .uninstall
+        CarePageHeader(
+            symbol: "arrow.down.app.fill",
+            title: mode == .uninstall ? "应用卸载" : "残留清理",
+            subtitle: mode == .uninstall
                 ? "深度卸载：全面发现应用的缓存、容器、WebKit、启动项等关联文件，可勾选保留，均可从废纸篓找回。"
-                : "扫描已卸载应用仍留在 ~/Library 的孤儿数据：缓存、容器、支持文件、启动项，勾选后一键清除。")
-                .font(.system(size: 14))
-                .foregroundStyle(textSub)
-        }
+                : "扫描已卸载应用仍留在 ~/Library 的孤儿数据：缓存、容器、支持文件、启动项，勾选后一键清除。"
+        )
         .dsAnimate(.easeInOut(duration: 0.2), value: mode)
     }
 
     private var modePicker: some View {
         HStack(spacing: 6) {
             ForEach(Mode.allCases, id: \.self) { item in
-                let isActive = mode == item
-                Button {
+                CareChip(title: item.rawValue, isSelected: mode == item, fontSize: 13, horizontalPadding: 16, verticalPadding: 7) {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         mode = item
                     }
@@ -210,18 +185,7 @@ struct UninstallPane: View {
                     if item == .leftovers, !hasScannedLeftovers, !scanningLeftovers {
                         restoreLeftoversFromCache()
                     }
-                } label: {
-                    Text(item.rawValue)
-                        .font(.system(size: 13, weight: isActive ? .semibold : .regular))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule().fill(isActive ? danger.opacity(0.85) : Color.white.opacity(0.10))
-                        )
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
             }
             Spacer()
         }
@@ -249,14 +213,14 @@ struct UninstallPane: View {
             Spacer()
             ProgressView()
                 .controlSize(.large)
-                .tint(.white)
+                .tint(CMM.accent)
             Text("正在扫描应用程序…")
                 .font(.system(size: 14))
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
             VStack(spacing: 10) {
                 ForEach(0..<5, id: \.self) { index in
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.white.opacity(0.08))
+                        .fill(CMM.track)
                         .frame(height: 34)
                         .opacity(1 - Double(index) * 0.15)
                 }
@@ -273,7 +237,7 @@ struct UninstallPane: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
-                    .foregroundStyle(textSub)
+                    .foregroundStyle(CMM.textSub)
                     .accessibilityHidden(true)
                 TextField("搜索应用…", text: $search)
                     .textFieldStyle(.plain)
@@ -283,7 +247,7 @@ struct UninstallPane: View {
                 } label: {
                     Image(systemName: isLoadingApps ? "arrow.trianglehead.2.clockwise.rotate.90" : "arrow.clockwise")
                         .font(.system(size: 12))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                         .rotationEffect(.degrees(isLoadingApps ? 360 : 0))
                         .animation(
                             isLoadingApps
@@ -299,12 +263,13 @@ struct UninstallPane: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .background(Capsule().fill(CMM.card))
+            .overlay(Capsule().strokeBorder(CMM.cardBorder, lineWidth: 1))
 
             if let loadedAt = appsLoadedAt, !isLoadingApps {
                 Text("列表更新于 \(ScanAgeText.since(loadedAt)) · \(apps.count) 个应用")
                     .font(.system(size: 10))
-                    .foregroundStyle(Color.white.opacity(0.4))
+                    .foregroundStyle(CMM.textDim)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
             }
@@ -324,25 +289,16 @@ struct UninstallPane: View {
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                    .background(Capsule().fill(CMM.pill))
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .accessibilityLabel("排序方式：\(sortMode.rawValue)")
 
                 ForEach(UsageFilter.allCases, id: \.self) { filter in
-                    let isActive = usageFilter == filter
-                    Button {
+                    CareChip(title: filter.rawValue, isSelected: usageFilter == filter, fontSize: 11, horizontalPadding: 9) {
                         usageFilter = filter
-                    } label: {
-                        Text(filter.rawValue)
-                            .font(.system(size: 11, weight: isActive ? .semibold : .regular))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(isActive ? danger.opacity(0.6) : Color.white.opacity(0.10)))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isActive ? .isSelected : AccessibilityTraits())
                 }
                 Spacer()
             }
@@ -362,7 +318,7 @@ struct UninstallPane: View {
                 if filtered.isEmpty {
                     Text(search.isEmpty ? "没有找到应用程序" : "没有匹配的应用")
                         .font(.system(size: 13))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -371,11 +327,11 @@ struct UninstallPane: View {
         .frame(width: 300)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.09))
+                .fill(CMM.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                .strokeBorder(CMM.cardBorder, lineWidth: 1)
         )
     }
 
@@ -395,7 +351,7 @@ struct UninstallPane: View {
             } label: {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16))
-                    .foregroundStyle(isSelected ? danger : .white.opacity(0.35))
+                    .foregroundStyle(isSelected ? CMM.accent : CMM.textDim)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -427,7 +383,7 @@ struct UninstallPane: View {
                             }
                         }
                         .font(.system(size: 11))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                     }
                     Spacer()
                 }
@@ -440,7 +396,8 @@ struct UninstallPane: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isDetail ? Color.white.opacity(0.16) : (isSelected ? Color.white.opacity(0.07) : Color.clear))
+                // 勾选待卸载 = 一层薄模块色；正在看详情的那一行更亮一档
+                .fill(isDetail ? CMM.accent.opacity(0.14) : (isSelected ? CMM.halo.opacity(0.07) : Color.clear))
         )
     }
 
@@ -460,7 +417,7 @@ struct UninstallPane: View {
                             Text(app.name).font(.system(size: 19, weight: .bold))
                             Text(app.bundleID)
                                 .font(.system(size: 11).monospaced())
-                                .foregroundStyle(textSub)
+                                .foregroundStyle(CMM.textSub)
                             HStack(spacing: 5) {
                                 Text(ByteCountFormatter.string(fromByteCount: app.sizeBytes, countStyle: .file))
                                 if let lastUsed = app.lastUsedAt {
@@ -468,7 +425,7 @@ struct UninstallPane: View {
                                 }
                             }
                             .font(.system(size: 12))
-                            .foregroundStyle(textSub)
+                            .foregroundStyle(CMM.textSub)
                         }
                         Spacer()
                     }
@@ -476,15 +433,15 @@ struct UninstallPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white.opacity(0.09))
+                            .fill(CMM.card)
                     )
 
                     if scanningRelated {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.small).tint(CMM.accent)
                             Text("正在深度查找关联文件…")
                                 .font(.system(size: 13))
-                                .foregroundStyle(textSub)
+                                .foregroundStyle(CMM.textSub)
                         }
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
@@ -506,7 +463,7 @@ struct UninstallPane: View {
                                     } label: {
                                         Text(relatedSelected.count == related.count ? "全不选" : "全选")
                                             .font(.system(size: 11))
-                                            .foregroundStyle(.white.opacity(0.7))
+                                            .foregroundStyle(CMM.accent)
                                     }
                                     .buttonStyle(.plain)
                                     // 保留偏好预设：打算重装时留下偏好设置/窗口状态
@@ -522,10 +479,10 @@ struct UninstallPane: View {
                                             Text("保留偏好")
                                                 .font(.system(size: 11))
                                         }
-                                        .foregroundStyle(keepPreferences ? .white : .white.opacity(0.7))
+                                        .foregroundStyle(keepPreferences ? Color.white : CMM.textSub)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
-                                        .background(Capsule().fill(keepPreferences ? danger.opacity(0.55) : Color.white.opacity(0.10)))
+                                        .background(Capsule().fill(keepPreferences ? CMM.accent.opacity(0.85) : CMM.pill))
                                     }
                                     .buttonStyle(.plain)
                                     .help("取消勾选偏好设置与窗口状态，卸载后重装可沿用原配置")
@@ -536,13 +493,13 @@ struct UninstallPane: View {
                                 if !related.isEmpty {
                                     Text("勾选 \(relatedSelected.count) 项 · 共 \(ByteCountFormatter.string(fromByteCount: related.reduce(0) { $0 + $1.sizeBytes }, countStyle: .file))")
                                         .font(.system(size: 12).monospacedDigit())
-                                        .foregroundStyle(textSub)
+                                        .foregroundStyle(CMM.textSub)
                                 }
                             }
                             if related.isEmpty {
                                 Text("没有发现关联残留")
                                     .font(.system(size: 13))
-                                    .foregroundStyle(textSub)
+                                    .foregroundStyle(CMM.textSub)
                                     .padding(.vertical, 14)
                                     .frame(maxWidth: .infinity)
                             }
@@ -555,10 +512,10 @@ struct UninstallPane: View {
 
                     if isUninstalling {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.small).tint(CMM.accent)
                             Text("正在卸载…（先注销服务与登录项，再退出进程，最后移入废纸篓）")
                                 .font(.system(size: 13))
-                                .foregroundStyle(textSub)
+                                .foregroundStyle(CMM.textSub)
                         }
                         .padding(.vertical, 10)
                     } else if let result = uninstallResult {
@@ -568,26 +525,26 @@ struct UninstallPane: View {
                                 systemImage: "checkmark.circle.fill"
                             )
                             .font(.system(size: 13))
-                            .foregroundStyle(Color.green)
+                            .foregroundStyle(CMM.green)
                             if result.freedBytes > 0 {
                                 Text("释放约 \(ByteCountFormatter.string(fromByteCount: result.freedBytes, countStyle: .file))")
                                     .font(.system(size: 12).monospacedDigit())
-                                    .foregroundStyle(textSub)
+                                    .foregroundStyle(CMM.textSub)
                             }
                             if !result.bootedOutLabels.isEmpty {
                                 Label("已注销服务/登录项：\(result.bootedOutLabels.joined(separator: "、"))", systemImage: "bolt.badge.a")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(textSub)
+                                    .foregroundStyle(CMM.textSub)
                             }
                             if !result.needsAdminPaths.isEmpty {
                                 Label("系统级守护进程需手动处理：\(result.needsAdminPaths.joined(separator: "、"))", systemImage: "exclamationmark.triangle.fill")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(CMM.orange)
                             }
                             if !result.failedPaths.isEmpty {
                                 Label("未能移入废纸篓：\(result.failedPaths.joined(separator: "、"))", systemImage: "xmark.circle")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(.orange.opacity(0.9))
+                                    .foregroundStyle(CMM.orange)
                             }
                         }
                         .padding(.vertical, 8)
@@ -603,13 +560,13 @@ struct UninstallPane: View {
                 Spacer()
                 Image(systemName: "square.and.arrow.down.on.square")
                     .font(.system(size: 40))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(CMM.textDim)
                     .accessibilityHidden(true)
                 Text("选择要卸载的应用")
                     .font(.system(size: 17, weight: .semibold))
                 Text("点击应用勾选，可多选批量卸载；点击行身查看它的深度关联文件")
                     .font(.system(size: 13))
-                    .foregroundStyle(textSub)
+                    .foregroundStyle(CMM.textSub)
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -630,7 +587,7 @@ struct UninstallPane: View {
             } label: {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? danger : .white.opacity(0.35))
+                    .foregroundStyle(isSelected ? CMM.accent : CMM.textDim)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -641,22 +598,22 @@ struct UninstallPane: View {
                 .font(.system(size: 10, weight: .medium))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(Capsule().fill(Color.white.opacity(0.12)))
+                .background(Capsule().fill(CMM.pillHover))
             Text(file.path)
                 .font(.system(size: 11).monospaced())
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
             Spacer()
             Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.white.opacity(0.07) : Color.white.opacity(0.05))
+                .fill(isSelected ? CMM.selectedFill : CMM.pill)
         )
     }
 
@@ -667,10 +624,10 @@ struct UninstallPane: View {
             if scanningLeftovers {
                 VStack(spacing: 14) {
                     Spacer()
-                    ProgressView().controlSize(.large).tint(.white)
+                    ProgressView().controlSize(.large).tint(CMM.accent)
                     Text("正在扫描 ~/Library 残留数据…")
                         .font(.system(size: 14))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -679,13 +636,13 @@ struct UninstallPane: View {
                     Spacer()
                     Image(systemName: "sparkle.magnifyingglass")
                         .font(.system(size: 40))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(CMM.textDim)
                         .accessibilityHidden(true)
                     Text("扫描已卸载应用的残留")
                         .font(.system(size: 17, weight: .semibold))
                     Text("找出不属于任何已安装应用的孤儿数据（缓存、容器、支持文件、启动项）")
                         .font(.system(size: 13))
-                        .foregroundStyle(textSub)
+                        .foregroundStyle(CMM.textSub)
                     Button {
                         scanLeftovers()
                     } label: {
@@ -694,9 +651,13 @@ struct UninstallPane: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 22)
                             .padding(.vertical, 9)
-                            .background(Capsule().fill(danger.opacity(0.85)))
+                            .background {
+                                Capsule()
+                                    .fill(LinearGradient(colors: CMM.gradient, startPoint: .top, endPoint: .bottom))
+                                    .shadow(color: CMM.halo.opacity(0.4), radius: 8, y: 3)
+                            }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DSPressButtonStyle(scale: 0.96))
                     .padding(.top, 6)
                     Spacer()
                 }
@@ -706,18 +667,18 @@ struct UninstallPane: View {
                     Spacer()
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 40))
-                        .foregroundStyle(Color.green.opacity(0.85))
+                        .foregroundStyle(CMM.green)
                         .accessibilityHidden(true)
                     Text("没有发现残留，很干净")
                         .font(.system(size: 17, weight: .semibold))
                     if let leftoverFeedback {
                         Text(leftoverFeedback)
                             .font(.system(size: 12))
-                            .foregroundStyle(textSub)
+                            .foregroundStyle(CMM.textSub)
                     }
                     Button("重新扫描") { scanLeftovers() }
                         .font(.system(size: 13))
-                        .buttonStyle(.link)
+                        .buttonStyle(CareLinkButtonStyle())
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -730,7 +691,7 @@ struct UninstallPane: View {
                             if let loadedAt = leftoversLoadedAt {
                                 Text("· 上次扫描 \(ScanAgeText.since(loadedAt))")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(textSub)
+                                    .foregroundStyle(CMM.textSub)
                             }
                             Button {
                                 scanLeftovers()
@@ -738,7 +699,7 @@ struct UninstallPane: View {
                                 Label("重新扫描", systemImage: "arrow.clockwise")
                                     .font(.system(size: 11))
                             }
-                            .buttonStyle(.link)
+                            .buttonStyle(CareLinkButtonStyle())
                             Button {
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     if leftoversSelected.count == leftovers.count {
@@ -750,27 +711,27 @@ struct UninstallPane: View {
                             } label: {
                                 Text(leftoversSelected.count == leftovers.count ? "全不选" : "全选")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(.white.opacity(0.7))
+                                    .foregroundStyle(CMM.accent)
                             }
                             .buttonStyle(.plain)
                             Spacer()
                             Text("勾选 \(leftoversSelected.count) 项 · 共 \(ByteCountFormatter.string(fromByteCount: selectedLeftoversBytes, countStyle: .file))")
                                 .font(.system(size: 12).monospacedDigit())
-                                .foregroundStyle(textSub)
+                                .foregroundStyle(CMM.textSub)
                         }
                         .padding(.horizontal, 4)
                         .padding(.bottom, 6)
 
                         Text("以上均不属于任何已安装应用。默认未勾选——请确认是不再需要的数据后再勾选清除（共享厂商目录与系统组件已自动排除）。")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(CMM.textDim)
                             .padding(.horizontal, 4)
                             .padding(.bottom, 8)
 
                         if let leftoverFeedback {
                             Label(leftoverFeedback, systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 12))
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(CMM.green)
                                 .padding(.horizontal, 4)
                                 .padding(.bottom, 8)
                         }
@@ -784,7 +745,7 @@ struct UninstallPane: View {
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
+                        .fill(CMM.card)
                 )
             }
         }
@@ -805,7 +766,7 @@ struct UninstallPane: View {
             } label: {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 14))
-                    .foregroundStyle(isSelected ? danger : .white.opacity(0.35))
+                    .foregroundStyle(isSelected ? CMM.accent : CMM.textDim)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -815,22 +776,22 @@ struct UninstallPane: View {
                 .font(.system(size: 10, weight: .medium))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(Capsule().fill(Color.white.opacity(0.12)))
+                .background(Capsule().fill(CMM.pillHover))
             Text(file.path)
                 .font(.system(size: 11).monospaced())
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
             Spacer()
             Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(textSub)
+                .foregroundStyle(CMM.textSub)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.white.opacity(0.07) : Color.clear)
+                .fill(isSelected ? CMM.selectedFill : Color.clear)
         )
     }
 
@@ -856,14 +817,8 @@ struct UninstallPane: View {
             case .leftovers: showLeftoverConfirm = true
             }
         } label: {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(
-                        colors: canAct ? [danger, Color(red: 0.85, green: 0.20, blue: 0.35)] : [Color.white.opacity(0.14), Color.white.opacity(0.10)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ))
-                Circle()
-                    .strokeBorder(Color.white.opacity(canAct ? 0.5 : 0.2), lineWidth: 2)
+            // 卸载 / 清除是不可逆动作：圆钮用警示红，与扫描、重复文件那几颗紫的区分开
+            CareOrb(enabled: canAct, colors: [CMM.danger, CMM.danger.opacity(0.78)]) {
                 if isBusy {
                     VStack(spacing: 3) {
                         Text(uninstallProgressText)
@@ -872,7 +827,6 @@ struct UninstallPane: View {
                             .minimumScaleFactor(0.7)
                         Text("请稍候").font(.system(size: 10)).opacity(0.8)
                     }
-                    .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                 } else {
                     VStack(spacing: 2) {
@@ -889,15 +843,11 @@ struct UninstallPane: View {
                                 .monospacedDigit()
                         }
                     }
-                    .foregroundStyle(.white)
                 }
             }
-            .frame(width: 92, height: 92)
-            .shadow(color: canAct ? danger.opacity(0.6) : .clear, radius: 20, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSPressButtonStyle(scale: 0.92))
         .disabled(!canAct)
-        .opacity(canAct ? 1 : 0.5)
         .dsAnimate(.easeInOut(duration: 0.2), value: canAct)
         .accessibilityLabel(mode == .uninstall
                             ? (selectedIDs.count > 1 ? "卸载所选 \(selectedIDs.count) 个应用" : "卸载所选应用")
