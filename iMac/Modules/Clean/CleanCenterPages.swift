@@ -132,10 +132,13 @@ struct DashboardView: View {
                 GradientTile(systemImage: symbol, colors: gradient, size: 30)
                 Text(title).font(.caption.bold())
             }
+            // 这里原先挂着数字逐位滚动（contentTransition(.numericText()) + 动画），
+            // 别加回来：五张卡的数值每 2 秒跳一次，每跳 SwiftUI 都要连着几十帧
+            // 重排、重画，仪表盘页开着什么都不干也要约 20% CPU；而且这页在别的
+            // 页后面是常驻的，停在监控中心页时它照样在看不见的地方滚
+            //（2026-12-06 探针实测）。数字直接换
             Text(value)
                 .font(.system(.title2, design: .rounded).weight(.semibold))
-                .contentTransition(.numericText())
-                .dsAnimate(.default, value: value)
             // 没有序列的卡（磁盘）用等高空白占位，同行高度才不会被拉齐失败
             Group {
                 if spark.isEmpty {
