@@ -17,10 +17,6 @@ final class MonitorModule: NSObject, AppModule {
     private let collector = MetricsCollector.shared
     private let bluetoothStore = BluetoothStore.shared
     private let panelState = MonitorPanelState.shared
-    /// 承载面板的窗口。面板关掉后这个引用会放掉（见 closePanel）：窗口orderOut
-    /// 之后一直留着复用的话，它托着的整棵 SwiftUI 视图树也跟着常驻——面板
-    /// 关着的绝大多数时间里白占几十 MB。下次打开走 makeMainPanel 重建（和
-    /// 启动后第一次打开同一条路），几十毫秒的事
     private var panel: NSPanel?
     private var slideAnimation: NSViewAnimation?
     /// 全部滑入/滑出动画的 delegate 持有到动画结束（NSAnimation.delegate
@@ -603,21 +599,14 @@ final class MonitorModule: NSObject, AppModule {
 
         guard let panel, panel.isVisible else {
             isClosing = false // 早退路径也复位，否则面板永远打不开/关不净
-            // 详情同理要收起：窗口不在屏上时 SwiftUI 不发 onDisappear，
-            // 展开着的详情页（nettop 流量采样、测速任务）会一直挂在后面跑
-            panelState.selectedCard = nil
-            self.panel = nil
-            releaseFinishedSlides()
             return
         }
         guard animated else {
             panel.orderOut(nil)
             isClosing = false
             // 收起详情：窗口 orderOut 不会触发 SwiftUI 的 onDisappear，
-            // 展开着的详情页（流量采样的 nettop、测速任务）会一直挂着跑
+            // 展开着的详情页（流量采样的 nettop、测速任务）会一直挂在后面跑
             panelState.selectedCard = nil
-            self.panel = nil
-            releaseFinishedSlides()
             return
         }
         let frame = panel.frame
@@ -631,19 +620,6 @@ final class MonitorModule: NSObject, AppModule {
             panel.orderOut(nil)
             self.isClosing = false
             self.panelState.selectedCard = nil // 见 animated == false 分支的注释
-            self.panel = nil
-            self.releaseFinishedSlides()
-        }
-    }
-
-    /// 关窗后把抓着旧窗口的动画对象清掉：NSViewAnimation 的 target 和它的
-    /// delegate 闭包都强引用面板窗口，不清的话窗口要等到下一次开合才真正释放
-    private func releaseFinishedSlides() {
-        slideDelegates.removeAll { $0.isFinished }
-        // 动画是在它自己的 didStop 回调里结束的，得当场之外再放手
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel == nil, !self.isClosing, !self.isPresenting else { return }
-            self.slideAnimation = nil
         }
     }
 
