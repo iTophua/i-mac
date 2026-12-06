@@ -59,9 +59,7 @@ struct SnapshotPane: View {
                 Text(error)
                     .font(.system(size: 13))
                     .foregroundStyle(CMM.textSub)
-                Button("重试") { store.load(force: true) }
-                    .font(.system(size: 13))
-                    .buttonStyle(CareLinkButtonStyle())
+                CareActionButton("重试", size: .regular) { store.load(force: true) }
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -73,9 +71,7 @@ struct SnapshotPane: View {
                     .foregroundStyle(CMM.green)
                     .accessibilityHidden(true)
                 Text("没有本地快照").font(.system(size: 17, weight: .semibold))
-                Button("重新检测") { store.load(force: true) }
-                    .font(.system(size: 13))
-                    .buttonStyle(CareLinkButtonStyle())
+                CareActionButton("重新检测", size: .regular) { store.load(force: true) }
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -91,9 +87,7 @@ struct SnapshotPane: View {
                                 .foregroundStyle(CMM.textSub)
                         }
                         Spacer()
-                        Button("重新检测") { store.load(force: true) }
-                            .font(.system(size: 12))
-                            .buttonStyle(CareLinkButtonStyle())
+                        CareActionButton("重新检测", systemImage: "arrow.clockwise") { store.load(force: true) }
                     }
                     .padding(.horizontal, 4)
 

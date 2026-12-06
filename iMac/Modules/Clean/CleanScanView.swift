@@ -384,14 +384,11 @@ struct CleanScanView: View {
                     .foregroundStyle(CMM.textSub)
             }
             Spacer()
-            Button("去开启") {
+            CareActionButton("去开启") {
                 if let url = PermissionManager.fullDiskAccessSettingsURL {
                     NSWorkspace.shared.open(url)
                 }
             }
-            .font(.system(size: 12, weight: .semibold))
-            .buttonStyle(.plain)
-            .foregroundStyle(CMM.accent)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -689,17 +686,9 @@ struct CleanScanView: View {
                                     .foregroundStyle(CMM.textDim)
                             }
                             Spacer()
-                            Button {
+                            CareActionButton("重新扫描", systemImage: "arrow.clockwise") {
                                 startNewScan()
-                            } label: {
-                                Label("重新扫描", systemImage: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(CMM.accent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Capsule().fill(CMM.accent.opacity(0.12)))
                             }
-                            .buttonStyle(DSPressButtonStyle(scale: 0.95))
                             .accessibilityHint("重新执行本次扫描")
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -708,6 +697,20 @@ struct CleanScanView: View {
                             Text("可回收 · \(scanner.findings.count) 项，已勾选 \(ByteCountFormatter.string(fromByteCount: summary.selectedBytes, countStyle: .file))")
                                 .font(.system(size: 13))
                                 .foregroundStyle(CMM.textSub)
+                            Spacer()
+                            // 勾选辅助原本浮在列表底部，列表一长就压到最后一张卡片上；挪进汇总行
+                            CareActionButton("只选安全项") {
+                                selectedIDs = Set(
+                                    scanner.findings
+                                        .filter { $0.risk == .safe && !$0.isRunningApp }
+                                        .map(\.id)
+                                )
+                            }
+                            CareActionButton(selectedAllCleanable ? "全不选" : "全选") {
+                                selectedIDs = selectedAllCleanable
+                                    ? []
+                                    : Set(scanner.findings.filter(\.category.isCleanable).map(\.id))
+                            }
                         }
                     }
                     .padding(.bottom, 18)
@@ -727,23 +730,6 @@ struct CleanScanView: View {
             }
             if !scanner.findings.isEmpty {
                 VStack(spacing: 8) {
-                    HStack(spacing: 14) {
-                        Button("只选安全项") {
-                            selectedIDs = Set(
-                                scanner.findings
-                                    .filter { $0.risk == .safe && !$0.isRunningApp }
-                                    .map(\.id)
-                            )
-                        }
-                        Button(selectedAllCleanable ? "全不选" : "全选") {
-                            selectedIDs = selectedAllCleanable
-                                ? []
-                                : Set(scanner.findings.filter(\.category.isCleanable).map(\.id))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(CMM.accent)
                     scanButton
                 }
             }
@@ -999,17 +985,11 @@ struct CleanScanView: View {
                 }
             }
             Spacer()
-            Button {
+            CareActionButton("继续扫描", systemImage: "arrow.clockwise", size: .large) {
                 cleanResult = nil
                 selectedIDs.removeAll()
                 scanner.reset()
-            } label: {
-                Text("继续扫描")
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 24).padding(.vertical, 10)
-                    .background(Capsule().fill(CMM.pillHover))
             }
-            .buttonStyle(DSPressButtonStyle(scale: 0.95))
             .padding(.bottom, 30)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

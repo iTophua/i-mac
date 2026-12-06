@@ -136,6 +136,8 @@ enum Ink {
     static let track = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.08)
     /// 量条、刻度环这类要读得出边界的槽
     static let trackStrong = AdaptiveColor(inkAlpha: 0.12, whiteAlpha: 0.15)
+    /// 轻提示的纸片：比内容卡更实——它浮在卡片带之上，底下压着什么颜色不可控
+    static let toast = AdaptiveColor(light: NSColor(white: 1, alpha: 0.94), dark: NSColor(white: 1, alpha: 0.16))
     /// 纸片压在底上的那层软影：浅色下是一圈淡灰，深色下加深周围
     static let cardShadow = AdaptiveColor(
         light: NSColor(white: 0, alpha: 0.05),
@@ -465,6 +467,59 @@ struct DSGradientButtonStyle: ButtonStyle {
             .opacity(isEnabled ? 1 : 0.4)
             .animation(pressed ? DS.Motion.quick : DS.Motion.lively, value: pressed)
             .contentShape(Capsule())
+    }
+}
+
+// MARK: - 轻提示
+
+/// 轻提示的类型：只决定图标。颜色一律走模块强调色——主题里色彩只出现在
+/// 强调处，不另引一套成功绿 / 警示橙
+enum ToastKind {
+    case notice
+    case success
+    case warning
+
+    var symbol: String {
+        switch self {
+        case .notice: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+/// 主题轻提示：浮在面板内容之上的纸片胶囊（模块色图标 + 墨色文字 + 同色微光），
+/// 浅色 / 深色跟随调色板。调用方自己决定位置与出场过渡（overlay + transition）
+struct DSToast: View {
+    let text: String
+    var kind: ToastKind = .notice
+    @Environment(\.appPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+        }
+        // 一句话的提示永远排成一行：浮层给的宽度多窄都不折行
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        // 投影画在背景形状上（与 themedCard 同一做法）
+        .background {
+            Capsule()
+                .fill(Ink.toast.fixed(isDark: palette.isDark))
+                .shadow(color: Ink.cardShadow.fixed(isDark: palette.isDark), radius: 8, y: 2)
+                .shadow(color: palette.halo.opacity(0.35), radius: 10, y: 3)
+        }
+        .overlay {
+            Capsule().strokeBorder(Ink.cardBorder.fixed(isDark: palette.isDark), lineWidth: 1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

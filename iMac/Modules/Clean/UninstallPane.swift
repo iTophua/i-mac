@@ -676,9 +676,7 @@ struct UninstallPane: View {
                             .font(.system(size: 12))
                             .foregroundStyle(CMM.textSub)
                     }
-                    Button("重新扫描") { scanLeftovers() }
-                        .font(.system(size: 13))
-                        .buttonStyle(CareLinkButtonStyle())
+                    CareActionButton("重新扫描", size: .regular) { scanLeftovers() }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -693,14 +691,8 @@ struct UninstallPane: View {
                                     .font(.system(size: 12))
                                     .foregroundStyle(CMM.textSub)
                             }
-                            Button {
-                                scanLeftovers()
-                            } label: {
-                                Label("重新扫描", systemImage: "arrow.clockwise")
-                                    .font(.system(size: 11))
-                            }
-                            .buttonStyle(CareLinkButtonStyle())
-                            Button {
+                            CareActionButton("重新扫描", systemImage: "arrow.clockwise") { scanLeftovers() }
+                            CareActionButton(leftoversSelected.count == leftovers.count ? "全不选" : "全选") {
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     if leftoversSelected.count == leftovers.count {
                                         leftoversSelected.removeAll()
@@ -708,12 +700,7 @@ struct UninstallPane: View {
                                         leftoversSelected = Set(leftovers.map(\.path))
                                     }
                                 }
-                            } label: {
-                                Text(leftoversSelected.count == leftovers.count ? "全不选" : "全选")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(CMM.accent)
                             }
-                            .buttonStyle(.plain)
                             Spacer()
                             Text("勾选 \(leftoversSelected.count) 项 · 共 \(ByteCountFormatter.string(fromByteCount: selectedLeftoversBytes, countStyle: .file))")
                                 .font(.system(size: 12).monospacedDigit())

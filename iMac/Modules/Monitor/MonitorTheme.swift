@@ -68,6 +68,11 @@ enum CMM {
     /// 叠在纸片上的选中色（薄薄一层模块色；0xA855F7 = systemcare 的色晕色）
     static let selectedFill = AdaptiveColor(tint: 0xA855F7, alphaLight: 0.13, alphaDark: 0.20).color
     static let selectedStroke = AdaptiveColor(tint: 0xA855F7, alphaLight: 0.55, alphaDark: 0.55).color
+    /// 小动作按钮（重新扫描这类）的淡染底与悬停态
+    static let tintFill = AdaptiveColor(tint: 0xA855F7, alphaLight: 0.11, alphaDark: 0.18).color
+    static let tintFillHover = AdaptiveColor(tint: 0xA855F7, alphaLight: 0.19, alphaDark: 0.30).color
+    static let dangerFill = AdaptiveColor(tint: 0xE0344E, alphaLight: 0.10, alphaDark: 0.18).color
+    static let dangerFillHover = AdaptiveColor(tint: 0xE0344E, alphaLight: 0.18, alphaDark: 0.30).color
     /// 图表底轨 / 进度槽
     static let track = Ink.track.color
     /// 量条、刻度环这类要读得出边界的槽

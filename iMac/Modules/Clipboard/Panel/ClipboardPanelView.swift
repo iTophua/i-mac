@@ -37,15 +37,7 @@ struct iMacClipboardPanelView: View {
             cardRack
                 .overlay(alignment: .bottom) {
                     if let toast = viewModel.toastText {
-                        Label(toast, systemImage: "text.viewfinder")
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(.black.opacity(0.82)))
-                            .overlay {
-                                Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
-                            }
-                            .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
+                        DSToast(text: toast, kind: viewModel.toastKind)
                             .padding(.bottom, 12)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }

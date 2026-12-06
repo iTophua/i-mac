@@ -26,6 +26,8 @@ final class ClipboardPanelViewModel: ObservableObject {
     @Published private(set) var ocrStatuses: [Int64: OcrStatus] = [:]
     /// 面板浮层提示（识别结果等），自动消失
     @Published private(set) var toastText: String?
+    /// 提示的类型（决定图标）：结果 / 警告 / 说明
+    @Published private(set) var toastKind: ToastKind = .notice
     private var toastTask: Task<Void, Never>?
 
     // 面板关闭回调（回贴完成后调用）
@@ -154,12 +156,12 @@ final class ClipboardPanelViewModel: ObservableObject {
         if isMultiSelecting {
             let selected = multiSelection.compactMap { id in items.first { $0.id == id } }
             guard PasteService.writeJoined(selected) else {
-                showToast("选中的条目里没有可拼接的文本或链接")
+                showToast("选中的条目里没有可拼接的文本或链接", kind: .warning)
                 return
             }
         } else if let target = item ?? selectedItem {
             guard PasteService.copy(target, plainTextOnly: plain, blobStore: blobStoreInstance) else {
-                showToast("这条内容的数据已不在，无法回贴")
+                showToast("这条内容的数据已不在，无法回贴", kind: .warning)
                 return
             }
         } else {
@@ -172,7 +174,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     /// 没有权限合成不了，面板留着（关了提示就看不见），顺带拉起系统授权引导
     private func finishPaste() {
         guard PasteService.canSynthesizePaste else {
-            showToast("没有辅助功能权限，无法自动粘贴；内容已复制，可手动 ⌘V")
+            showToast("没有辅助功能权限，无法自动粘贴；内容已复制，可手动 ⌘V", kind: .warning)
             // 系统授权引导只拉一次：没授权之前每次回贴都弹就成了纠缠
             if !Self.didRequestPastePermission {
                 Self.didRequestPastePermission = true
@@ -199,7 +201,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     func copyOnly() {
         guard let item = selectedItem else { return }
         guard PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance) else {
-            showToast("这条内容的数据已不在，无法复制")
+            showToast("这条内容的数据已不在，无法复制", kind: .warning)
             return
         }
         onDismiss?()
@@ -208,7 +210,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     /// 指定条目的复制（右键菜单用，与当前选中无关）
     func copy(item: iMacClipboardItem) {
         if !PasteService.copy(item, plainTextOnly: false, blobStore: blobStoreInstance) {
-            showToast("这条内容的数据已不在，无法复制")
+            showToast("这条内容的数据已不在，无法复制", kind: .warning)
         }
     }
 
@@ -245,7 +247,7 @@ final class ClipboardPanelViewModel: ObservableObject {
         // 收藏条目受保护：清空、过期、容量清理都不会动它，单条删除同样不删。
         // 以前这里是静默无效（点了没反应），得把原因说出来
         guard !item.pinned else {
-            showToast("收藏的条目先取消收藏才能删除")
+            showToast("收藏的条目先取消收藏才能删除", kind: .warning)
             return
         }
         store.delete(id: item.id)
@@ -265,7 +267,10 @@ final class ClipboardPanelViewModel: ObservableObject {
         let after = store.totalCount()
         let removed = before - after
         if removed > 0 {
-            showToast(after > 0 ? "已清空 \(removed) 条，保留 \(after) 条收藏" : "已清空 \(removed) 条")
+            showToast(
+                after > 0 ? "已清空 \(removed) 条，保留 \(after) 条收藏" : "已清空 \(removed) 条",
+                kind: .success
+            )
         } else {
             showToast("没有可清空的记录")
         }
@@ -289,7 +294,7 @@ final class ClipboardPanelViewModel: ObservableObject {
                       !recognized.isEmpty
                 else {
                     self.ocrStatuses[item.id] = nil
-                    self.showToast("未能识别出文字")
+                    self.showToast("未能识别出文字", kind: .warning)
                     return
                 }
                 text = recognized
@@ -302,15 +307,18 @@ final class ClipboardPanelViewModel: ObservableObject {
             // 回写数据库，进搜索索引（与自动 OCR 同一入口）
             ClipboardStore.shared.updateOCR(id: item.id, text: text)
             self.ocrStatuses[item.id] = .done(text.count)
-            self.showToast("已识别 \(text.count) 字并复制")
+            self.showToast("已识别 \(text.count) 字并复制", kind: .success)
             try? await Task.sleep(for: .seconds(3))
             guard self.ocrStatuses[item.id] == .done(text.count) else { return }
             self.ocrStatuses[item.id] = nil
         }
     }
 
-    private func showToast(_ text: String) {
-        withAnimation(.easeOut(duration: 0.18)) { toastText = text }
+    private func showToast(_ text: String, kind: ToastKind = .notice) {
+        withAnimation(.easeOut(duration: 0.18)) {
+            toastKind = kind
+            toastText = text
+        }
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2.4))

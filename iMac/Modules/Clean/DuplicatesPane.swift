@@ -190,9 +190,7 @@ struct DuplicatesPane: View {
                         : "内容完全相同的文件才会被认定，误报率为零")
                         .font(.system(size: 13))
                         .foregroundStyle(CMM.textSub)
-                    Button("重新扫描") { finder.startScan(config: config) }
-                        .font(.system(size: 13))
-                        .buttonStyle(CareLinkButtonStyle())
+                    CareActionButton("重新扫描", size: .regular) { finder.startScan(config: config) }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -208,9 +206,9 @@ struct DuplicatesPane: View {
                                     .foregroundStyle(CMM.textSub)
                             }
                             Spacer()
-                            Button("重新扫描") { finder.startScan(config: config) }
-                                .font(.system(size: 12))
-                                .buttonStyle(CareLinkButtonStyle())
+                            CareActionButton("重新扫描", systemImage: "arrow.clockwise") {
+                                finder.startScan(config: config)
+                            }
                         }
                         .padding(.horizontal, 4)
 

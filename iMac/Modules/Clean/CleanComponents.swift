@@ -3,8 +3,9 @@ import SwiftUI
 // MARK: - 监控维护中心各页共用的组件
 //
 // 智能扫描 / 重复文件 / 快照空间 / 应用卸载四个页面各画过一份「底部大圆钮」
-// 「页头」「筛选胶囊」，颜色写死成深紫主题的白透明色。收成三个组件后只改一处，
-// 浅色 / 深色都从调色板（CMM）取色
+// 「页头」「筛选胶囊」，颜色写死成深紫主题的白透明色。收成共用组件后只改一处，
+// 浅色 / 深色都从调色板（CMM）取色。「小动作按钮」是后来加的第四个：
+// 各页的「重新扫描 / 重试 / 全选」原先是裸文字
 
 /// 底部大圆钮（扫描 / 清理 / 卸载）：模块色渐变 + 白色内环 + 同色光晕。
 /// 不可用时退成中性灰圆、整体压到半透明——调用方的 `.disabled` 负责拦截点击
@@ -104,15 +105,96 @@ struct CareChip: View {
     }
 }
 
-/// 文字动作（重新扫描 / 重试 / 重新检测）。系统的 `.link` 样式恒为系统蓝、
-/// 不跟主题走（tint 和 accentColor 都管不到），换成模块色，按下时压淡
-struct CareLinkButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
+/// 页头行 / 空状态 / 工具条里的小动作按钮（重新扫描 / 重试 / 全选 / 移到废纸篓）。
+/// 此前是裸文字：系统的 `.link` 样式恒为系统蓝，换成模块紫之后又轻得像个标签，
+/// 看不出能点。统一成胶囊——着色字 + 淡染底，悬停加深，按下回弹
+struct CareActionButton: View {
+    /// accent = 模块色字 + 模块色淡染底；neutral = 墨色字 + 中性底（全选这类）；
+    /// danger = 警示红（移到废纸篓这类不该误点的动作）
+    enum Tint { case accent, neutral, danger }
+    /// small 给页头行（11pt）；regular 给空状态与工具条（13pt）；
+    /// large 给页底的主后续动作（14pt）
+    enum Size { case small, regular, large }
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(isEnabled ? CMM.accent : CMM.textDim)
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .contentShape(Rectangle())
+    let title: String
+    var systemImage: String? = nil
+    var tint: Tint = .accent
+    var size: Size = .small
+    var enabled = true
+    let action: () -> Void
+
+    @Environment(\.dsExpressive) private var expressive
+    @State private var hover = false
+
+    init(
+        _ title: String, systemImage: String? = nil, tint: Tint = .accent, size: Size = .small,
+        enabled: Bool = true, action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.tint = tint
+        self.size = size
+        self.enabled = enabled
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                }
+                Text(title)
+            }
+            .font(.system(size: fontSize, weight: isSmall ? .medium : .semibold))
+            .foregroundStyle(enabled ? foreground : CMM.textDim)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background(Capsule().fill(background))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(DSPressButtonStyle(scale: 0.95))
+        .disabled(!enabled)
+        .onHover { hover = $0 }
+        .animation(expressive ? DS.Motion.quick : nil, value: hover)
+    }
+
+    private var isSmall: Bool { size == .small }
+    private var fontSize: CGFloat {
+        switch size {
+        case .small: return 11
+        case .regular: return 13
+        case .large: return 14
+        }
+    }
+    private var horizontalPadding: CGFloat {
+        switch size {
+        case .small: return 8
+        case .regular: return 14
+        case .large: return 24
+        }
+    }
+    private var verticalPadding: CGFloat {
+        switch size {
+        case .small: return 3.5
+        case .regular: return 6
+        case .large: return 9
+        }
+    }
+
+    private var foreground: Color {
+        switch tint {
+        case .accent: return CMM.accent
+        case .neutral: return .primary
+        case .danger: return CMM.danger
+        }
+    }
+
+    private var background: Color {
+        switch tint {
+        case .accent: return hover ? CMM.tintFillHover : CMM.tintFill
+        case .neutral: return hover ? CMM.pillHover : CMM.pill
+        case .danger: return hover ? CMM.dangerFillHover : CMM.dangerFill
+        }
     }
 }
