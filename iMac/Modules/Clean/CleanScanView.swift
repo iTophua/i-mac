@@ -18,6 +18,7 @@ struct CleanScanView: View {
         case duplicates = "重复文件"
         case snapshots = "快照空间"
         case spaceLens = "磁盘可视化"
+        case loginItems = "启动项"
 
         var id: String { rawValue }
 
@@ -31,6 +32,7 @@ struct CleanScanView: View {
             case .duplicates: return "doc.on.doc.fill"
             case .snapshots: return "externaldrive.badge.timemachine"
             case .spaceLens: return "chart.pie"
+            case .loginItems: return "arrow.up.forward.app.fill"
             }
         }
     }
@@ -60,7 +62,7 @@ struct CleanScanView: View {
             return CleanCategory.allCases
         case .junkClean:
             return [.systemJunk, .sandboxCaches, .devJunk, .trash]
-        case .dashboard, .monitorCenter, .appUninstall, .duplicates, .snapshots, .spaceLens:
+        case .dashboard, .monitorCenter, .appUninstall, .duplicates, .snapshots, .spaceLens, .loginItems:
             return []
         }
     }
@@ -243,6 +245,7 @@ struct CleanScanView: View {
         case .duplicates: return [dsHex(0xFBBF24), dsHex(0xD97706)]
         case .snapshots: return [dsHex(0x2DD4BF), dsHex(0x0D9488)]
         case .spaceLens: return [dsHex(0xE879F9), dsHex(0xC026D3)]
+        case .loginItems: return [dsHex(0xFB923C), dsHex(0xEA580C)]
         }
     }
 
@@ -327,6 +330,12 @@ struct CleanScanView: View {
                 .opacity(router.page == .spaceLens ? 1 : 0)
                 .allowsHitTesting(router.page == .spaceLens)
                 .accessibilityHidden(router.page != .spaceLens)
+            // 启动项：清单只在进页时读（页面自己盯着 router.page），不轮询
+            LoginItemsPane(router: router)
+                .padding(.leading, 8)
+                .opacity(router.page == .loginItems ? 1 : 0)
+                .allowsHitTesting(router.page == .loginItems)
+                .accessibilityHidden(router.page != .loginItems)
         }
     }
 

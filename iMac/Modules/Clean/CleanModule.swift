@@ -97,6 +97,17 @@ final class CleanModule: AppModule {
         )
         CommandRegistry.shared.register(
             CommandRegistry.Command(
+                id: "clean.loginItems",
+                title: "启动项",
+                subtitle: "系统清理模块 · 登录时打开的应用与后台项目",
+                symbolName: "arrow.up.forward.app",
+                keywords: ["login", "startup", "launch", "qdx", "qidong", "启动项", "自启", "开机", "后台项目"]
+            ) { [weak self] in
+                self?.openCenterWindow(page: .loginItems)
+            }
+        )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
                 id: "clean.smartScan",
                 title: "智能扫描",
                 subtitle: "系统清理模块",

@@ -50,6 +50,7 @@
 		0F3225284C0F9A57107D33A2 /* CircularHUDView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DD0DC4B0A2246152E487498 /* CircularHUDView.swift */; };
 		0FAA33B5E22FEB752F8D40AF /* Logger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CF5BAB24350C41EA2B45047 /* Logger.swift */; };
 		0FBD92761DC2E7458AA4ED51 /* LRCParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02CBF272D68F720BBEE4A9B /* LRCParser.swift */; };
+		0FCC0BD367A7A643CA004952 /* LoginItemsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 160F3C86E04AD1220B82BFA8 /* LoginItemsStore.swift */; };
 		101FACD5FEA7AAD4C0FB0B9A /* CalendarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93304E6D7F400DA5473F67FB /* CalendarModel.swift */; };
 		10371300271D4AFE233FC36B /* LunarManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7CBC380525BA2899299947 /* LunarManager.swift */; };
 		1109BB6A26F6E031158F1C87 /* TimerLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45BF46BBDE01EC15EB3DFD50 /* TimerLifecycle.swift */; };
@@ -459,6 +460,7 @@
 		DA95E273C208245AFC3CDD20 /* StatusBarMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FD5D3BA1BFA3C18E17010D2 /* StatusBarMenu.swift */; };
 		DAA543079BA758938EB183BE /* TimerManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B70B26033BD76D41DDBBC1F /* TimerManager.swift */; };
 		DAAAFB0CEA68A412FC0A9BF3 /* PluginBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F54C28FE88027017A0E7083 /* PluginBridge.swift */; };
+		DB8F79B27FA39991E9CB7E00 /* LoginItemsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 579FFDF9F9D7054098B28D34 /* LoginItemsPane.swift */; };
 		DBB6E3ECB8C56D277227CB49 /* DockPolicyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */; };
 		DC16D8B1AAFB387E5273A066 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 51F10783FBB5798160424193 /* Sparkle */; };
 		DCC9405242A64019004A7F1F /* TimerPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECF8BAC537AEDB7F901FE79C /* TimerPopover.swift */; };
@@ -576,6 +578,7 @@
 		152A3E1C349CA260DDBAD805 /* IOBluetooth.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOBluetooth.framework; path = System/Library/Frameworks/IOBluetooth.framework; sourceTree = SDKROOT; };
 		155257FB7C9005E780CAAA3A /* DualTimelineGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualTimelineGraph.swift; sourceTree = "<group>"; };
 		15A2542956DF5754C55442BD /* TimerDisplayMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerDisplayMode.swift; sourceTree = "<group>"; };
+		160F3C86E04AD1220B82BFA8 /* LoginItemsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemsStore.swift; sourceTree = "<group>"; };
 		1620DAF993BC4E55D06CCD5C /* ModuleRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleRegistry.swift; sourceTree = "<group>"; };
 		16AFEBD04016F4AACEA660DF /* ScreenAssistantPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenAssistantPanel.swift; sourceTree = "<group>"; };
 		17105F5C393D0C8FEECC26CB /* NotchHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchHomeView.swift; sourceTree = "<group>"; };
@@ -709,6 +712,7 @@
 		54CB251DF2A62B5AD9A3F816 /* LLMClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMClient.swift; sourceTree = "<group>"; };
 		56E25FC5EFFFCEFD00C54ADA /* CaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureEngine.swift; sourceTree = "<group>"; };
 		5746569CCE8CA9C00F5B77F4 /* BundleInfos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundleInfos.swift; sourceTree = "<group>"; };
+		579FFDF9F9D7054098B28D34 /* LoginItemsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemsPane.swift; sourceTree = "<group>"; };
 		57B7FF240F885A65E6A7D661 /* ShelfItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfItem.swift; sourceTree = "<group>"; };
 		582D114DFC0E071F5F9E4260 /* DynamicIsland.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DynamicIsland.entitlements; sourceTree = "<group>"; };
 		59FB54842B69BCD1AFE4A88C /* CPUStatsSharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CPUStatsSharedViews.swift; sourceTree = "<group>"; };
@@ -1130,6 +1134,8 @@
 				03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */,
 				4E0F7E7C70207CC77896E04D /* DuplicateFinder.swift */,
 				C383173617883F42BE98CED4 /* DuplicatesPane.swift */,
+				579FFDF9F9D7054098B28D34 /* LoginItemsPane.swift */,
+				160F3C86E04AD1220B82BFA8 /* LoginItemsStore.swift */,
 				95B7BEEEDC65D0BD08F846CF /* ScanResultCache.swift */,
 				B3BB1F7C7D38C209253E2C93 /* SnapshotPane.swift */,
 				435ED80D41A08B2F50E77796 /* SnapshotStore.swift */,
@@ -2726,6 +2732,8 @@
 				D34ECC870BB2CB15C24567E5 /* LockScreenWidgetAppearance+Colors.swift in Sources */,
 				D8B753D502A2EB300E94E71A /* LockScreenWidgetPreviewManager.swift in Sources */,
 				0FAA33B5E22FEB752F8D40AF /* Logger.swift in Sources */,
+				DB8F79B27FA39991E9CB7E00 /* LoginItemsPane.swift in Sources */,
+				0FCC0BD367A7A643CA004952 /* LoginItemsStore.swift in Sources */,
 				9DB376C02C30702D455812DE /* LottieAnimationView.swift in Sources */,
 				10371300271D4AFE233FC36B /* LunarManager.swift in Sources */,
 				B118AA7928727304931BEB3F /* LyricSweep.swift in Sources */,
