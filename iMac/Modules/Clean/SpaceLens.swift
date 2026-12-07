@@ -254,7 +254,11 @@ final class LensScanner: @unchecked Sendable {
                 continue
             }
             condition.unlock()
-            process(job)
+            // 处理完一个目录就排空一次自动释放池：列目录造出来的 NSURL、资源值字典都进的是
+            // 线程的自动释放池，而这个循环和工作线程的循环都要跑完整场扫描才返回——
+            // 攒着不放，这台机器的家目录（300 万个文件）能涨到 4 GB（实测峰值 3.86 GB，
+            // 逐个目录排空后 236 MB）
+            autoreleasepool { process(job) }
             complete(job)
             condition.lock()
         }
@@ -314,7 +318,8 @@ final class LensScanner: @unchecked Sendable {
                 }
                 if let job = pop() {
                     condition.unlock()
-                    process(job)
+                    // 同 run()：一个目录一拍，处理完就排空自动释放池
+                    autoreleasepool { process(job) }
                     complete(job)
                     break
                 }
