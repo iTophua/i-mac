@@ -108,7 +108,7 @@ private func swapUsedHistory(_ window: TrendWindow) -> [Double] {
 // MARK: - 主面板窗口根
 
 struct MonitorPanelView: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @ObservedObject private var state = MonitorPanelState.shared
 
     /// 卡片全局 frame 上报（SwiftUI .global = 窗口左上原点；模块再转
@@ -255,7 +255,7 @@ private struct TintPillButton: View {
 }
 
 private struct MainPanel: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @ObservedObject private var state = MonitorPanelState.shared
     /// 告警中心（「最近告警」列表与静音开关的数据源）
     @ObservedObject private var alerts = MonitorAlerts.shared
@@ -391,7 +391,7 @@ private struct MainPanel: View {
     /// 若每条线各自 map 一遍全量历史（上限 8640 点）就是重复翻同一份缓冲。
     /// `MonitorTrend.thinnedIndices` 先算出抽稀下标，这里只按下标取一次值。
     private var trendWindow: TrendWindow {
-        monitorTrendWindow(collector: collector, range: state.trendRange)
+        monitorTrendWindow(collector: collector.source, range: state.trendRange)
     }
 
     // 左右布局卡内容：左侧图标列，右侧标题（放大）+ 信息（缩小更清晰）
@@ -589,7 +589,7 @@ private struct MainPanel: View {
 
     /// 已连接设备预览（至多 4 行 + 溢出行数），电量来自设备自带读数
     private var devicesPreview: (items: [DevicesInfo.ConnectedDeviceItem], overflow: Int) {
-        let batteries = DevicesInfo.mergedBatteries(collector: collector, bleExtra: bluetooth.prefsBatteries)
+        let batteries = DevicesInfo.mergedBatteries(collector: collector.source, bleExtra: bluetooth.prefsBatteries)
         let connected = bluetooth.devices
             .filter(\.isConnected)
             .compactMap { d in
@@ -974,7 +974,7 @@ private struct MainPanel: View {
 
 private struct DetailPanel: View {
     let card: MonitorPanelState.Card
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
 
     @ObservedObject private var state = MonitorPanelState.shared
     var body: some View {
@@ -1132,7 +1132,7 @@ private final class StorageScanStore: ObservableObject {
 }
 
 private struct StorageDetail: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @StateObject private var store = StorageScanStore()
     /// SMART / 介质信息（`MonitorDiskHealth.report()` 的结果；nil = 尚未读取）
     @State private var diskHealth: MonitorDiskHealth.Report?
@@ -1388,7 +1388,7 @@ private struct StorageDetail: View {
 // MARK: - 内存详情
 
 private struct MemoryDetail: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @ObservedObject private var state = MonitorPanelState.shared
 
     private var total: Int64 { max(1, collector.latest.memoryTotal) }
@@ -1396,7 +1396,7 @@ private struct MemoryDetail: View {
     private var free: Int64 { max(0, total - collector.latest.memoryUsed) }
 
     var body: some View {
-        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        let window = monitorTrendWindow(collector: collector.source, range: state.trendRange)
         return VStack(alignment: .leading, spacing: 12) {
             CMCard {
                 // CleanMyMac 式：左 270° 粗环 + 右两行式图例
@@ -1537,13 +1537,13 @@ private struct MemoryDetail: View {
 // MARK: - 电池详情
 
 private struct BatteryDetail: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @ObservedObject private var state = MonitorPanelState.shared
     /// 按进程网络流量（能耗估算的网络折算用；面板可见期间 10s 采样）
     @StateObject private var traffic = ProcessTrafficStore()
 
     var body: some View {
-        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        let window = monitorTrendWindow(collector: collector.source, range: state.trendRange)
         return VStack(alignment: .leading, spacing: 12) {
             if collector.latest.batteryPercent < 0 {
                 CMCard {
@@ -1698,7 +1698,7 @@ private struct BatteryDetail: View {
 // MARK: - CPU 详情
 
 private struct CPUDetail: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @ObservedObject private var state = MonitorPanelState.shared
     /// 使用率排行是否包含系统守护进程（WindowServer/coreaudiod 等
     /// 非 .app 进程）；默认关——只列应用，同 CleanMyMac 口径
@@ -1713,7 +1713,7 @@ private struct CPUDetail: View {
     }
 
     var body: some View {
-        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        let window = monitorTrendWindow(collector: collector.source, range: state.trendRange)
         let userSeries = window.snapshots.map(\.cpuUserUsage)
         let systemSeries = window.snapshots.map(\.cpuSystemUsage)
         return VStack(alignment: .leading, spacing: 12) {
@@ -1894,7 +1894,7 @@ private struct CPUDetail: View {
 // MARK: - 网络详情
 
 private struct NetworkDetail: View {
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     @ObservedObject private var state = MonitorPanelState.shared
     @State private var downTotal: Double = 0
     @State private var upTotal: Double = 0
@@ -1918,7 +1918,7 @@ private struct NetworkDetail: View {
     @StateObject private var traffic = ProcessTrafficStore()
 
     var body: some View {
-        let window = monitorTrendWindow(collector: collector, range: state.trendRange)
+        let window = monitorTrendWindow(collector: collector.source, range: state.trendRange)
         return VStack(alignment: .leading, spacing: 12) {
             // Wi-Fi 连接状态（CleanMyMac 式：图标 + 网络 + 类型 + 连接时长）
             CMCard {
@@ -2308,7 +2308,7 @@ private struct DevicesDetail: View {
     /// 外置卷快照（path, 显示名, 可用字节）
     typealias Volume = (path: String, name: String, free: Int64)
 
-    @ObservedObject var collector: MetricsCollector
+    @ObservedObject var collector: MetricsFeed
     /// 蓝牙设备快照（单例缓存：进入详情页第一帧即有上次数）
     @ObservedObject private var bluetooth = BluetoothStore.shared
     /// 挂在 @State 上而不是在 body 里现算：面板每 2 秒刷新一次，body 每次
@@ -2336,7 +2336,7 @@ private struct DevicesDetail: View {
                 .help("重新读取设备与电量")
                 .accessibilityLabel("重新读取设备与电量")
             }
-            let batteries = DevicesInfo.mergedBatteries(collector: collector, bleExtra: bluetooth.prefsBatteries)
+            let batteries = DevicesInfo.mergedBatteries(collector: collector.source, bleExtra: bluetooth.prefsBatteries)
             let items = DevicesInfo.connectedItems(devices: bluetooth.devices, batteries: batteries, accessories: bluetooth.accessories)
             if items.isEmpty {
                 CMCard {

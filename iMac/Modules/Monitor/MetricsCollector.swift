@@ -104,6 +104,36 @@ enum MetricsTier: Int {
     case detail
 }
 
+/// 给监控面板用的采集器「转接头」：读数原样转发，变更通知只在面板可见期间转发。
+///
+/// 面板关掉后窗口只是 orderOut、视图树还在。视图要是直接观察采集器，监控维护中心
+/// 开着的时候（采集器在逐拍通知）藏着的面板会跟着每拍重画一遍——同一个实例上实测，
+/// 仪表盘页的主线程因此从 1.5% 涨到 3% 左右、监控中心页从 2.9% 涨到 5.7%，而没有任何
+/// 人看得见。面板的视图只用到下面这几个读数，原样转发，视图里成员访问的写法不用变；
+/// 要整个采集器的地方（趋势窗口、电量合并）走 `source`
+@MainActor
+final class MetricsFeed: ObservableObject {
+    /// 背后的采集器。视图里要把它整个交给别的函数（趋势窗口、电量合并）时用这个
+    let source = MetricsCollector.shared
+    private var subscription: AnyCancellable?
+
+    /// 可见才转发。重复调用没有副作用
+    func setVisible(_ visible: Bool) {
+        if visible {
+            guard subscription == nil else { return }
+            subscription = source.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        } else {
+            subscription = nil
+        }
+    }
+
+    var latest: MetricsSnapshot { source.latest }
+    var topProcesses: [ProcessEntry] { source.topProcesses }
+    var history: [MetricsSnapshot] { source.history }
+    var historyDates: [Date] { source.historyDates }
+    var latestUpdates: CurrentValueSubject<MetricsSnapshot, Never> { source.latestUpdates }
+}
+
 /// 统一指标采集调度器：面板可见 2s / 后台 15s / 停用即停（性能需求 7.6）。
 @MainActor
 final class MetricsCollector: ObservableObject {

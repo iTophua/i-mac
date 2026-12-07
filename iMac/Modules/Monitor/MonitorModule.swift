@@ -15,6 +15,9 @@ final class MonitorModule: NSObject, AppModule {
     let symbolName = "gauge.with.dots.needle.50percent"
 
     private let collector = MetricsCollector.shared
+    /// 面板的视图观察的是这个转接头、不是采集器本身（见 MetricsFeed）：
+    /// 面板关着的时候不再跟着采集器逐拍重画
+    private let feed = MetricsFeed()
     private let bluetoothStore = BluetoothStore.shared
     private let panelState = MonitorPanelState.shared
     private var panel: NSPanel?
@@ -212,6 +215,7 @@ final class MonitorModule: NSObject, AppModule {
             closePanel()
             return
         }
+        feed.setVisible(true) // 先接上再登记消费者：addConsumer 会立刻按最近的快照通知一次
         collector.addConsumer() // 可见 → 2s 高频采样
         bluetoothStore.setPanelOpen(true) // 蓝牙同款：立即读一次 + 2s 轮询
         showPanel()
@@ -275,7 +279,7 @@ final class MonitorModule: NSObject, AppModule {
         // 先把「天花板」告诉视图再排版：首帧就要知道可用高度，否则第一帧按无限高
         // 排版、拿到真正窗口高度后再被拉回，会看到一次明显的高度跳动
         panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
-        let host = NSHostingView(rootView: MonitorPanelView(collector: collector))
+        let host = NSHostingView(rootView: MonitorPanelView(collector: feed))
         // 画布固定为展开态最大尺寸（宽度恒定 canvasWidth，高度=可用高度上限），
         // 首帧只用来量内容高度；窗口尺寸走 desiredFrame，与画布无关
         host.setFrameSize(NSSize(width: Self.canvasWidth, height: panelState.availableHeight))
@@ -599,10 +603,12 @@ final class MonitorModule: NSObject, AppModule {
 
         guard let panel, panel.isVisible else {
             isClosing = false // 早退路径也复位，否则面板永远打不开/关不净
+            feed.setVisible(false) // 面板已经不在屏上，不必再跟着重画
             return
         }
         guard animated else {
             panel.orderOut(nil)
+            feed.setVisible(false)
             isClosing = false
             // 收起详情：窗口 orderOut 不会触发 SwiftUI 的 onDisappear，
             // 展开着的详情页（流量采样的 nettop、测速任务）会一直挂在后面跑
@@ -618,6 +624,7 @@ final class MonitorModule: NSObject, AppModule {
             // 这笔 orderOut 不得落在重开后的新会话上
             guard let self, self.isClosing else { return }
             panel.orderOut(nil)
+            self.feed.setVisible(false) // 从这一刻起面板看不见了：之后的变更通知不再转发给它
             self.isClosing = false
             self.panelState.selectedCard = nil // 见 animated == false 分支的注释
         }
