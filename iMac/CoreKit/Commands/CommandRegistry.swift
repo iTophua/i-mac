@@ -2,8 +2,9 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// 命令入口自己声明的配色：注册方说明「我是什么颜色」，启动台原样使用
-/// （插件按清单里的 color 声明）。内置模块不带它，由启动台按归属取内置配色。
+/// 命令入口自己声明的配色：注册方说明「我是什么颜色」，启动台原样使用——
+/// 插件按清单里的 color 声明，启动台用它给插件的命令图标染色。内置模块不带它，
+/// 由启动台按归属取内置配色。
 struct CommandAccent: Equatable {
     /// 入口磁贴的渐变（左上 → 右下）
     let gradient: [Color]
@@ -51,7 +52,8 @@ final class CommandRegistry: ObservableObject {
         let symbolName: String
         /// 搜索关键字（含拼音/英文缩写）
         let keywords: [String]
-        /// 入口配色的可选声明（见 CommandAccent）；nil = 启动台按命令归属取内置配色
+        /// 入口配色的可选声明（见 CommandAccent）：目前只有插件的命令按清单带上它；
+        /// nil = 插件命令用插件模块的默认色，内置命令由启动台按归属取内置配色
         var accent: CommandAccent?
         /// 执行动作
         let action: () -> Void

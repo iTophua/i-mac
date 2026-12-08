@@ -543,9 +543,9 @@ struct LauncherCardView: View {
         return AnyShapeStyle(.clear)
     }
 
-    /// 非应用的入口都画成磁贴（渐变圆角底 + 白色符号）：入口属于谁就用谁的颜色，
-    /// 归属靠颜色认，不再在磁贴角上叠一行 7pt 的模块名（那行字压在磁贴边上读不出来）。
-    /// 配色与图标的出处见 LauncherEntryStyle
+    /// 非应用的入口（命令 / 插件 / 网页搜索）：内置模块画成实色磁贴，插件是带颜色的
+    /// 自己的图标；归属靠颜色认，不在图标角上叠一行 7pt 的模块名（那行字压在图标边上
+    /// 读不出来）。配色与图标的出处见 LauncherEntryStyle
     @ViewBuilder
     private var iconView: some View {
         switch item {
@@ -561,11 +561,7 @@ struct LauncherCardView: View {
                     .foregroundStyle(.secondary)
             }
         case .command(let command):
-            DSTile(
-                symbol: LauncherEntryStyle.symbol(for: command),
-                style: LauncherEntryStyle.tileStyle(for: command),
-                size: 34
-            )
+            LauncherEntryStyle.icon(for: command)
         case .file(let hit):
             Image(nsImage: NSWorkspace.shared.icon(forFile: hit.path))
                 .resizable()
@@ -574,18 +570,7 @@ struct LauncherCardView: View {
         case .webSearch:
             DSTile(symbol: "safari", style: LauncherEntryStyle.webSearch, size: 34)
         case .plugin(let plugin, _, _):
-            if let icon = plugin.manifest.iconImage(in: plugin.directory) {
-                Image(nsImage: icon)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 34, height: 34)
-            } else {
-                DSTile(
-                    symbol: LauncherEntryStyle.symbol(for: plugin),
-                    style: LauncherEntryStyle.tileStyle(for: plugin),
-                    size: 34
-                )
-            }
+            LauncherEntryStyle.icon(for: plugin)
         }
     }
 }

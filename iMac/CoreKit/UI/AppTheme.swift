@@ -575,6 +575,36 @@ struct DSTile: View {
     }
 }
 
+/// 染色图标：符号直接用颜色画，底下只垫一层同色的浅底，不铺实色。
+///
+/// 给「自己定义图标和颜色」的入口用——启动台里的插件：图标是插件自己的，颜色也画在
+/// 图标上。实色磁贴（DSTile）留给 app 自己的模块，两种画法放在同一格网格里，
+/// 一眼分得出「这是内置的、这是插件」
+struct DSTintedIcon: View {
+    let symbol: String
+    /// 浅色外观下的图标色（要压得住，取深一档）
+    let light: Color
+    /// 深色外观下的图标色（要亮出来，取亮一档）
+    let dark: Color
+    var size: CGFloat = 34
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let ink = isDark ? dark : light
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(ink.opacity(isDark ? 0.26 : 0.14))
+            Image(systemName: DSTile.existing(symbol, fallback: DSTile.fallbackSymbol))
+                .font(.system(size: size * 0.58, weight: .semibold))
+                // 多层的符号按层次降不透明度：同一个颜色的深浅，图标自己就有层次
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(ink)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 // MARK: - 轻按压
 
 /// 图标按钮的按压反馈：按下缩到 0.86，松手带一点回弹。样式本体透明，
