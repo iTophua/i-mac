@@ -132,6 +132,15 @@ final class iMacAppDelegate: AppDelegate {
                 LauncherModule.shared.debugShowCards(set: set)
                 continue
             }
+            // 自检：imac://monitor-debugscreen?n=<序号> 把监控面板的「鼠标所在屏」固定成
+            // 第 n 块屏（n=-1 取消）——多屏开合自检用，配合 imac://monitor-panel 开合
+            if commandID == "monitor.debugscreen",
+               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let raw = (comps.queryItems ?? []).first(where: { $0.name == "n" })?.value,
+               let index = Int(raw) {
+                MonitorModule.shared.debugPinScreen(index: index >= 0 ? index : nil)
+                continue
+            }
             #endif
             // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页。
             // 可选 &page=<子页>（菜单栏管理专用，直达其二级页，如 layout/advanced）。

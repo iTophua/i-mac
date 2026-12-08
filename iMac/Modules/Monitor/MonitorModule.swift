@@ -42,6 +42,15 @@ final class MonitorModule: NSObject, AppModule {
     private var isClosing = false
     /// 滑入动画进行中：期间挂起详情扩宽（完成后再对齐尺寸，避免动画互相打断）
     private var isPresenting = false
+    /// 滑入动画期间记着的静止态窗口 frame：滑入时窗口右侧多垫出一条直到屏边
+    /// （见 showPanel），此刻被反向关闭要从这个 frame 起算，而不是读垫宽后的 panel.frame
+    private var slideRestingFrame: NSRect?
+    /// 滑动会话令牌：每次开始 / 取消滑动加一，过期动画的完成回调一律丢弃
+    private var slideToken: UInt64 = 0
+    #if DEBUG
+    /// 自检用：把「鼠标所在屏」固定成第几块屏（深链 monitor-debugscreen；nil = 不固定）
+    private var debugScreenIndex: Int?
+    #endif
     /// 高度回落的 settle 计时（卡片高度动画静止后窗口再一次到位）
     private var heightSettleTask: Task<Void, Never>?
 
@@ -78,7 +87,10 @@ final class MonitorModule: NSObject, AppModule {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.layoutCanvas()
+                // 滑入 / 滑出期间不动画布：画布正被滑动动画平移，这拍异步到达的通知
+                // 会把它硬拉回静止位。滑动结束时两头都会自己重新锚一遍
+                guard let self, !self.isPresenting, !self.isClosing else { return }
+                self.layoutCanvas()
             }
 
         CommandRegistry.shared.register(
@@ -196,6 +208,12 @@ final class MonitorModule: NSObject, AppModule {
             }
         }
     }
+
+    /// 自检：把监控面板的「鼠标所在屏」固定成第 n 块屏（nil = 不固定）。
+    /// 多屏开合自检用——不动真实鼠标就能验「在左边这块屏反复开关不跑到右边去」
+    func debugPinScreen(index: Int?) {
+        debugScreenIndex = index
+    }
     #endif
 
     // MARK: - 面板呈现
@@ -215,10 +233,14 @@ final class MonitorModule: NSObject, AppModule {
             closePanel()
             return
         }
+        // 每次打开都重新选屏（鼠标此刻在哪块屏）。不能沿用隐藏窗口自己的 screen：
+        // 窗口 orderOut 之后 screen 照样有值——上次在这块屏滑出、停到了右边那块屏
+        // 的坐标范围里，它就「在」右边那块屏上，下一次打开便落到那边，左右交替
+        guard let screen = targetScreen(from: button) else { return }
         feed.setVisible(true) // 先接上再登记消费者：addConsumer 会立刻按最近的快照通知一次
         collector.addConsumer() // 可见 → 2s 高频采样
         bluetoothStore.setPanelOpen(true) // 蓝牙同款：立即读一次 + 2s 轮询
-        showPanel()
+        showPanel(on: screen)
     }
 
     /// 面板卡顶与状态栏的视觉间隔（窗口定位偏移承载，非窗口内边距：
@@ -236,11 +258,42 @@ final class MonitorModule: NSObject, AppModule {
     /// 收缩才需要死区——变高必须立刻跟上，否则底边会被裁掉，见 resizePanelForDetail
     private static let shrinkDeadzone: CGFloat = 8
 
-    /// 承载面板的屏幕：**鼠标所在那块**优先。
+    /// 面板该开在哪块屏：**鼠标所在那块**优先（托盘点击时就是托盘图标所在那块屏）。
     /// 为什么不用 NSScreen.main（键鼠焦点屏）：用户在副屏工作时从托盘或命令面板
-    /// 唤起监控，弹出到主屏要横跨整个桌面；screenWithMouse 才是「用户此刻在看哪块」
-    private var hostScreen: NSScreen? {
-        NSScreen.screenWithMouse ?? NSScreen.main ?? NSScreen.screens.first
+    /// 唤起监控，弹出到主屏要横跨整个桌面；鼠标所在屏才是「用户此刻在看哪块」。
+    /// 鼠标不在任何屏上时退回托盘按钮所在的屏，再不行按 ScreenPicker 的顺序找
+    private func targetScreen(from button: NSStatusBarButton?) -> NSScreen? {
+        let screens = NSScreen.screens
+        #if DEBUG
+        if let debugScreenIndex, screens.indices.contains(debugScreenIndex) {
+            return screens[debugScreenIndex]
+        }
+        #endif
+        let fallbackID = button?.window?.screen.flatMap(Self.displayID(of:))
+            ?? ScreenPicker.preferred().flatMap(Self.displayID(of:))
+        guard let picked = MonitorPanelGeometry.pickScreen(
+            screens: screens.compactMap(Self.screenBox(for:)),
+            mouseLocation: NSEvent.mouseLocation,
+            fallbackScreenID: fallbackID
+        ) else { return nil }
+        return screens.first { Self.displayID(of: $0) == picked.id }
+    }
+
+    /// 面板可见期间所在的那块屏（扩宽 / 回落 / 重锚 / 滑出都用它）：窗口大部分面积
+    /// 所在的那块屏。只有窗口整个掉到所有屏幕之外（比如展示中拔了那块屏）才换，
+    /// 那时按重新选屏的顺序找一块还在的
+    private var visibleScreen: NSScreen? {
+        panel?.screen ?? targetScreen(from: nil)
+    }
+
+    private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            .map { CGDirectDisplayID($0.uint32Value) }
+    }
+
+    private static func screenBox(for screen: NSScreen) -> MonitorPanelGeometry.ScreenBox? {
+        guard let id = displayID(of: screen) else { return nil }
+        return MonitorPanelGeometry.ScreenBox(id: id, frame: screen.frame)
     }
 
     /// 按当前状态算出窗口目标 frame（纯函数，滑入与重算共用同一口径，
@@ -274,8 +327,7 @@ final class MonitorModule: NSObject, AppModule {
         MonitorPanelState.mainWidth + MonitorPanelState.gap + MonitorPanelState.detailWidth
     }
 
-    private func makeMainPanel() -> NSPanel {
-        let screen = hostScreen ?? NSScreen.main ?? NSScreen.screens.first!
+    private func makeMainPanel(on screen: NSScreen) -> NSPanel {
         // 先把「天花板」告诉视图再排版：首帧就要知道可用高度，否则第一帧按无限高
         // 排版、拿到真正窗口高度后再被拉回，会看到一次明显的高度跳动
         panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
@@ -301,6 +353,7 @@ final class MonitorModule: NSObject, AppModule {
         // resize 都只移动画布原点（纯平移，不打断 SwiftUI 动画），不改布局尺寸
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
         container.autoresizingMask = [.width, .height]
+        container.clipsToBounds = true
         host.autoresizingMask = [.minXMargin, .minYMargin] // 左/下边距弹性 = 尺寸恒定锚右上
         container.addSubview(host)
         panel.contentView = container
@@ -314,14 +367,36 @@ final class MonitorModule: NSObject, AppModule {
         guard let panel,
               let container = panel.contentView,
               let host = container.subviews.first else { return }
-        let canvasH = max(panelState.availableHeight, Self.minHeight)
         let b = container.bounds
         host.frame = NSRect(
             x: b.width - Self.canvasWidth,
-            y: b.height - canvasH,
+            y: b.height - canvasHeight,
             width: Self.canvasWidth,
-            height: canvasH
+            height: canvasHeight
         )
+    }
+
+    /// 画布高度 = 可用高度上限（内容再高也只到 Dock / 菜单栏），不低于窗口最小高度
+    private var canvasHeight: CGFloat {
+        max(panelState.availableHeight, Self.minHeight)
+    }
+
+    /// 滑动结束（或被取消）后回到静止布局：窗口收回保存的静止 frame，画布重新锚回右上角
+    private func settleRestingLayout(windowFrame: NSRect) {
+        slideRestingFrame = nil
+        panel?.setFrame(windowFrame, display: false)
+        panel?.contentView?.subviews.first?.autoresizingMask = [.minXMargin, .minYMargin]
+        layoutCanvas()
+    }
+
+    /// 停掉进行中的滑动、作废它的完成回调，并把窗口 / 画布放回静止布局
+    private func cancelSlide() {
+        slideAnimation?.stop()
+        slideToken &+= 1
+        isPresenting = false
+        if let resting = slideRestingFrame {
+            settleRestingLayout(windowFrame: resting)
+        }
     }
 
     private func configure(_ panel: NSPanel) {
@@ -341,30 +416,47 @@ final class MonitorModule: NSObject, AppModule {
         panel.hidesOnDeactivate = false
     }
 
-    private func showPanel() {
-        let panel = self.panel ?? makeMainPanel()
+    private func showPanel(on screen: NSScreen) {
+        let panel = self.panel ?? makeMainPanel(on: screen)
         self.panel = panel
 
         // 每次打开都回到一级面板（不保留上次会话展开的详情）
         panelState.selectedCard = nil
 
-        guard let screen = panel.screen ?? hostScreen else { return }
         panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
         let height = panelState.contentHeight > 100 ? panelState.contentHeight : panel.frame.height
-        let finalFrame = desiredFrame(height: height, expanded: false, in: screen)
-        let startFrame = finalFrame.offsetBy(dx: finalFrame.width + 12, dy: 0)
+        let resting = desiredFrame(height: height, expanded: false, in: screen)
+        guard let host = panel.contentView?.subviews.first else { return }
+        let layout = MonitorPanelGeometry.slideLayout(
+            restingWindowFrame: resting, screenFrame: screen.frame, canvasWidth: Self.canvasWidth
+        )
+        let start = layout.hostFrame(x: layout.hiddenHostX, canvasHeight: canvasHeight)
+        let end = layout.hostFrame(x: layout.restingHostX, canvasHeight: canvasHeight)
 
         isClosing = false // 先失效旧关闭动画的 orderOut 门闸，再停它
         isPresenting = true
+        slideRestingFrame = resting
         slideAnimation?.stop()
-        panel.setFrame(startFrame, display: false)
+        slideToken &+= 1
+        let token = slideToken
+
+        // 滑入不动窗口、动画布：窗口摆成「右边一直垫到屏边」的滑动位，画布（宿主视图）
+        // 在窗口里从屏边外滑到静止位，出屏的部分被窗口边界裁掉。原来滑的是整扇
+        // 窗口——起始位在屏幕右缘之外，右边挨着别的显示器时整段滑入 / 滑出都在
+        // 那边看得见，滑完窗口还停在那块屏的坐标范围里
+        host.autoresizingMask = [] // 滑动期间画布不跟窗口伸缩，位置由动画定
+        panel.setFrame(layout.windowFrame, display: false)
+        host.frame = start
         panel.orderFrontRegardless()
-        (slideAnimation, _) = startSlide(panel: panel, from: startFrame, to: finalFrame,
-                                                     curve: .easeIn, duration: 0.28) { [weak self] in
-            // 滑入完成后解除挂起并按当前状态对齐尺寸（深链展开详情也由此接续）
-            self?.isPresenting = false
-            self?.resizePanelForDetail()
-            self?.updateSubRegions()
+        (slideAnimation, _) = startSlide(target: host, from: start, to: end,
+                                         curve: .easeIn, duration: 0.28) { [weak self] in
+            guard let self, self.slideToken == token else { return }
+            // 滑入完成后解除挂起、窗口收回静止位，并按当前状态对齐尺寸
+            //（深链展开详情也由此接续）
+            self.isPresenting = false
+            self.settleRestingLayout(windowFrame: resting)
+            self.resizePanelForDetail()
+            self.updateSubRegions()
         }
 
         installOutsideClickDismissal()
@@ -377,7 +469,7 @@ final class MonitorModule: NSObject, AppModule {
     /// 曾导致窗口偶发偏矮、内容被压扁的绘制劣化）
     private func resizePanelForDetail() {
         guard let panel, panel.isVisible, !isClosing, !isPresenting,
-              let screen = panel.screen ?? hostScreen,
+              let screen = visibleScreen,
               panelState.contentHeight > 100 else { return }
         let expanded = panelState.selectedCard != nil
         let target = desiredFrame(height: panelState.contentHeight, expanded: expanded, in: screen)
@@ -427,7 +519,7 @@ final class MonitorModule: NSObject, AppModule {
     /// 不动画（宽高都收）
     private func settleWindowHeight() {
         guard let panel, panel.isVisible, !isClosing, !isPresenting,
-              let screen = panel.screen ?? hostScreen,
+              let screen = visibleScreen,
               panelState.contentHeight > 100 else { return }
         let target = desiredFrame(
             height: panelState.contentHeight,
@@ -458,7 +550,7 @@ final class MonitorModule: NSObject, AppModule {
 
     private func reanchor() {
         guard let panel, panel.isVisible, !isClosing, !isPresenting,
-              let screen = panel.screen ?? hostScreen,
+              let screen = visibleScreen,
               panelState.contentHeight > 100 else { return }
         panelState.availableHeight = screen.visibleFrame.height - Self.topGap - Self.bottomMargin
         let target = desiredFrame(
@@ -606,35 +698,55 @@ final class MonitorModule: NSObject, AppModule {
             feed.setVisible(false) // 面板已经不在屏上，不必再跟着重画
             return
         }
-        guard animated else {
-            panel.orderOut(nil)
-            feed.setVisible(false)
-            isClosing = false
-            // 收起详情：窗口 orderOut 不会触发 SwiftUI 的 onDisappear，
-            // 展开着的详情页（流量采样的 nettop、测速任务）会一直挂在后面跑
-            panelState.selectedCard = nil
+        guard animated, let host = panel.contentView?.subviews.first else {
+            cancelSlide()
+            hidePanelNow()
             return
         }
-        let frame = panel.frame
-        let offscreen = frame.offsetBy(dx: frame.width + 12, dy: 0)
+        // 滑入进行到一半被反向关闭时窗口是垫宽的滑动位：静止 frame 取存下的那份；
+        // 滑出期间继续留着它（settleRestingLayout 时再清空），中途被 cancelSlide 也能还原
+        let resting = slideRestingFrame ?? panel.frame
+        slideRestingFrame = resting
+        let layout = MonitorPanelGeometry.slideLayout(
+            restingWindowFrame: resting, screenFrame: visibleScreen?.frame ?? panel.frame,
+            canvasWidth: Self.canvasWidth
+        )
+        // 与滑入对称（见 showPanel）：画布在窗口里向右滑到屏边裁掉，窗口不越过屏边。
+        // 从画布当前位置起滑——滑入中途反向时不先跳回静止位
+        let start = layout.hostFrame(x: host.frame.minX, canvasHeight: canvasHeight)
+        let end = layout.hostFrame(x: layout.hiddenHostX, canvasHeight: canvasHeight)
+        isPresenting = false
         slideAnimation?.stop()
-        (slideAnimation, _) = startSlide(panel: panel, from: frame, to: offscreen,
+        slideToken &+= 1
+        let token = slideToken
+        host.autoresizingMask = []
+        panel.setFrame(layout.windowFrame, display: false)
+        host.frame = start
+        (slideAnimation, _) = startSlide(target: host, from: start, to: end,
                                          curve: .easeOut, duration: 0.25) { [weak self] in
-            // 门闸：若动画中途被 showPanel 停掉（isClosing 已被置 false），
+            // 门闸：动画若被之后的滑动 / 取消顶替（令牌已换、或 isClosing 已复位），
             // 这笔 orderOut 不得落在重开后的新会话上
-            guard let self, self.isClosing else { return }
-            panel.orderOut(nil)
-            self.feed.setVisible(false) // 从这一刻起面板看不见了：之后的变更通知不再转发给它
-            self.isClosing = false
-            self.panelState.selectedCard = nil // 见 animated == false 分支的注释
+            guard let self, self.slideToken == token, self.isClosing else { return }
+            self.hidePanelNow()
+            self.settleRestingLayout(windowFrame: resting) // 隐藏窗口不留垫宽的滑动位
         }
+    }
+
+    /// 面板即刻下屏并复位收起态（带动画 / 不带动画两条收起路径走完都落到这里）
+    private func hidePanelNow() {
+        panel?.orderOut(nil)
+        feed.setVisible(false) // 从这一刻起面板看不见了：之后的变更通知不再转发给它
+        isClosing = false
+        // 收起详情：窗口 orderOut 不会触发 SwiftUI 的 onDisappear，
+        // 展开着的详情页（流量采样的 nettop、测速任务）会一直挂在后面跑
+        panelState.selectedCard = nil
     }
 
     // MARK: - 动画
 
     @discardableResult
     private func startSlide(
-        panel: NSPanel,
+        target: NSView,
         from start: NSRect,
         to end: NSRect,
         curve: NSAnimation.Curve,
@@ -645,7 +757,7 @@ final class MonitorModule: NSObject, AppModule {
         // 就再也不会回调 delegate，此时持有它已无意义
         slideDelegates.removeAll { $0.isFinished }
         let animation = NSViewAnimation(viewAnimations: [[
-            .target: panel,
+            .target: target,
             .startFrame: NSValue(rect: start),
             .endFrame: NSValue(rect: end),
         ]])

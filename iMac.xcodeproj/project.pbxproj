@@ -346,6 +346,7 @@
 		A688A085BCE3CAD39EEAFAFB /* LLMUsageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67D00DE8D59446452A2AB70B /* LLMUsageManager.swift */; };
 		A6973FFD4B8582A9F5E3B7B2 /* MetricsCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D4556D9755451B8E6BD667 /* MetricsCollector.swift */; };
 		A6C99D168629F229422CD0BC /* UpdateViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EF70815161DFA86CC6FF77 /* UpdateViews.swift */; };
+		A7908CC4C513E7419417F082 /* MonitorPanelGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCC2BF06CC681BF5D1935A1F /* MonitorPanelGeometry.swift */; };
 		A7B70E6047DA453A017FDB36 /* ExtensionDescriptorValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DE0ECCB43DC3E90FDD71F44 /* ExtensionDescriptorValidator.swift */; };
 		A7CF9F313820C2359560949B /* MusicControlOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC779DC8344EF051075F0336 /* MusicControlOverlay.swift */; };
 		A8D6205B3619F87335E5FFF8 /* airpods.mov in Resources */ = {isa = PBXBuildFile; fileRef = BB451E1BF7450F900137A707 /* airpods.mov */; };
@@ -951,6 +952,7 @@
 		CB9881B7DD3824939B8E344B /* NotchStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchStatsView.swift; sourceTree = "<group>"; };
 		CBF9BCF2AED6593D3FBBF1D9 /* CleanCenterPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanCenterPages.swift; sourceTree = "<group>"; };
 		CC779DC8344EF051075F0336 /* MusicControlOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicControlOverlay.swift; sourceTree = "<group>"; };
+		CCC2BF06CC681BF5D1935A1F /* MonitorPanelGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorPanelGeometry.swift; sourceTree = "<group>"; };
 		CCD201C30FA24FE4731F4F93 /* SSHStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHStore.swift; sourceTree = "<group>"; };
 		CE86EDC728EF0121FDDD9D39 /* DisplayServicesDynamic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayServicesDynamic.swift; sourceTree = "<group>"; };
 		CEAA92B6E1BAC43A37A25F54 /* MediaKeyInterceptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaKeyInterceptor.swift; sourceTree = "<group>"; };
@@ -1608,6 +1610,7 @@
 				B8CD5F11B4E975F39C2669CB /* MonitorHistoryBridge.swift */,
 				F631E9C26A67A7D2FDE964BD /* MonitorHistoryStore.swift */,
 				2A51320905570C703FDE4B2E /* MonitorModule.swift */,
+				CCC2BF06CC681BF5D1935A1F /* MonitorPanelGeometry.swift */,
 				D6CD25870C2C0CF3072C6F87 /* MonitorPanelState.swift */,
 				3298E5814A9168DBC7FE8DE0 /* MonitorPanelView.swift */,
 				2EC149002AC328F7BA958705 /* MonitorProcessActions.swift */,
@@ -2776,6 +2779,7 @@
 				CC33EC1B4FF14A30D1991893 /* MonitorHistoryBridge.swift in Sources */,
 				D2D1CDDAF73300E4CBE565ED /* MonitorHistoryStore.swift in Sources */,
 				3F0C1C849946F45CA8CF6B5B /* MonitorModule.swift in Sources */,
+				A7908CC4C513E7419417F082 /* MonitorPanelGeometry.swift in Sources */,
 				94FDC3726613F8005DD5F7F8 /* MonitorPanelState.swift in Sources */,
 				464A929BFAB263BD9A31F7B0 /* MonitorPanelView.swift in Sources */,
 				3082AF67F75ACBC66449B670 /* MonitorProcessActions.swift in Sources */,
