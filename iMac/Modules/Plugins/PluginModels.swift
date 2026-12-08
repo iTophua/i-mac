@@ -22,6 +22,8 @@ struct PluginCommandSpec: Codable, Hashable {
     let keyword: String?
     /// SF Symbol（nil = 用插件图标）
     let symbol: String?
+    /// 这条命令在启动台里的磁贴颜色（#RRGGBB；nil = 用插件的颜色）
+    let color: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -30,6 +32,7 @@ struct PluginCommandSpec: Codable, Hashable {
         keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
         keyword = try c.decodeIfPresent(String.self, forKey: .keyword)
         symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+        color = (try? c.decodeIfPresent(String.self, forKey: .color)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -39,9 +42,15 @@ struct PluginCommandSpec: Codable, Hashable {
         try c.encode(keywords, forKey: .keywords)
         try c.encodeIfPresent(keyword, forKey: .keyword)
         try c.encodeIfPresent(symbol, forKey: .symbol)
+        try c.encodeIfPresent(color, forKey: .color)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, keywords, keyword, symbol }
+    private enum CodingKeys: String, CodingKey { case id, title, keywords, keyword, symbol, color }
+
+    /// 这条命令入口的配色：自己声明了用自己的，没有就跟插件的
+    func accent(in manifest: PluginManifest) -> CommandAccent? {
+        color.flatMap(CommandAccent.init(hex:)) ?? manifest.accent
+    }
 }
 
 /// 插件声明的首选窗口尺寸（启动台据此自适应；缺省 = 默认 680 宽 / 320 高）
@@ -82,6 +91,9 @@ struct PluginManifest: Codable, Hashable {
     let symbol: String?
     /// 图标文件名（相对插件目录，PNG）
     let icon: String?
+    /// 入口磁贴的颜色（#RRGGBB）：启动台里插件的条目和它的命令都用它，没有图标文件时
+    /// 才画磁贴。缺省 / 写错 = 插件的默认色
+    let color: String?
     /// 声明的能力（clipboard / storage / notify），安装时展示、调用时校验
     let permissions: [String]
     /// 首选窗口尺寸（启动台自适应；插件内还可 imac.setWindowSize 动态改）
@@ -106,6 +118,8 @@ struct PluginManifest: Codable, Hashable {
         keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
         symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        // 颜色写错类型（比如填了数字）不该连累整个插件加载不出来：读不出就当没声明
+        color = (try? c.decodeIfPresent(String.self, forKey: .color)) ?? nil
         permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
         window = try c.decodeIfPresent(PluginWindowSize.self, forKey: .window)
         commands = try c.decodeIfPresent([PluginCommandSpec].self, forKey: .commands) ?? []
@@ -124,6 +138,7 @@ struct PluginManifest: Codable, Hashable {
         try c.encode(keywords, forKey: .keywords)
         try c.encodeIfPresent(symbol, forKey: .symbol)
         try c.encodeIfPresent(icon, forKey: .icon)
+        try c.encodeIfPresent(color, forKey: .color)
         try c.encode(permissions, forKey: .permissions)
         try c.encodeIfPresent(window, forKey: .window)
         try c.encode(commands, forKey: .commands)
@@ -133,11 +148,14 @@ struct PluginManifest: Codable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, version, description, author, main
-        case keywords, symbol, icon, permissions, window, commands, apiVersion, allowNetwork
+        case keywords, symbol, icon, color, permissions, window, commands, apiVersion, allowNetwork
     }
 
     /// 图标（SF Symbol 优先，其次 icon 文件，最后拼图兜底）
     var resolvedSymbol: String { symbol ?? "puzzlepiece.extension" }
+
+    /// 清单给入口磁贴声明的配色：没声明或写不对都是 nil，启动台据此用默认色
+    var accent: CommandAccent? { color.flatMap(CommandAccent.init(hex:)) }
 
     func iconImage(in directory: URL) -> NSImage? {
         guard let icon, Self.isInsideDirectory(icon, directory) else { return nil }

@@ -395,7 +395,10 @@ final class PluginStore: ObservableObject {
                     title: spec.title,
                     subtitle: "插件 · \(plugin.name)",
                     symbolName: spec.symbol ?? plugin.manifest.resolvedSymbol,
-                    keywords: spec.keywords + [spec.title]
+                    keywords: spec.keywords + [spec.title],
+                    // 入口的颜色由插件清单说了算（命令自己的 color，没有就用插件的）；
+                    // 都没声明时是 nil，启动台给插件模块的默认色
+                    accent: spec.accent(in: plugin.manifest)
                 ) { [weak self] in
                     guard let self,
                           let live = self.plugins.first(where: { $0.id == plugin.id }),

@@ -500,34 +500,52 @@ struct DSToast: View {
 
 // MARK: - 图标磁贴
 
-/// 设置里图标磁贴的取色方式
+/// 图标磁贴的取色方式（设置侧栏、设置详情页头、启动台入口共用）
 enum TileStyle {
     /// 模块身份色
     case identity(ModuleIdentity)
     /// 单色（权限 = 蓝、灵动岛 = 黑）
     case tinted(Color)
-    /// 中性灰（通用 / 关于）
+    /// 中性灰（通用 / 关于 / 自检命令）
     case neutral
+    /// 调用方自带的渐变与微光（监控维护中心各页的入口、插件按清单声明的颜色）
+    case custom(gradient: [Color], glow: Color)
 }
 
-/// 图标磁贴：渐变圆角底 + 白色符号 + 同色微光。设置侧栏（22pt）与模块
-/// 详情页头部（40pt）共用，模块色在这两处天然一致
+/// 图标磁贴：渐变圆角底 + 白色符号 + 同色微光。设置侧栏（22pt）、模块
+/// 详情页头部（40pt）与启动台入口（34pt）共用，同一个东西在这几处是同一块磁贴
 struct DSTile: View {
     let symbol: String
     let style: TileStyle
     var size: CGFloat = 22
     @Environment(\.colorScheme) private var colorScheme
 
+    /// 符号名在当前系统上不存在时画的图标
+    static let fallbackSymbol = "questionmark.app.dashed"
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
                 .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: symbol)
+            Image(systemName: Self.existing(symbol, fallback: Self.fallbackSymbol))
                 .font(.system(size: size * 0.55, weight: .semibold))
                 .foregroundStyle(.white)
         }
         .frame(width: size, height: size)
         .shadow(color: glow, radius: size * 0.22, y: 1.5)
+    }
+
+    /// `name` 在当前系统上存在就原样用，不存在退回 `fallback`。写错的符号名什么都
+    /// 不画，磁贴成了一块纯色（监控维护中心的入口曾因此没有图标），所以画之前先验。
+    /// 查过的名字记下来——磁贴跟着列表滚动会反复重画
+    @MainActor private static var checked: [String: String] = [:]
+
+    @MainActor static func existing(_ name: String, fallback: String) -> String {
+        let key = name + "\u{0}" + fallback
+        if let known = checked[key] { return known }
+        let resolved = NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil ? name : fallback
+        checked[key] = resolved
+        return resolved
     }
 
     private var colors: [Color] {
@@ -538,6 +556,8 @@ struct DSTile: View {
             return [color.opacity(0.95), color.opacity(0.72)]
         case .neutral:
             return [Color(white: 0.58), Color(white: 0.40)]
+        case .custom(let gradient, _):
+            return gradient
         }
     }
 
@@ -549,6 +569,8 @@ struct DSTile: View {
             return color.opacity(0.25)
         case .neutral:
             return .black.opacity(0.15)
+        case .custom(_, let glow):
+            return glow.opacity(0.4)
         }
     }
 }

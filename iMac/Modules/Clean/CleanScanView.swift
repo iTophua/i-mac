@@ -21,20 +21,6 @@ struct CleanScanView: View {
         case loginItems = "启动项"
 
         var id: String { rawValue }
-
-        var symbolName: String {
-            switch self {
-            case .dashboard: return "gauge.with.dots.needle.50percent"
-            case .monitorCenter: return "waveform.path.ecg"
-            case .smartScan: return "sparkles"
-            case .junkClean: return "trash.circle.fill"
-            case .appUninstall: return "arrow.down.app.fill"
-            case .duplicates: return "doc.on.doc.fill"
-            case .snapshots: return "externaldrive.badge.timemachine"
-            case .spaceLens: return "chart.pie"
-            case .loginItems: return "arrow.up.forward.app.fill"
-            }
-        }
     }
 
     /// 当前页由模块持有的路由决定（命令 / 设置按钮的定位写它），
@@ -204,7 +190,7 @@ struct CleanScanView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                GradientTile(systemImage: page.symbolName, colors: Self.pageGradient(page), size: 26)
+                GradientTile(systemImage: page.symbolName, colors: page.tileGradient, size: 26)
                 Text(page.rawValue)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.primary : CMM.textSub)
@@ -231,22 +217,6 @@ struct CleanScanView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(page.rawValue)
         .accessibilityAddTraits(isSelected ? .isSelected : AccessibilityTraits())
-    }
-
-    /// 左栏磁贴的渐变：一页一个色相（系统设置左栏的做法，便于定位），中明度，
-    /// 白色符号在浅色 / 深色底上都立得住
-    private static func pageGradient(_ page: Page) -> [Color] {
-        switch page {
-        case .dashboard: return [dsHex(0x818CF8), dsHex(0x4F46E5)]
-        case .monitorCenter: return [dsHex(0xFB7185), dsHex(0xE11D48)]
-        case .smartScan: return CMM.gradient
-        case .junkClean: return [dsHex(0x34D399), dsHex(0x059669)]
-        case .appUninstall: return [dsHex(0x38BDF8), dsHex(0x0284C7)]
-        case .duplicates: return [dsHex(0xFBBF24), dsHex(0xD97706)]
-        case .snapshots: return [dsHex(0x2DD4BF), dsHex(0x0D9488)]
-        case .spaceLens: return [dsHex(0xE879F9), dsHex(0xC026D3)]
-        case .loginItems: return [dsHex(0xFB923C), dsHex(0xEA580C)]
-        }
     }
 
     private var isScanning: Bool {

@@ -77,7 +77,8 @@ final class CleanModule: AppModule {
                 id: "clean.center",
                 title: "监控维护中心",
                 subtitle: "仪表盘 · 监控中心 · 智能扫描 · 应用卸载 · 磁盘可视化",
-                symbolName: "square.layout.3x3",
+                // 原先写的 square.layout.3x3 在这个系统上不存在，磁贴上什么都不画
+                symbolName: "sidebar.left",
                 keywords: ["console", "zkzt", "控制台", "仪表盘", "监控维护", "维护中心"]
             ) { [weak self] in
                 self?.openCenterWindow(page: .dashboard)

@@ -358,6 +358,41 @@ final class LauncherModule: AppModule {
     }
 
 #if DEBUG
+    /// 自检通道：imac://launcher-debugcards?set=modules|pages —— 面板呼出后把一组指定的
+    /// 条目钉进列表（见 LauncherViewModel.debugCards），配合 launcher-debugshot 看真实像素。
+    /// 默认态的启动台只有最近使用的应用，入口的配色 / 图标平时要展开或搜索才看得到
+    func debugShowCards(set name: String) {
+        if panel?.isVisible != true { show() }
+        viewModel?.debugPin(Self.debugCardSet(named: name))
+    }
+
+    /// 两组各 14 张（默认态正好两行，面板尺寸不变）：modules = 各模块的正式入口，
+    /// pages = 维护中心其余几页、自检命令、网页搜索和启用中的插件
+    private static func debugCardSet(named name: String) -> [LauncherViewModel.Item] {
+        let registered = CommandRegistry.shared.commands
+        func commands(_ ids: [String]) -> [LauncherViewModel.Item] {
+            ids.compactMap { id in registered.first { $0.id == id }.map(LauncherViewModel.Item.command) }
+        }
+        let items: [LauncherViewModel.Item]
+        if name == "pages" {
+            items = commands([
+                "clean.smartScan", "clean.duplicates", "monitor.panel.card", "clean.debugpage",
+                "settings.debugclose", "screenshot.record", "screenshot.scroll",
+            ]) + [.webSearch("iMac")]
+            + PluginStore.shared.plugins
+                .filter { PluginStore.shared.isPluginEnabled($0) }
+                .map { .plugin($0, keyword: "", payload: "") }
+        } else {
+            items = commands([
+                "screenshot.start", "screenshot.history", "clipboard.openPanel", "clipboard.togglePause",
+                "terminal.toggle", "terminal.newWindow", "translate.input", "notch.toggle",
+                "settings.open", "plugins.manage", "clean.center", "clean.monitorCenter",
+                "clean.loginItems", "monitor.panel",
+            ])
+        }
+        return Array(items.prefix(14))
+    }
+
     /// 自检通道：imac://launcher-debugshot?path=/tmp/… 截当前面板存 PNG。
     /// 必须走 desktopIndependentWindow——CaptureEngine 的屏幕区域抓取会排除
     /// 本进程窗口，截到的只是面板后面的桌面

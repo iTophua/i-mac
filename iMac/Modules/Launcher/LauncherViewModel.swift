@@ -183,6 +183,21 @@ final class LauncherViewModel: ObservableObject {
         refresh()
     }
 
+    #if DEBUG
+    /// 自检期间钉住的条目（imac://launcher-debugcards）：面板照常呼出，列表内容换成它。
+    /// 配色 / 图标这类纯视觉的改动要在真实窗口里看像素，又不能往用户正在用的窗口里
+    /// 投真实鼠标键盘。每次呼出面板都会清掉，不会留到用户的下一次使用里
+    private var debugCards: [Item]?
+
+    /// 把一组条目钉进列表（见 debugCards）
+    func debugPin(_ items: [Item]) {
+        debugCards = items
+        query = ""
+        selectedIndex = 0
+        refresh()
+    }
+    #endif
+
     /// 面板每次呼出的显式重置。VM 与面板窗口常驻复用、SwiftUI 视图树
     /// 不销毁（onAppear 只在首次跑）——上次会话的 expandedMode/query
     /// 会残留，视图显示"最近使用"网格而键盘域还是上次的"全部应用"，
@@ -190,6 +205,9 @@ final class LauncherViewModel: ObservableObject {
     func resetForAppearance() {
         expandedMode = false
         activePlugin = nil
+        #if DEBUG
+        debugCards = nil
+        #endif
         // 插件态的宽度/关键字必须一并复位：点面板外关闭不会走
         // exitPluginMode，残留的 900 宽会让下次呼出的启动台"变大"
         activeKeyword = ""
@@ -241,6 +259,14 @@ final class LauncherViewModel: ObservableObject {
     private func rebuildResults(rerunFileSearch: Bool) {
         // 插件态不跑搜索（结果区被插件页面顶替，输入由 runner 转发）
         guard activePlugin == nil else { return }
+        #if DEBUG
+        // 自检钉住了条目：不搜索、不出文件结果，列表里只有钉进去的那几张
+        if let debugCards {
+            results = debugCards
+            selectedIndex = min(selectedIndex, max(results.count - 1, 0))
+            return
+        }
+        #endif
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             fileSearch.cancel()
@@ -466,6 +492,10 @@ final class LauncherViewModel: ObservableObject {
 
     /// 打开任意条目（展开态网格不经过 selectedIndex）
     func openItem(_ item: Item) {
+        #if DEBUG
+        // 自检钉住的条目不是给用户点的：这期间落在面板上的回车 / 点击一律不执行
+        guard debugCards == nil else { return }
+        #endif
         switch item {
         case .app(let entry):
             frecency.record(id: entry.bundleID)

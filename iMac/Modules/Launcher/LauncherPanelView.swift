@@ -531,21 +531,6 @@ struct LauncherCardView: View {
                     .padding(.horizontal, 4)
             }
         }
-        .overlay {
-            if case .command(let command) = item {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Text(command.subtitle.components(separatedBy: " ·").first ?? "")
-                            .font(.system(size: 7))
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 3)
-                    }
-                }
-                .padding(3)
-            }
-        }
         .animation(.easeInOut(duration: 0.12), value: isSelected)
         .animation(.easeInOut(duration: 0.12), value: hover)
         .onHover { hover = $0 }
@@ -558,6 +543,9 @@ struct LauncherCardView: View {
         return AnyShapeStyle(.clear)
     }
 
+    /// 非应用的入口都画成磁贴（渐变圆角底 + 白色符号）：入口属于谁就用谁的颜色，
+    /// 归属靠颜色认，不再在磁贴角上叠一行 7pt 的模块名（那行字压在磁贴边上读不出来）。
+    /// 配色与图标的出处见 LauncherEntryStyle
     @ViewBuilder
     private var iconView: some View {
         switch item {
@@ -573,9 +561,9 @@ struct LauncherCardView: View {
                     .foregroundStyle(.secondary)
             }
         case .command(let command):
-            GradientTile(
-                systemImage: command.symbolName,
-                colors: GradientTile.gradient(.indigo, .purple),
+            DSTile(
+                symbol: LauncherEntryStyle.symbol(for: command),
+                style: LauncherEntryStyle.tileStyle(for: command),
                 size: 34
             )
         case .file(let hit):
@@ -584,11 +572,7 @@ struct LauncherCardView: View {
                 .scaledToFit()
                 .frame(width: 32, height: 32)
         case .webSearch:
-            GradientTile(
-                systemImage: "safari",
-                colors: GradientTile.gradient(.teal, .blue),
-                size: 34
-            )
+            DSTile(symbol: "safari", style: LauncherEntryStyle.webSearch, size: 34)
         case .plugin(let plugin, _, _):
             if let icon = plugin.manifest.iconImage(in: plugin.directory) {
                 Image(nsImage: icon)
@@ -596,9 +580,9 @@ struct LauncherCardView: View {
                     .scaledToFit()
                     .frame(width: 34, height: 34)
             } else {
-                GradientTile(
-                    systemImage: plugin.manifest.resolvedSymbol,
-                    colors: GradientTile.gradient(.orange, .pink),
+                DSTile(
+                    symbol: LauncherEntryStyle.symbol(for: plugin),
+                    style: LauncherEntryStyle.tileStyle(for: plugin),
                     size: 34
                 )
             }

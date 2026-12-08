@@ -36,6 +36,8 @@ enum PluginScaffold {
             "author": "",
             "main": "index.html",
             "keywords": [options.keyword],
+            // 启动台里入口磁贴的颜色：给一个占位，新插件一出来就带着自己的颜色；改我就是
+            "color": "#0EA5E9",
             "apiVersion": 2,
             "window": ["width": 640, "height": 360],
             "permissions": ["clipboard", "storage"],

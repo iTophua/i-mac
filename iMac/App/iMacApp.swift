@@ -125,6 +125,13 @@ final class iMacAppDelegate: AppDelegate {
                 LauncherModule.shared.debugShotSelf(path: path)
                 continue
             }
+            // 自检：imac://launcher-debugcards?set=modules|pages 把一组指定的入口卡片钉进面板
+            if commandID == "launcher.debugcards",
+               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let set = (comps.queryItems ?? []).first(where: { $0.name == "set" })?.value {
+                LauncherModule.shared.debugShowCards(set: set)
+                continue
+            }
             #endif
             // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页。
             // 可选 &page=<子页>（菜单栏管理专用，直达其二级页，如 layout/advanced）。

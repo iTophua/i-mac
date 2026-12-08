@@ -381,6 +381,7 @@
 		B5FA95631C3F7E6E7F271100 /* TerminalModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2A4E89A7D7F3578BF67450 /* TerminalModule.swift */; };
 		B65B7FB705487FADB3332DCB /* CGSSpace.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4041729A44B6DB3D020BCDB /* CGSSpace.swift */; };
 		B67CD0AC3509F85752F99FBC /* WebcamManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9B71C93BD7D75A6EFE0BB5C /* WebcamManager.swift */; };
+		B77680A55A8BF44CDFB40DF0 /* LauncherEntryStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75E15AA20CDBA51349A418B3 /* LauncherEntryStyle.swift */; };
 		B800240D35E5C018A43641CF /* UsageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 663BC1B6EAE0898D982C6460 /* UsageProvider.swift */; };
 		B85287814ADCB983B66673B9 /* LocalSendLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4386B8B940C930A97F5E7ECA /* LocalSendLiveActivity.swift */; };
 		B88BC7D6625D6B5468346321 /* BundleInfos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5746569CCE8CA9C00F5B77F4 /* BundleInfos.swift */; };
@@ -468,6 +469,7 @@
 		DDBC71D0E08AD0083D97455E /* NetworkConnectivityHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E45EB3EF5B10D6100A6DB18 /* NetworkConnectivityHUD.swift */; };
 		DDE9B0936A712DDE1AB4BB29 /* pricing.json in Resources */ = {isa = PBXBuildFile; fileRef = FFD785AFCC1F95A386DFD54A /* pricing.json */; };
 		DE4E492B5E22E252A4653695 /* FlyoutWindowPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CA0C861AC91247A19E3DC8 /* FlyoutWindowPresenter.swift */; };
+		DEB8C8C88FDFBF85A8BC8DD8 /* CleanPageStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D50726E2C3D7C2134999745 /* CleanPageStyle.swift */; };
 		DEDFF95801C6E5796E1EED92 /* constants.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE2D5D6F7A207CF23F082E0F /* constants.swift */; };
 		DF74D1E4A29C0884FC17ACE2 /* ClipboardWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FEE42C4E270C0C2D63C1C27 /* ClipboardWindow.swift */; };
 		DFC0F769F6206306B1DB1490 /* ClipboardPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8A37FAE2130FF2DCA16263 /* ClipboardPopover.swift */; };
@@ -750,6 +752,7 @@
 		6B8119F29A510B314A04746F /* ClipboardWindowManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardWindowManager.swift; sourceTree = "<group>"; };
 		6CAF01A62CED2E5C098CBEE4 /* FlyoutFrameCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlyoutFrameCalculator.swift; sourceTree = "<group>"; };
 		6CE382A0DC1B64EA4496D9DA /* MonitorComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorComponents.swift; sourceTree = "<group>"; };
+		6D50726E2C3D7C2134999745 /* CleanPageStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanPageStyle.swift; sourceTree = "<group>"; };
 		6D8ECE42D5216DADF68DA77C /* beatsstudio.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = beatsstudio.mov; sourceTree = "<group>"; };
 		6E0F2D6C9B8AF9A896C16EF9 /* AppRuntimeEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntimeEnvironment.swift; sourceTree = "<group>"; };
 		6E46841C5F07B89AA0D07537 /* AtollDistributedNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtollDistributedNotifications.swift; sourceTree = "<group>"; };
@@ -766,6 +769,7 @@
 		738DB5A687215C5F13F004A0 /* ProgressIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressIndicator.swift; sourceTree = "<group>"; };
 		74EA6308AE5CEF39D0B1869B /* MonitorAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorAlerts.swift; sourceTree = "<group>"; };
 		758E3B546C0B6B4C9F5841C6 /* AudioProcessor.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = AudioProcessor.hpp; sourceTree = "<group>"; };
+		75E15AA20CDBA51349A418B3 /* LauncherEntryStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherEntryStyle.swift; sourceTree = "<group>"; };
 		762543970EDDC87A22BE11F4 /* LottieAnimations */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LottieAnimations; path = vendor/AtollCore/LottieAnimations; sourceTree = SOURCE_ROOT; };
 		76321C42D71C5955A53D42E8 /* LockScreenReminderWidgetManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenReminderWidgetManager.swift; sourceTree = "<group>"; };
 		764FAB71323F1B575644E67E /* CustomOSDView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomOSDView.swift; sourceTree = "<group>"; };
@@ -1130,6 +1134,7 @@
 				1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */,
 				EE7AA8D8F4712183BBBE8E68 /* CleanModels.swift */,
 				B2C1EAD3B69D061A2354A893 /* CleanModule.swift */,
+				6D50726E2C3D7C2134999745 /* CleanPageStyle.swift */,
 				70DF4D1F2C1F21BEC02045DC /* CleanScanner.swift */,
 				03FC5E919DB6969FE2FF8C14 /* CleanScanView.swift */,
 				4E0F7E7C70207CC77896E04D /* DuplicateFinder.swift */,
@@ -1241,6 +1246,7 @@
 			children = (
 				A8C971B25A1841B6D1B94226 /* AppIndex.swift */,
 				FF35EE5FC7C1B0E15F4A0985 /* FileSearchProvider.swift */,
+				75E15AA20CDBA51349A418B3 /* LauncherEntryStyle.swift */,
 				48319FE7517CCF5FA77D36E5 /* LauncherModule.swift */,
 				F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */,
 				D3BB3A2AF7500F86194E5D4D /* LauncherSettingsView.swift */,
@@ -2570,6 +2576,7 @@
 				2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */,
 				02BFAD66C8C47CD82F16C221 /* CleanModels.swift in Sources */,
 				595746431337C16F9101783D /* CleanModule.swift in Sources */,
+				DEB8C8C88FDFBF85A8BC8DD8 /* CleanPageStyle.swift in Sources */,
 				F8179731294FFD8F80B0FF9A /* CleanScanView.swift in Sources */,
 				70F4E7F5C618C685175E55B9 /* CleanScanner.swift in Sources */,
 				43DA19472CADBBBF8B9784BC /* Clipboard+Content.swift in Sources */,
@@ -2697,6 +2704,7 @@
 				ED04BC113F31B61A3E94278A /* LLMClient.swift in Sources */,
 				A688A085BCE3CAD39EEAFAFB /* LLMUsageManager.swift in Sources */,
 				0FBD92761DC2E7458AA4ED51 /* LRCParser.swift in Sources */,
+				B77680A55A8BF44CDFB40DF0 /* LauncherEntryStyle.swift in Sources */,
 				5700B69046768F3088B076FF /* LauncherModule.swift in Sources */,
 				FE8B189B4CCB54893E490B24 /* LauncherPanelView.swift in Sources */,
 				63BD5EDB019A88C00EDE9D76 /* LauncherSettingsView.swift in Sources */,
