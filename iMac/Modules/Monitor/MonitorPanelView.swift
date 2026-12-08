@@ -313,7 +313,7 @@ private struct MainPanel: View {
     // 内存总览：左 270° 绿环（已用）+ 右压力面积图带时间刻度（CleanMyMac 主页样式）
     private func memoryOverview(_ window: TrendWindow) -> some View {
         CMCard {
-            HStack(spacing: 18) {
+            HStack(spacing: 14) {
                 MemoryRingGauge(
                     // 已用占比：剩余部分作透明段参与归一化（底盘轨道自然显出剩余）
                     segments: [
@@ -322,9 +322,10 @@ private struct MainPanel: View {
                     ],
                     centerValue: formatBytes(collector.latest.memoryUsed),
                     centerLabel: "已用内存",
-                    valueFontSize: 20
+                    valueFontSize: 20,
+                    lineWidth: 20
                 )
-                .frame(width: 128, height: 128)
+                .frame(width: 136, height: 136)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("内存压力").font(.system(size: 13, weight: .semibold))
@@ -344,8 +345,8 @@ private struct MainPanel: View {
                     TrendRangeLabels(dates: window.dates)
                 }
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 6)
+            .padding(.top, 4)
+            .padding(.horizontal, 2)
         }
     }
 
@@ -1400,7 +1401,7 @@ private struct MemoryDetail: View {
         return VStack(alignment: .leading, spacing: 12) {
             CMCard {
                 // CleanMyMac 式：左 270° 粗环 + 右两行式图例
-                HStack(spacing: 24) {
+                HStack(spacing: 22) {
                     MemoryRingGauge(
                         segments: [
                             (Double(active), .blue),
@@ -1410,7 +1411,7 @@ private struct MemoryDetail: View {
                         centerValue: formatBytes(free),
                         centerLabel: "可用空间（总共 \(formatBytes(total))）"
                     )
-                    .frame(width: 164, height: 164)
+                    .frame(width: 176, height: 176)
                     VStack(alignment: .leading, spacing: 16) {
                         legendBlock(.blue, "活跃内存", formatBytes(active))
                         legendBlock(.orange, "联动内存（Wired）", formatBytes(collector.latest.memoryWired))
@@ -1418,7 +1419,9 @@ private struct MemoryDetail: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+                .padding(.horizontal, 8)
             }
 
             HStack(spacing: 12) {
@@ -2462,13 +2465,17 @@ struct BluetoothGlyph: View {
 
 // MARK: - 图表组件
 
-/// 270° 开口粗环（CleanMyMac 内存式）：暗色圆头底盘 + 分段渐变 + 辉光 + 中心大数值
+/// 270° 开口粗环（CleanMyMac 内存式）：暗色圆头底盘 + 分段渐变 + 辉光 + 中心大数值。
+/// 描边向内缩进半个线宽（`.padding(lineWidth / 2)`），保证圆环外缘严格落在
+/// 自身 frame 之内，不会把外层卡片的内边距吃掉而贴着边框。
 struct MemoryRingGauge: View {
     let segments: [(value: Double, color: Color)]
     let centerValue: String
     let centerLabel: String
     /// 中心大数值字号（随环尺寸调整，避免盖住环体）
     var valueFontSize: CGFloat = 27
+    /// 圆环线宽
+    var lineWidth: CGFloat = 22
 
     private var total: Double {
         max(0.0001, segments.reduce(0) { $0 + max(0, $1.value) })
@@ -2478,11 +2485,13 @@ struct MemoryRingGauge: View {
         // 底部缺口 90°：从 135° 起顺时针扫 270°（Circle.trim 从 3 点钟方向计，旋转对齐）
         let sweep: CGFloat = 0.75
         let startFractions = runningStarts
+        let inset = lineWidth / 2
         ZStack {
             Circle()
                 .trim(from: 0, to: sweep)
-                .stroke(CMM.track, style: StrokeStyle(lineWidth: 24, lineCap: .round))
+                .stroke(CMM.track, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(135))
+                .padding(inset)
             ForEach(0..<segments.count, id: \.self) { i in
                 let seg = segments[i]
                 let start = startFractions[i]
@@ -2496,17 +2505,18 @@ struct MemoryRingGauge: View {
                                 startPoint: .topLeading, endPoint: .bottomTrailing
                             ),
                             // 圆头线帽：开口两端与底盘圆角一致，段间圆头衔接
-                            style: StrokeStyle(lineWidth: 24, lineCap: .round)
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                         )
                         .rotationEffect(.degrees(135))
+                        .padding(inset)
                         .shadow(color: seg.color.opacity(0.4), radius: 7)
                 }
             }
             VStack(spacing: 3) {
                 Text(centerValue)
                     .font(.system(size: valueFontSize, weight: .bold, design: .rounded))
+                    .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                    .padding(.horizontal, 6)
                     // 这里原先挂着数字逐位滚动（contentTransition(.numericText()) +
                     // 0.14s 动画）。别加回来：采样每 2 秒跳一次，每跳一次 SwiftUI
                     // 要连着几十帧重排、重画这块文字所在的整层（环、辉光一起），
@@ -2515,10 +2525,11 @@ struct MemoryRingGauge: View {
                 Text(centerLabel)
                     .font(.system(size: 11))
                     .foregroundStyle(CMM.textSub)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.6)
-                    .padding(.horizontal, 12)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
             }
+            // 约束在圆环内圈之内，避免宽数值盖住环体
+            .padding(.horizontal, lineWidth + 4)
         }
     }
 

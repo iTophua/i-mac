@@ -141,6 +141,23 @@ final class iMacAppDelegate: AppDelegate {
                 MonitorModule.shared.debugPinScreen(index: index >= 0 ? index : nil)
                 continue
             }
+            // 自检：imac://monitor-debugcard?c=memory|storage|battery|cpu|network|bluetooth|none
+            // 切换监控面板展开的二级详情卡，便于不注入鼠标点击直接核对真实详情页布局
+            if commandID == "monitor.debugcard",
+               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let raw = (comps.queryItems ?? []).first(where: { $0.name == "c" })?.value {
+                let card: MonitorPanelState.Card? = switch raw {
+                case "storage": .storage
+                case "memory": .memory
+                case "battery": .battery
+                case "cpu": .cpu
+                case "network": .network
+                case "bluetooth": .bluetooth
+                default: nil
+                }
+                MonitorPanelState.shared.selectedCard = card
+                continue
+            }
             #endif
             // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页。
             // 可选 &page=<子页>（菜单栏管理专用，直达其二级页，如 layout/advanced）。
