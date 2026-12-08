@@ -165,19 +165,21 @@ struct CleanScanView: View {
     // MARK: - 左栏（主菜单 + 智能扫描的范围选择）
 
     @Namespace private var pageHighlight
-    @Environment(\.dsExpressive) private var expressive
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Page.allCases) { page in
-                pageRow(page)
+        // themedSurface 挂在 CleanScanView.body 上，需经内层 AppThemeReader 读取 dsExpressive
+        AppThemeReader { _, expressive in
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Page.allCases) { page in
+                    pageRow(page)
+                }
+                Spacer()
             }
-            Spacer()
+            .padding(.leading, 24)
+            .padding(.trailing, 20)
+            .frame(width: 216)
+            .animation(expressive ? DS.Motion.glide : nil, value: router.page)
         }
-        .padding(.leading, 24)
-        .padding(.trailing, 20)
-        .frame(width: 216)
-        .animation(expressive ? DS.Motion.glide : nil, value: router.page)
     }
 
     private func pageRow(_ page: Page) -> some View {

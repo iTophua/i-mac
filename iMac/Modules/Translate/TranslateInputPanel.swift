@@ -1079,6 +1079,21 @@ struct TranslateInputPanelView: View {
     /// 用户拖完面板（控制器据此记住位置，下次启动沿用）
     var onDragEnded: ((NSRect) -> Void)? = nil
 
+    var body: some View {
+        // 外壳先注入 themedPanel，内层 Content 才读得到正确的 .translate 调色板与深浅色；
+        // 写在同一个 struct 上会读到 defaultValue（.launcher + 浅色），深色下输入框变惨白
+        TranslateInputPanelContent(viewModel: viewModel, onClose: onClose, onDragEnded: onDragEnded)
+            // 主题外壳：墨纸底 + 紫罗兰模块色晕 + 发光描边。阴影交给宿主 NSPanel
+            //（.host 不自绘），四周零透明余量
+            .themedPanel(.translate, chrome: .host)
+    }
+}
+
+private struct TranslateInputPanelContent: View {
+    @ObservedObject var viewModel: TranslateInputViewModel
+    let onClose: () -> Void
+    var onDragEnded: ((NSRect) -> Void)? = nil
+
     @FocusState private var inputFocused: Bool
     /// 面板根（themedPanel）注入的调色板
     @Environment(\.appPalette) private var palette
@@ -1121,9 +1136,6 @@ struct TranslateInputPanelView: View {
         .padding(.top, DS.Space.s3)
         .padding(.bottom, DS.Space.s1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 主题外壳：墨纸底 + 紫罗兰模块色晕 + 发光描边。阴影交给宿主 NSPanel
-        //（.host 不自绘），四周零透明余量
-        .themedPanel(.translate, chrome: .host)
         // 整窗空白区可拖：手势挂在根上，AppKit 控件（输入框/语种菜单/
         // 按钮/结果滚动区）自己消费鼠标事件，拖拽只落在空白处——
         // 顶部与四周余量、头部空白、标签行都能拖

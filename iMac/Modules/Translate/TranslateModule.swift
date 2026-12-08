@@ -324,6 +324,23 @@ struct TranslateHistoryView: View {
     /// 「清空历史」交给模块弹确认框（NSAlert 模态在无边框面板里比 SwiftUI alert 可靠）
     var onClear: () -> Void
 
+    var body: some View {
+        // 外壳先注入 themedPanel，内层 Content 才读得到正确的 .translate 调色板
+        TranslateHistoryContent(viewModel: viewModel, onClear: onClear)
+            // 主题外壳（墨纸底 + 紫罗兰色晕）走 .drawer：宿主是 BottomDrawerController
+            //（窗口高度固定 280，不为投影留余量），容器 NSPanel 自带系统窗口阴影，
+            // 这里补一层更深的软影
+            .themedPanel(.translate, chrome: .drawer)
+            .overlay {
+                grabHandle()
+            }
+    }
+}
+
+private struct TranslateHistoryContent: View {
+    @ObservedObject var viewModel: TranslateHistoryViewModel
+    var onClear: () -> Void
+
     @FocusState private var searchFocused: Bool
     /// 面板根（themedPanel）注入的调色板
     @Environment(\.appPalette) private var palette
@@ -368,13 +385,6 @@ struct TranslateHistoryView: View {
                     .scrollContentBackground(.hidden)
                 }
             }
-        }
-        // 主题外壳（墨纸底 + 紫罗兰色晕）走 .drawer：宿主是 BottomDrawerController
-        //（窗口高度固定 280，不为投影留余量），容器 NSPanel 自带系统窗口阴影，
-        // 这里补一层更深的软影
-        .themedPanel(.translate, chrome: .drawer)
-        .overlay {
-            grabHandle()
         }
     }
 

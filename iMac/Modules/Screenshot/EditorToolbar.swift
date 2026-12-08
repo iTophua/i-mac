@@ -8,17 +8,20 @@ import SwiftUI
 extension ScreenshotEditorView {
     /// 工具条（右下角固定常驻，纯图标 + hover/help 提示；样式走内联面板）
     var toolbar: some View {
-        HStack(spacing: DS.Space.s1) {
+        // themedPanel 挂在 toolbar 外壳上，需经内层 AppThemeReader 读取注入的
+        // .screenshot 调色板与动效档（写在 ScreenshotEditorView 上会读到 defaultValue）
+        AppThemeReader { palette, expressive in
+            HStack(spacing: DS.Space.s1) {
                 // 标注工具组（首位"选择模式"= 无工具态：不落笔，只点选/
                 // 拖动/删除标注、拖空白移动区域。选择能力已融合进各工具
                 //（工具态点/拖标注=选中编辑，空白落笔），此按钮用于纯改图；
                 // 再次点击已选中工具取消；选中工具/对应类型标注时，
                 // 按钮右侧出现 ▸ 级联设置入口）
-                toolGroup {
-                    selectModeButton
+                toolGroup(palette: palette) {
+                    selectModeButton(palette: palette)
                     ForEach(AnnotationViewModel.Tool.allCases, id: \.rawValue) { tool in
                         HStack(spacing: 0) {
-                            toolButton(tool)
+                            toolButton(tool, palette: palette)
                             // 马赛克/模糊也要有 ▸：面板里有「强度」一行，此前这两个
                             // 工具不显示入口，强度永远调不到
                             if propertyContextTool == tool {
@@ -29,80 +32,83 @@ extension ScreenshotEditorView {
                 }
                 // 选中高亮胶囊在工具按钮之间滑动：动画挂整组——matchedGeometry 的
                 // 插入 / 移除要落在同一个动画事务里
-                .animation(shotExpressive ? DS.Motion.glide : nil, value: viewModel.currentTool)
+                .animation(expressive ? DS.Motion.glide : nil, value: viewModel.currentTool)
 
                 groupDivider
 
                 // 撤销重做组；清除全部=橡皮图标，仅在已有标注时出现
                 //（空画布常驻一个"清除"只占位无意义）
-                toolGroup {
-                    toolbarIcon("arrow.uturn.backward", help: "撤销 (⌘Z)") { viewModel.undo() }
+                toolGroup(palette: palette) {
+                    toolbarIcon("arrow.uturn.backward", help: "撤销 (⌘Z)", palette: palette) { viewModel.undo() }
                         .foregroundStyle(viewModel.canUndo ? .primary : .tertiary)
-                    toolbarIcon("arrow.uturn.forward", help: "重做 (⇧⌘Z)") { viewModel.redo() }
+                    toolbarIcon("arrow.uturn.forward", help: "重做 (⇧⌘Z)", palette: palette) { viewModel.redo() }
                         .foregroundStyle(viewModel.canRedo ? .primary : .tertiary)
                     if !viewModel.annotations.isEmpty {
-                        toolbarIcon("eraser", help: "清除全部标注") {
+                        toolbarIcon("eraser", help: "清除全部标注", palette: palette) {
                             viewModel.clearAnnotations()
                         }
                         .foregroundStyle(Color.red.opacity(0.8))
                     }
                 }
 
-            groupDivider
+                groupDivider
 
-            // 长截图 / 录屏：截图热键一个入口覆盖两个功能——选区（可先在编辑器里
-            // 调整）确定后从这里发起，不必另记入口
-            toolGroup {
-                toolbarButton(help: "长截图 · 自动滚动拼接当前区域，拼完回到编辑器") {
-                    scrollCaptureAction()
-                } label: {
-                    // 自绘：SF Symbols 里没有合用的「竖向选框 + 下箭头」（见 LongScreenshotIcon）
-                    LongScreenshotIcon()
+                // 长截图 / 录屏：截图热键一个入口覆盖两个功能——选区（可先在编辑器里
+                // 调整）确定后从这里发起，不必另记入口
+                toolGroup(palette: palette) {
+                    toolbarButton(help: "长截图 · 自动滚动拼接当前区域，拼完回到编辑器", palette: palette) {
+                        scrollCaptureAction()
+                    } label: {
+                        // 自绘：SF Symbols 里没有合用的「竖向选框 + 下箭头」（见 LongScreenshotIcon）
+                        LongScreenshotIcon()
+                    }
+                    toolbarIcon("record.circle", help: "录屏 · 录制当前区域（含系统声音）", palette: palette) {
+                        recordAction()
+                    }
                 }
-                toolbarIcon("record.circle", help: "录屏 · 录制当前区域（含系统声音）") {
-                    recordAction()
-                }
-            }
 
-            groupDivider
+                groupDivider
 
-            // 动作组（纯图标，hover 即时提示；复制在最末=最高频动作）
-            toolGroup {
-                toolbarIcon("square.and.arrow.down", help: "保存（PNG / JPEG）(⌘S)") {
-                    saveAction()
-                }
-                toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)") {
-                    pinAction()
-                }
-                // D1 美化导出开关（面板随开关出现在工具栏上方）
-                toolbarIcon(
-                    "wand.and.stars",
-                    help: "美化导出 · 渐变背景/边距/圆角/阴影（作用于复制·保存·贴图）",
-                    tint: beautifyOn ? Color.accentColor : .primary
-                ) {
-                    withAnimation(.easeInOut(duration: 0.12)) { beautifyOn.toggle() }
-                }
-                toolbarIcon(
-                    "text.viewfinder",
-                    help: ocrActive
-                        ? "退出文字识别（Esc）· 图中可直接拖选文字"
-                        : "识别截图中的文字（图内高亮取词·可拖选/右键复制）",
-                    disabled: ocrRunning,
-                    tint: ocrActive ? Color.accentColor : .primary
-                ) {
-                    ocrAction()
-                }
-                toolbarIcon("xmark", help: "退出截图 (Esc / 右键)", tint: .red) {
-                    shotLog("✕ 按钮点击：onDismiss 即将调用")
-                    onDismiss()
-                }
-                // 最高频动作 = 主按钮：模块色渐变胶囊 + 同色光晕
-                toolbarButton(help: "复制到剪贴板 (⌘↩ / Enter)", prominent: true) {
-                    shotLog("toolbar：复制按钮点击")
-                    copyAction()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 13))
+                // 动作组（纯图标，hover 即时提示；复制在最末=最高频动作）
+                toolGroup(palette: palette) {
+                    toolbarIcon("square.and.arrow.down", help: "保存（PNG / JPEG）(⌘S)", palette: palette) {
+                        saveAction()
+                    }
+                    toolbarIcon("pin", help: "直接钉在屏幕上置顶显示 (⌘P)", palette: palette) {
+                        pinAction()
+                    }
+                    // D1 美化导出开关（面板随开关出现在工具栏上方）
+                    toolbarIcon(
+                        "wand.and.stars",
+                        help: "美化导出 · 渐变背景/边距/圆角/阴影（作用于复制·保存·贴图）",
+                        tint: beautifyOn ? Color.accentColor : .primary,
+                        palette: palette
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.12)) { beautifyOn.toggle() }
+                    }
+                    toolbarIcon(
+                        "text.viewfinder",
+                        help: ocrActive
+                            ? "退出文字识别（Esc）· 图中可直接拖选文字"
+                            : "识别截图中的文字（图内高亮取词·可拖选/右键复制）",
+                        disabled: ocrRunning,
+                        tint: ocrActive ? Color.accentColor : .primary,
+                        palette: palette
+                    ) {
+                        ocrAction()
+                    }
+                    toolbarIcon("xmark", help: "退出截图 (Esc / 右键)", tint: .red, palette: palette) {
+                        shotLog("✕ 按钮点击：onDismiss 即将调用")
+                        onDismiss()
+                    }
+                    // 最高频动作 = 主按钮：模块色渐变胶囊 + 同色光晕
+                    toolbarButton(help: "复制到剪贴板 (⌘↩ / Enter)", prominent: true, palette: palette) {
+                        shotLog("toolbar：复制按钮点击")
+                        copyAction()
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 13))
+                    }
                 }
             }
         }
@@ -134,7 +140,7 @@ extension ScreenshotEditorView {
             .frame(width: 1, height: 20)
     }
 
-    private func toolGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    private func toolGroup<Content: View>(palette: AppPalette, @ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: -4) {
             // 负间距 + 按钮命中框 32 宽（原 28）：命中区互叠 4pt 且布局
             // 总宽不变（32-4 == 28+4）——点击范围扩大，工具栏/图标视觉
@@ -146,13 +152,13 @@ extension ScreenshotEditorView {
         // 分组 = 浮在色晕上的纸片（主题卡片：浅底 + 发丝描边）
         .background {
             Capsule()
-                .fill(shotPalette.cardFill)
-                .overlay { Capsule().strokeBorder(shotPalette.cardBorder, lineWidth: 1) }
+                .fill(palette.cardFill)
+                .overlay { Capsule().strokeBorder(palette.cardBorder, lineWidth: 1) }
         }
     }
 
-    private func toolbarIcon(_ icon: String, help: String, disabled: Bool = false, tint: Color = .primary, action: @escaping () -> Void) -> some View {
-        toolbarButton(help: help, disabled: disabled, tint: tint, action: action) {
+    private func toolbarIcon(_ icon: String, help: String, disabled: Bool = false, tint: Color = .primary, palette: AppPalette, action: @escaping () -> Void) -> some View {
+        toolbarButton(help: help, disabled: disabled, tint: tint, palette: palette, action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13))
         }
@@ -165,6 +171,7 @@ extension ScreenshotEditorView {
         disabled: Bool = false,
         tint: Color = .primary,
         prominent: Bool = false,
+        palette: AppPalette,
         action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) -> some View {
@@ -182,8 +189,8 @@ extension ScreenshotEditorView {
                 .background {
                     if prominent {
                         Capsule()
-                            .fill(LinearGradient(colors: shotPalette.gradient, startPoint: .top, endPoint: .bottom))
-                            .shadow(color: shotPalette.halo.opacity(0.5), radius: 7, y: 2)
+                            .fill(LinearGradient(colors: palette.gradient, startPoint: .top, endPoint: .bottom))
+                            .shadow(color: palette.halo.opacity(0.5), radius: 7, y: 2)
                             .padding(.horizontal, 3)
                             .padding(.vertical, 4)
                     }
@@ -221,12 +228,12 @@ extension ScreenshotEditorView {
 
     /// 选择/移动模式按钮（无工具态）：点选标注 → 拖动/调大小/✕删除。
     /// 选中态 = 滑动高亮胶囊 + 图标染模块色（与右侧各工具同一套）
-    private var selectModeButton: some View {
+    private func selectModeButton(palette: AppPalette) -> some View {
         let isSelected = viewModel.currentTool == nil
         return Button {
             viewModel.selectTool(nil)
         } label: {
-            toolHighlightBackground(isSelected: isSelected) {
+            toolHighlightBackground(isSelected: isSelected, palette: palette) {
                 Image(systemName: "cursorarrow.click")
                     .font(.system(size: 13))
                     .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
@@ -244,6 +251,7 @@ extension ScreenshotEditorView {
     /// 线条），周边点击无效、hover 串到相邻按钮
     private func toolHighlightBackground<Content: View>(
         isSelected: Bool,
+        palette: AppPalette,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
         content()
@@ -251,8 +259,8 @@ extension ScreenshotEditorView {
             .background {
                 if isSelected {
                     Capsule()
-                        .fill(shotPalette.halo.opacity(0.18))
-                        .overlay { Capsule().strokeBorder(shotPalette.halo.opacity(0.55), lineWidth: 1) }
+                        .fill(palette.halo.opacity(0.18))
+                        .overlay { Capsule().strokeBorder(palette.halo.opacity(0.55), lineWidth: 1) }
                         .padding(.horizontal, 1)
                         .padding(.vertical, 1)
                         .matchedGeometryEffect(id: "shot-tool-highlight", in: shotToolHighlight)
@@ -261,7 +269,7 @@ extension ScreenshotEditorView {
             .contentShape(Rectangle())
     }
 
-    private func toolButton(_ tool: AnnotationViewModel.Tool) -> some View {
+    private func toolButton(_ tool: AnnotationViewModel.Tool, palette: AppPalette) -> some View {
         let isSelected = viewModel.currentTool == tool
         let numberColor = Color(nsColor: viewModel.style(for: .number).color)
         return Button {
@@ -271,7 +279,7 @@ extension ScreenshotEditorView {
             // 再次点击已选中工具 → 取消选中（回到无工具的选择模式）
             viewModel.selectTool(isSelected ? nil : tool)
         } label: {
-            toolHighlightBackground(isSelected: isSelected) {
+            toolHighlightBackground(isSelected: isSelected, palette: palette) {
                 switch tool {
                 case .number:
                     // 序号圆片：选中态由滑动高亮胶囊表达（不再另加 accent 外圈）

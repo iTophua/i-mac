@@ -189,6 +189,24 @@ extension EnvironmentValues {
     }
 }
 
+/// 在 `.themedPanel` / `.themedSurface` / `.moduleTint` 的**子树内**读取注入的
+/// 调色板与动效档。
+///
+/// 为什么不能在挂修饰符的同一个 View struct 上直接写 `@Environment(\.appPalette)`：
+/// SwiftUI 里一个 View 自己的 `@Environment` 只读父视图注入的值，读不到它在自己
+/// `body` 里向下注入的环境——会一直落到默认值 `AppPalette(identity: .launcher, isDark: false)`
+/// （深色模式下卡片底变 78% 惨白、强调色变启动台青）。面板根应拆成「外壳挂修饰符 +
+/// 内层子 View 读环境」；不便拆独立 View 的局部片段用这个 reader 跨越边界。
+struct AppThemeReader<Content: View>: View {
+    @Environment(\.appPalette) private var palette
+    @Environment(\.dsExpressive) private var expressive
+    @ViewBuilder let content: (AppPalette, Bool) -> Content
+
+    var body: some View {
+        content(palette, expressive)
+    }
+}
+
 // MARK: - 面板外壳
 
 extension View {

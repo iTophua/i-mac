@@ -7,6 +7,28 @@ import SwiftUI
 /// 搜索态：结果网格（小卡片）。
 struct LauncherPanelView: View {
     @ObservedObject var viewModel: LauncherViewModel
+    /// 布局状态变化（折叠↔展开↔搜索）：模块在下一个主线程 tick 读
+    /// hosting.fittingSize 动画改窗口尺寸（滚动区高度固定，fittingSize 确定）
+    var onLayoutStateChanged: (() -> Void)?
+
+    init(viewModel: LauncherViewModel, onLayoutStateChanged: (() -> Void)? = nil) {
+        self.viewModel = viewModel
+        self.onLayoutStateChanged = onLayoutStateChanged
+    }
+
+    var body: some View {
+        // 外壳先注入 themedPanel，内层 Content 才读得到随系统深浅色切换的 .launcher 调色板
+        LauncherPanelContent(viewModel: viewModel, onLayoutStateChanged: onLayoutStateChanged)
+            // 主题外壳：墨纸底 + 青色模块色晕 + 发光描边 + 紧凑投影，并把调色板
+            // 注入子树。紧凑投影余量 6pt（r5 + y2；用户两次反馈宽边不可接受）：
+            // 无边框窗口裁掉一切出界绘制，窗口尺寸来自 fittingSize，padding 自动计入
+            .themedPanel(.launcher, chrome: .compact)
+            .padding(DS.compactShadow.margin)
+    }
+}
+
+private struct LauncherPanelContent: View {
+    @ObservedObject var viewModel: LauncherViewModel
     @ObservedObject private var appIndex: AppIndex
     @FocusState private var searchFocused: Bool
     /// 面板根（themedPanel）注入的调色板
@@ -15,8 +37,6 @@ struct LauncherPanelView: View {
     @State private var expanded = false
     @State private var expandHovered = false
 
-    /// 布局状态变化（折叠↔展开↔搜索）：模块在下一个主线程 tick 读
-    /// hosting.fittingSize 动画改窗口尺寸（滚动区高度固定，fittingSize 确定）
     var onLayoutStateChanged: (() -> Void)?
 
     init(viewModel: LauncherViewModel, onLayoutStateChanged: (() -> Void)? = nil) {
@@ -65,11 +85,6 @@ struct LauncherPanelView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: isSearching)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: viewModel.activePlugin != nil)
         .animation(.spring(response: 0.32, dampingFraction: 0.88), value: viewModel.pluginPanelWidth)
-        // 主题外壳：墨纸底 + 青色模块色晕 + 发光描边 + 紧凑投影，并把调色板
-        // 注入子树。紧凑投影余量 6pt（r5 + y2；用户两次反馈宽边不可接受）：
-        // 无边框窗口裁掉一切出界绘制，窗口尺寸来自 fittingSize，padding 自动计入
-        .themedPanel(.launcher, chrome: .compact)
-        .padding(DS.compactShadow.margin)
         .onAppear {
             viewModel.refresh()
             searchFocused = true

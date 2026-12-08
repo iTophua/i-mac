@@ -13,6 +13,27 @@ import SwiftUI
 /// - 无缩放动效（防相邻卡片渲染叠压），选中 = accent 描边 + 淡彩底 + 光晕。
 struct iMacClipboardPanelView: View {
     @ObservedObject var viewModel: ClipboardPanelViewModel
+
+    init(viewModel: ClipboardPanelViewModel) {
+        self.viewModel = viewModel
+    }
+
+    var body: some View {
+        // 外壳先注入 themedPanel，内层 Content 才读得到正确的 .clipboard 调色板与深浅色；
+        // 写在同一个 struct 上会读到 defaultValue（.launcher + 浅色），深色下顶栏变惨白
+        ClipboardPanelContent(viewModel: viewModel)
+            // 面板外壳走主题：墨纸底 + 蓝色模块色晕 + 发光描边 + 投影一处定义。
+            // .drawer = 宿主 NSPanel 自带系统窗口阴影、窗口高度固定（316）不再
+            // 为投影留余量 padding（留了会压缩卡带可视区）
+            .themedPanel(.clipboard, chrome: .drawer)
+            .overlay {
+                grabHandle()
+            }
+    }
+}
+
+private struct ClipboardPanelContent: View {
+    @ObservedObject var viewModel: ClipboardPanelViewModel
     @ObservedObject private var monitor = ClipboardMonitor.shared
     @FocusState private var searchFocused: Bool
     /// 清空按钮两步确认：第一次点击进入待确认态（红色"确认清空"胶囊），
@@ -25,10 +46,6 @@ struct iMacClipboardPanelView: View {
     @Environment(\.dsExpressive) private var expressive
     /// 筛选 chips 的滑动高亮：选中的那块胶囊在 chips 之间滑过去
     @Namespace private var chipHighlight
-
-    init(viewModel: ClipboardPanelViewModel) {
-        self.viewModel = viewModel
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,13 +63,6 @@ struct iMacClipboardPanelView: View {
             footerBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 面板外壳走主题：墨纸底 + 蓝色模块色晕 + 发光描边 + 投影一处定义。
-        // .drawer = 宿主 NSPanel 自带系统窗口阴影、窗口高度固定（316）不再
-        // 为投影留余量 padding（留了会压缩卡带可视区）
-        .themedPanel(.clipboard, chrome: .drawer)
-        .overlay {
-            grabHandle()
-        }
         .onAppear {
             viewModel.reload()
             searchFocused = true

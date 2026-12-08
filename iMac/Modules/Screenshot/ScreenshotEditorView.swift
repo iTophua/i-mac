@@ -65,10 +65,6 @@ struct ScreenshotEditorView: View {
     @State var chevronFrames: [AnnotationViewModel.Tool: CGRect] = [:]
     /// 工具栏选中高亮的滑动空间（选中胶囊在工具按钮之间滑过去）
     @Namespace var shotToolHighlight
-    /// 工具栏 / 设置面板的主题外壳注入的调色板（只在工具栏子树里读）
-    @Environment(\.appPalette) var shotPalette
-    /// 动效「生动」档（系统「减弱动态效果」或设置选了精简时为 false）
-    @Environment(\.dsExpressive) var shotExpressive
 
     // MARK: 主体状态（遮罩布局 + 区域调整 + 文字输入）
 

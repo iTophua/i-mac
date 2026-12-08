@@ -54,6 +54,23 @@ final class ShotHistoryPanelController {
 struct ShotHistoryView: View {
     var onClose: (() -> Void)?
 
+    static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter
+    }()
+
+    var body: some View {
+        // 外壳先注入 moduleTint，内层 Content 才读得到 .screenshot 调色板与深浅色；
+        // 写在同一个 struct 上 PanelBackdrop 会画成浅色启动台青色晕
+        ShotHistoryContent(onClose: onClose)
+            .moduleTint(.screenshot)
+    }
+}
+
+private struct ShotHistoryContent: View {
+    var onClose: (() -> Void)?
+
     @ObservedObject private var store = ShotHistoryStore.shared
     @State private var confirmClear = false
     /// moduleTint 注入的截图模块调色板
@@ -70,7 +87,6 @@ struct ShotHistoryView: View {
             PanelBackdrop(palette: palette, breathing: false)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .moduleTint(.screenshot)
         .alert("清空全部截图历史？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 store.clearAll()
@@ -193,12 +209,6 @@ struct ShotHistoryView: View {
             alert.runModal()
         }
     }
-
-    static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter
-    }()
 
     private static let fileFormatter: DateFormatter = {
         let formatter = DateFormatter()
