@@ -44,17 +44,6 @@ final class PluginModule: AppModule {
                 keywords: ["debug", "插件自检"]
             ) { [weak self] in self?.debugCloseActiveSession() }
         )
-        // 自检：imac://plugins-debugconfirm —— 把写 hosts 的原生确认框原样摆出来
-        // （真实 hosts + 停用一条的假改动，不写入，几秒后自动收起），核对层级和排版
-        CommandRegistry.shared.register(
-            CommandRegistry.Command(
-                id: "plugins.debugconfirm",
-                title: "插件自检·hosts 确认框预览",
-                subtitle: "插件 · 开发自测",
-                symbolName: "puzzlepiece.extension",
-                keywords: ["debug", "插件自检"]
-            ) { PluginHostsAccess.debugPreviewConfirm() }
-        )
         #endif
     }
 
@@ -63,7 +52,6 @@ final class PluginModule: AppModule {
         #if DEBUG
         CommandRegistry.shared.unregister(id: "plugins.debugstate")
         CommandRegistry.shared.unregister(id: "plugins.debugclose")
-        CommandRegistry.shared.unregister(id: "plugins.debugconfirm")
         #endif
     }
 

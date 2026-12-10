@@ -21,10 +21,6 @@ enum HostsFile {
     /// 再大多半是插件算错了，不该原样写进系统
     static let maxBytes = 8 * 1024 * 1024
 
-    /// 中段走 LCS 的规模上限（两边行数之积）。超过就退回「旧的全删、新的全加」，
-    /// 免得 O(n·m) 的表吃掉几百 MB
-    private static let lcsCellLimit = 2_250_000
-
     struct Snapshot: Equatable {
         /// 文件原文。字节级保真：换行、BOM、行尾空白都原样，没动过的行写回去逐字节不变
         let content: String
@@ -143,165 +139,6 @@ enum HostsFile {
         }
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
-    }
-
-    // MARK: 行级差异
-
-    enum DiffLine: Equatable {
-        case same(String)
-        case removed(String)
-        case added(String)
-
-        var text: String {
-            switch self {
-            case .same(let text), .removed(let text), .added(let text): text
-            }
-        }
-
-        var isChanged: Bool {
-            switch self {
-            case .same: false
-            case .removed, .added: true
-            }
-        }
-    }
-
-    /// 两头相同的部分先整体摘掉，只对中间不同的那段做 LCS——hosts 的改动几乎
-    /// 都是局部的（开关一行、末尾加几条），中间段很短
-    static func diff(old: String, new: String) -> [DiffLine] {
-        let lhs = lines(of: old)
-        let rhs = lines(of: new)
-        var head = 0
-        while head < lhs.count, head < rhs.count, lhs[head] == rhs[head] { head += 1 }
-        var tail = 0
-        while tail < lhs.count - head, tail < rhs.count - head,
-              lhs[lhs.count - 1 - tail] == rhs[rhs.count - 1 - tail] { tail += 1 }
-        let oldMiddle = Array(lhs[head..<(lhs.count - tail)])
-        let newMiddle = Array(rhs[head..<(rhs.count - tail)])
-
-        var result: [DiffLine] = lhs[..<head].map(DiffLine.same)
-        if !oldMiddle.isEmpty || !newMiddle.isEmpty {
-            if oldMiddle.count * newMiddle.count <= lcsCellLimit {
-                result += longestCommonSubsequence(oldMiddle, newMiddle)
-            } else {
-                // 整份屏蔽列表被整体替换这一类：不值得为一张巨大的表等
-                result += oldMiddle.map(DiffLine.removed) + newMiddle.map(DiffLine.added)
-            }
-        }
-        if tail > 0 { result += lhs[(lhs.count - tail)...].map(DiffLine.same) }
-        return result
-    }
-
-    private static func longestCommonSubsequence(_ lhs: [String], _ rhs: [String]) -> [DiffLine] {
-        let n = lhs.count
-        let m = rhs.count
-        // lengths[i * (m + 1) + j] = lhs[i..<n] 与 rhs[j..<m] 的最长公共子序列长度
-        var lengths = [Int32](repeating: 0, count: (n + 1) * (m + 1))
-        for i in stride(from: n - 1, through: 0, by: -1) {
-            for j in stride(from: m - 1, through: 0, by: -1) {
-                lengths[i * (m + 1) + j] = lhs[i] == rhs[j]
-                    ? lengths[(i + 1) * (m + 1) + (j + 1)] + 1
-                    : max(lengths[(i + 1) * (m + 1) + j], lengths[i * (m + 1) + (j + 1)])
-            }
-        }
-        var i = 0
-        var j = 0
-        var result: [DiffLine] = []
-        while i < n, j < m {
-            if lhs[i] == rhs[j] {
-                result.append(.same(lhs[i]))
-                i += 1
-                j += 1
-            } else if lengths[(i + 1) * (m + 1) + j] >= lengths[i * (m + 1) + (j + 1)] {
-                result.append(.removed(lhs[i]))
-                i += 1
-            } else {
-                result.append(.added(rhs[j]))
-                j += 1
-            }
-        }
-        while i < n {
-            result.append(.removed(lhs[i]))
-            i += 1
-        }
-        while j < m {
-            result.append(.added(rhs[j]))
-            j += 1
-        }
-        return result
-    }
-
-    /// 确认框里的一行
-    enum DiffRow: Equatable {
-        case same(String)
-        case removed(String)
-        case added(String)
-        /// 省略掉的未改动行数
-        case gap(Int)
-
-        init(_ line: DiffLine) {
-            switch line {
-            case .same(let text): self = .same(text)
-            case .removed(let text): self = .removed(text)
-            case .added(let text): self = .added(text)
-            }
-        }
-    }
-
-    /// 把对齐结果压成确认框里看的样子：每处改动前后各留 context 行，中间没改动的
-    /// 长段落折成一行省略（短段落照列，比一个省略提示还省地方）。改动行最多列
-    /// limit 行，其余的只在正文里报个数
-    static func displayRows(_ diff: [DiffLine], context: Int, limit: Int) -> (rows: [DiffRow], omitted: Int) {
-        guard !diff.isEmpty else { return ([], 0) }
-        var keep = [Bool](repeating: false, count: diff.count)
-        var hasChanges = false
-        for (index, line) in diff.enumerated() where line.isChanged {
-            hasChanges = true
-            for slot in max(0, index - context)...min(diff.count - 1, index + context) {
-                keep[slot] = true
-            }
-        }
-        // 一处改动都没有：没什么可列的
-        guard hasChanges else { return ([], 0) }
-
-        /// CRLF 文件的行尾带着 \r，摆出来前去掉（只影响展示）
-        func display(_ slot: Int) -> DiffRow {
-            let raw = diff[slot].text
-            let text = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-            switch diff[slot] {
-            case .same: return .same(text)
-            case .removed: return .removed(text)
-            case .added: return .added(text)
-            }
-        }
-
-        var rows: [DiffRow] = []
-        var omitted = 0
-        var changesShown = 0
-        var index = 0
-        while index < diff.count {
-            if !keep[index] {
-                let start = index
-                while index < diff.count, !keep[index] { index += 1 }
-                let run = index - start
-                if run <= context * 2 {
-                    for slot in start..<index { rows.append(display(slot)) }
-                } else {
-                    rows.append(.gap(run))
-                }
-                continue
-            }
-            if diff[index].isChanged {
-                if changesShown >= limit {
-                    for slot in index..<diff.count where diff[slot].isChanged { omitted += 1 }
-                    break
-                }
-                changesShown += 1
-            }
-            rows.append(display(index))
-            index += 1
-        }
-        return (rows, omitted)
     }
 
     // MARK: 提权命令
@@ -523,31 +360,19 @@ enum HostsFile {
 /// 回车默认落在取消）→ 系统管理员授权。两道都过了才写，写之前先备份。
 @MainActor
 enum PluginHostsAccess {
-    /// 同一时刻只放行一次写入：确认框是模态的，但页面脚本照样在跑
+    /// 同一时刻只放行一次写入：授权框是模态的，但页面脚本照样在跑
     private static var inFlight = false
 
     /// 备份保留份数
     private static let backupsKept = 30
-    /// 确认框里最多列出的改动行数（其余折成一句「另有 N 处」）
-    private static let diffLineLimit = 400
-
-    /// 确认框要展示的内容
-    struct Prompt {
-        let pluginName: String
-        let summary: String
-        let rows: [HostsFile.DiffRow]
-        /// 尽量摆在它上面（插件所在的面板 / 独立窗口）
-        let anchor: NSWindow?
-    }
 
     #if DEBUG
     /// 离线测试的注入点：目标文件、备份 / 暂存目录、DNS 刷新都指到临时环境，
-    /// 确认框和提权换成桩——测试环境没有 root，也绝不该弹系统授权框
+    /// 提权换成桩——测试环境没有 root，也绝不该弹系统授权框
     nonisolated(unsafe) static var targetOverride: URL?
     nonisolated(unsafe) static var backupDirectoryOverride: URL?
     nonisolated(unsafe) static var stagingRootOverride: URL?
     nonisolated(unsafe) static var flushDNSOverride: Bool?
-    nonisolated(unsafe) static var confirmOverride: ((Prompt) -> Bool)?
     nonisolated(unsafe) static var elevateOverride: ((String) async -> HostsFile.ElevationOutcome)?
     nonisolated(unsafe) static var failureAlertOverride: ((String, String) -> Void)?
     #endif
@@ -639,7 +464,7 @@ enum PluginHostsAccess {
 
     /// hostsWrite 的全流程。结果总是回给页面（不 reject），用 code 区分：
     /// applied = true 写好了；否则 code 是 unchanged / stale / invalid / busy /
-    /// cancelled（原生确认框取消）/ authCancelled（系统授权取消）/ failed
+    /// authCancelled（系统授权取消）/ failed。不再弹应用层确认框，系统管理员授权就是那道闸
     static func write(
         _ content: String,
         expectedDigest: String?,
@@ -671,21 +496,14 @@ enum PluginHostsAccess {
             return result
         }
 
-        let diff = HostsFile.diff(old: current.content, new: content)
-        let (rows, omitted) = HostsFile.displayRows(diff, context: 2, limit: diffLineLimit)
-        let prompt = Prompt(
-            pluginName: pluginName,
-            summary: summary(check: check, diff: diff, omitted: omitted),
-            rows: rows,
-            anchor: returnWindow
-        )
-        // 确认框和系统授权框都落在面板之外：流程期间面板不因外部点击 / Esc 收起
+        // 不再弹应用层确认框（用户嫌「允许…修改系统 hosts」多余）：系统管理员授权
+        // 本身就是那道闸。流程期间面板不因外部点击 / Esc 收起
         return await LauncherModule.shared.withModalFlow {
             await performWrite(
                 content,
                 digest: newDigest,
                 currentDigest: current.digest,
-                prompt: prompt,
+                pluginName: pluginName,
                 returnWindow: returnWindow
             )
         }
@@ -695,25 +513,13 @@ enum PluginHostsAccess {
         _ content: String,
         digest newDigest: String,
         currentDigest: String,
-        prompt: Prompt,
+        pluginName: String,
         returnWindow: NSWindow?
     ) async -> [String: Any] {
         defer {
-            // 确认框和授权框先后拿走了键盘焦点，还回插件窗口
+            // 授权框拿走了键盘焦点，还回插件窗口
             if let returnWindow, returnWindow.isVisible { returnWindow.makeKey() }
         }
-
-        var approved: Bool
-        #if DEBUG
-        if let confirmOverride {
-            approved = confirmOverride(prompt)
-        } else {
-            approved = confirmAlert(prompt)
-        }
-        #else
-        approved = confirmAlert(prompt)
-        #endif
-        guard approved else { return rejected("cancelled", "已取消，hosts 没有改动") }
 
         let staging: URL
         do {
@@ -749,10 +555,10 @@ enum PluginHostsAccess {
         if let elevateOverride {
             outcome = await elevateOverride(command)
         } else {
-            outcome = await elevateForReal(command, pluginName: prompt.pluginName)
+            outcome = await elevateForReal(command, pluginName: pluginName)
         }
         #else
-        outcome = await elevateForReal(command, pluginName: prompt.pluginName)
+        outcome = await elevateForReal(command, pluginName: pluginName)
         #endif
         switch outcome {
         case .success, .timedOut:
@@ -760,18 +566,18 @@ enum PluginHostsAccess {
         case .authCancelled:
             return rejected("authCancelled", "已取消系统授权，hosts 没有改动")
         case .digestMismatch:
-            return rejected("failed", "待写入的内容与确认时不一致，写入已中止（hosts 没有改动）")
+            return rejected("failed", "待写入的内容与暂存时不一致，写入已中止（hosts 没有改动）")
         case .staleTarget:
-            // 确认框 / 授权框开着的那段时间里别的工具改了 hosts：把现状带回去，
+            // 授权框开着的那段时间里别的工具改了 hosts：把现状带回去，
             // 页面提醒重新加载。旧底稿不去盖别人的改动
-            var result = rejected("stale", "系统 hosts 在确认期间被其它程序修改，写入已作废。请重新加载后再改")
+            var result = rejected("stale", "系统 hosts 在授权期间被其它程序修改，写入已作废。请重新加载后再改")
             if let now = try? HostsFile.read(target) { result["current"] = payload(now) }
             return result
         case .failed(let message):
             return rejected("failed", "写入失败：\(message)")
         }
 
-        // 落盘核对：磁盘上的字节必须就是确认过的那些。超时那一路也走这里——万一
+        // 落盘核对：磁盘上的字节必须就是暂存的那些。超时那一路也走这里——万一
         // 时限正好卡在命令执行中途，换名是原子的，磁盘上只能是新旧两者之一
         let written = try? HostsFile.read(target)
         if let written, written.digest == newDigest {
@@ -787,7 +593,7 @@ enum PluginHostsAccess {
         if case .timedOut = outcome, written?.digest == currentDigest {
             return rejected("failed", "等待系统授权超时，写入已取消（hosts 没有改动）")
         }
-        let message = "写入后的内容与确认的不一致，请立即检查 /etc/hosts（原文件备份：\(backup.lastPathComponent)）"
+        let message = "写入后的内容与提交的不一致，请立即检查 /etc/hosts（原文件备份：\(backup.lastPathComponent)）"
         reportFailure("hosts 写入结果异常", message)
         return rejected("failed", message)
     }
@@ -808,146 +614,6 @@ enum PluginHostsAccess {
         return await Task.detached(priority: .userInitiated) {
             HostsFile.runOSA(script)
         }.value
-    }
-
-    // MARK: 确认框
-
-    /// 原生确认框。这是唯一能替用户把关的地方：谁在改、改了哪些行，都摆在这里。
-    /// previewSeconds 只给自检预览用：不激活 app（不抢用户当前的键盘焦点），到点自动收起
-    private static func confirmAlert(_ prompt: Prompt, previewSeconds: TimeInterval? = nil) -> Bool {
-        if previewSeconds == nil { NSApp.activate() }
-        let alert = NSAlert()
-        alert.messageText = "允许「\(prompt.pluginName)」修改系统 hosts？"
-        alert.informativeText = prompt.summary
-        alert.alertStyle = .warning
-        // 第一个按钮是回车的默认落点——放「取消」，不能做成一路回车就放行
-        alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "写入 hosts")
-        alert.accessoryView = diffView(prompt.rows)
-        // 启动台面板在 floating 层，确认框得压在它上面才点得到
-        alert.window.level = .modalPanel
-        if let anchor = prompt.anchor, anchor.isVisible {
-            let frame = alert.window.frame
-            alert.window.setFrameOrigin(NSPoint(
-                x: anchor.frame.midX - frame.width / 2,
-                y: anchor.frame.midY - frame.height / 2
-            ))
-        } else {
-            alert.window.center()
-        }
-        if let previewSeconds {
-            // runModal 期间定时器得挂在 common 模式上才会走
-            let timer = Timer(timeInterval: previewSeconds, repeats: false) { _ in
-                NSApp.abortModal()
-            }
-            RunLoop.main.add(timer, forMode: .common)
-        }
-        return alert.runModal() == .alertSecondButtonReturn
-    }
-
-    #if DEBUG
-    /// 自检（imac://plugins-debugconfirm）：把确认框原样摆出来，但不写入。
-    /// 拿真实 hosts 和「停用其中一条」的假改动，几秒后自动收起——用来在真进程里
-    /// 核对它确实压在浮层的启动台面板之上、差异区排得对
-    static func debugPreviewConfirm(seconds: TimeInterval = 8) {
-        guard let current = try? HostsFile.read(target),
-              let victim = HostsFile.lines(of: current.content).first(where: {
-                  !$0.hasPrefix("#") && $0.rangeOfCharacter(from: .whitespaces) != nil
-                      && !$0.contains("localhost") && !$0.contains("broadcasthost")
-              })
-        else { return }
-        let content = current.content.replacingOccurrences(of: victim, with: "# " + victim)
-        let diff = HostsFile.diff(old: current.content, new: content)
-        let (rows, omitted) = HostsFile.displayRows(diff, context: 2, limit: diffLineLimit)
-        let prompt = Prompt(
-            pluginName: "Hosts 管理（自检预览，不会写入）",
-            summary: summary(check: HostsFile.check(content), diff: diff, omitted: omitted),
-            rows: rows,
-            anchor: LauncherModule.shared.debugPanelWindow
-        )
-        Task { @MainActor in
-            _ = await LauncherModule.shared.withModalFlow {
-                confirmAlert(prompt, previewSeconds: seconds)
-            }
-        }
-    }
-    #endif
-
-    /// 确认框正文：规模、改动量、提醒、备份与授权说明
-    static func summary(check: HostsFile.Check, diff: [HostsFile.DiffLine], omitted: Int) -> String {
-        var added = 0
-        var removed = 0
-        for line in diff {
-            if case .added = line { added += 1 }
-            if case .removed = line { removed += 1 }
-        }
-        var lines = [
-            "写入后共 \(check.lines) 行，其中生效 \(check.activeEntries) 条。",
-            "本次改动：新增 \(added) 行、移除 \(removed) 行。",
-        ]
-        lines += check.warnings
-        if omitted > 0 { lines.append("另有 \(omitted) 行改动没有在下方列出。") }
-        lines.append("写入前会把当前文件备份到 iMac 的数据目录，写入后刷新 DNS 缓存；随后系统会要求管理员授权。")
-        return lines.joined(separator: "\n")
-    }
-
-    /// 差异区：只读的等宽文本——新增绿、移除红、省略掉的未改动段灰
-    private static func diffView(_ rows: [HostsFile.DiffRow]) -> NSView {
-        let width: CGFloat = 540
-        let height: CGFloat = 220
-        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        text.isEditable = false
-        text.isSelectable = true
-        text.isVerticallyResizable = true
-        text.isHorizontallyResizable = false
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        text.maxSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-        text.minSize = NSSize(width: 0, height: 0)
-        text.backgroundColor = .textBackgroundColor
-
-        let attributed = NSMutableAttributedString()
-        for row in rows {
-            let mark: String
-            let color: NSColor
-            switch row {
-            case .same:
-                mark = "  "
-                color = .textColor
-            case .removed:
-                mark = "- "
-                color = .systemRed
-            case .added:
-                mark = "+ "
-                color = .systemGreen
-            case .gap:
-                mark = ""
-                color = .secondaryLabelColor
-            }
-            let line: String
-            switch row {
-            case .same(let value), .removed(let value), .added(let value):
-                line = mark + value
-            case .gap(let count):
-                line = "⋯ 中间 \(count) 行未改动 ⋯"
-            }
-            attributed.append(NSAttributedString(
-                string: line + "\n",
-                attributes: [.font: mono, .foregroundColor: color]
-            ))
-        }
-        text.textStorage?.setAttributedString(attributed)
-
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        scroll.documentView = text
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.borderType = .bezelBorder
-        scroll.contentView.scroll(to: .zero)
-        scroll.reflectScrolledClipView(scroll.contentView)
-        return scroll
     }
 
     /// 写入结果对不上时的大声报告：这种事不该只躺在插件页面的状态行里
