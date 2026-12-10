@@ -79,9 +79,14 @@ final class PluginModule: AppModule {
         }
         let line = "[plugins-debug] moduleEnabled=\(store.moduleEnabled ? 1 : 0) count=\(store.plugins.count) plugins=\(listed) devPaths=\(store.devPaths.count) session=\(PluginRuntime.shared.session?.plugin.id ?? "-") subInput=\(PluginRuntime.shared.subInputPlaceholder == nil ? 0 : 1) pageError=\(PluginRuntime.shared.pageError == nil ? 0 : 1) pluginCommands=\(CommandRegistry.shared.commands.filter { $0.id.hasPrefix("plugin.") }.count) policy=\(NSApp.activationPolicy().rawValue)"
         NSLog("[iMac]%@", line)
-        guard let path = UserDefaults.standard.string(forKey: "plugins.debugStateLog"),
-              let data = (Date().formatted(date: .omitted, time: .standard) + " " + line + "\n").data(using: .utf8)
-        else { return }
+        guard let path = UserDefaults.standard.string(forKey: "plugins.debugStateLog") else { return }
+        // 页面自己打的最近几条日志跟在状态行后面：自检时能看见插件页面到底读到了什么
+        let console = PluginRuntime.shared.logs.suffix(5)
+            .map { "[\($0.level)] \($0.message)" }
+            .joined(separator: " || ")
+        let text = Date().formatted(date: .omitted, time: .standard) + " " + line + "\n"
+            + (console.isEmpty ? "" : "  console=" + console + "\n")
+        guard let data = text.data(using: .utf8) else { return }
         if let handle = FileHandle(forWritingAtPath: path) {
             handle.seekToEndOfFile()
             handle.write(data)
