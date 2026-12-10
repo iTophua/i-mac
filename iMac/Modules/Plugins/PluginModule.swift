@@ -77,7 +77,12 @@ final class PluginModule: AppModule {
         let listed = store.plugins.map {
             "\($0.id)(\($0.isDev ? "dev" : "installed")\(store.isPluginEnabled($0) ? "" : ",off"))"
         }
-        let line = "[plugins-debug] moduleEnabled=\(store.moduleEnabled ? 1 : 0) count=\(store.plugins.count) plugins=\(listed) devPaths=\(store.devPaths.count) session=\(PluginRuntime.shared.session?.plugin.id ?? "-") subInput=\(PluginRuntime.shared.subInputPlaceholder == nil ? 0 : 1) pageError=\(PluginRuntime.shared.pageError == nil ? 0 : 1) pluginCommands=\(CommandRegistry.shared.commands.filter { $0.id.hasPrefix("plugin.") }.count) policy=\(NSApp.activationPolicy().rawValue)"
+        // 启动台去重的探针跟在状态行末尾：部署自检据此确认「插件整体条目」没有和
+        // 插件的同名命令重复出现（见 LauncherViewModel.debugAliasProbe）
+        let launcher = store.moduleEnabled
+            ? LauncherViewModel.debugAliasProbe(store.plugins.filter { store.isPluginEnabled($0) })
+            : "launcher=-"
+        let line = "[plugins-debug] moduleEnabled=\(store.moduleEnabled ? 1 : 0) count=\(store.plugins.count) plugins=\(listed) devPaths=\(store.devPaths.count) session=\(PluginRuntime.shared.session?.plugin.id ?? "-") subInput=\(PluginRuntime.shared.subInputPlaceholder == nil ? 0 : 1) pageError=\(PluginRuntime.shared.pageError == nil ? 0 : 1) pluginCommands=\(CommandRegistry.shared.commands.filter { $0.id.hasPrefix("plugin.") }.count) policy=\(NSApp.activationPolicy().rawValue) \(launcher)"
         NSLog("[iMac]%@", line)
         guard let path = UserDefaults.standard.string(forKey: "plugins.debugStateLog") else { return }
         // 页面自己打的最近几条日志跟在状态行后面：自检时能看见插件页面到底读到了什么

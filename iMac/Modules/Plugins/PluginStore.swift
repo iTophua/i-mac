@@ -367,6 +367,11 @@ final class PluginStore: ObservableObject {
 
     // MARK: - 命令面板注册（插件管理 + 各插件声明的命令入口）
 
+    /// 与插件同名的命令（id 形如 plugin.<插件 id>.<命令 id>）。单工具插件常这么写：
+    /// 那条命令就是插件整体入口，多出来的只是触发词。启动台里插件自己已经有一块
+    /// 磁贴，这类命令只在搜索里顶替插件条目、不进命令分区（见 LauncherViewModel）
+    private(set) var aliasCommandIDs: Set<String> = []
+
     /// 插件整体**不**注册命令（启动台 .plugin 条目就是整体入口，注册了会
     /// 重复出现两次）；但插件可在 plugin.json 里声明 commands，每个命令
     /// 单独成一条——多工具插件据此把每个工具都变成可搜入口
@@ -376,6 +381,7 @@ final class PluginStore: ObservableObject {
         where command.id == "plugins.manage" || command.id.hasPrefix("plugin.") {
             CommandRegistry.shared.unregister(id: command.id)
         }
+        aliasCommandIDs = []
         guard moduleEnabled else { return }
 
         CommandRegistry.shared.register(CommandRegistry.Command(
@@ -390,8 +396,12 @@ final class PluginStore: ObservableObject {
 
         for plugin in plugins where isPluginEnabled(plugin) {
             for spec in plugin.manifest.commands {
+                let id = "plugin.\(plugin.id).\(spec.id)"
+                if spec.title.caseInsensitiveCompare(plugin.name) == .orderedSame {
+                    aliasCommandIDs.insert(id)
+                }
                 CommandRegistry.shared.register(CommandRegistry.Command(
-                    id: "plugin.\(plugin.id).\(spec.id)",
+                    id: id,
                     title: spec.title,
                     subtitle: "插件 · \(plugin.name)",
                     symbolName: spec.symbol ?? plugin.manifest.resolvedSymbol,

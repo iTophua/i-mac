@@ -114,7 +114,11 @@ final class LauncherViewModel: ObservableObject {
 
     /// 命令面板（展开态独立分区）
     var commandItems: [Item] {
-        commands.commands.map(Item.command)
+        // 与插件同名的命令不进命令分区：插件分区里已经有同名的那块磁贴
+        let aliases = PluginStore.shared.aliasCommandIDs
+        return commands.commands
+            .filter { aliases.isEmpty || !aliases.contains($0.id) }
+            .map(Item.command)
     }
 
     /// 启用中的插件（展开态独立分区；搜索态由 search() 按分数混排）
@@ -195,6 +199,31 @@ final class LauncherViewModel: ObservableObject {
         query = ""
         selectedIndex = 0
         refresh()
+    }
+
+    /// 自检探针（imac://plugins-debugstate 用）：每个启用中的插件拿自己名字的前三个字
+    /// 搜一次，和插件同名的结果只能有一块——单工具插件的命令跟插件同名，去重没生效
+    /// 就会出两块。拿一个临时的视图模型跑，不动面板自己那份的状态
+    static func debugAliasProbe(_ plugins: [InstalledPlugin]) -> String {
+        let probe = LauncherViewModel(
+            appIndex: AppIndex.shared,
+            commands: CommandRegistry.shared,
+            frecency: FrecencyStore.shared
+        )
+        var singles = 0
+        var duplicates: [String] = []
+        for plugin in plugins {
+            let prefix = String(plugin.name.prefix(3)).lowercased()
+            let hits = probe.search(prefix).filter { item in
+                switch item {
+                case .file, .webSearch: return false
+                default: return item.title.caseInsensitiveCompare(plugin.name) == .orderedSame
+                }
+            }
+            if hits.count == 1 { singles += 1 } else { duplicates.append("\(plugin.name)×\(hits.count)") }
+        }
+        return "launcher=\(singles)/\(plugins.count)"
+            + (duplicates.isEmpty ? "" : " dup=" + duplicates.joined(separator: ","))
     }
     #endif
 
@@ -316,6 +345,14 @@ final class LauncherViewModel: ObservableObject {
             scored.append(Scored(item: .file(hit), score: 45))
         }
 
+        // 这次搜索结果里，与所属插件同名的命令（单工具插件：那条命令就是插件
+        // 整体入口）。先记下来，下面出插件条目时据此去重
+        var matchedAliases = Set<String>()
+        for case .command(let command) in scored.map(\.item)
+        where PluginStore.shared.aliasCommandIDs.contains(command.id) {
+            matchedAliases.insert(command.id)
+        }
+
         // 插件（总开关开启才有列表）：keyword + 空格 = 带参直达（uTools
         // 语法，最高优先）；否则按名称/关键字/拼音常规匹配
         if PluginStore.shared.moduleEnabled {
@@ -333,6 +370,13 @@ final class LauncherViewModel: ObservableObject {
                     keywords: plugin.manifest.keywords
                 )
                 guard base > 0 else { continue }
+                // 同名命令这次也命中了 → 只留命令那一条。不分整词还是前缀 /
+                // 子串命中：两块磁贴同名同图标，用户分不出彼此（只在整词命中时
+                // 去重的话，搜「hos」出两块「Hosts 管理」，搜「hosts」才只剩一块）
+                if !matchedAliases.isEmpty,
+                   matchedAliases.contains(where: { $0.hasPrefix("plugin.\(plugin.id).") }) {
+                    continue
+                }
                 // 整词等于某关键字（多工具插件如 dev 的 json/b64）→ 带上
                 // 关键字直达对应工具
                 let matchedKeyword = plugin.manifest.keywords
