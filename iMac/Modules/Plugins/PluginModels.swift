@@ -6,7 +6,7 @@ import Foundation
 /// v1：onQuery/onEnter/尺寸/剪贴板/db/notify/shellOpen
 /// v2：+生命周期(enter/out/show/hide)、subInput、fetch 白名单代理、
 ///     OCR/LLM、图片剪贴板、dbList/dbClear、console 捕获、
-///     hosts 读写（权限 hosts；写入要过原生确认框 + 系统管理员授权）
+///     hosts 读写 + 备份列表（权限 hosts；写入要过原生确认框 + 系统管理员授权）
 enum PluginAPI {
     static let current = 2
 }

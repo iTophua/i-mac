@@ -604,6 +604,37 @@ enum PluginHostsAccess {
         ]
     }
 
+    /// hostsBackups：列出每次写 hosts 前自动留下的备份（最新在前），连同原文一起带回，
+    /// 插件据此做「从备份还原」。备份在 Application Support/iMac/HostsBackups 里，
+    /// 插件沙箱读不到，只能由宿主代读。只认本功能建的 hosts-*.bak，目录里别的文件不碰；
+    /// 读不了的（非 UTF-8 / 超大）跳过。目录还不存在（从没写过）= 空列表，不是错误。
+    static func backups() -> [String: Any] {
+        let directory = backupDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        var entries: [(name: String, snapshot: HostsFile.Snapshot)] = []
+        for name in names where name.hasPrefix("hosts-") && name.hasSuffix(".bak") {
+            if let snapshot = try? HostsFile.read(directory.appendingPathComponent(name)) {
+                entries.append((name, snapshot))
+            }
+        }
+        entries.sort { lhs, rhs in
+            let left = lhs.snapshot.modifiedAt ?? .distantPast
+            let right = rhs.snapshot.modifiedAt ?? .distantPast
+            if left != right { return left > right }
+            return lhs.name > rhs.name
+        }
+        let list = entries.prefix(backupsKept).map { entry in
+            [
+                "name": entry.name,
+                "content": entry.snapshot.content,
+                "digest": entry.snapshot.digest,
+                "modifiedAt": (entry.snapshot.modifiedAt.map { Int64($0.timeIntervalSince1970 * 1000) } ?? NSNull()) as Any,
+                "size": entry.snapshot.size,
+            ] as [String: Any]
+        }
+        return ["value": list]
+    }
+
     // MARK: 写
 
     /// hostsWrite 的全流程。结果总是回给页面（不 reject），用 code 区分：

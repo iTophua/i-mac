@@ -397,6 +397,8 @@ enum PluginBridge {
         // 写后刷新 DNS。opts.expected 传读取时拿到的 digest，文件在这期间被别的程序
         // 动过就作废（code = stale）
         hostsWrite: function(content, opts) { return __imacCall('hostsWrite', [content, opts || {}]); },
+        // 备份列表（最新在前）→ { value: [ { name, content, digest, modifiedAt, size } ] }，不弹窗
+        hostsBackups: function() { return __imacCall('hostsBackups', []); },
     };
 })();
 """#
@@ -419,6 +421,7 @@ enum PluginBridge {
         "llmChat": "llm",
         "hostsRead": "hosts",
         "hostsWrite": "hosts",
+        "hostsBackups": "hosts",
     ]
 }
 
@@ -891,6 +894,11 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "hostsRead":
             // /etc/hosts 全员可读，读取不需要确认
             let result = PluginHostsAccess.read()
+            resolve(seq, ok: result["error"] == nil, payload: result)
+
+        case "hostsBackups":
+            // 备份目录在 Application Support 里，插件沙箱读不到，由宿主代读；不弹窗
+            let result = PluginHostsAccess.backups()
             resolve(seq, ok: result["error"] == nil, payload: result)
 
         case "hostsWrite":

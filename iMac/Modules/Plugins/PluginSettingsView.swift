@@ -150,7 +150,7 @@ struct PluginSettingsView: View {
             "ocr": "文字识别 (OCR)",
             "llm": "AI 对话 (LLM)",
             "screen": "屏幕选区截图",
-            "hosts": "读写系统 hosts 文件（写入需确认并授权）",
+            "hosts": "读写系统 hosts 文件与写入备份（写入需确认并授权）",
         ]
         let perms = manifest.permissions.compactMap { permissionLabels[$0] ?? $0 }
         lines.append(perms.isEmpty ? "无需特殊权限" : "权限：\(perms.joined(separator: "、"))")
@@ -788,7 +788,7 @@ private struct PluginDetailSheet: View {
             ("文字识别 OCR", plugin.manifest.permissions.contains("ocr")),
             ("AI 对话 LLM", plugin.manifest.permissions.contains("llm")),
             ("屏幕选区截图", plugin.manifest.permissions.contains("screen")),
-            ("读写系统 hosts 文件（写入需确认并授权）", plugin.manifest.permissions.contains("hosts")),
+            ("读写系统 hosts 文件与写入备份（写入需确认并授权）", plugin.manifest.permissions.contains("hosts")),
         ]
     }
 
