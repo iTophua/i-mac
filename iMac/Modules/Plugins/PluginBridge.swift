@@ -389,6 +389,14 @@ enum PluginBridge {
         captureSelection: function() { return __imacCall('captureSelection', []); }, // permissions:["screen"] 截图选区交给插件
         dbList: function() { return __imacCall('dbList', []); },                // permissions:["storage"]
         dbClear: function() { return __imacCall('dbClear', []); },              // permissions:["storage"]
+
+        // ── v2：系统 hosts（需 permissions:["hosts"]）──
+        // 读取 → { value: { content, digest, modifiedAt, size } }，不弹窗
+        hostsRead: function() { return __imacCall('hostsRead', []); },
+        // 写入：原生确认框（逐行差异）+ 系统管理员授权，两道都过了才写；写前自动备份、
+        // 写后刷新 DNS。opts.expected 传读取时拿到的 digest，文件在这期间被别的程序
+        // 动过就作废（code = stale）
+        hostsWrite: function(content, opts) { return __imacCall('hostsWrite', [content, opts || {}]); },
     };
 })();
 """#
@@ -409,6 +417,8 @@ enum PluginBridge {
         "captureSelection": "screen",
         "ocr": "ocr",
         "llmChat": "llm",
+        "hostsRead": "hosts",
+        "hostsWrite": "hosts",
     ]
 }
 
@@ -877,6 +887,26 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
         case "llmChat":
             llmProxy(seq: seq, prompt: args.first as? String ?? "", system: args.count > 1 ? args[1] as? String : nil)
+
+        case "hostsRead":
+            // /etc/hosts 全员可读，读取不需要确认
+            let result = PluginHostsAccess.read()
+            resolve(seq, ok: result["error"] == nil, payload: result)
+
+        case "hostsWrite":
+            // 要等用户过原生确认框和系统授权，走完再回填
+            let content = args.first as? String ?? ""
+            let options = (args.count > 1 ? args[1] as? [String: Any] : nil) ?? [:]
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await PluginHostsAccess.write(
+                    content,
+                    expectedDigest: options["expected"] as? String,
+                    pluginName: plugin.name,
+                    returnWindow: webView?.window
+                )
+                resolve(seq, ok: true, payload: result)
+            }
 
         default:
             resolve(seq, ok: false, payload: ["error": "未知方法：\(method)"])

@@ -444,6 +444,7 @@
 		D293006D67FA2A52485CCCC0 /* KeyboardBrightnessSensor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C28B505EDA9A3F3E1249191 /* KeyboardBrightnessSensor.swift */; };
 		D2A10A60209F22D2E5F01F61 /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0F6014ACBEA867F264ED01 /* RecordingController.swift */; };
 		D2D1CDDAF73300E4CBE565ED /* MonitorHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F631E9C26A67A7D2FDE964BD /* MonitorHistoryStore.swift */; };
+		D323BEB3235299AC19D4E7BE /* PluginHostsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D3F23FBDFFB3F66A0471E3 /* PluginHostsService.swift */; };
 		D34ECC870BB2CB15C24567E5 /* LockScreenWidgetAppearance+Colors.swift in Sources */ = {isa = PBXBuildFile; fileRef = E827EFD36B57B4396A28E87A /* LockScreenWidgetAppearance+Colors.swift */; };
 		D38AD05E12E74FD1BE0C421A /* iMacSettingsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 024705E386AE28F04F7A48DF /* iMacSettingsHubView.swift */; };
 		D3C5571119E3856B1F5DD59F /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0AE26B664DCD3A081A780DD /* Preview Assets.xcassets */; };
@@ -832,6 +833,7 @@
 		9114359C2653AE675F9BED8B /* MicrophoneMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneMonitor.swift; sourceTree = "<group>"; };
 		9139ACEE82E4EE4F77C369A9 /* MarqueeTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarqueeTextView.swift; sourceTree = "<group>"; };
 		91752E86A0B4F6C0491CCD29 /* SystemEventIndicatorModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemEventIndicatorModifier.swift; sourceTree = "<group>"; };
+		91D3F23FBDFFB3F66A0471E3 /* PluginHostsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHostsService.swift; sourceTree = "<group>"; };
 		92517E81779BA38C6BF9F814 /* GPUStatsDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUStatsDetailView.swift; sourceTree = "<group>"; };
 		9292AA5B357ED64BC6004ED9 /* ScreenAssistantPanelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenAssistantPanelManager.swift; sourceTree = "<group>"; };
 		93304E6D7F400DA5473F67FB /* CalendarModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarModel.swift; sourceTree = "<group>"; };
@@ -1936,6 +1938,7 @@
 			isa = PBXGroup;
 			children = (
 				9F54C28FE88027017A0E7083 /* PluginBridge.swift */,
+				91D3F23FBDFFB3F66A0471E3 /* PluginHostsService.swift */,
 				035546FC868ED75CEFFE9566 /* PluginModels.swift */,
 				D1D2741F66A8C242740A47EB /* PluginModule.swift */,
 				1DFCF6F123F8129881B5DD53 /* PluginPackageInstaller.swift */,
@@ -2828,6 +2831,7 @@
 				D0C9A02B3F883F2ABB1B3722 /* PinyinConverter.swift in Sources */,
 				BC376BD6AF5D54CB170064BE /* PlaybackState.swift in Sources */,
 				DAAAFB0CEA68A412FC0A9BF3 /* PluginBridge.swift in Sources */,
+				D323BEB3235299AC19D4E7BE /* PluginHostsService.swift in Sources */,
 				BD5EB8B482EF5D4F4D5DF047 /* PluginModels.swift in Sources */,
 				E13657F1010CB643338226D2 /* PluginModule.swift in Sources */,
 				75C4F31412CB901D8EABC21F /* PluginPackageInstaller.swift in Sources */,

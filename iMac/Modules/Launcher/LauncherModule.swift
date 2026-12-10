@@ -23,6 +23,8 @@ final class LauncherModule: AppModule {
     /// 这期间面板若被重新呼出，show 已换掉令牌——迟到的 orderOut 会把刚
     /// 呼出的面板又收掉
     private var hideToken = UUID()
+    /// 模态流程的嵌套计数（见 withModalFlow）：大于 0 时「点外部收起」和 Esc 路由都暂停
+    private var modalFlowDepth = 0
 
     private init() {}
 
@@ -55,6 +57,11 @@ final class LauncherModule: AppModule {
         PluginRuntime.shared.closeActiveSession()
         appIndex.stop()
     }
+
+    #if DEBUG
+    /// 自检用：启动台面板窗口，给要压在它上面的对话框当定位锚点
+    var debugPanelWindow: NSWindow? { panel }
+    #endif
 
     var settingsView: AnyView? {
         AnyView(LauncherSettingsView())
@@ -231,6 +238,16 @@ final class LauncherModule: AppModule {
         }
     }
 
+    /// 模态流程期间（插件写 hosts 的原生确认框 + 系统授权框）暂停「点外部收起」和
+    /// Esc 路由：那两个框都落在面板范围之外，点它们的按钮、按 Esc 取消确认，是给
+    /// 确认框的，不该顺带把背后的面板收掉或退出插件。
+    /// 进出成对，body 中途抛错也不会把面板卡在「点外部关不掉」的状态
+    func withModalFlow<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        modalFlowDepth += 1
+        defer { modalFlowDepth -= 1 }
+        return try await body()
+    }
+
     // MARK: - 点击外部关闭
 
     private var outsideMonitors: [Any] = []
@@ -273,6 +290,7 @@ final class LauncherModule: AppModule {
 
     /// Esc 路由：插件态先退插件（回启动台列表），再按才是收起面板
     private func handleEscapeKey() {
+        guard modalFlowDepth == 0 else { return }
         if viewModel?.activePlugin != nil {
             PluginRuntime.shared.closeActiveSession()
         } else {
@@ -342,6 +360,7 @@ final class LauncherModule: AppModule {
     }
 
     private func hideIfClickedOutside() {
+        guard modalFlowDepth == 0 else { return }
         guard let panel, panel.isVisible else { return }
         if !panel.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) {
             hide()

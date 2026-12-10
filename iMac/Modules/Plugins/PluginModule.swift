@@ -33,6 +33,28 @@ final class PluginModule: AppModule {
                 keywords: ["debug", "插件自检"]
             ) { [weak self] in self?.debugLogState() }
         )
+        // 自检收尾：退出当前插件态。深链能打开插件面板，但没有深链能退——
+        // 自检开完不退的话，用户下次呼出启动台看到的是脚本留下的那个插件
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "plugins.debugclose",
+                title: "插件自检·退出插件态",
+                subtitle: "插件 · 开发自测",
+                symbolName: "puzzlepiece.extension",
+                keywords: ["debug", "插件自检"]
+            ) { [weak self] in self?.debugCloseActiveSession() }
+        )
+        // 自检：imac://plugins-debugconfirm —— 把写 hosts 的原生确认框原样摆出来
+        // （真实 hosts + 停用一条的假改动，不写入，几秒后自动收起），核对层级和排版
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "plugins.debugconfirm",
+                title: "插件自检·hosts 确认框预览",
+                subtitle: "插件 · 开发自测",
+                symbolName: "puzzlepiece.extension",
+                keywords: ["debug", "插件自检"]
+            ) { PluginHostsAccess.debugPreviewConfirm() }
+        )
         #endif
     }
 
@@ -40,10 +62,17 @@ final class PluginModule: AppModule {
         store.shutdown()
         #if DEBUG
         CommandRegistry.shared.unregister(id: "plugins.debugstate")
+        CommandRegistry.shared.unregister(id: "plugins.debugclose")
+        CommandRegistry.shared.unregister(id: "plugins.debugconfirm")
         #endif
     }
 
     #if DEBUG
+    private func debugCloseActiveSession() {
+        PluginRuntime.shared.closeActiveSession()
+        LauncherModule.shared.hide()
+    }
+
     private func debugLogState() {
         let listed = store.plugins.map {
             "\($0.id)(\($0.isDev ? "dev" : "installed")\(store.isPluginEnabled($0) ? "" : ",off"))"
