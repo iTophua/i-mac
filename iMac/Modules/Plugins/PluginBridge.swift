@@ -486,6 +486,10 @@ final class PluginSession: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         webView.navigationDelegate = self
         // 透明背景：页面透出面板材质（插件卡片自绘底色）
         webView.underPageBackgroundColor = .clear
+        // underPageBackgroundColor 只清页面下方那层，WKWebView 自己还会画白底：
+        // 浅色面板上看不出来，深色下整块插件页发白。关掉自绘背景，让透明 body
+        // 透出面板的墨纸底（drawsBackground 是 WebKit 的 KVC 属性，macOS 一直有效）
+        webView.setValue(false, forKey: "drawsBackground")
         // 开发者可在 Safari「开发」菜单直接调试本 WebView（设置页开关）
         webView.isInspectable = UserDefaults.standard.bool(forKey: "plugin.devTools")
         // 文件读取权限限定在插件目录内
