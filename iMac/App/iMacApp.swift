@@ -132,6 +132,15 @@ final class iMacAppDelegate: AppDelegate {
                 LauncherModule.shared.debugShowCards(set: set)
                 continue
             }
+            // 自检：imac://launcher-debugsearch?q=<词>&path=/tmp/… 搜一次，
+            // 把前几条结果的标题追加写进 path（不开面板、不往面板里打字）
+            if commandID == "launcher.debugsearch",
+               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let query = (comps.queryItems ?? []).first(where: { $0.name == "q" })?.value,
+               let path = (comps.queryItems ?? []).first(where: { $0.name == "path" })?.value {
+                LauncherModule.shared.debugSearchSelf(query: query, path: path)
+                continue
+            }
             // 自检：imac://monitor-debugscreen?n=<序号> 把监控面板的「鼠标所在屏」固定成
             // 第 n 块屏（n=-1 取消）——多屏开合自检用，配合 imac://monitor-panel 开合
             if commandID == "monitor.debugscreen",

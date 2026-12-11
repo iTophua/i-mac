@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 翻译模块：⌥D 划词 / ⌥S 截图翻译 / ⌥A 输入翻译 + 历史 + 设置。
+/// 翻译模块：⌥D 划词 / ⌥S 截图翻译 / ⌥A 输入翻译 / ⌥H 翻译历史 + 设置。
 @MainActor
 final class TranslateModule: AppModule {
     static let shared = TranslateModule()
@@ -50,6 +50,13 @@ final class TranslateModule: AppModule {
                 self?.toggleInputWindow()
             } ?? 0
         )
+        ids.append(
+            HotkeyCenter.shared.register(
+                Self.hotkey("translate.history", VK.h)
+            ) { [weak self] in
+                self?.showHistory()
+            } ?? 0
+        )
         hotkeyIDs = ids.filter { $0 != 0 }
 
         CommandRegistry.shared.register(
@@ -61,6 +68,17 @@ final class TranslateModule: AppModule {
                 keywords: ["translate", "fy", "翻译", "input"]
             ) { [weak self] in
                 self?.showInputWindow()
+            }
+        )
+        CommandRegistry.shared.register(
+            CommandRegistry.Command(
+                id: "translate.history",
+                title: "翻译历史",
+                subtitle: "翻译模块 · \(Self.hotkey("translate.history", VK.h).displayString)",
+                symbolName: "clock.arrow.circlepath",
+                keywords: ["translate", "fy", "翻译", "history", "历史", "记录"]
+            ) { [weak self] in
+                self?.showHistory()
             }
         )
         #if DEBUG
@@ -89,6 +107,7 @@ final class TranslateModule: AppModule {
         TranslateInputController.shared.hide()
         historyDrawer?.hide()
         CommandRegistry.shared.unregister(id: "translate.input")
+        CommandRegistry.shared.unregister(id: "translate.history")
         #if DEBUG
         CommandRegistry.shared.unregister(id: "translate.debugtoggle")
         CommandRegistry.shared.unregister(id: "translate.debughistory")
@@ -118,7 +137,7 @@ final class TranslateModule: AppModule {
         inputItem.target = self
 
         let historyItem = NSMenuItem(
-            title: "翻译历史…",
+            title: "翻译历史  \(Self.hotkey("translate.history", VK.h).displayString)",
             action: #selector(showHistoryFromMenu),
             keyEquivalent: ""
         )

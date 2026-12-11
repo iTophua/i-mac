@@ -201,6 +201,17 @@ final class LauncherViewModel: ObservableObject {
         refresh()
     }
 
+    /// 自检探针（imac://launcher-debugsearch?q=… 用）：拿临时视图模型按原样搜一次，
+    /// 回前几条结果的标题——验证新入口搜得到，不用往用户的面板里打字
+    static func debugSearchProbe(_ query: String, limit: Int = 6) -> [String] {
+        let probe = LauncherViewModel(
+            appIndex: AppIndex.shared,
+            commands: CommandRegistry.shared,
+            frecency: FrecencyStore.shared
+        )
+        return probe.search(query).prefix(limit).map(\.title)
+    }
+
     /// 自检探针（imac://plugins-debugstate 用）：每个启用中的插件拿自己名字的前三个字
     /// 搜一次，和插件同名的结果只能有一块——单工具插件的命令跟插件同名，去重没生效
     /// 就会出两块。拿一个临时的视图模型跑，不动面板自己那份的状态

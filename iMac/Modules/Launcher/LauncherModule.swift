@@ -412,6 +412,16 @@ final class LauncherModule: AppModule {
         return Array(items.prefix(14))
     }
 
+    /// 自检通道：imac://launcher-debugsearch?q=<词>&path=/tmp/… 用临时视图模型搜一次，
+    /// 把前几条结果的标题追加写进 path（一行一个查询）——验证入口搜得到，不开面板
+    func debugSearchSelf(query: String, path: String) {
+        let hits = LauncherViewModel.debugSearchProbe(query)
+        let line = "[launcher-debug] q=\(query) hits=\(hits.joined(separator: " | "))"
+        let url = URL(fileURLWithPath: path)
+        let previous = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? (previous + line + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
     /// 自检通道：imac://launcher-debugshot?path=/tmp/… 截当前面板存 PNG。
     /// 必须走 desktopIndependentWindow——CaptureEngine 的屏幕区域抓取会排除
     /// 本进程窗口，截到的只是面板后面的桌面

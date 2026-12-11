@@ -93,6 +93,7 @@ enum ModuleHotkeys {
                 .init(key: "translate.selection", title: "划词翻译", defaultCombo: KeyCombo(keyCode: VK.d, modifiers: [.option])),
                 .init(key: "translate.screenshot", title: "截图翻译", defaultCombo: KeyCombo(keyCode: VK.s, modifiers: [.option])),
                 .init(key: "translate.input", title: "输入翻译", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.option])),
+                .init(key: "translate.history", title: "翻译历史", defaultCombo: KeyCombo(keyCode: VK.h, modifiers: [.option])),
             ]
         default:
             return []

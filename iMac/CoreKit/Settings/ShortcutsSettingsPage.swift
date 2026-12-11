@@ -51,6 +51,7 @@ struct ShortcutsSettingsPage: View {
             HotkeyEntry(key: "translate.selection", title: "划词翻译", defaultCombo: KeyCombo(keyCode: VK.d, modifiers: [.option])),
             HotkeyEntry(key: "translate.screenshot", title: "截图翻译", defaultCombo: KeyCombo(keyCode: VK.s, modifiers: [.option])),
             HotkeyEntry(key: "translate.input", title: "输入翻译", defaultCombo: KeyCombo(keyCode: VK.a, modifiers: [.option])),
+            HotkeyEntry(key: "translate.history", title: "翻译历史", defaultCombo: KeyCombo(keyCode: VK.h, modifiers: [.option])),
         ]
     }
 
