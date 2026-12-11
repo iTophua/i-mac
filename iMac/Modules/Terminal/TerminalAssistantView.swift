@@ -174,7 +174,7 @@ struct TerminalAssistantView: View {
                 } else if viewModel.answer.isEmpty {
                     Text("例如：找出当前目录最大的 10 个文件\n或者粘贴一段编译报错让它解释")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Ink.textDim.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 24)
                 } else {

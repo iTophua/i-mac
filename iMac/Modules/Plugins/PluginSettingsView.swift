@@ -273,7 +273,7 @@ struct PluginSettingsView: View {
             } else {
                 Text("已装 v\(installed!.manifest.version)")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
             }
         }
     }
@@ -356,7 +356,7 @@ struct PluginSettingsView: View {
             if runtime.logs.isEmpty {
                 Text("暂无日志。插件页的 console 输出与错误会实时出现在这里。")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
                     .frame(maxWidth: .infinity, minHeight: 36, alignment: .center)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
             } else {
@@ -366,7 +366,7 @@ struct PluginSettingsView: View {
                             HStack(alignment: .top, spacing: 6) {
                                 Text(entry.time, style: .time)
                                     .font(.system(size: 9, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Ink.textDim.color)
                                     .frame(width: 44, alignment: .leading)
                                 Text(entry.level)
                                     .font(.system(size: 9, weight: .bold))
@@ -572,7 +572,7 @@ private struct PluginCard: View {
                     Text(plugin.name).font(.callout.weight(.medium)).lineLimit(1)
                     Text("v\(plugin.manifest.version)")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Ink.textDim.color)
                 }
                 Spacer(minLength: 0)
                 Toggle("", isOn: Binding(
@@ -600,7 +600,7 @@ private struct PluginCard: View {
                 Spacer(minLength: 0)
                 Text("\(plugin.manifest.commands.count) 命令")
                     .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
             }
         }
         .padding(10)
@@ -654,7 +654,7 @@ private struct PluginDetailSheet: View {
                             }
                         }
                         Text("启动台输入「关键字 空格 内容」可带参直达。")
-                            .font(.caption2).foregroundStyle(.tertiary)
+                            .font(.caption2).foregroundStyle(Ink.textDim.color)
                     }
                     if !plugin.manifest.commands.isEmpty {
                         infoRow("命令入口", plugin.manifest.commands.map(\.title).joined(separator: "、"))
@@ -668,7 +668,7 @@ private struct PluginDetailSheet: View {
                             Text(label)
                             Spacer()
                             if !granted {
-                                Text("未声明").font(.caption2).foregroundStyle(.tertiary)
+                                Text("未声明").font(.caption2).foregroundStyle(Ink.textDim.color)
                             }
                         }
                     }

@@ -1435,7 +1435,7 @@ private struct TranslateInputPanelContent: View {
                         // 显示实际完成翻译的引擎：降级后与首选不同，避免误导
                         Text(viewModel.servedEngineName)
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Ink.textDim.color)
                     }
                 }
                 Spacer()

@@ -272,7 +272,7 @@ private struct LauncherPanelContent: View {
                     .font(.caption.weight(.medium))
                 Text("\(appIndex.entries.count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
@@ -347,7 +347,7 @@ private struct LauncherPanelContent: View {
                 .foregroundStyle(.secondary)
             Text("\(count)")
                 .font(.caption2.monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Ink.textDim.color)
         }
         .padding(.horizontal, DS.Space.s2)
     }

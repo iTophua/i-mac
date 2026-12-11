@@ -57,7 +57,7 @@ struct ClipboardSettingsView: View {
                 }
                 if blacklist.isEmpty {
                     Text("（空）")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Ink.textDim.color)
                 } else {
                     ForEach(blacklist, id: \.self) { bundleID in
                         HStack {

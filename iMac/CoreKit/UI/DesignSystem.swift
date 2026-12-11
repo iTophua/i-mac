@@ -349,8 +349,9 @@ struct HintRow: View {
             ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
                 HStack(spacing: 4) {
                     KbdKey(text: pair.0)
+                    // 系统三级文字的对比度只有 1.9（浅）/ 2.3（深），提示语要读得出
                     Text(pair.1)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Ink.textDim.color)
                 }
             }
         }

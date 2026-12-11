@@ -408,7 +408,7 @@ private struct TranslateHistoryContent: View {
                 Spacer()
                 Text(record.engineDisplayName)
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
             }
             Text(highlightedText(record.resultText, query: viewModel.search, base: .body))
                 .lineLimit(2)

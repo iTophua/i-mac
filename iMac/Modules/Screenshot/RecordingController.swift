@@ -330,7 +330,7 @@ struct RecordingSheetView: View {
                     .foregroundStyle(.secondary)
                 Text(String(format: "时长 %.1f 秒", controller.pendingDuration))
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
             }
 
             Divider()
@@ -354,7 +354,7 @@ struct RecordingSheetView: View {
             }
             Text(String(format: "裁剪后时长 %.1f 秒", max(0, controller.trimEnd - controller.trimStart)))
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Ink.textDim.color)
 
             if let message = controller.savedMessage {
                 Text(message)

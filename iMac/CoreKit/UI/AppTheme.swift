@@ -19,18 +19,23 @@ struct AppPalette: Equatable {
 
     // MARK: 表面
 
-    var baseTop: Color { isDark ? dsHex(0x20222C) : dsHex(0xFCFCFE) }
-    var baseBottom: Color { isDark ? dsHex(0x121319) : dsHex(0xEDF0F5) }
+    /// 深色的底要够深：光压在中灰底上成了颜料，压在近黑的底上才是光。原先顶部
+    /// #20222C（上下亮度差一倍），叠上色晕和受光后整个上半截发灰
+    var baseTop: Color { isDark ? dsHex(0x16181E) : dsHex(0xFCFCFE) }
+    var baseBottom: Color { isDark ? dsHex(0x0E0F13) : dsHex(0xEDF0F5) }
     var base: LinearGradient {
         LinearGradient(colors: [baseTop, baseBottom], startPoint: .top, endPoint: .bottom)
     }
-    /// 色晕浓度：浅色里颜色天生显淡，给浓一档；深色里天生显艳，适中最耐看
-    var haloAlpha: Double { isDark ? 0.34 : 0.39 }
-    var secondAlpha: Double { isDark ? 0.13 : 0.16 }
+    /// 色晕浓度：浅色里颜色天生显淡，给浓一档；深色里天生显艳，适中最耐看。
+    /// 深色的衰减分了四段（见 PanelBackdrop）：顶部一束留住浓度，往下快退——
+    /// 线性衰减时宽面板整面带色，像浸在颜料里
+    var haloAlpha: Double { isDark ? 0.31 : 0.39 }
+    var secondAlpha: Double { isDark ? 0.10 : 0.16 }
     /// 顶部受光：玻璃面板被上方照亮的那一层
-    var keyLight: Color { isDark ? .white.opacity(0.06) : .white.opacity(0.7) }
-    /// 发光描边的上缘：吃到模块色，往下退成中性发丝线
-    var rimTop: Color { halo.opacity(isDark ? 0.8 : 0.65) }
+    var keyLight: Color { isDark ? .white.opacity(0.045) : .white.opacity(0.7) }
+    /// 发光描边的上缘：吃到模块色，往下退成中性发丝线。深色里只给一半浓度：
+    /// 满浓度的饱和色细线压在近黑底上成了霓虹管
+    var rimTop: Color { halo.opacity(isDark ? 0.5 : 0.65) }
     var hairline: Color { Ink.hairline.fixed(isDark: isDark) }
 
     // MARK: 内容层
@@ -41,9 +46,11 @@ struct AppPalette: Equatable {
     /// 浮在色晕上的「纸片」：输入区 / 译文区 / 列表行
     var cardFill: Color { Ink.card.fixed(isDark: isDark) }
     var cardBorder: Color { Ink.cardBorder.fixed(isDark: isDark) }
+    /// 大内容卡（剪贴板卡片这类一屏并排多张、要一眼分得出边界的）：比纸片实一档
+    var cardRaised: Color { Ink.cardRaised.fixed(isDark: isDark) }
     var hoverFill: Color { Ink.hoverFill.fixed(isDark: isDark) }
-    var selectedFill: Color { halo.opacity(isDark ? 0.22 : 0.18) }
-    var selectedStroke: Color { halo.opacity(0.55) }
+    var selectedFill: Color { halo.opacity(isDark ? 0.16 : 0.18) }
+    var selectedStroke: Color { halo.opacity(isDark ? 0.42 : 0.55) }
     var divider: Color { hairline }
     /// 「展开全部」这类胶囊
     var pillFill: Color { Ink.pill.fixed(isDark: isDark) }
@@ -122,26 +129,32 @@ struct AdaptiveColor {
 enum Ink {
     /// 发丝线：卡片 / 分隔线 / 面板描边的中性段
     static let hairline = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.11)
-    /// 纸片：浮在色晕上的内容卡
-    static let card = AdaptiveColor(light: NSColor(white: 1, alpha: 0.78), dark: NSColor(white: 1, alpha: 0.07))
-    static let cardBorder = AdaptiveColor(inkAlpha: 0.06, whiteAlpha: 0.10)
-    static let hoverFill = AdaptiveColor(inkAlpha: 0.05, whiteAlpha: 0.09)
-    static let pill = AdaptiveColor(inkAlpha: 0.04, whiteAlpha: 0.07)
-    static let pillHover = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.12)
-    /// 次要文字
-    static let textSub = AdaptiveColor(inkAlpha: 0.55, whiteAlpha: 0.55)
-    /// 更淡一层的注释
-    static let textDim = AdaptiveColor(inkAlpha: 0.42, whiteAlpha: 0.40)
+    /// 纸片：浮在色晕上的内容卡。深色下填充压到 5%：底加深后靠填充分层次已经
+    /// 分不出（对底 1.1:1），层次交给描边和上缘高光（见 themedCard）
+    static let card = AdaptiveColor(light: NSColor(white: 1, alpha: 0.78), dark: NSColor(white: 1, alpha: 0.05))
+    static let cardBorder = AdaptiveColor(inkAlpha: 0.06, whiteAlpha: 0.12)
+    /// 大内容卡（剪贴板卡片）：比纸片实一档。深色写成叠在底上的半透明白，不写固定的
+    /// 中性灰——跟着底的色调走，底加深改浅它都对得上
+    static let cardRaised = AdaptiveColor(light: NSColor(white: 1, alpha: 0.96), dark: NSColor(white: 1, alpha: 0.12))
+    static let hoverFill = AdaptiveColor(inkAlpha: 0.05, whiteAlpha: 0.07)
+    static let pill = AdaptiveColor(inkAlpha: 0.04, whiteAlpha: 0.055)
+    static let pillHover = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.10)
+    /// 次要文字。压在色晕上也要读得出：原先两边都是 0.55，深色下压在色晕上
+    /// 只有 2.7–3.5:1
+    static let textSub = AdaptiveColor(inkAlpha: 0.64, whiteAlpha: 0.66)
+    /// 更淡一层的注释（时间戳、计数）。下限是色晕之外的底上 4.5:1：原先浅色 0.42 /
+    /// 深色 0.40 只有 3.0 / 3.7。系统三级文字（1.9 / 2.3）不能拿来放要读的小字
+    static let textDim = AdaptiveColor(inkAlpha: 0.54, whiteAlpha: 0.52)
     /// 图表底轨 / 进度槽
-    static let track = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.08)
+    static let track = AdaptiveColor(inkAlpha: 0.08, whiteAlpha: 0.10)
     /// 量条、刻度环这类要读得出边界的槽
-    static let trackStrong = AdaptiveColor(inkAlpha: 0.12, whiteAlpha: 0.15)
+    static let trackStrong = AdaptiveColor(inkAlpha: 0.12, whiteAlpha: 0.17)
     /// 轻提示的纸片：比内容卡更实——它浮在卡片带之上，底下压着什么颜色不可控
     static let toast = AdaptiveColor(light: NSColor(white: 1, alpha: 0.94), dark: NSColor(white: 1, alpha: 0.16))
     /// 纸片压在底上的那层软影：浅色下是一圈淡灰，深色下加深周围
     static let cardShadow = AdaptiveColor(
         light: NSColor(white: 0, alpha: 0.05),
-        dark: NSColor(white: 0, alpha: 0.22)
+        dark: NSColor(white: 0, alpha: 0.32)
     )
 }
 
@@ -355,7 +368,11 @@ struct ThemedSurfaceModifier: ViewModifier {
 
 /// 主题的质感层：顶部居中一颗模块色大光晕、对角一颗副色、顶部受光。
 ///
-/// 光晕半径取「宽度的 0.72」与「高度的 1.6」里较小的那个——又宽又矮的
+/// 色晕分四段衰减（满 / 52% / 16% / 0）：顶部一束留住浓度，往下快退。只有
+/// 「满 → 0」两段线性衰减时，深色下大半个面板都带着色——启动台 420pt 高里
+/// 417pt 带色、剪贴板抽屉 316pt 里 313pt，次要文字压在上面只有 2.7–3.5:1
+///
+/// 光晕半径取「宽度的 0.62」与「高度的 1.35」里较小的那个——又宽又矮的
 /// 抽屉（剪贴板卡带 88% 屏宽 × 316）若只按宽度算，整条抽屉会被均匀染色、
 /// 看不出渐变；收半径的同时把光晕横向拉宽（最多 2.4 倍），仍是一条横贯
 /// 顶部的光。启动台 / 翻译这类接近方形的面板不受影响（拉伸比为 1）
@@ -377,11 +394,16 @@ struct PanelBackdrop: View {
         GeometryReader { geo in
             let width = geo.size.width
             let height = geo.size.height
-            let radius = min(width * 0.72, height * 1.6)
+            let radius = min(width * 0.62, height * 1.35)
             let stretch = radius > 0 ? max(1, min(width / (radius * 2) * 1.2, 2.4)) : 1
             ZStack {
                 RadialGradient(
-                    colors: [palette.halo.opacity(palette.haloAlpha * strength), .clear],
+                    colors: [
+                        palette.halo.opacity(palette.haloAlpha * strength),
+                        palette.halo.opacity(palette.haloAlpha * 0.52 * strength),
+                        palette.halo.opacity(palette.haloAlpha * 0.16 * strength),
+                        .clear,
+                    ],
                     center: .center,
                     startRadius: 0,
                     endRadius: radius
@@ -433,6 +455,23 @@ struct ThemedCardModifier: ViewModifier {
                     .shadow(color: glow ?? Ink.cardShadow.fixed(isDark: palette.isDark), radius: glow == nil ? 7 : 8, y: 2)
             }
             .overlay { shape.strokeBorder(palette.cardBorder, lineWidth: 1) }
+            // 深色下卡片靠「上缘吃光」立起来：一条 1pt 高光从顶部亮起、往下退成透明。
+            // 深色里靠填充分不出层次（对底 1.1:1），投影也看不出来
+            .overlay {
+                if palette.isDark {
+                    RoundedRectangle(cornerRadius: max(radius - 0.5, 0), style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white.opacity(0.14), location: 0),
+                                    .init(color: .white.opacity(0), location: 0.42),
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: 1
+                        )
+                }
+            }
     }
 }
 

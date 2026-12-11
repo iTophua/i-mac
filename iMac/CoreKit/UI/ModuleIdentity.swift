@@ -11,6 +11,10 @@ import SwiftUI
 ///
 /// 浅色 / 深色各一副面孔：深色底上颜色天生显艳，直接用亮色；浅色底上要
 /// 压暗一档才读得出来，所以 accent（文字 / 图标用的可读版）比 halo 深。
+///
+/// accent 有两条硬约束，各模块的强调色轻重才一致：浅色对底最深的一端
+/// （#EDF0F5）不低于 4.5:1；深色的 OKLCH 明度落在 0.80–0.84。改色先过这两条
+/// （原先终端绿浅色 2.9:1、插件橙 3.1:1；深色翻译对底 5.8:1 而终端 13:1）。
 struct IdentityFace {
     /// 文字 / 图标 / 描边用的可读版
     let accent: Color
@@ -45,28 +49,28 @@ enum ModuleIdentity: String, CaseIterable {
         case .clipboard:
             return .init(accent: dsHex(0x2563EB), gradient: [dsHex(0x3B82F6), dsHex(0x06B6D4)], halo: dsHex(0x3B82F6))
         case .screenshot:
-            return .init(accent: dsHex(0xDB2777), gradient: [dsHex(0xEC4899), dsHex(0xA855F7)], halo: dsHex(0xEC4899))
+            return .init(accent: dsHex(0xD1196F), gradient: [dsHex(0xEC4899), dsHex(0xA855F7)], halo: dsHex(0xEC4899))
         case .terminal:
-            return .init(accent: dsHex(0x16A34A), gradient: [dsHex(0x22C55E), dsHex(0x10B981)], halo: dsHex(0x22C55E))
+            return .init(accent: dsHex(0x007E35), gradient: [dsHex(0x22C55E), dsHex(0x10B981)], halo: dsHex(0x22C55E))
         case .systemcare:
             return .init(accent: dsHex(0x7C3AED), gradient: [dsHex(0xA855F7), dsHex(0x6366F1)], halo: dsHex(0xA855F7))
         case .plugins:
-            return .init(accent: dsHex(0xEA580C), gradient: [dsHex(0xF97316), dsHex(0xF59E0B)], halo: dsHex(0xFB923C))
+            return .init(accent: dsHex(0xC04400), gradient: [dsHex(0xF97316), dsHex(0xF59E0B)], halo: dsHex(0xFB923C))
         }
     }
 
     var dark: IdentityFace {
         switch self {
         case .launcher:
-            return .init(accent: dsHex(0x67E8F9), gradient: [dsHex(0x22D3EE), dsHex(0x0891B2)], halo: dsHex(0x22D3EE))
+            return .init(accent: dsHex(0x5EE0F1), gradient: [dsHex(0x22D3EE), dsHex(0x0891B2)], halo: dsHex(0x22D3EE))
         case .translate:
-            return .init(accent: dsHex(0xA78BFA), gradient: [dsHex(0xA78BFA), dsHex(0x818CF8)], halo: dsHex(0x8B5CF6))
+            return .init(accent: dsHex(0xC1B0FF), gradient: [dsHex(0xA78BFA), dsHex(0x818CF8)], halo: dsHex(0x8B5CF6))
         case .clipboard:
             return .init(accent: dsHex(0x93C5FD), gradient: [dsHex(0x60A5FA), dsHex(0x22D3EE)], halo: dsHex(0x3B82F6))
         case .screenshot:
             return .init(accent: dsHex(0xF9A8D4), gradient: [dsHex(0xF472B6), dsHex(0xC084FC)], halo: dsHex(0xEC4899))
         case .terminal:
-            return .init(accent: dsHex(0x86EFAC), gradient: [dsHex(0x4ADE80), dsHex(0x34D399)], halo: dsHex(0x22C55E))
+            return .init(accent: dsHex(0x7CE5A2), gradient: [dsHex(0x4ADE80), dsHex(0x34D399)], halo: dsHex(0x22C55E))
         case .systemcare:
             return .init(accent: dsHex(0xC4B5FD), gradient: [dsHex(0xC084FC), dsHex(0x818CF8)], halo: dsHex(0xA855F7))
         case .plugins:

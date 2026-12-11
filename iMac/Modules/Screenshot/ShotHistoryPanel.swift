@@ -158,7 +158,7 @@ private struct ShotHistoryContent: View {
                 .foregroundStyle(.secondary)
             Text("截图后复制、保存或贴图时会自动存入历史")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Ink.textDim.color)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -291,7 +291,7 @@ private struct ThumbnailCell: View {
                 Spacer()
                 Text("\(item.pixelWidth)×\(item.pixelHeight)")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.textDim.color)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

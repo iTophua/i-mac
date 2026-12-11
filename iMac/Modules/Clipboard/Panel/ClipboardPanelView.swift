@@ -416,10 +416,11 @@ struct ClipCardView: View {
     static let cardHeight: CGFloat = 196
     private var cornerRadius: CGFloat { 16 }
 
-    /// 卡片底：浅色 = 纯白（亮于面板）、深色 = 亮灰；选中 = 模块色薄染
+    /// 卡片底走主题令牌：浅色近纯白（亮于面板），深色是叠在底上的半透明白、跟着底的
+    /// 色调走；选中 = 模块色薄染
     private var cardFill: Color {
         if isSelected { return palette.halo.opacity(scheme == .dark ? 0.20 : 0.16) }
-        return scheme == .dark ? Color(white: 0.19) : Color.white
+        return palette.cardRaised
     }
 
     private var hoverSheen: Color {
