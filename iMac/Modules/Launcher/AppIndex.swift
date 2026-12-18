@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// 应用索引：扫描固定目录、后台重建、目录变更监听、frecency 使用统计。
+/// 应用索引：扫描固定目录、后台重建、目录变更监听（装 / 删 / 更新应用后自动重扫）、frecency 使用统计。
 @MainActor
 final class AppIndex: ObservableObject {
     static let shared = AppIndex()
@@ -22,7 +22,7 @@ final class AppIndex: ObservableObject {
 
     @Published private(set) var entries: [Entry] = []
 
-    private static let scanDirectories = [
+    private nonisolated static let defaultScanDirectories = [
         "/Applications",
         // 用户级安装位置（部分工具默认装到这里）
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path,
@@ -32,7 +32,13 @@ final class AppIndex: ObservableObject {
         "/Applications/Adobe",
     ]
 
-    private var watchers: [DispatchSourceFileSystemObject] = []
+    /// 实际扫描的目录（离线测试可注入）
+    private let scanDirectories: [String]
+    /// 挂着监听的那几个目录 = 挂的时候存在的那几个（见 startWatching）
+    private var watchedDirectories: [String] = []
+    private var isRunning = false
+
+    private var eventStream: FSEventStreamRef?
     private var rebuildTask: Task<Void, Never>?
     /// 图标缓存（图标不属于 Entry 以保持值语义轻量）
     /// NSCache 默认无条目上限：扫描 Applications 树能上千，全部常驻
@@ -45,22 +51,41 @@ final class AppIndex: ObservableObject {
         return cache
     }()
 
+    init(scanDirectories: [String] = AppIndex.defaultScanDirectories) {
+        self.scanDirectories = scanDirectories
+    }
+
     func start() {
+        isRunning = true
         rebuild()
         startWatching()
     }
 
     /// 模块总开关关闭时调用：停止目录监听与后台重建，释放资源
     func stop() {
-        watchers.forEach { $0.cancel() }
-        watchers.removeAll()
+        isRunning = false
+        stopWatching()
         rebuildTask?.cancel()
         rebuildDebounceTask?.cancel()
+        pendingSince = nil
     }
 
+    deinit {
+        // 单例常驻，正常走不到这里；离线测试会建会销毁的实例
+        if let eventStream {
+            FSEventStreamStop(eventStream)
+            FSEventStreamInvalidate(eventStream)
+            FSEventStreamRelease(eventStream)
+        }
+    }
+
+    /// 从头扫描（后台）。图标缓存一并作废：目录变过 = 可能有 app 装了新版本，
+    /// 图标按 bundleID 缓存，不清的话换了图标的 app 在启动台里一直是旧图标
+    /// （iMac 常驻，等不到重启）
     func rebuild() {
+        Self.iconCache.removeAllObjects()
         rebuildTask?.cancel()
-        let directories = Self.scanDirectories
+        let directories = scanDirectories
         rebuildTask = Task { [weak self] in
             let apps = await Task.detached(priority: .userInitiated) {
                 Self.scanApps(in: directories)
@@ -121,20 +146,19 @@ final class AppIndex: ObservableObject {
             ) else { continue }
 
             for child in children where child.pathExtension.lowercased() == "app" {
-                guard let bundle = Bundle(url: child),
-                      let bundleID = bundle.bundleIdentifier,
-                      seen.insert(bundleID).inserted
+                // 现读磁盘、不经过 Bundle：重扫时读到的必须是此刻的应用包，
+                // 不能是上一次扫到的半成品（见 AppDisplayName 头注释）
+                guard let identity = AppDisplayName.identify(bundlePath: child.path),
+                      seen.insert(identity.bundleID).inserted,
+                      let name = identity.names.first
                 else { continue }
-
-                let names = AppDisplayName.allNames(bundlePath: child.path)
-                guard let name = names.first else { continue }
 
                 apps.append(
                     Entry(
                         name: name,
-                        bundleID: bundleID,
+                        bundleID: identity.bundleID,
                         url: child,
-                        searchNames: names.map(LauncherSearchName.init)
+                        searchNames: identity.names.map(LauncherSearchName.init)
                     )
                 )
             }
@@ -142,44 +166,110 @@ final class AppIndex: ObservableObject {
         return apps
     }
 
-    // MARK: - 目录监听（增删 app 自动重建）
+    // MARK: - 目录监听（装 / 删 / 更新应用后自动重扫）
+
+    /// FSEvents 递归监听全部扫描目录。此前只监听各目录自身：应用是「先建目录、
+    /// 再往包里拷文件」，大包要拷几十秒——事件在拷贝开始那一刻就发完了，防抖
+    /// 2 秒后扫到的是半成品（Info.plist 没到就整个漏掉；中文名资源没到就把
+    /// 英文名记成显示名），之后包里怎么写都不再有通知。递归监听下拷贝期间
+    /// 事件不断，防抖自然落到拷完之后；应用原地升级（换图标 / 改名）也扫得到
+    private static let eventLatency: TimeInterval = 0.5
+    /// 最后一次事件之后静默这么久才重扫
+    private static let rebuildDelay: TimeInterval = 1.5
+    /// 事件一直不停时（拷超大包、有进程往应用包里持续写文件）的兜底：从第一个
+    /// 没处理的事件起最多等这么久——防抖老被重置的话，同期装好的别的应用
+    /// 也一直进不了索引
+    private static let rebuildMaxWait: TimeInterval = 10
+    private var pendingSince: Date?
+    private var rebuildDebounceTask: Task<Void, Never>?
+
+    /// C 回调里只拿得到裸指针：放一个装弱引用的盒子，索引对象销毁后
+    /// 迟到的回调只是空转。盒子由 FSEvents 的 context 回调持有
+    private final class WatchBox {
+        weak var index: AppIndex?
+    }
 
     private func startWatching() {
-        watchers.forEach { $0.cancel() }
-        watchers.removeAll()
+        stopWatching()
+        // 挂监听时还不存在的目录 FSEvents 不会补挂，只挂现存的；
+        // 之后才建出来的由 ensureWatching() 补
+        let paths = scanDirectories.filter { FileManager.default.fileExists(atPath: $0) }
+        watchedDirectories = paths
+        guard !paths.isEmpty else { return }
 
-        for path in Self.scanDirectories {
-            let fd = open(path, O_EVTONLY)
-            guard fd >= 0 else { continue }
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: fd,
-                eventMask: [.write],
-                queue: DispatchQueue.main
-            )
-            // 目录内容变化 → 防抖重建
-            source.setEventHandler { [weak self] in
-                self?.scheduleRebuild()
-            }
-            source.setCancelHandler {
-                close(fd)
-            }
-            source.resume()
-            watchers.append(source)
+        let box = WatchBox()
+        box.index = self
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(box).toOpaque(),
+            retain: { info in
+                let box = Unmanaged<WatchBox>.fromOpaque(info!).takeUnretainedValue()
+                return UnsafeRawPointer(Unmanaged.passRetained(box).toOpaque())
+            },
+            release: { info in
+                Unmanaged<WatchBox>.fromOpaque(info!).release()
+            },
+            copyDescription: { _ in nil }
+        )
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault,
+            { _, info, _, _, _, _ in
+                guard let info else { return }
+                let box = Unmanaged<WatchBox>.fromOpaque(info).takeUnretainedValue()
+                // 回调落在主队列（下面设的），直接接回主 actor
+                MainActor.assumeIsolated { box.index?.scheduleRebuild() }
+            },
+            &context,
+            paths as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            Self.eventLatency,
+            FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer)
+        ) else { return }
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue.main)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return
+        }
+        eventStream = stream
+    }
+
+    private func stopWatching() {
+        guard let stream = eventStream else { return }
+        eventStream = nil
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    /// 面板呼出时叫一声：启动监听时还不存在的扫描目录（~/Applications 常是
+    /// 第一个装到用户级的 app 才建出来的）现在有了，就补挂监听并重扫
+    func ensureWatching() {
+        guard isRunning else { return }
+        let existing = scanDirectories.filter { FileManager.default.fileExists(atPath: $0) }
+        guard existing != watchedDirectories else { return }
+        rebuild()
+        startWatching()
+    }
+
+    /// 目录里有东西写了：防抖重扫（见类头注释）
+    private func scheduleRebuild() {
+        let since = pendingSince ?? Date()
+        pendingSince = since
+        rebuildDebounceTask?.cancel()
+        rebuildDebounceTask = Task { [weak self] in
+            let waited = Date().timeIntervalSince(since)
+            let delay = min(Self.rebuildDelay, max(Self.rebuildMaxWait - waited, 0))
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.runPendingRebuild()
         }
     }
 
-    private var rebuildDebounceTask: Task<Void, Never>?
-
-    private func scheduleRebuild() {
-        rebuildDebounceTask?.cancel()
-        rebuildDebounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            // 目录变了 = 可能有 app 装了新版本。图标按 bundleID 缓存，不清的话
-            // 换了图标的 app 在启动台里一直是旧图标（iMac 常驻，等不到重启）
-            Self.iconCache.removeAllObjects()
-            self?.rebuild()
-        }
+    private func runPendingRebuild() {
+        pendingSince = nil
+        rebuildDebounceTask = nil
+        rebuild()
     }
 }
 

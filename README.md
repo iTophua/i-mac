@@ -25,7 +25,7 @@ xcodebuild -project iMac.xcodeproj -scheme iMac -configuration Debug build
 
 | 功能 | 默认键 | 说明 |
 |---|---|---|
-| 启动台 | ⌥Space | 横向卡片流，拼音/首字母搜索（wx→微信），frecency 排序，命令面板 |
+| 启动台 | ⌥Space | 横向卡片流，拼音/首字母搜索（wx→微信），frecency 排序，命令面板；装 / 删应用后索引自动更新 |
 | 剪贴板 | ⌘⇧V | 底部横向卡片架，OCR/收藏/批量拼接，⏎ 回贴 ⇧⏎ 纯文本 ⌘1-9 快选 |
 | 截图 | ⌘⇧A | 选区/窗口悬停/空格全屏 → 标注工具条（七工具+马赛克+序号）→ 复制/保存/贴图/OCR |
 | 划词翻译 | ⌥D | 选中文字按键即译（AX 取词 + 驼峰拆分），AI/DeepL 双引擎自动降级 |

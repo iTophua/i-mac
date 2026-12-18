@@ -90,6 +90,9 @@ final class LauncherModule: AppModule {
     func show() {
         // 作废进行中的收起（见 hideToken）
         hideToken = UUID()
+        // 启动监听时还不存在的扫描目录（~/Applications 常是第一个装到用户级的
+        // app 才建出来的）现在有了就补挂监听并重扫——FSEvents 不补挂后建的目录
+        appIndex.ensureWatching()
         if panel == nil {
             let viewModel = LauncherViewModel(appIndex: appIndex)
             viewModel.onDismiss = { [weak self] in
