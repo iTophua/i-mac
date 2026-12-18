@@ -970,6 +970,9 @@ private struct LensListRow: View {
                 }
                 .frame(width: 44)
                 if let onEnter {
+                    // 标签先取成变量：带插值的字面量直接挂在这条修饰符链末尾，
+                    // Xcode 27.3 的编译器类型检查超时（"unable to type-check … in reasonable time"）
+                    let enterLabel = "进入 \(node.displayName)"
                     Button(action: onEnter) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
@@ -979,7 +982,7 @@ private struct LensListRow: View {
                     }
                     .buttonStyle(.plain)
                     .help("进入")
-                    .accessibilityLabel("进入 \(node.displayName)")
+                    .accessibilityLabel(enterLabel)
                 } else {
                     Color.clear.frame(width: 18, height: 1)
                 }
