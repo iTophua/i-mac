@@ -180,12 +180,6 @@ targets:
         SUEnableAutomaticChecks: false
         SUAllowsAutomaticUpdates: false
         NSPrincipalClass: NSApplication
-        # Thaw SkyLight 私有框架路径（布局页图像捕获用 dlopen；缺失即 fatalError 崩溃）
-        ThawSkyLightFrameworkPath: /System/Library/PrivateFrameworks/SkyLight.framework/SkyLight
-        # Thaw 运行时必需 URL（repository/donate 链接与 spacing 管理的 defaults 工具路径）
-        ThawRepositoryURL: https://github.com/stonerl/Thaw
-        ThawDonateURL: https://github.com/sponsors/stonerl
-        ThawMenuBarItemSpacingExecutableURI: file:///usr/bin/defaults
     settings:
       base:
         LOCALIZED_STRING_SWIFTUI_SUPPORT: YES

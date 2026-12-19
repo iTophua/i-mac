@@ -40,7 +40,6 @@ iMac 是一个常驻菜单栏的原生 macOS 工具，把日常要用的一组�
 | 监控 | 菜单栏仪表左键 | CPU / 内存 / 存储 / 电池 / 网络 / 蓝牙设备一屏看完，网速测试，告警 |
 | 监控维护中心 | 托盘右键第一项 | 仪表盘、进程监控、智能扫描、垃圾清理、应用卸载、重复文件、快照空间、磁盘可视化 |
 | 灵动岛 | 刘海悬停 | 媒体控制、计时器、日历、提醒、Shelf 拖放、最近剪贴板 |
-| 菜单栏管理 | 分隔图标点击 | 隐藏 / 展示菜单栏图标 |
 | 插件 | — | 用网页写小工具，打包成 `.imacpkg` 双击安装；插件自带图标与入口颜色 |
 
 几条贯穿全局的设计：
@@ -159,11 +158,17 @@ CoreKit（共享层）            Feature Modules
 
 ## 致谢与许可
 
-iMac 衍生自两个开源项目，灵动岛部分直接内嵌了它们的代码：
+灵动岛部分直接内嵌了 [Atoll](https://github.com/Ebullioscopic/Atoll)（DynamicIsland）的代码；Atoll 本身衍生自 [boring.notch](https://github.com/TheBoredTeam/boring.notch)。这两个项目都是 GPL-3.0，许可证和声明原样保留在 `vendor/AtollCore/`（[LICENSE](vendor/AtollCore/LICENSE)、[NOTICE](vendor/AtollCore/NOTICE)）。
 
-- [Atoll](https://github.com/Ebullioscopic/Atoll)（DynamicIsland）— 灵动岛
-- [Thaw](https://github.com/stonerl/Thaw) — 菜单栏管理
+内嵌在仓库里的第三方代码：
 
-另外用到 [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)（终端）、[Sparkle](https://github.com/sparkle-project/Sparkle)（在线更新）、Lottie、Pow、Defaults、KeyboardShortcuts 等，均遵循各自的开源许可。
+| 组件 | 用在哪 | 许可 |
+|---|---|---|
+| Atoll（含衍生自 boring.notch 的部分） | 灵动岛 | GPL-3.0 |
+| AtollExtensionKit | 灵动岛扩展 | LGPL-3.0 |
+| SwiftTerm | 终端 | MIT |
+| SwiftUIIntrospect | 取 SwiftUI 背后的 AppKit 视图 | MIT |
+
+其余依赖（Sparkle、Lottie、Pow、Defaults、KeyboardShortcuts 等）以 Swift Package 引入，遵循各自的开源许可。
 
 本项目的代码以 [GPL-3.0](LICENSE) 发布。

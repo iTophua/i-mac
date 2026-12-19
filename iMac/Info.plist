@@ -96,14 +96,6 @@
 	<string>https://github.com/iTophua/i-mac/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>Pb9dbvYdiR21Fme/4qHdr/KzphoZHNtnoopOntsNL7w=</string>
-	<key>ThawDonateURL</key>
-	<string>https://github.com/sponsors/stonerl</string>
-	<key>ThawMenuBarItemSpacingExecutableURI</key>
-	<string>file:///usr/bin/defaults</string>
-	<key>ThawRepositoryURL</key>
-	<string>https://github.com/stonerl/Thaw</string>
-	<key>ThawSkyLightFrameworkPath</key>
-	<string>/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

@@ -594,11 +594,6 @@ private struct AboutPage: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    LabeledContent("Thaw / Ice") {
-                        Text("GPL-3.0 · 菜单栏管理")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                     LabeledContent("SwiftTerm / Defaults / Pow / KeyboardShortcuts / Sparkle") {
                         Text("各自许可证")
                             .font(.caption)
