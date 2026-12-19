@@ -9,7 +9,7 @@ import SwiftUI
 struct IslandQuickMenu: View {
     var body: some View {
         Button("灵动岛设置…") {
-            // 与岛头的齿轮一致：直达「灵动岛」模块设置页
+            // 与岛头的齿轮一致：打开灵动岛主窗口
             ModuleSettingsShortcut.open(moduleID: "notch")
         }
 
@@ -84,10 +84,10 @@ struct IslandQuickMenu: View {
             .keyboardShortcut("q")
     }
 
-    // 展开方式 / 多屏显示 / 全屏时隐藏：和设置页「外观 › 概览」的开关带共用同一组绑定（IslandSettingBindings），
+    // 展开方式 / 多屏显示 / 全屏时隐藏：和灵动岛主窗口「主页」里的同名行共用同一组绑定（IslandSettingBindings），
     // 连带动作写在那里
 
-    /// 关怀提醒的四个开关（和设置 → 提醒里是同一组；间隔、时段在那里调）
+    /// 关怀提醒的四个开关（和主窗口「实时活动」里是同一组；间隔在那里调，时段在「关怀提醒与免打扰」里）
     private func careSetting<Value>(_ key: Defaults.Keys.Key<Value>) -> Binding<Value> {
         Binding(
             get: { Defaults[key] },
@@ -95,7 +95,7 @@ struct IslandQuickMenu: View {
         )
     }
 
-    /// 通知免打扰的手动开关（和设置 → 提醒里是同一个）
+    /// 通知免打扰的手动开关（和「实时活动 › 关怀提醒与免打扰」里是同一个）
     private var doNotDisturb: Binding<Bool> {
         Binding(
             get: { Defaults[.islandDoNotDisturbManual] },
@@ -103,7 +103,7 @@ struct IslandQuickMenu: View {
         )
     }
 
-    /// 一侧的常驻图标（和设置 → 外观 › 概览里是同一组；空字符串 = 不显示）
+    /// 一侧的常驻图标（和主窗口「主页」的图标格是同一组；空字符串 = 不显示）
     private func residentIcon(_ key: Defaults.Keys.Key<String>) -> Binding<String> {
         Binding(
             get: { Defaults[key] },

@@ -1,8 +1,8 @@
 import Defaults
 import SwiftUI
 
-/// 设置 → 灵动岛 → 提醒：关怀提醒（喝水 / 久坐 / 入睡 / 下班）与统一通知的呈现、提示音、免打扰
-///（页签本身在 SettingsView 里挂着）
+/// 关怀提醒与免打扰的完整设置（喝水 / 久坐 / 入睡 / 下班）与统一通知的呈现、提示音：从灵动岛主窗口
+///「实时活动 › 更多 › 关怀提醒与免打扰」点进来的旧式页；四个开关和通知停留 / 提示音在主窗口里也有新式的行
 struct IslandRemindersSettingsView: View {
     @Default(.islandNotificationsEnabled) private var enabled
     @Default(.islandNotificationPresentation) private var presentation

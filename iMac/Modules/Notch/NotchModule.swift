@@ -8,7 +8,7 @@ import SwiftUI
 ///（锁屏观察者的总闸）、蓝牙/内存轮询、DND/录屏/隐私检测、XPC/RPC 服务
 /// 全部随本开关启停。
 /// 刘海内部的功能（媒体/日历/计时器/Shelf/手势/大小变化行为等）全部由 Atoll
-/// 原生系统驱动，其细粒度设置在统一设置窗口的原生页面中，不在此重复。
+/// 原生系统驱动，其细粒度设置在灵动岛自己的主窗口里，不在此重复。
 @MainActor
 final class NotchModule: AppModule {
     static let shared = NotchModule()
@@ -79,17 +79,9 @@ final class NotchModule: AppModule {
     }
 
     var settingsView: AnyView? {
-        // iMac 自己的设置外壳（窄图标竖栏 + 搜索），页内内容大多是上游的设置页，
-        // 按 NookX 的分组重新归了页；登录自启 / 关于更新由 iMac 的通用页承担
-        AnyView(
-            IslandSettingsView()
-                .onAppear {
-                    UserDefaults.standard.set(true, forKey: "iMac.settings.embedded")
-                }
-                .onDisappear {
-                    UserDefaults.standard.set(false, forKey: "iMac.settings.embedded")
-                }
-        )
+        // 灵动岛的设置在它自己的主窗口里（左侧栏 + 右侧内容面板，对标 NookX）；
+        // 设置中心这一页只留说明和入口，总开关在页头。登录自启 / 关于更新由 iMac 的通用页承担
+        AnyView(IslandHubEntryPage())
     }
 
     // MARK: - Atoll 窗口拆装
@@ -178,4 +170,24 @@ final class NotchModule: AppModule {
         delegate.vm.close()
     }
     #endif
+}
+
+/// iMac 设置中心里「灵动岛」模块页的正文：总开关在页头，这里只有一句说明和打开主窗口的按钮
+struct IslandHubEntryPage: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("灵动岛的设置在它自己的窗口里：主页、主题、文件暂存、声音与设备、流光声域、实时活动、快捷键与手势……")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                IslandSettingsWindowController.shared.show()
+            } label: {
+                Label("打开灵动岛设置", systemImage: "rectangle.topthird.inset.filled")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(20)
+    }
 }

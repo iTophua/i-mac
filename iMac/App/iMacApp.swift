@@ -196,6 +196,11 @@ final class iMacAppDelegate: AppDelegate {
             if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 let items = comps.queryItems ?? []
                 if let moduleID = items.first(where: { $0.name == "module" })?.value {
+                    // 灵动岛的设置在它自己的主窗口里，不走设置中心
+                    if moduleID == "notch" {
+                        IslandSettingsWindowController.shared.show()
+                        continue
+                    }
                     iMacSettingsRouter.shared.selectedID = moduleID
                 }
             }

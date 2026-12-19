@@ -707,8 +707,12 @@ enum ModuleSettingsShortcut {
         }
     }
 
-    /// 路由到模块设置页并前置设置窗口
+    /// 路由到模块设置页并前置设置窗口。灵动岛的设置在它自己的主窗口里（对标 NookX 的主窗口）
     static func open(moduleID: String) {
+        if moduleID == "notch" {
+            IslandSettingsWindowController.shared.show()
+            return
+        }
         iMacSettingsRouter.shared.selectedID = moduleID
         SettingsWindowController.shared.showWindow()
     }

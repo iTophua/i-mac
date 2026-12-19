@@ -18,6 +18,9 @@ extension Defaults.Keys {
     /// 收起时点一下刘海就展开。和「悬停展开」是两个独立的开关（对标 NookX 的展开模式）；
     /// 都关掉的话只能靠手势或快捷键展开
     static let islandClickToExpand = Key<Bool>("island.clickToExpand", default: true)
+    /// 前台应用联动（对标 NookX 的「紧凑态左侧显示前台应用」）：开着时左侧翅膀不看选的图标，
+    /// 直接换成前台应用的名字和图标
+    static let islandFrontAppLink = Key<Bool>("island.frontAppLink", default: false)
 }
 
 /// 歌词翅膀长在哪一侧

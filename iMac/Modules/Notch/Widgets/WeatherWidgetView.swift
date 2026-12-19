@@ -193,16 +193,9 @@ struct WeatherWidgetView: View {
                 .foregroundStyle(.white.opacity(0.7))
             Button {
                 if missingLocation {
-                    ModuleSettingsShortcut.open(moduleID: "notch")
-                    // 定位与城市在灵动岛设置的「锁屏」页（天气那一套设置都在那边）。设置窗口刚建出来
-                    // 的那一轮还没人订阅这个通知，所以隔一会儿再发一次
-                    let selectWeatherPage = {
-                        NotificationCenter.default.post(
-                            name: Notification.Name("iMac.selectSettingsTab"), object: "lockScreen"
-                        )
-                    }
-                    selectWeatherPage()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: selectWeatherPage)
+                    // 定位与城市在灵动岛设置的「功能增强 › 锁屏」里（天气那一套设置都在那边）：打开主窗口直接跳过去
+                    IslandSettingsWindowController.shared.show()
+                    IslandSettingsRouter.shared.go(to: .legacy(.lockScreen))
                 } else {
                     hasAttemptedRefresh = false
                     Task { await refresh() }

@@ -18,16 +18,15 @@ import SwiftUIIntrospect
 import UniformTypeIdentifiers
 
 /// Groups for organizing settings tabs in the sidebar.
-/// iMac：新外壳（IslandSettingsView）按它的原始值认页内分段，搜索索引和深链也用，所以不再是私有的
+/// iMac：灵动岛主窗口（IslandSettingsWindow）的旧式页、搜索索引和自测命令都按它的原始值找页面，所以不再是私有的
 enum SettingsTab: String, CaseIterable, Identifiable {
     case imac
-    /// iMac：外观概览（岛预览 / 开关带 / 收起态常驻图标），页面是 iMac 自己的 IslandAppearanceOverviewPage
+    /// iMac：外观概览、手势、主页小组件三页已经换成主窗口「主页」「快捷键与手势」里的新式的行，
+    /// 这几个值只留给搜索索引当归属用，没有页面
     case appearanceOverview
-    /// iMac：展开与行为（上游通用页里的 NotchBehaviour 那一节，页面外壳是 iMac 的）
+    /// iMac：展开方式的更多设置（上游通用页里的 NotchBehaviour 那一节），主窗口「主页 › 展开与动画」点进来的旧式页
     case behaviour
-    /// iMac：手势（上游通用页里的 gestureControls 那一节）
     case gestures
-    /// iMac：主页小组件（iMac 自己的 IslandWidgetsSettingsPage）
     case widgets
     case general
     case liveActivities
@@ -135,8 +134,8 @@ struct SettingsSearchEntry: Identifiable {
     var id: String { "\(tab.rawValue)-\(title)" }
 }
 
-/// iMac：灵动岛设置的搜索索引。原来是 `SettingsView` 的私有属性，新外壳 `IslandSettingsView`
-/// 也要按它搜，所以搬到这里；只建一次（每条要查一次本地化，270 多条）
+/// iMac：灵动岛设置的搜索索引（上游那些行）。原来是 `SettingsView` 的私有属性，主窗口的搜索
+///（IslandSearchIndex）也要按它搜，所以搬到这里；只建一次（每条要查一次本地化，270 多条）
 enum SettingsSearchIndex {
     static let entries: [SettingsSearchEntry] = [
         // General
@@ -819,8 +818,8 @@ struct AtollGeneralSettings: View {
             } header: {
                 Text("Notch Height")
             }
-            // iMac：「刘海上的一行开关」（NotchBehaviour）和手势（gestureControls）两节挪到了
-            // 设置外壳的「外观 › 展开与行为」「快捷键 › 手势」里，见 IslandSettingsPageContent
+            // iMac：「刘海上的一行开关」（NotchBehaviour）和手势（gestureControls）两节不在这里显示：
+            // 前者是主窗口「主页 › 展开与动画」点进来的旧式页（IslandLegacySectionContent），后者换成了新式的行
         }
         .toolbar {
             // iMac 嵌入模式：退出由设置窗口右上角电源按钮统一提供，页内不再重复

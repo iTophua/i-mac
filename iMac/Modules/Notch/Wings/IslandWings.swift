@@ -74,6 +74,16 @@ final class IslandWings: ObservableObject {
     /// 有没有哪种翅膀可能长出来。收起态的窗口宽度按它留（见 `windowWidthFloor`）
     var isEnabled: Bool {
         leadingIcon != nil || trailingIcon != nil || debugLyric != nil || (lyricsEnabled && Defaults[.enableLyrics])
+            || (Defaults[.islandFrontAppLink] && !Defaults[.enableMinimalisticUI] && Defaults[.islandResidentIconsEnabled])
+    }
+
+    /// 前台应用联动开着时左侧翅膀显示的东西（拿不到前台应用就没有）
+    private var frontAppContent: IslandWingContent? {
+        // 自测给了临时覆盖（哪一侧都算）就不掺进前台应用，免得盖掉用户真实的偏好
+        guard debugLeadingIcon == nil, debugTrailingIcon == nil,
+              Defaults[.islandFrontAppLink], Defaults[.islandResidentIconsEnabled], !Defaults[.enableMinimalisticUI]
+        else { return nil }
+        return residentContent(.frontmostApp)
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -98,6 +108,8 @@ final class IslandWings: ObservableObject {
             Defaults.publisher(.islandResidentIconsEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandWingLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandWingLyricSide, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandFrontAppLink, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.enableMinimalisticUI, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.careOffWorkTime, options: []).map { _ in () }.eraseToAnyPublisher(),
             music.$currentLyrics.map { _ in () }.eraseToAnyPublisher(),
@@ -181,6 +193,10 @@ final class IslandWings: ObservableObject {
     private func refreshContents() {
         var left = leadingIcon.flatMap(residentContent)
         var right = trailingIcon.flatMap(residentContent)
+        // 前台应用联动：左侧不看选的图标，换成前台应用；拿不到时退回选的那枚
+        if let app = frontAppContent {
+            left = app
+        }
         if let lyric = lyricContent() {
             switch lyricSide {
             case .leading:

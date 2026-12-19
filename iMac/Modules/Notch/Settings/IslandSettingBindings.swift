@@ -2,8 +2,8 @@ import Defaults
 import Foundation
 import SwiftUI
 
-/// 右键快切菜单和设置页「外观 › 概览」的开关带共用的几个开关：改这些偏好时带着各自需要的连带动作，
-/// 两处的读法也一样，不会出现菜单里是「开」、设置里是「关」（保持展开只在设置页用，放一起是因为它也要带动作）
+/// 右键快切菜单和灵动岛主窗口共用的几个开关：改这些偏好时带着各自需要的连带动作，两处的读法也一样，
+/// 不会出现菜单里是「开」、设置里是「关」（保持展开 / 跟随主屏 / 极简界面只在主窗口用，放一起是因为它们都要带动作）
 enum IslandSettingBindings {
     /// 「悬停展开」。关掉后手势要开着，否则没法用滑动收放
     static var opensOnHover: Binding<Bool> {
@@ -28,14 +28,6 @@ enum IslandSettingBindings {
         )
     }
 
-    /// 「点击展开」
-    static var clicksToExpand: Binding<Bool> {
-        Binding(
-            get: { Defaults[.islandClickToExpand] },
-            set: { Defaults[.islandClickToExpand] = $0 }
-        )
-    }
-
     /// 「展开方式」二选一（右键菜单用）：选「点按后展开」时点击展开也得是开着的，不然点了没反应
     static var expandsOnHoverOrClick: Binding<Bool> {
         Binding(
@@ -57,6 +49,30 @@ enum IslandSettingBindings {
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
                 }
+            }
+        )
+    }
+
+    /// 「岛跟着主屏走」。改了要让窗口层重新摆位
+    static var followsMainDisplay: Binding<Bool> {
+        Binding(
+            get: { Defaults[.automaticallySwitchDisplay] },
+            set: { value in
+                Defaults[.automaticallySwitchDisplay] = value
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: Notification.Name.automaticallySwitchDisplayChanged, object: nil)
+                }
+            }
+        )
+    }
+
+    /// 「极简界面」。打开时上游会连带把收起动画换成新式（旧的收起动画在极简界面下不对）
+    static var minimalisticUI: Binding<Bool> {
+        Binding(
+            get: { Defaults[.enableMinimalisticUI] },
+            set: { value in
+                Defaults[.enableMinimalisticUI] = value
+                if value { Defaults[.useModernCloseAnimation] = true }
             }
         )
     }

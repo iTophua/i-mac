@@ -24,16 +24,17 @@ import Defaults
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.dnd                                                             切换通知免打扰的手动开关
 ///   notch.wings + name=off|dump / left=<图标> / right=<图标> / lyric=<一句词> / lyrics=0 / rooms=<左>,<右> / file=<文件>   收起态的翅膀（常驻图标 / 歌词；rooms 顶替真实菜单的两侧余量，inf = 没菜单，空 = 量真实菜单）
-///   settings.open + module=<模块 id>                                     打开设置并直达模块页
-///   settings.page + name=<灵动岛设置子页 id>                              切换嵌入式灵动岛设置的子页
-///   settings.close                                                       关设置窗口
-///   settings.grow                                                        把设置窗口拉到整屏高（截靠下的设置行用）
-///   settings.scroll + name=<0…1>                                         把设置子页滚到该比例处
-///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮
-///   settings.preview + name=closed|open / screen=builtin|external|<屏幕名>          外观概览里岛预览的状态和屏幕
+///   settings.open + module=notch|all                                    开灵动岛主窗口（默认）/ iMac 设置中心
+///   settings.page + name=<左栏页 id> 或 legacy:<上游页签>                  切到主窗口的那一页
+///   settings.sidebar + name=collapse|expand                               收起 / 展开左栏
+///   settings.close                                                       关灵动岛主窗口
+///   settings.grow                                                        把主窗口拉到整屏高（截靠下的设置行用）
+///   settings.scroll + name=<0…1>                                         把窗口里最高的 NSScrollView 滚到该比例处（主窗口的内容区是 SwiftUI 的滚动视图，够不着；滚动用辅助功能按滚动条的翻页区）
+///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮（页 id 写 legacy:<页签> 时走上游的高亮）
+///   settings.preview + name=closed|open / side=leading|trailing           主页岛预览的状态、正在编辑哪一侧
 ///   notch.snapshot + file=<png 前缀>                                         把每块屏的刘海窗口内容离屏画成图（锁屏时也能截）
-///   settings.snapshot + file=<png>                                          把设置窗口内容离屏画成图（锁屏时也能截）
-///   settings.search + name=<关键字> / settings.searchpick                   灵动岛设置的搜索框填字 / 选第一条结果
+///   settings.snapshot + file=<png>                                          把灵动岛主窗口内容离屏画成图（锁屏时也能截）
+///   settings.search + name=<关键字> / settings.searchpick                   主窗口左栏的搜索框填字 / 选第一条结果
 ///   app.quit                                                             退出这个 Debug 实例
 @MainActor
 final class DebugCommandBridge {
@@ -295,17 +296,25 @@ final class DebugCommandBridge {
             // name=dump + file=<文件> 把此刻两侧的内容和采样读数写进文件
             debugWings(object)
         case "settings.open":
-            // module=<模块 id>：打开设置窗口并直达该模块页
-            if let moduleID = object["module"] { ModuleSettingsShortcut.open(moduleID: moduleID) }
+            // module=notch（默认）开灵动岛主窗口；module=all 开 iMac 设置中心
+            if object["module"] == "all" {
+                ModuleSettingsShortcut.open(moduleID: "imac.general")
+            } else {
+                IslandSettingsWindowController.shared.show()
+            }
         case "settings.page":
-            // name=<灵动岛设置页的 id>（general / appearance / media / calendar / timer / shelf / lockScreen…）：
-            // 切换嵌入式灵动岛设置当前显示的子页
-            if let page = object["name"] {
-                NotificationCenter.default.post(name: Notification.Name("iMac.selectSettingsTab"), object: page)
+            // name=<左栏页的 id>（dashboard / theme / fileShelf …）或 legacy:<上游页签>：切到那一页
+            if let name = object["name"], let route = IslandSettingsRouter.shared.route(named: name) {
+                IslandSettingsRouter.shared.go(to: route)
+            }
+        case "settings.sidebar":
+            // name=collapse|expand：收起 / 展开左栏
+            if let name = object["name"] {
+                IslandSettingsRouter.shared.sidebarCollapsed = name == "collapse"
             }
         case "settings.grow":
-            // 自测：把设置窗口拉到所在屏幕可见区域那么高，一屏就能截到靠下的设置行
-            if let window = SettingsWindowController.shared.window, let screen = window.screen ?? NSScreen.main {
+            // 自测：把灵动岛主窗口拉到所在屏幕可见区域那么高，一屏就能截到靠下的设置行
+            if let window = IslandSettingsWindowController.shared.window, let screen = window.screen ?? NSScreen.main {
                 if settingsFrameBeforeGrow == nil { settingsFrameBeforeGrow = window.frame }
                 let visible = screen.visibleFrame
                 var frame = window.frame
@@ -315,12 +324,20 @@ final class DebugCommandBridge {
                 window.setFrame(frame, display: true)
             }
         case "settings.highlight":
-            // name=<页 id>|<行标题>：切到该子页，把这一行滚到视野中央并高亮两秒（截靠下的设置行用）
+            // name=<页 id>|<行标题>：切到该页，把这一行滚到视野中央并高亮两秒（截靠下的设置行用）
             if let target = object["name"], let separator = target.firstIndex(of: "|") {
-                let page = String(target[..<separator])
-                NotificationCenter.default.post(name: Notification.Name("iMac.selectSettingsTab"), object: page)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    NotificationCenter.default.post(name: SettingsHighlightCoordinator.highlightRequestNotification, object: target)
+                let pageID = String(target[..<separator])
+                let rowTitle = String(target[target.index(after: separator)...])
+                if let page = IslandPage(rawValue: pageID) {
+                    IslandSettingsRouter.shared.go(to: .page(page))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        IslandHighlight.shared.highlight(owner: page, title: rowTitle)
+                    }
+                } else if let route = IslandSettingsRouter.shared.route(named: "legacy:" + pageID) {
+                    IslandSettingsRouter.shared.go(to: route)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        NotificationCenter.default.post(name: SettingsHighlightCoordinator.highlightRequestNotification, object: target)
+                    }
                 }
             }
         case "notch.snapshot":
@@ -339,9 +356,9 @@ final class DebugCommandBridge {
                 }
             }
         case "settings.snapshot":
-            // file=<png 路径>：把设置窗口的内容离屏画成图。锁屏 / 显示器睡着时 screencapture 报
+            // file=<png 路径>：把灵动岛主窗口的内容离屏画成图。锁屏 / 显示器睡着时 screencapture 报
             // 「could not create image from window」，这个不经过屏幕合成，照样能截来核对
-            if let path = object["file"], let window = SettingsWindowController.shared.window, let content = window.contentView {
+            if let path = object["file"], let window = IslandSettingsWindowController.shared.window, let content = window.contentView {
                 content.layoutSubtreeIfNeeded()
                 if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
                     content.cacheDisplay(in: content.bounds, to: rep)
@@ -351,32 +368,25 @@ final class DebugCommandBridge {
                 }
             }
         case "settings.search":
-            // name=<关键字>：往灵动岛设置的搜索框里填字并聚焦（截搜索结果用）
+            // name=<关键字>：往左栏的搜索框里填字（截搜索结果用）
             if let query = object["name"] {
-                NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandSettingsSearch"), object: query)
+                IslandSettingsRouter.shared.searchText = query
             }
         case "settings.searchpick":
             // 选搜索结果的第一条（截「跳到那一行并高亮」用）
-            NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandSettingsSearchPick"), object: nil)
+            if let first = IslandSettingsRouter.shared.searchResults.first {
+                IslandSettingsWindowController.shared.show()
+                IslandSettingsRouter.shared.open(entry: first)
+            }
         case "settings.preview":
-            // name=closed|open  screen=builtin|external|<屏幕名>：切外观概览里岛预览的状态和屏幕（截图核对用）
+            // name=closed|open  side=leading|trailing：切主页岛预览的状态和正在编辑的那一侧（截图核对用）
             var info: [String: String] = [:]
             if let state = object["name"] { info["state"] = state }
-            if let which = object["screen"] {
-                let screens = NSScreen.screens
-                let picked: NSScreen?
-                switch which {
-                case "builtin": picked = screens.first { $0.safeAreaInsets.top > 0 }
-                case "external": picked = screens.first { $0.safeAreaInsets.top == 0 }
-                default: picked = screens.first { $0.localizedName == which }
-                }
-                if let picked { info["screen"] = picked.localizedName }
-            }
+            if let side = object["side"] { info["side"] = side }
             NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandPreview"), object: nil, userInfo: info)
         case "settings.scroll":
-            // name=<0…1 的比例>：把设置窗口里内容区最高的那个滚动视图滚到该处（截靠下的设置行用）。
-            // 窗口里有两层滚动（iMac 的详情栏、灵动岛设置的子页），取内容区最高的那个
-            if let fraction = Double(object["name"] ?? ""), let content = SettingsWindowController.shared.window?.contentView {
+            // name=<0…1 的比例>：把灵动岛主窗口里内容区最高的那个滚动视图滚到该处（截靠下的设置行用）
+            if let fraction = Double(object["name"] ?? ""), let content = IslandSettingsWindowController.shared.window?.contentView {
                 func scrollViews(in view: NSView) -> [NSScrollView] {
                     (view as? NSScrollView).map { [$0] } ?? [] + view.subviews.flatMap { scrollViews(in: $0) }
                 }
@@ -392,7 +402,7 @@ final class DebugCommandBridge {
                 window.setFrame(frame, display: false)
             }
             settingsFrameBeforeGrow = nil
-            SettingsWindowController.shared.window?.close()
+            IslandSettingsWindowController.shared.window?.close()
         case "app.quit":
             NSApp.terminate(nil)
         default:
