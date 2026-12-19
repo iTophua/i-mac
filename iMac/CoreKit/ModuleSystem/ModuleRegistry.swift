@@ -30,8 +30,29 @@ final class ModuleRegistry: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Debug 自测（发布构建里没有）：启动参数在本进程内改写模块开关，不写偏好、
+    /// 不影响同时跑着的正式版——
+    /// `-imac.onlyModules notch,launcher`：只有列出的模块算开启，其余一律关闭
+    ///（自测灵动岛时免得第二个进程再去抢热键、再开一份剪贴板监听）；
+    /// `-imac.forceEnable notch`：列出的模块强制算开启（比如用户平时关着灵动岛）。
+    /// 用法：`open -n -g <Debug 包> --args -imac.onlyModules notch -imac.forceEnable notch`
+    private static let debugOnlyModules: Set<String> = ModuleRegistry.debugIDs(after: "-imac.onlyModules")
+    private static let debugForcedEnabled: Set<String> = ModuleRegistry.debugIDs(after: "-imac.forceEnable")
+
+    private static func debugIDs(after flag: String) -> Set<String> {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return [] }
+        return Set(args[index + 1].split(separator: ",").map(String.init))
+    }
+    #endif
+
     func isEnabled(_ id: String) -> Bool {
-        enabledStates[id] ?? true
+        #if DEBUG
+        if Self.debugForcedEnabled.contains(id) { return true }
+        if !Self.debugOnlyModules.isEmpty { return Self.debugOnlyModules.contains(id) }
+        #endif
+        return enabledStates[id] ?? true
     }
 
     func setEnabled(_ id: String, _ enabled: Bool) {

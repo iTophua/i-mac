@@ -39,7 +39,8 @@ struct DynamicIslandHeader: View {
     @State private var showPerAppVolumePopover = false
     @Default(.enablePerAppVolume) var enablePerAppVolume
     @Default(.showPerAppVolumeIcon) var showPerAppVolumeIcon
-
+    @Default(.tabBarPosition) var tabBarPosition
+    
     /// Point size per symbol, so the row reads as one size.
     ///
     /// Equal point size is equal *cap height*, which is not equal optical size.
@@ -72,7 +73,9 @@ struct DynamicIslandHeader: View {
     var body: some View {
         HStack(spacing: 0) {
             HStack {
-                if !enableMinimalisticUI {
+                // With the tab bar on the left it is drawn beside the content
+                // instead, so the header keeps only its trailing controls.
+                if !enableMinimalisticUI && tabBarPosition == .top {
                     let shouldShowTabs = coordinator.alwaysShowTabs || vm.notchState == .open || !shelfState.items.isEmpty
                     if shouldShowTabs {
                         TabSelectionView()
@@ -89,8 +92,7 @@ struct DynamicIslandHeader: View {
             if vm.notchState == .open {
                 let spacerWidth = min(vm.closedNotchSize.width, 300)
                 Rectangle()
-                    .fill(enableMinimalisticUI ? .clear : (NSScreen.screens
-                        .first(where: { $0.localizedName == coordinator.selectedScreen })?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear))
+                    .fill(enableMinimalisticUI ? .clear : (NSScreen.screen(named: coordinator.selectedScreen)?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear))
                     .frame(width: spacerWidth)
                     .mask {
                         NotchShape()

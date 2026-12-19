@@ -41,6 +41,22 @@ struct CustomVisualizer: Codable, Hashable, Equatable, Defaults.Serializable {
     var name: String
     var url: URL
     var speed: CGFloat = 1.0
+
+    /// Accepts a web or file URL, or a local path such as one pasted from Finder.
+    static func animationURL(from input: String) -> URL? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https", "file"].contains(scheme) else {
+            return nil
+        }
+        if scheme != "file", url.host?.isEmpty ?? true { return nil }
+        return url
+    }
 }
 
 struct CustomAppIcon: Codable, Hashable, Equatable, Defaults.Serializable, Identifiable {
@@ -134,6 +150,28 @@ enum AnimationSource: Codable, Hashable, Equatable {
         switch self {
         case .lottieFile: return "Local"
         case .lottieURL: return "Remote"
+        }
+    }
+}
+
+// MARK: - Tab Bar Models
+
+/// Where the notch tab switcher sits once the notch is open.
+enum TabBarPosition: String, CaseIterable, Codable, Defaults.Serializable {
+    case top = "top"   // A row in the header, beside the notch cutout
+    case left = "left" // A rail down the leading edge, beside the content
+
+    var displayName: String {
+        switch self {
+        case .top: return String(localized: "Top")
+        case .left: return String(localized: "Left")
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .top: return String(localized: "Icons sit in a row above the content")
+        case .left: return String(localized: "Icons sit in a column beside the content, leaving the notch narrower")
         }
     }
 }
@@ -308,6 +346,7 @@ enum ThirdPartyCalendarApp: String, CaseIterable, Codable, Defaults.Serializable
 // iMac：灵动岛自带的剪贴板 / 取色器已删（iMac 有自己的剪贴板模块，截图模块
 // 的选区放大镜能取色），它们的显示模式枚举一并删除
 
+// iMac：屏幕助手这块没同步上游（上游 3.x 删掉了显示模式开关），保留原枚举与键
 enum ScreenAssistantDisplayMode: String, CaseIterable, Codable, Defaults.Serializable {
     case popover = "popover"     // Traditional popover attached to button
     case panel = "panel"         // Floating panel near notch
@@ -412,6 +451,8 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
     case spotify = "Spotify"
     case youtubeMusic = "Youtube Music"
     case amazonMusic = "Amazon Music"
+    case netEaseCloudMusic = "NetEase Cloud Music"
+    case qqMusic = "QQ Music"
     case tidal = "TIDAL"
     case cider = "Cider"
     
@@ -432,6 +473,8 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
         case .spotify: return String(localized: "Spotify")
         case .youtubeMusic: return String(localized: "Youtube Music")
         case .amazonMusic: return String(localized: "Amazon Music")
+        case .netEaseCloudMusic: return String(localized: "NetEase Cloud Music")
+        case .qqMusic: return String(localized: "QQ Music")
         case .tidal: return String(localized: "TIDAL")
         case .cider: return String(localized: "Cider")
         }
@@ -732,7 +775,7 @@ enum AIModelProvider: String, CaseIterable, Identifiable, Defaults.Serializable 
     var id: String { self.rawValue }
     
     var displayName: String {
-        return self.rawValue
+        self == .local ? String(localized: "Local Model") : rawValue
     }
     
     var description: String {
@@ -929,14 +972,18 @@ extension Defaults.Keys {
     static let showKeepAwakeHeaderToggle = Key<Bool>("showKeepAwakeHeaderToggle", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
-    static let releaseName = Key<String>("releaseName", default: "Kaafu")
+    static let releaseName = Key<String>("releaseName", default: "Santorini")
     static let hideDynamicIslandFromScreenCapture = Key<Bool>("hideDynamicIslandFromScreenCapture", default: false)
     /// 网络连接提示 HUD（上游 #827）：断网、连上 Wi-Fi 或个人热点时在收起的刘海里弹出。
     /// 上游没有开关、恒开；iMac 给出总开关，默认开（设置 › 通用 › 系统功能）
     static let showNetworkStatusHUD = Key<Bool>("showNetworkStatusHUD", default: true)
+    /// Build number for which Atoll last showed the Accessibility prompt without the user asking.
+    static let didAutoPromptAccessibilityForBuild = Key<String?>("didAutoPromptAccessibilityForBuild", default: nil)
     
         // MARK: Behavior
     static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)
+    /// Multiplier (1×–2×) for the notch open/close and hover animations.
+    static let notchAnimationSpeed = Key<Double>("notchAnimationSpeed", default: 1.0)
     static let enableHaptics = Key<Bool>("enableHaptics", default: true)
     static let openNotchOnHover = Key<Bool>("openNotchOnHover", default: true)
 	static let extendHoverArea = Key<Bool>("extendHoverArea", default: false)
@@ -945,6 +992,12 @@ extension Defaults.Keys {
         default: .notch
     )
     static let hideNonNotchUntilHover = Key<Bool>("hideNonNotchUntilHover", default: false)
+    /// Whether a notch opened with the "Toggle Notch Open" shortcut closes by itself after a few seconds.
+    static let autoCloseNotchOpenedByShortcut = Key<Bool>("autoCloseNotchOpenedByShortcut", default: true)
+    /// With "Hide until hovered", hovering opens the full notch without revealing the closed one first.
+    static let openFullNotchFromHidden = Key<Bool>("openFullNotchFromHidden", default: false)
+    /// Gap between the top of a non-notch display and the Dynamic Island pill.
+    static let dynamicIslandTopMargin = Key<CGFloat>("dynamicIslandTopMargin", default: 6)
     static let notchHeightMode = Key<WindowHeightMode>(
         "notchHeightMode",
         default: WindowHeightMode.matchRealNotchSize
@@ -978,6 +1031,9 @@ extension Defaults.Keys {
     static let animationTransformOverrides = Key<[String: AnimationTransformConfig]>("animationTransformOverrides", default: [:])
     static let tileShowLabels = Key<Bool>("tileShowLabels", default: false)
     static let showCalendar = Key<Bool>("showCalendar", default: true)
+    static let showCalendarBesideMusicPlayer = Key<Bool>("showCalendarBesideMusicPlayer", default: true)
+    static let calendarViewMode = Key<CalendarViewMode>("calendarViewMode", default: .week)
+    static let showCalendarDatePicker = Key<Bool>("showCalendarDatePicker", default: true)
     static let hideCompletedReminders = Key<Bool>("hideCompletedReminders", default: true)
     static let hideAllDayEvents = Key<Bool>("hideAllDayEvents", default: false)
     static let sliderColor = Key<SliderColorEnum>(
@@ -998,10 +1054,14 @@ extension Defaults.Keys {
     static let enableGestures = Key<Bool>("enableGestures", default: true)
     static let closeGestureEnabled = Key<Bool>("closeGestureEnabled", default: true)
     static let gestureSensitivity = Key<CGFloat>("gestureSensitivity", default: 200.0)
+    /// Left/right arrow keys seek while the notch is open on the home view.
+    static let arrowKeySeekEnabled = Key<Bool>("arrowKeySeekEnabled", default: false)
     static let enableHorizontalMusicGestures = Key<Bool>("enableHorizontalMusicGestures", default: true)
     static let musicGestureBehavior = Key<MusicSkipBehavior>("musicGestureBehavior", default: .track)
     static let reverseSwipeGestures = Key<Bool>("reverseSwipeGestures", default: false)
     static let reverseScrollGestures = Key<Bool>("reverseScrollGestures", default: false)
+    /// Two-finger horizontal swipes over the tab bar switch tabs (#794).
+    static let swipeBetweenTabs = Key<Bool>("swipeBetweenTabs", default: false)
     
         // MARK: Media playback
     static let coloredSpectrogram = Key<Bool>("coloredSpectrogram", default: true)
@@ -1050,6 +1110,11 @@ extension Defaults.Keys {
     static let lockScreenWeatherAQIScale = Key<LockScreenWeatherAirQualityScale>("lockScreenWeatherAQIScale", default: .us)
     static let lockScreenWeatherUsesGaugeTint = Key<Bool>("lockScreenWeatherUsesGaugeTint", default: false)
     static let lockScreenWeatherProviderSource = Key<LockScreenWeatherProviderSource>("lockScreenWeatherProviderSource", default: .openMeteo)
+    static let lockScreenHideWidgetsDuringScreenSaver = Key<Bool>("lockScreenHideWidgetsDuringScreenSaver", default: false)
+    static let lockScreenWeatherUsesCustomLocation = Key<Bool>("lockScreenWeatherUsesCustomLocation", default: false)
+    static let lockScreenWeatherCustomLocationName = Key<String>("lockScreenWeatherCustomLocationName", default: "")
+    static let lockScreenWeatherCustomLatitude = Key<Double?>("lockScreenWeatherCustomLatitude", default: nil)
+    static let lockScreenWeatherCustomLongitude = Key<Double?>("lockScreenWeatherCustomLongitude", default: nil)
     static let lockScreenWeatherVerticalOffset = Key<Double>("lockScreenWeatherVerticalOffset", default: 0)
     static let lockScreenMusicVerticalOffset = Key<Double>("lockScreenMusicVerticalOffset", default: 0)
     static let lockScreenMusicPanelWidth = Key<Double>(
@@ -1087,6 +1152,7 @@ extension Defaults.Keys {
     static let lockScreenPanelUsesBlur = Key<Bool>("lockScreenPanelUsesBlur", default: true)
     static let lockScreenMusicMergedAirPlayOutput = Key<Bool>("lockScreenMusicMergedAirPlayOutput", default: true)
     static let lockScreenMusicFullscreenArtworkEnabled = Key<Bool>("lockScreenMusicFullscreenArtworkEnabled", default: true)
+    static let lockScreenMusicOpensExpanded = Key<Bool>("lockScreenMusicOpensExpanded", default: false)
     static let lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork = Key<Bool>("lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork", default: false)
     static let lockScreenMusicFullscreenVideoArtwork = Key<Bool>("lockScreenMusicFullscreenVideoArtwork", default: true)
     static let lockScreenUseArtworkLayoutOverFullscreenCanvas = Key<Bool>("lockScreenShowCenteredAlbumArtOverFullscreenCanvas", default: true)
@@ -1165,10 +1231,20 @@ extension Defaults.Keys {
         /// 默认开 = 拖出只复制。允许「移动」时，目标在同一卷上 Finder 默认直接挪走
         /// 原文件，读起来像数据丢失（上游 9f74711 把默认改成了只复制）
         static let copyOnDrag = Key<Bool>("copyOnDrag", default: true)
+        // Off by default: offering `.move` to another app lets Finder move the
+        // original out from under the user when the destination is on the same
+        // volume, which reads as data loss.
+        static let allowMoveOnDrag = Key<Bool>("allowMoveOnDrag", default: false)
         static let autoRemoveShelfItems = Key<Bool>("autoRemoveShelfItems", default: false)
         static let expandedDragDetection = Key<Bool>("expandedDragDetection", default: true)
     
-        // MARK: Calendar
+        // MARK: Shelf Conversion
+    static let enableShelfConversion = Key<Bool>("enableShelfConversion", default: true)
+    /// When true the converted file takes the original's place on the Shelf; the
+    /// file on disk is never touched either way.
+    static let shelfConversionReplacesOriginalItem = Key<Bool>("shelfConversionReplacesOriginalItem", default: true)
+
+    // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)
         static let showFullEventTitles = Key<Bool>("showFullEventTitles", default: false)
         static let autoScrollToNextEvent = Key<Bool>("autoScrollToNextEvent", default: true)
@@ -1229,7 +1305,13 @@ extension Defaults.Keys {
     static let enableNewAPIProvider = Key<Bool>("enableNewAPIProvider", default: false)
     
     
+    // MARK: Tab Bar
+    static let tabBarPosition = Key<TabBarPosition>("tabBarPosition", default: .top)
+    static let tabSwitchOnHover = Key<Bool>("tabSwitchOnHover", default: false)
+
     // MARK: Timer Feature
+    static let timerAlertDurationSeconds = Key<Int>("timerAlertDurationSeconds", default: 30)
+    static let timerAlertRepeatIntervalMinutes = Key<Int>("timerAlertRepeatIntervalMinutes", default: 5)
     static let enableTimerFeature = Key<Bool>("enableTimerFeature", default: true)
     static let timerDisplayMode = Key<TimerDisplayMode>("timerDisplayMode", default: .tab)
     static let timerPresets = Key<[TimerPreset]>("timerPresets", default: TimerPreset.defaultPresets)
@@ -1262,8 +1344,8 @@ extension Defaults.Keys {
     
     
     // MARK: Screen Assistant Feature
-    static let enableScreenAssistant = Key<Bool>("enableScreenAssistant", default: true)
     static let screenAssistantDisplayMode = Key<ScreenAssistantDisplayMode>("screenAssistantDisplayMode", default: .panel)
+    static let enableScreenAssistant = Key<Bool>("enableScreenAssistant", default: true)
     static let geminiApiKey = Key<String>("geminiApiKey", default: "")
     static let openaiApiKey = Key<String>("openaiApiKey", default: "")
     static let claudeApiKey = Key<String>("claudeApiKey", default: "")
@@ -1272,6 +1354,7 @@ extension Defaults.Keys {
     static let selectedAIModel = Key<AIModel?>("selectedAIModel", default: nil)
     static let enableThinkingMode = Key<Bool>("enableThinkingMode", default: false)
     static let localModelEndpoint = Key<String>("localModelEndpoint", default: "http://localhost:11434")
+    // iMac：屏幕助手这块没同步上游（#807 自定义 OpenAI 地址），它的两个新键一并不带
 
     // MARK: Third-Party Extensions
     static let enableThirdPartyExtensions = Key<Bool>("enableThirdPartyExtensions", default: true)
@@ -1403,6 +1486,13 @@ extension Defaults.Keys {
 
     /// Whether the sung line is swept or simply lit.
     static let lyricHighlightStyle = Key<LyricHighlightStyle>("lyricHighlightStyle", default: .sweep)
+    /// Also asks NetEase when LRCLIB only times lines, for lyrics timed word
+    /// by word. Off by default: it sends the title and artist of most tracks to a
+    /// second service, so the user has to opt in.
+    static let preferWordTimedLyrics = Key<Bool>("preferWordTimedLyrics", default: false)
+    /// How much disk the kept lyrics may take, in megabytes (`LyricsDiskCache`).
+    /// 0 keeps none.
+    static let lyricsCacheLimitMB = Key<Int>("lyricsCacheLimitMB", default: 50)
     /// Keeps the current line under the closed notch after the panel is gone.
     static let pinnedLyricContext = Key<PinnedLyricContext>("pinnedLyricContext", default: .current)
     static let pinLyricsWhenClosed = Key<Bool>("pinLyricsWhenClosed", default: false)

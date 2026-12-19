@@ -72,6 +72,11 @@ final class iMacAppDelegate: AppDelegate {
 
         // 防休眠启动恢复：上次开着则重建 IOPMAssertion（进程退出断言即失效）
         CaffeineManager.shared.refresh()
+
+        #if DEBUG
+        // 自测侧信道（见 DebugCommandBridge）：与正式版并行跑时靠它接收自测命令
+        DebugCommandBridge.shared.install()
+        #endif
     }
 
     /// imac:// 深链入口（自动化/快捷方式/自测通道），其余 URL 交给 Atoll（Shelf 文件拖入）

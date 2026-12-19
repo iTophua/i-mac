@@ -131,7 +131,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // 锁屏解锁 restoreWindowsAfterLock、屏幕插拔 adjustWindowPosition 都会
     // orderFrontRegardless）；②引擎（manager 群）不启动。iMac 的 NotchModule
     // 在 deactivate() 置 true（停引擎 + 真拆窗口），activate() 置 false 并重建。
-    var notchSuppressed = false
+    var notchSuppressed = false {
+        didSet { IslandEngineState.shared.setSuppressed(notchSuppressed) }
+    }
     // iMac 定制：引擎启停幂等位（startIslandEngine/stopIslandEngine 用）
     private var islandEngineStarted = false
     private weak var focusWithoutDevToolsMenuItem: NSMenuItem?
@@ -139,6 +141,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     // Debouncing mechanism for window size updates
     private var windowSizeUpdateWorkItem: DispatchWorkItem?
+    private var screenConfigurationWorkItem: DispatchWorkItem?
 
     // Block-based AudioTap observers, kept with their center so they can be removed by token
     private var audioTapObserverTokens: [(center: NotificationCenter, token: NSObjectProtocol)] = []
@@ -210,6 +213,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             "com.apple.Music",
             "com.spotify.client",
             "com.amazon.music",
+            "com.netease.163music",
+            "com.tencent.QQMusicMac",
             "sh.cider.genten.mac",
             "com.apple.Safari",
             "com.tidal.desktop",
@@ -305,6 +310,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Cancel any pending window size updates
         windowSizeUpdateWorkItem?.cancel()
+        screenConfigurationWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
         extensionXPCServiceHost.stop()
         extensionRPCServer.stop()
@@ -315,6 +321,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Restore Lunar's native OSD if integration was active
         LunarManager.shared.appWillTerminate()
+
+        terminateLogStreamChildren()
+    }
+
+    /// The Bluetooth, system timer and Focus managers each tail the unified log
+    /// with a `/usr/bin/log stream` child that nothing stops at quit, so it
+    /// keeps running after Atoll exits. End every such child we spawned.
+    private func terminateLogStreamChildren() {
+        let ownPID = getpid()
+        let capacity = proc_listchildpids(ownPID, nil, 0)
+        guard capacity > 0 else { return }
+
+        var childPIDs = [pid_t](repeating: 0, count: Int(capacity) + 8)
+        let bufferSize = Int32(childPIDs.count * MemoryLayout<pid_t>.stride)
+        let count = proc_listchildpids(ownPID, &childPIDs, bufferSize)
+        guard count > 0 else { return }
+
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        for pid in childPIDs.prefix(Int(count)) where pid > 0 {
+            guard proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0,
+                  String(cString: pathBuffer) == "/usr/bin/log" else { continue }
+            kill(pid, SIGTERM)
+        }
     }
     
     @objc func onScreenLocked(_: Notification) {
@@ -438,13 +467,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         window.animationBehavior = .none
         // collectionBehavior is configured in DynamicIslandWindow.init
+        window.notchViewModel = viewModel
 
-        window.contentView = FirstMouseHostingView(
+        let hostingView = FirstMouseHostingView(
             rootView: ContentView()
                 .environmentObject(viewModel)
                 .environmentObject(webcamManager)
                 //.moveToSky()
         )
+        // The notch window is sized and centred only by `resizeWindow`. With the
+        // default sizing options the hosting view pins the window's min/max
+        // size to the SwiftUI content, and whenever the content briefly needs
+        // more room than the window has (a HUD or track change mid-transition)
+        // AppKit grows the window from its bottom-left origin -- pushing the
+        // notch off-centre to the right or up under the camera housing until
+        // the next explicit resize.
+        hostingView.sizingOptions = []
+        window.contentView = hostingView
         
         // iMac 定制：抑制期只建不显（创建入口大多被 adjustWindowPosition 的守卫
         // 挡住，但多屏设置变更等路径仍会直接建；窗口留给重新启用时摆位使用）
@@ -532,14 +571,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Calculate required width for inline sneak peek:
             // Album art (~32) + Middle section (380) + Visualizer (~32) + horizontal padding (28) + clip shape margin (12)
             let inlineSneakPeekWidth: CGFloat = 460
-            return CGSize(width: inlineSneakPeekWidth, height: vm.effectiveClosedNotchHeight)
+            let inlineSize = addShadowPadding(
+                to: withClosedHUDAllowance(CGSize(width: inlineSneakPeekWidth, height: vm.effectiveClosedNotchHeight)),
+                isMinimalistic: Defaults[.enableMinimalisticUI]
+            )
+            // The hosting view no longer grows the window (`sizingOptions = []`), so a window
+            // smaller than the normal one clipped the music/timer wings, hover growth and shadow.
+            let standardSize = standardNotchWindowSize()
+            return CGSize(
+                width: max(inlineSize.width, standardSize.width),
+                height: max(inlineSize.height, standardSize.height)
+            )
         }
 
         if let recordingHUDSize = recordingHUDLayoutForSizing().size(
             closedNotchSize: vm.closedNotchSize,
             effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
         ) {
-            return addShadowPadding(to: recordingHUDSize, isMinimalistic: Defaults[.enableMinimalisticUI])
+            return addShadowPadding(to: withClosedHUDAllowance(recordingHUDSize), isMinimalistic: Defaults[.enableMinimalisticUI])
         }
 
         // Check for battery HUD expansion
@@ -561,46 +610,51 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }()
                 
-                var width = closedNotchWidth
-                var height = closedNotchHeight
-                
-                switch (kind, style) {
-                case (.charging, _), (.lowBattery, .compact), (.fullBattery, .compact):
-                    width += 180
-                case (.lowBattery, .standard):
-                    width += 100
-                    height += 75
-                case (.fullBattery, .standard):
-                    width += 80
-                    height += 70
-                }
-                
-                return addShadowPadding(to: CGSize(width: width, height: height), isMinimalistic: Defaults[.enableMinimalisticUI])
+                let hudSize = kind.hudSize(
+                    style: style,
+                    closedNotchWidth: closedNotchWidth,
+                    baseHeight: closedNotchHeight
+                )
+                return addShadowPadding(to: withClosedHUDAllowance(hudSize), isMinimalistic: Defaults[.enableMinimalisticUI])
             }
         }
-        
+
+        return standardNotchWindowSize()
+    }
+
+    private func standardNotchWindowSize() -> CGSize {
         // Use minimalistic or normal size based on settings
-        var baseSize = Defaults[.enableMinimalisticUI] ? minimalisticOpenNotchSize(isDynamicIslandMode: shouldUseDynamicIslandMode(for: vm.screen)) : openNotchSize
+        let baseSize = Defaults[.enableMinimalisticUI] ? minimalisticOpenNotchSize(isDynamicIslandMode: shouldUseDynamicIslandMode(for: vm.screen)) : openNotchSize
         
-        // Use a consistent height for different view types
-        if coordinator.currentView == .timer {
-            baseSize.height = 250 // Extra space for timer presets
-        } else if coordinator.currentView == .notes {
-            let preferredHeight = coordinator.notesLayoutState.preferredHeight
-            baseSize.height = max(baseSize.height, preferredHeight)
-        }
-        
-        baseSize = inlineLyricsAdjustedNotchSize(
+        // Sized for the open tab even while closed (#956), so opening and
+        // closing never resize the window under the animating notch. Growing
+        // it in `open()` (the month calendar's 340pt was gated on the open
+        // state) moved the window's origin mid-animation, and a quick re-open
+        // grew detached from the top edge; closing shrank it under the still
+        // tall notch and cut it flat. The window is transparent outside the
+        // notch. This also keeps a closed primary from shrinking an open notch
+        // on another display, as one size serves every window.
+        let adjustedContentSize = notchTabContentSize(
             from: baseSize,
-            isHomeTabActive: coordinator.currentView == .home
+            view: coordinator.currentView,
+            isNotchOpen: true,
+            // One size serves every window, so make room for the tallest header.
+            closedNotchHeight: ([vm] + Array(viewModels.values)).map(\.effectiveClosedNotchHeight).max() ?? 0
         )
 
         let result = addShadowPadding(
-            to: baseSize,
+            to: adjustedContentSize,
             isMinimalistic: Defaults[.enableMinimalisticUI]
         )
 
         return result
+    }
+
+    private func withClosedHUDAllowance(_ size: CGSize) -> CGSize {
+        CGSize(
+            width: size.width + closedHUDWindowAllowance.width,
+            height: size.height + closedHUDWindowAllowance.height
+        )
     }
 
     private func recordingHUDLayoutForSizing() -> RecordingHUDLayout {
@@ -759,7 +813,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Setup Lunar integration
         LunarManager.shared.configure(coordinator: coordinator)
-        
+
         // Setup ScreenRecording / DND / PrivacyIndicator / 网络 HUD / AudioTap /
         // MemoryUsageMonitor 的启动移入 startIslandEngine（iMac 模块开关管控）；
         // 此处只保留设置变更的监听
@@ -790,9 +844,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if change.newValue {
                     // iMac 定制：模块关闭时不启采集（重开模块时按当前键值重启）
                     guard let self, !self.notchSuppressed else { return }
-                    Task {
-                        await AudioTap.shared.startCapture()
-                    }
+                    AudioTap.shared.startCapture()
                     self.setupAudioTapMusicObservers()
                 } else {
                     AudioTap.shared.stopCapture()
@@ -839,11 +891,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateWindowSizeIfNeeded()
             }
             .store(in: &cancellables)
+
+        // The timer tab's height follows its presets and whether a timer is
+        // running. Both publishers fire before the value changes, so resize on
+        // the next turn of the run loop.
+        let timerTabHeightInputs: [AnyPublisher<Void, Never>] = [
+            TimerManager.shared.$isTimerActive.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showTimerPresetsInNotchTab, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.timerPresets, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.timerInputStyle, options: []).map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(timerTabHeightInputs)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard self?.coordinator.currentView == .timer else { return }
+                    self?.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
         
+        // The calendar's view mode decides the notch height. Applied through the
+        // tab-switch path, which resizes at once and without animating: this is
+        // the direct response to a click, and the content and vm.notchSize both
+        // change on one frame, so a tweened window would be the only thing
+        // out of step.
+        Defaults.publisher(.calendarViewMode, options: []).sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.updateWindowSizeForTabSwitch()
+            }
+        }.store(in: &cancellables)
+
         Defaults.publisher(.openNotchWidth, options: []).sink { [weak self] _ in
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
 
+        // The island's top margin is part of the window height on non-notch displays.
+        Defaults.publisher(.dynamicIslandTopMargin, options: []).sink { [weak self] _ in
+            self?.debouncedUpdateWindowSize()
+        }.store(in: &cancellables)
         ReminderLiveActivityManager.shared.$activeWindowReminders
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -957,10 +1042,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: Notification.Name.automaticallySwitchDisplayChanged, object: nil, queue: nil
         ) { [weak self] _ in
-            guard let self = self, let window = self.window else { return }
             DispatchQueue.main.async {
-                window.alphaValue =
-                    self.coordinator.selectedScreen == self.coordinator.preferredScreen ? 1 : 0
+                self?.adjustWindowPosition()
             }
         }
 
@@ -1025,6 +1108,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .closed:
                 viewModel.open()
 
+                guard Defaults[.autoCloseNotchOpenedByShortcut] else { return }
                 let workItem = DispatchWorkItem { [weak viewModel] in
                     viewModel?.close()
                 }
@@ -1093,9 +1177,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if Defaults[.enableRealTimeWaveform] {
-            Task {
-                await AudioTap.shared.startCapture()
-            }
+            AudioTap.shared.startCapture()
             setupAudioTapMusicObservers()
         }
         MemoryUsageMonitor.shared.startMonitoring()
@@ -1103,6 +1185,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         CalendarManager.shared.resumeMonitoring()
         SystemTimerBridge.shared.resumeMonitoring()
         DownloadManager.shared.resumeMonitoring()
+        FullscreenMediaDetector.shared.resumeMonitoring()
 
         // Skip weather under UI testing: prepareLocationAccess prompts for Location.
         if Defaults[.enableLockScreenWeatherWidget] && !AppRuntimeEnvironment.isUITesting {
@@ -1139,6 +1222,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         CalendarManager.shared.suspendMonitoring()
         SystemTimerBridge.shared.suspendMonitoring()
         DownloadManager.shared.suspendMonitoring()
+        FullscreenMediaDetector.shared.suspendMonitoring()
     }
 
     private func installTopMenuItemsIfNeeded() {
@@ -1152,17 +1236,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let focusMenuItem = NSMenuItem(title: String(localized: "Focus"), action: nil, keyEquivalent: "")
         focusMenuItem.identifier = NSUserInterfaceItemIdentifier("Atoll.Focus.Menu")
-        let focusSubmenu = NSMenu(title: "Focus")
+        let focusSubmenu = NSMenu(title: focusMenuItem.title)
 
         let withoutDevTools = NSMenuItem(
-            title: "Use without DevTools",
+            title: String(localized: "Use without DevTools"),
             action: #selector(selectFocusWithoutDevTools),
             keyEquivalent: ""
         )
         withoutDevTools.target = self
 
         let useDevTools = NSMenuItem(
-            title: "Use DevTools",
+            title: String(localized: "Use DevTools"),
             action: #selector(selectFocusUseDevTools),
             keyEquivalent: ""
         )
@@ -1178,17 +1262,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let accessibilityMenuItem = NSMenuItem(title: String(localized: "Accessibility"), action: nil, keyEquivalent: "")
         accessibilityMenuItem.identifier = NSUserInterfaceItemIdentifier("Atoll.Accessibility.Menu")
-        let accessibilitySubmenu = NSMenu(title: "Accessibility")
+        let accessibilitySubmenu = NSMenu(title: accessibilityMenuItem.title)
 
         let requestAccessibility = NSMenuItem(
-            title: "Request Accessibility Access",
+            title: String(localized: "Request Accessibility Access"),
             action: #selector(requestAccessibilityAccess),
             keyEquivalent: ""
         )
         requestAccessibility.target = self
 
         let openAccessibility = NSMenuItem(
-            title: "Open Accessibility Settings",
+            title: String(localized: "Open Accessibility Settings"),
             action: #selector(openAccessibilitySettings),
             keyEquivalent: ""
         )
@@ -1201,24 +1285,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let permissionsMenuItem = NSMenuItem(title: String(localized: "Permissions"), action: nil, keyEquivalent: "")
         permissionsMenuItem.identifier = NSUserInterfaceItemIdentifier("Atoll.Permissions.Menu")
-        let permissionsSubmenu = NSMenu(title: "Permissions")
+        let permissionsSubmenu = NSMenu(title: permissionsMenuItem.title)
 
         let requestFullDisk = NSMenuItem(
-            title: "Request Full Disk Access",
+            title: String(localized: "Request Full Disk Access"),
             action: #selector(requestFullDiskAccess),
             keyEquivalent: ""
         )
         requestFullDisk.target = self
 
         let openFullDisk = NSMenuItem(
-            title: "Open Full Disk Access Settings",
+            title: String(localized: "Open Full Disk Access Settings"),
             action: #selector(openFullDiskAccessSettings),
             keyEquivalent: ""
         )
         openFullDisk.target = self
 
         let openDevTools = NSMenuItem(
-            title: "Open Developer Tools Settings",
+            title: String(localized: "Open Developer Tools Settings"),
             action: #selector(openDeveloperToolsSettingsFromMenu),
             keyEquivalent: ""
         )
@@ -1233,11 +1317,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let toolsMenuItem = NSMenuItem(title: String(localized: "Tools"), action: nil, keyEquivalent: "")
         toolsMenuItem.identifier = NSUserInterfaceItemIdentifier("Atoll.Tools.Menu")
-        let toolsSubmenu = NSMenu(title: "Tools")
+        let toolsSubmenu = NSMenu(title: toolsMenuItem.title)
 
         let loggingLevelItem = NSMenuItem(title: String(localized: "Logging Level"), action: nil, keyEquivalent: "")
         loggingLevelItem.identifier = NSUserInterfaceItemIdentifier("Atoll.Tools.LoggingLevel")
-        let loggingLevelSubmenu = NSMenu(title: "Logging Level")
+        let loggingLevelSubmenu = NSMenu(title: loggingLevelItem.title)
         
         // Dispatched by tag, so the titles are safe to localize.
         let levels: [(String, LogLevel)] = [
@@ -1345,7 +1429,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func exportLogs() {
         let savePanel = NSSavePanel()
         savePanel.nameFieldStringValue = "Atoll_Logs.zip"
-        savePanel.title = "Export Logs & Crash Reports"
+        savePanel.title = String(localized: "Export Logs & Crash Reports")
         
         savePanel.begin { response in
             guard response == .OK, let url = savePanel.url else { return }
@@ -1432,6 +1516,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             guard Defaults[.enableShortcuts], Defaults[.enableScreenAssistant] else { return }
 
+            // iMac：屏幕助手没同步上游（上游删了显示模式开关），保留按「弹窗 / 面板」分发
             switch Defaults[.screenAssistantDisplayMode] {
             case .panel:
                 ScreenAssistantPanelManager.shared.toggleScreenAssistantPanel()
@@ -1482,7 +1567,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
     
+    /// Opening or closing the lid, waking with displays attached or plugging one in
+    /// sends a burst of these while macOS is still rearranging the displays. The
+    /// windows are rebuilt once, after the burst, so they are not torn down and
+    /// recreated against screens that are about to move or disappear (#327).
     @objc func screenConfigurationDidChange() {
+        screenConfigurationWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.applyScreenConfigurationChange()
+        }
+        screenConfigurationWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
+    }
+
+    private func applyScreenConfigurationChange() {
+        screenConfigurationWorkItem = nil
         let currentScreens = NSScreen.screens
 
         let screensChanged =
@@ -1494,10 +1593,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         previousScreens = currentScreens
         
         if screensChanged {
-            DispatchQueue.main.async { [weak self] in
-                self?.cleanupWindows()
-                self?.adjustWindowPosition()
-            }
+            cleanupWindows()
+            adjustWindowPosition()
         }
     }
     
@@ -1536,22 +1633,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         } else {
-            let selectedScreen: NSScreen
-
-            if let preferredScreen = NSScreen.screens.first(where: {
-                $0.localizedName == coordinator.preferredScreen
-            }) {
-                coordinator.selectedScreen = coordinator.preferredScreen
-                selectedScreen = preferredScreen
-            } else if Defaults[.automaticallySwitchDisplay], let mainScreen = NSScreen.main {
-                coordinator.selectedScreen = mainScreen.localizedName
-                selectedScreen = mainScreen
-            } else {
-                if let window = window {
-                    window.alphaValue = 0
-                }
+            guard let selectedScreen = NSScreen.notchHostScreen(
+                preferred: coordinator.preferredNSScreen(),
+                automaticallySwitch: Defaults[.automaticallySwitchDisplay]
+            ) else {
                 return
             }
+            coordinator.selectedScreen = selectedScreen.localizedName
             
             vm.screen = selectedScreen.localizedName
             vm.notchSize = getClosedNotchSize(screen: selectedScreen.localizedName)

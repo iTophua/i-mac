@@ -33,3 +33,6 @@ reference/
 *.local.xcconfig
 .certs/
 dist/
+# 本地工具的索引与记忆，不入库
+.codegraph/
+.workbuddy/

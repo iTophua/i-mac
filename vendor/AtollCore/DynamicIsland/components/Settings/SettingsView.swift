@@ -189,6 +189,27 @@ final class SettingsHighlightCoordinator: ObservableObject {
     @Published private(set) var activeHighlightID: String?
 
     private var clearWorkItem: DispatchWorkItem?
+    private var highlightCancellable: AnyCancellable?
+
+    /// iMac：外部请求把某一行滚到视野中央并高亮（object = "<页 id>|<行标题>"，页 id 是
+    /// SettingsTab 的原始值，行标题与 `.settingsHighlight` 用的一致）。搜索建议在内部走
+    /// `focus(on:)`；深链与自测走这条通知
+    static let highlightRequestNotification = Notification.Name("iMac.highlightSettingsRow")
+
+    init() {
+        highlightCancellable = NotificationCenter.default.publisher(for: Self.highlightRequestNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                guard let self,
+                      let text = note.object as? String,
+                      let separator = text.firstIndex(of: "|"),
+                      let tab = SettingsTab(rawValue: String(text[..<separator])) else { return }
+                let title = String(text[text.index(after: separator)...])
+                let id = tab.highlightID(for: title)
+                self.pendingScrollRequest = ScrollRequest(id: id, tab: tab)
+                self.activateHighlight(id: id)
+            }
+    }
 
     fileprivate func focus(on entry: SettingsSearchEntry) {
         guard let highlightID = entry.highlightID else { return }
@@ -371,6 +392,13 @@ struct SettingsView: View {
         }
         .background(Color(NSColor.windowBackgroundColor))
         .formStyle(.grouped)
+        // 嵌入模式同样响应外部选页请求（iMac.selectSettingsTab，object = SettingsTab 的
+        // 原始值）——原来只有自带侧栏的那个布局接了这条通知
+        .onReceive(NotificationCenter.default.publisher(for: ExternalTabRequest.notification)) { note in
+            if let raw = note.object as? String, let tab = SettingsTab(rawValue: raw) {
+                selectedTab = tab
+            }
+        }
     }
 
     private func subpageRow(_ tab: SettingsTab, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -820,6 +848,11 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .general, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.general.highlightID(for: "Close gesture")),
             SettingsSearchEntry(tab: .general, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.general.highlightID(for: "Reverse swipe gestures")),
             SettingsSearchEntry(tab: .general, title: "Reverse scroll gestures", keywords: ["reverse", "scroll", "open", "close"], highlightID: SettingsTab.general.highlightID(for: "Reverse scroll gestures")),
+            SettingsSearchEntry(tab: .general, title: "Swipe between tabs", keywords: ["swipe", "tabs", "trackpad", "gesture", "滑动", "页签切换"], highlightID: SettingsTab.general.highlightID(for: "Swipe between tabs")),
+            SettingsSearchEntry(tab: .general, title: "Arrow key seek", keywords: ["arrow", "keyboard", "key", "seek", "scrub", "rewind", "方向键", "快进"], highlightID: SettingsTab.general.highlightID(for: "Arrow key seek")),
+            SettingsSearchEntry(tab: .general, title: "Notch animation speed", keywords: ["animation", "speed", "notch", "动画", "速度"], highlightID: SettingsTab.general.highlightID(for: "Notch animation speed")),
+            SettingsSearchEntry(tab: .general, title: "Island top margin", keywords: ["dynamic island", "pill", "gap", "offset", "menu bar", "external display", "顶边距", "外接屏"], highlightID: SettingsTab.general.highlightID(for: "Island top margin")),
+            SettingsSearchEntry(tab: .general, title: "Open the full notch when hovered", keywords: ["hide", "hover", "external", "non-notch", "open directly", "expand", "悬停", "直接展开"], highlightID: SettingsTab.general.highlightID(for: "Open the full notch when hovered")),
             SettingsSearchEntry(tab: .general, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.general.highlightID(for: "Extend hover area")),
             SettingsSearchEntry(tab: .general, title: "Enable haptics", keywords: ["haptic", "feedback"], highlightID: SettingsTab.general.highlightID(for: "Enable haptics")),
             SettingsSearchEntry(tab: .liveActivities, title: "Show Focus as brief toast", keywords: ["focus", "brief", "toast"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus as brief toast")),
@@ -917,6 +950,8 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
             SettingsSearchEntry(tab: .media, title: "Show lyrics", keywords: ["lyrics", "song text", "side panel", "calendar", "inline"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
             SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Lyric highlight")),
+            SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing", "逐字", "歌词"], highlightID: SettingsTab.media.highlightID(for: "Word-by-word timing")),
+            SettingsSearchEntry(tab: .media, title: "Lyrics cache", keywords: ["lyrics", "cache", "disk", "storage", "offline", "clear", "歌词", "缓存"], highlightID: SettingsTab.media.highlightID(for: "Lyrics cache")),
             SettingsSearchEntry(tab: .media, title: "Keep lyrics under the closed notch", keywords: ["lyrics", "pin", "pinned", "closed notch", "always show"], highlightID: SettingsTab.media.highlightID(for: "Keep lyrics under the closed notch")),
             SettingsSearchEntry(tab: .media, title: "Pinned lyric context", keywords: ["pinned lyrics", "lyric context", "lyrics lines", "closed notch", "lyrics height"], highlightID: SettingsTab.media.highlightID(for: "Pinned lyric context")),
             SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
@@ -929,6 +964,9 @@ struct SettingsView: View {
 
             // Calendar
             SettingsSearchEntry(tab: .calendar, title: "Show calendar", keywords: ["calendar", "events"], highlightID: SettingsTab.calendar.highlightID(for: "Show calendar")),
+            SettingsSearchEntry(tab: .calendar, title: "Show beside music player", keywords: ["calendar", "music", "hide", "home", "日历", "播放器"], highlightID: SettingsTab.calendar.highlightID(for: "Show beside music player")),
+            SettingsSearchEntry(tab: .calendar, title: "Show date picker", keywords: ["calendar", "minimal", "month", "week", "日期选择", "月", "周"], highlightID: SettingsTab.calendar.highlightID(for: "Show date picker")),
+            SettingsSearchEntry(tab: .calendar, title: "Calendar view", keywords: ["calendar", "view", "3-day", "week", "month", "日历", "视图", "三天", "周视图", "月视图"], highlightID: SettingsTab.calendar.highlightID(for: "Calendar view")),
             SettingsSearchEntry(tab: .calendar, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.calendar.highlightID(for: "Enable reminder live activity")),
             SettingsSearchEntry(tab: .calendar, title: "Countdown style", keywords: ["reminder countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Countdown style")),
             SettingsSearchEntry(tab: .calendar, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.calendar.highlightID(for: "Show lock screen reminder")),
@@ -975,6 +1013,9 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .shelf, title: "Open shelf tab by default if items added", keywords: ["auto open", "shelf tab"], highlightID: SettingsTab.shelf.highlightID(for: "Open shelf tab by default if items added")),
             SettingsSearchEntry(tab: .shelf, title: "Expanded drag detection area", keywords: ["shelf", "drag"], highlightID: SettingsTab.shelf.highlightID(for: "Expanded drag detection area")),
             SettingsSearchEntry(tab: .shelf, title: "Copy items on drag", keywords: ["shelf", "drag", "copy"], highlightID: SettingsTab.shelf.highlightID(for: "Copy items on drag")),
+            SettingsSearchEntry(tab: .shelf, title: "Allow moving files when dragging out", keywords: ["shelf", "drag", "move", "files", "拖出", "移动"], highlightID: SettingsTab.shelf.highlightID(for: "Allow moving files when dragging out")),
+            SettingsSearchEntry(tab: .shelf, title: "Enable File Conversion", keywords: ["shelf", "convert", "format", "image", "video", "audio", "转换", "格式"], highlightID: SettingsTab.shelf.highlightID(for: "Enable File Conversion")),
+            SettingsSearchEntry(tab: .shelf, title: "Replace the Original Item", keywords: ["shelf", "convert", "replace", "original", "替换", "原文件"], highlightID: SettingsTab.shelf.highlightID(for: "Replace the Original Item")),
             SettingsSearchEntry(tab: .shelf, title: "Remove from shelf after dragging", keywords: ["shelf", "drag", "remove"], highlightID: SettingsTab.shelf.highlightID(for: "Remove from shelf after dragging")),
             SettingsSearchEntry(tab: .shelf, title: "Quick Share Service", keywords: ["shelf", "share", "airdrop", "localsend"], highlightID: SettingsTab.shelf.highlightID(for: "Quick Share Service")),
             SettingsSearchEntry(tab: .shelf, title: "LocalSend Device Picker Style", keywords: ["localsend", "glass", "picker", "material"], highlightID: SettingsTab.shelf.highlightID(for: "Device Picker Style")),
@@ -984,6 +1025,8 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .appearance, title: "Settings icon in notch", keywords: ["settings button", "toolbar"], highlightID: SettingsTab.appearance.highlightID(for: "Settings icon in notch")),
             SettingsSearchEntry(tab: .appearance, title: "Enable window shadow", keywords: ["shadow", "appearance"], highlightID: SettingsTab.appearance.highlightID(for: "Enable window shadow")),
             SettingsSearchEntry(tab: .appearance, title: "Corner radius scaling", keywords: ["corner radius", "shape"], highlightID: SettingsTab.appearance.highlightID(for: "Corner radius scaling")),
+            SettingsSearchEntry(tab: .appearance, title: "Tab bar position", keywords: ["tabs", "tab bar", "rail", "left", "leading", "sidebar", "标签栏", "左侧"], highlightID: SettingsTab.appearance.highlightID(for: "Tab bar position")),
+            SettingsSearchEntry(tab: .appearance, title: "Switch tabs on hover", keywords: ["tabs", "hover", "switch", "悬停", "切换"], highlightID: SettingsTab.appearance.highlightID(for: "Switch tabs on hover")),
             SettingsSearchEntry(tab: .appearance, title: "Use simpler close animation", keywords: ["close animation", "notch"], highlightID: SettingsTab.appearance.highlightID(for: "Use simpler close animation")),
             SettingsSearchEntry(tab: .appearance, title: "Notch Width", keywords: ["expanded notch", "width", "resize"], highlightID: SettingsTab.appearance.highlightID(for: "Expanded notch width")),
             SettingsSearchEntry(tab: .appearance, title: "Enable colored spectrograms", keywords: ["spectrogram", "audio"], highlightID: SettingsTab.appearance.highlightID(for: "Enable colored spectrograms")),
@@ -1019,6 +1062,9 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .lockScreen, title: "Layout", keywords: ["inline", "circular", "weather layout"], highlightID: SettingsTab.lockScreen.highlightID(for: "Layout")),
             SettingsSearchEntry(tab: .lockScreen, title: "Weather data provider", keywords: ["wttr", "open meteo"], highlightID: SettingsTab.lockScreen.highlightID(for: "Weather data provider")),
             SettingsSearchEntry(tab: .lockScreen, title: "Temperature unit", keywords: ["celsius", "fahrenheit"], highlightID: SettingsTab.lockScreen.highlightID(for: "Temperature unit")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Hide widgets during screen saver", keywords: ["screensaver", "screen saver", "immersive", "屏保", "屏幕保护"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide widgets during screen saver")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Open player with large album art", keywords: ["expanded", "large album art", "artwork", "播放器", "大封面"], highlightID: SettingsTab.lockScreen.highlightID(for: "Open player with large album art")),
+            SettingsSearchEntry(tab: .lockScreen, title: "Use a custom location", keywords: ["city", "location", "weather", "自定义", "城市", "天气"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use a custom location")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show location label", keywords: ["location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show location label")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show charging status", keywords: ["charging", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging status")),
             SettingsSearchEntry(tab: .lockScreen, title: "Show charging percentage", keywords: ["charging percentage"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging percentage")),
@@ -1054,6 +1100,8 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .timer, title: "Timer tint", keywords: ["timer colour", "preset"], highlightID: SettingsTab.timer.highlightID(for: "Timer tint")),
             SettingsSearchEntry(tab: .timer, title: "Solid colour", keywords: ["timer colour", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Solid colour")),
             SettingsSearchEntry(tab: .timer, title: "Progress style", keywords: ["progress", "bar", "ring"], highlightID: SettingsTab.timer.highlightID(for: "Progress style")),
+            SettingsSearchEntry(tab: .timer, title: "Ring duration", keywords: ["timer", "alert", "ring", "duration", "sound", "计时", "响铃", "时长"], highlightID: SettingsTab.timer.highlightID(for: "Timer alerts")),
+            SettingsSearchEntry(tab: .timer, title: "Remind again after", keywords: ["timer", "alert", "repeat", "interval", "remind", "计时", "重复", "提醒间隔"], highlightID: SettingsTab.timer.highlightID(for: "Timer alerts")),
             SettingsSearchEntry(tab: .timer, title: "Accent colour", keywords: ["accent", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Accent colour")),
             SettingsSearchEntry(tab: .timer, title: "Show pause/stop controls in the notch", keywords: ["timer", "pause", "stop", "controls", "inline"], highlightID: SettingsTab.timer.highlightID(for: "Show pause/stop controls in the notch")),
 
@@ -1192,6 +1240,9 @@ struct AtollGeneralSettings: View {
     @Default(.reverseSwipeGestures) var reverseSwipeGestures
     @Default(.reverseScrollGestures) var reverseScrollGestures
     @Default(.externalDisplayStyle) var externalDisplayStyle
+    @Default(.notchAnimationSpeed) var notchAnimationSpeed
+    @Default(.dynamicIslandTopMargin) var dynamicIslandTopMargin
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Default(.hideNonNotchUntilHover) var hideNonNotchUntilHover
     @Default(.keepAwakeEnabled) var keepAwakeEnabled
     @Default(.keepAwakeAlsoDisplay) var keepAwakeAlsoDisplay
@@ -1444,6 +1495,15 @@ struct AtollGeneralSettings: View {
                     .settingsHighlight(id: highlightID("Reverse swipe gestures"))
                 }
 
+                Defaults.Toggle(key: .swipeBetweenTabs) {
+                    Text("Swipe between tabs")
+                }
+                .settingsHighlight(id: highlightID("Swipe between tabs"))
+
+                Text("Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Defaults.Toggle(key: .closeGestureEnabled) {
                     Text("Close gesture")
                 }
@@ -1462,6 +1522,17 @@ struct AtollGeneralSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Reverse scroll gestures"))
             }
+
+            // 放在手势块之外：方向键是键盘快捷键而不是手势，NotchSeekKeyMonitor 不看
+            // `enableGestures`——放进手势块里会在功能照常工作时把开关藏起来
+            Defaults.Toggle(key: .arrowKeySeekEnabled) {
+                Text("Seek with arrow keys while the notch is open")
+            }
+            .settingsHighlight(id: highlightID("Arrow key seek"))
+
+            Text("Left and right seek by 10 seconds while the notch is open on the home view and Atoll has keyboard focus. Arrow keys typed into other apps or text fields are never used for seeking.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } header: {
             HStack {
                 Text("Gesture control")
@@ -1491,6 +1562,20 @@ struct AtollGeneralSettings: View {
             }
             .settingsHighlight(id: highlightID("Open notch on hover"))
             Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
+            Slider(value: $notchAnimationSpeed, in: 1...2, step: 0.1) {
+                HStack {
+                    Text("Notch animation speed")
+                    Spacer()
+                    Text("\(notchAnimationSpeed, specifier: "%.1f")×")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .settingsHighlight(id: highlightID("Notch animation speed"))
+            if reduceMotion {
+                Text("Animation speed applies when Reduce Motion is off.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if openNotchOnHover {
                 Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
                     HStack {
@@ -1517,6 +1602,20 @@ struct AtollGeneralSettings: View {
             Text(externalDisplayStyle.description)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if externalDisplayStyle == .dynamicIsland {
+                Slider(value: $dynamicIslandTopMargin, in: 0...12, step: 1) {
+                    HStack {
+                        Text("Island top margin")
+                        Spacer()
+                        Text("\(Int(dynamicIslandTopMargin)) pt")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: dynamicIslandTopMargin) {
+                    NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+                }
+                .settingsHighlight(id: highlightID("Island top margin"))
+            }
             Defaults.Toggle(key: .hideNonNotchUntilHover) {
                 Text("Hide until hovered on non-notch displays")
             }
@@ -1524,6 +1623,15 @@ struct AtollGeneralSettings: View {
             Text("When enabled, the notch slides up and hides on external (non-notch) displays until you hover over it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if hideNonNotchUntilHover && openNotchOnHover {
+                Defaults.Toggle(key: .openFullNotchFromHidden) {
+                    Text("Open the full notch when hovered")
+                }
+                .settingsHighlight(id: highlightID("Open the full notch when hovered"))
+                Text("Skips revealing the closed notch first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text("Notch behavior")
         }
@@ -3085,6 +3193,8 @@ struct Media: View {
     @Default(.enableLyrics) private var enableLyrics
     @Default(.lyricHighlightStyle) private var lyricHighlightStyle
     @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
+    @Default(.lyricsCacheLimitMB) private var lyricsCacheLimitMB
+    @State private var lyricsCacheUsage: Int64?
     @Default(.pinnedLyricContext) private var pinnedLyricContext
     @Default(.lyricsPanelWidth) private var lyricsPanelWidth
     @Default(.lyricsPanelOffset) private var lyricsPanelOffset
@@ -3308,6 +3418,71 @@ struct Media: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .settingsHighlight(id: highlightID("Lyric highlight"))
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Defaults.Toggle(key: .preferWordTimedLyrics) {
+                            Text("Word-by-word timing")
+                        }
+
+                        Text("When LRCLIB only times each line, also asks NetEase Cloud Music for lyrics timed word by word, so the Sweep highlight follows the singing. While this is on, the title and artist of those tracks are sent to NetEase. NetEase is always asked when LRCLIB has no lyrics.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .settingsHighlight(id: highlightID("Word-by-word timing"))
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Stepper(value: $lyricsCacheLimitMB, in: 0...2_000, step: 10) {
+                            HStack {
+                                Text("Lyrics cache")
+                                Spacer()
+                                Text(lyricsCacheLimitMB == 0 ? String(localized: "Off") : "\(lyricsCacheLimitMB) MB")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+
+                        HStack {
+                            Text(lyricsCacheUsage.map {
+                                String(localized: "In use: \(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file))")
+                            } ?? " ")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Clear") {
+                                Task {
+                                    await LyricsDiskCache.shared.removeAll()
+                                    lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                                }
+                            }
+                            .disabled((lyricsCacheUsage ?? 0) == 0)
+                        }
+                        .task(id: lyricsCacheLimitMB) {
+                            // Read after the limit settles, so a lowered limit
+                            // shows what is left once the oldest lyrics are gone.
+                            try? await Task.sleep(for: .milliseconds(300))
+                            lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                        }
+                        // Lyrics stored or trimmed while the pane is open change
+                        // the space in use, and whether there is anything to clear.
+                        .onReceive(
+                            NotificationCenter.default
+                                .publisher(for: LyricsDiskCache.didChangeNotification)
+                                .receive(on: RunLoop.main)
+                        ) { _ in
+                            Task {
+                                lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                            }
+                        }
+
+                        Text("Keeps the lyrics of tracks already played on this Mac, so they show at once the next time, after a relaunch too, without being looked up again. When the cache is full, the lyrics used longest ago make room. Set to Off to keep none.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .settingsHighlight(id: highlightID("Lyrics cache"))
                 }
 
                 if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
@@ -3565,6 +3740,10 @@ struct Media: View {
 struct CalendarSettings: View {
     @ObservedObject private var calendarManager = CalendarManager.shared
     @Default(.showCalendar) var showCalendar: Bool
+    @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
+    @Default(.calendarViewMode) var calendarViewMode: CalendarViewMode
+    @Default(.showCalendarDatePicker) private var showCalendarDatePicker
+    @Default(.enableLyrics) private var enableLyrics
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
     @Default(.reminderPresentationStyle) var reminderPresentationStyle
     @Default(.reminderLeadTime) var reminderLeadTime
@@ -3663,6 +3842,48 @@ struct CalendarSettings: View {
                     Text("Show calendar")
                 }
                 .settingsHighlight(id: highlightID("Show calendar"))
+                Defaults.Toggle(key: .showCalendarBesideMusicPlayer) {
+                    Text("Show beside music player")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show beside music player"))
+                Text("Turn this off to give the music player the whole Home tab. The calendar still appears there when the player is hidden.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if enableLyrics && showCalendarBesideMusicPlayer {
+                    Text("Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Defaults.Toggle(key: .showCalendarDatePicker) {
+                    Text("Show date picker")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show date picker"))
+                Text("When the calendar has the Home tab to itself, turn this off to show only the day's events.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Calendar view", selection: $calendarViewMode) {
+                        ForEach(CalendarViewMode.allCases) { viewMode in
+                            Text(viewMode.displayName).tag(viewMode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!showCalendar || !showCalendarDatePicker)
+
+                    Text(calendarViewMode.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .settingsHighlight(id: highlightID("Calendar view"))
 
                 Section(header: Text("Event List")) {
                     Toggle("Hide completed reminders", isOn: $hideCompletedReminders)
@@ -4295,6 +4516,7 @@ private final class SettingsLoopingPlayerController {
 
 struct Shelf: View {
     @Default(.quickShareProvider) var quickShareProvider
+    @Default(.enableShelfConversion) var enableShelfConversion
     @Default(.expandedDragDetection) var expandedDragDetection
     @Default(.copyOnDrag) var copyOnDrag
     @Default(.autoRemoveShelfItems) var autoRemoveShelfItems
@@ -4378,6 +4600,11 @@ struct Shelf: View {
                 }
                 .settingsHighlight(id: highlightID("Copy items on drag"))
 
+                Defaults.Toggle(key: .allowMoveOnDrag) {
+                    Text("Allow moving files when dragging out")
+                }
+                .settingsHighlight(id: highlightID("Allow moving files when dragging out"))
+
                 Defaults.Toggle(key: .autoRemoveShelfItems) {
                     Text("Remove from shelf after dragging")
                 }
@@ -4427,6 +4654,26 @@ struct Shelf: View {
             
             if quickShareProvider == "LocalSend" {
                 LocalSendSettingsSection(highlightID: highlightID)
+            }
+
+            Section {
+                Defaults.Toggle(key: .enableShelfConversion) {
+                    Text("Enable File Conversion")
+                }
+                .settingsHighlight(id: highlightID("Enable File Conversion"))
+
+                if enableShelfConversion {
+                    Defaults.Toggle(key: .shelfConversionReplacesOriginalItem) {
+                        Text("Replace the Original Item")
+                    }
+                    .settingsHighlight(id: highlightID("Replace the Original Item"))
+                }
+            } header: {
+                Text("Convert")
+            } footer: {
+                Text("Adds a \"Convert To\" menu when you right-click a file on the shelf, offering only the formats that file can actually become. The file on disk is never modified or deleted.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .accentColor(.effectiveAccent)
@@ -4761,6 +5008,7 @@ struct Appearance: View {
     @Default(.enableLockScreenMediaWidget) private var enableLockScreenMediaWidget
     @Default(.enableLockScreenTimerWidget) private var enableLockScreenTimerWidget
     @Default(.externalDisplayStyle) private var externalDisplayStyle
+    @Default(.tabBarPosition) private var tabBarPosition
     @State private var selectedListVisualizer: CustomVisualizer? = nil
 
     @State private var isIconImporterPresented = false
@@ -4844,6 +5092,32 @@ struct Appearance: View {
                 .settingsHighlight(id: highlightID("Use simpler close animation"))
             } header: {
                 Text("General")
+            }
+
+            Section {
+                Picker("Position", selection: $tabBarPosition) {
+                    ForEach(TabBarPosition.allCases, id: \.self) { position in
+                        Text(position.displayName).tag(position)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Tab bar position"))
+                Text(tabBarPosition.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Defaults.Toggle(key: .tabSwitchOnHover) {
+                    Text("Switch tabs on hover")
+                }
+                .settingsHighlight(id: highlightID("Switch tabs on hover"))
+                Text("Resting the pointer on a tab selects it, without a click.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Tab bar")
+            }
+            .onChange(of: tabBarPosition) { _, _ in
+                // 左侧栏与顶栏需要的宽度不同
+                enforceMinimumNotchWidth()
             }
 
             // Show display style picker only on non-notch Macs (main screen has no physical notch)
@@ -5500,6 +5774,57 @@ struct Appearance: View {
     }
 }
 
+private struct LockScreenWeatherCustomLocationField: View {
+    @Default(.lockScreenWeatherCustomLocationName) private var savedName
+    @State private var query = ""
+    @State private var isSearching = false
+    @State private var didFail = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField("City", text: $query, prompt: Text(savedName.isEmpty ? String(localized: "City") : savedName))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(search)
+                Button("Set", action: search)
+                    .disabled(isSearching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            Text(statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var statusText: String {
+        if isSearching {
+            return String(localized: "Searching…")
+        }
+        if didFail {
+            return String(localized: "No city found with that name.")
+        }
+        if savedName.isEmpty {
+            return String(localized: "Weather uses this city instead of Location Services.")
+        }
+        return String(localized: "Showing weather for \(savedName).")
+    }
+
+    private func search() {
+        let text = query
+        guard !isSearching, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        isSearching = true
+        didFail = false
+        Task { @MainActor in
+            let location = await LockScreenWeatherManager.shared.setCustomLocation(named: text)
+            isSearching = false
+            didFail = location == nil
+            if location != nil {
+                query = ""
+            }
+        }
+    }
+}
+
 struct LockScreenSettings: View {
     @Default(.lockScreenLiveActivityIconStyle) private var lockScreenLiveActivityIconStyle
     @Default(.siriResponsivenessMode) private var siriResponsivenessMode
@@ -5521,6 +5846,7 @@ struct LockScreenSettings: View {
     @Default(.enableLockScreenFocusWidget) private var enableLockScreenFocusWidget
     @Default(.lockScreenWeatherWidgetStyle) private var lockScreenWeatherWidgetStyle
     @Default(.lockScreenWeatherProviderSource) private var lockScreenWeatherProviderSource
+    @Default(.lockScreenWeatherUsesCustomLocation) private var lockScreenWeatherUsesCustomLocation
     @Default(.lockScreenWeatherTemperatureUnit) private var lockScreenWeatherTemperatureUnit
     @Default(.lockScreenBatteryShowsCharging) private var lockScreenWeatherShowsCharging
     @Default(.lockScreenBatteryShowsBatteryGauge) private var lockScreenWeatherShowsBatteryGauge
@@ -5817,6 +6143,19 @@ struct LockScreenSettings: View {
                         .opacity(enableLockScreenMediaWidget ? 1 : 0.5)
                         .settingsHighlight(id: highlightID("Enable media panel blur"))
                 }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Defaults.Toggle(key: .lockScreenMusicOpensExpanded) {
+                            Text("Open player with large album art")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Open player with large album art"))
+                        Text("Shows the expanded player as soon as the Mac locks, without changing the wallpaper. Click the album art to switch size.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                 VStack(alignment: .leading, spacing: 4) {
                     Defaults.Toggle(key: .lockScreenMusicFullscreenArtworkEnabled) {
                         Text("Fullscreen artwork on right-click")
@@ -5940,6 +6279,11 @@ struct LockScreenSettings: View {
                     .pickerStyle(.segmented)
                     .settingsHighlight(id: highlightID("Layout"))
 
+                    Defaults.Toggle(key: .lockScreenHideWidgetsDuringScreenSaver) {
+                        Text("Hide widgets during screen saver")
+                    }
+                    .settingsHighlight(id: highlightID("Hide widgets during screen saver"))
+
                     Picker("Weather data provider", selection: $lockScreenWeatherProviderSource) {
                         ForEach(LockScreenWeatherProviderSource.allCases) { source in
                             Text(source.displayName).tag(source)
@@ -5947,6 +6291,15 @@ struct LockScreenSettings: View {
                     }
                     .pickerStyle(.segmented)
                     .settingsHighlight(id: highlightID("Weather data provider"))
+
+                        Defaults.Toggle(key: .lockScreenWeatherUsesCustomLocation) {
+                            Text("Use a custom location")
+                        }
+                        .settingsHighlight(id: highlightID("Use a custom location"))
+
+                        if lockScreenWeatherUsesCustomLocation {
+                            LockScreenWeatherCustomLocationField()
+                        }
 
                     Picker("Temperature unit", selection: $lockScreenWeatherTemperatureUnit) {
                         ForEach(LockScreenWeatherTemperatureUnit.allCases) { unit in
@@ -7216,6 +7569,8 @@ private struct LockScreenIconStyleCard: View {
 }
 
 struct TimerSettings: View {
+    @Default(.timerAlertDurationSeconds) private var alertDurationSeconds
+    @Default(.timerAlertRepeatIntervalMinutes) private var alertRepeatIntervalMinutes
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
     @Default(.enableTimerFeature) var enableTimerFeature
     @Default(.timerPresets) private var timerPresets
@@ -7323,6 +7678,7 @@ struct TimerSettings: View {
             appearanceSection
             timerPresetsSection
             timerSoundSection
+            timerAlertSection
         }
     }
 
@@ -7553,6 +7909,70 @@ struct TimerSettings: View {
         } footer: {
             Text("Select a custom sound to play when a timer ends. Supported formats include MP3, M4A, WAV, and AIFF.")
         }
+    }
+
+    /// Bounds the saved ring duration before showing its minute and second components.
+    private var duration: Int {
+        min(3600, max(1, alertDurationSeconds))
+    }
+
+    /// Edits ring minutes while preserving the saved seconds component.
+    private var minutesBinding: Binding<Int> {
+        Binding(
+            get: { duration / 60 },
+            set: { alertDurationSeconds = min(3600, max(1, $0 * 60 + duration % 60)) }
+        )
+    }
+
+    /// Edits ring seconds while preserving the saved minutes component.
+    private var secondsBinding: Binding<Int> {
+        Binding(
+            get: { duration % 60 },
+            set: { alertDurationSeconds = min(3600, max(1, duration / 60 * 60 + $0)) }
+        )
+    }
+
+    /// Bounds and edits the silent interval in whole minutes.
+    private var intervalBinding: Binding<Int> {
+        Binding(
+            get: { min(1440, max(1, alertRepeatIntervalMinutes)) },
+            set: { alertRepeatIntervalMinutes = min(1440, max(1, $0)) }
+        )
+    }
+
+    /// Excludes a zero-length ring and values beyond one hour.
+    private var secondsRange: ClosedRange<Int> {
+        if duration / 60 == 60 { return 0...0 }
+        return duration / 60 == 0 ? 1...59 : 0...59
+    }
+
+    /// Presents ring duration and repeat interval using existing timer controls.
+    private var timerAlertSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Ring duration")
+                HStack(spacing: 16) {
+                    TimerPresetComponentControl(title: String(localized: "Minutes"), value: minutesBinding, range: 0...60)
+                    TimerPresetComponentControl(title: String(localized: "Seconds"), value: secondsBinding, range: secondsRange)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.vertical, 4)
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Remind again after")
+                HStack {
+                    TimerPresetComponentControl(title: String(localized: "Minutes"), value: intervalBinding, range: 1...1440)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("Timer alerts")
+        } footer: {
+            Text("When an Atoll timer ends, it rings for the selected duration, then stays silent for the selected interval. This repeats until you stop the timer. Changes also apply to an active reminder.")
+        }
+        .settingsHighlight(id: highlightID("Timer alerts"))
     }
 
     private var customDurationDisplay: String {

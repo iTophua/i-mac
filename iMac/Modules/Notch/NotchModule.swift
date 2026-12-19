@@ -102,6 +102,9 @@ final class NotchModule: AppModule {
         }
         delegate.windows.removeAll()
         delegate.viewModels.removeAll()
+        // 常驻的主视图模型不随窗口释放：先走一次 close()，把 open 时起的本地
+        // 方向键监护停掉（否则模块关闭后它还留着，iMac 自己窗口里的方向键会被吞）
+        delegate.vm.close()
         if let window = delegate.window {
             delegate.vm.onViewTeardown?()
             delegate.vm.onViewTeardown = nil
@@ -129,4 +132,37 @@ final class NotchModule: AppModule {
     @objc private func toggleFromMenu() {
         toggleExpansion()
     }
+
+    #if DEBUG
+    /// 自测：展开灵动岛并切到指定页签（home / shelf / timer / notes / llmUsage，按用户
+    /// 当前可用的页签来——功能没开的页签切过去是一片空白）。每块屏各有一套视图模型，
+    /// 一起切；配合按窗口 ID 截图核对各页渲染。收起用 debugClose()。入口见 DebugCommandBridge
+    func debugOpenTab(named raw: String) {
+        guard let destination = NotchOpenDestination(rawValue: raw),
+              let delegate = NSApp.delegate as? AppDelegate else { return }
+        let available = DynamicIslandViewCoordinator.shared.availableStandardTabs
+        let tab: NotchViews
+        switch destination.resolved(available: available) {
+        case .home: tab = .home
+        case .shelf: tab = .shelf
+        case .timer: tab = .timer
+        case .llmUsage: tab = .llmUsage
+        case .notes: tab = .notes
+        case .automatic, .lastUsed, nil: return
+        }
+        for viewModel in delegate.viewModels.values {
+            viewModel.open(target: tab)
+        }
+        delegate.vm.open(target: tab)
+    }
+
+    /// 自测：收起所有屏上的灵动岛
+    func debugClose() {
+        guard let delegate = NSApp.delegate as? AppDelegate else { return }
+        for viewModel in delegate.viewModels.values {
+            viewModel.close()
+        }
+        delegate.vm.close()
+    }
+    #endif
 }
