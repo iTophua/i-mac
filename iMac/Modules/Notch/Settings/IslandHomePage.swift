@@ -23,9 +23,8 @@ struct IslandHomePage: View {
     @Default(.enableHaptics) private var enableHaptics
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
     @Default(.islandResidentIconsEnabled) private var residentIconsEnabled
-    @Default(.islandWingLyrics) private var wingLyrics
-    @Default(.islandWingLyricSide) private var lyricSideRaw
-    @Default(.enableLyrics) private var enableLyrics
+    // 绑的是带连带动作的 Binding，视图自己也要观察它，重置后开关才跟着复位
+    @Default(.islandKeepExpanded) private var keepExpanded
     @Default(.islandFrontAppLink) private var frontAppLink
 
     @State private var previewExpanded = false
@@ -51,7 +50,6 @@ struct IslandHomePage: View {
             expansionSection
             feedbackSection
             residentSection
-            lyricSection
             frontAppSection
             widgetSection
         }
@@ -138,7 +136,7 @@ struct IslandHomePage: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -259,13 +257,6 @@ struct IslandHomePage: View {
         }
     }
 
-    private var lyricSection: some View {
-        IslandSection("歌词翅膀", icon: "music.quarternote.3", reset: IslandReset([.init(.islandWingLyrics), .init(.islandWingLyricSide)])) {
-            IslandToggleRow(title: "播放时显示当前歌词", info: "放着带逐字歌词的歌时，翅膀一句一句换", isOn: $wingLyrics, enabled: enableLyrics)
-            IslandPopupRow(title: "歌词位置", selection: $lyricSideRaw, options: IslandWingLyricSide.allCases.map(\.rawValue), titles: { IslandWingLyricSide(rawValue: $0)?.title ?? $0 }, enabled: wingLyrics && enableLyrics)
-        }
-    }
-
     private var frontAppSection: some View {
         IslandSection("实时交互", icon: "cursorarrow.motionlines", reset: IslandReset([.init(.islandFrontAppLink)])) {
             IslandToggleRow(title: "前台应用联动", info: "左侧翅膀换成前台应用的名字和图标，换了应用跟着换；iMac 自己在前台时退回选的图标", isOn: $frontAppLink, enabled: !enableMinimalisticUI && residentIconsEnabled)
@@ -358,7 +349,7 @@ struct IslandHomePage: View {
                 .frame(width: 18, height: 24)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
         .help(help)
         .accessibilityLabel(Text(help))
     }
@@ -550,19 +541,38 @@ struct IslandWallpaper: View {
             startPoint: .top, endPoint: .bottom
         )
         .overlay {
+            // 竖着的纹理：先是几条很淡的明暗带（两头渐隐），再撒一层疏密深浅都不匀的细竖线，偶尔一道粗的
             Canvas { context, size in
-                var seed: UInt64 = 20_261_219
-                func next() -> Double {
+                // 两层各用一份种子：明暗带的条数随宽度变，细线不能跟着它重排（不然拖窗口时整幅竖线在跳）
+                var bandSeed: UInt64 = 20_261_219
+                var lineSeed: UInt64 = 19_261_220
+                func next(_ seed: inout UInt64) -> Double {
                     seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
                     return Double(seed >> 11) / Double(1 << 53)
                 }
+                var bandX: CGFloat = -30
+                while bandX < size.width {
+                    let width = 40 + next(&bandSeed) * 90
+                    let tint = next(&bandSeed) < 0.5 ? Color.white : Color.black
+                    let alpha = 0.04 + next(&bandSeed) * 0.07
+                    let band = CGRect(x: bandX, y: 0, width: width, height: size.height)
+                    context.fill(
+                        Path(band),
+                        with: .linearGradient(
+                            Gradient(colors: [tint.opacity(0), tint.opacity(alpha), tint.opacity(alpha * 0.6), tint.opacity(0)]),
+                            startPoint: CGPoint(x: band.minX, y: 0),
+                            endPoint: CGPoint(x: band.maxX, y: 0)
+                        )
+                    )
+                    bandX += width * (0.55 + next(&bandSeed) * 0.6)
+                }
                 var x: CGFloat = 0
                 while x < size.width {
-                    let thin = next() < 0.15
-                    let width: CGFloat = thin ? 1.6 : (next() < 0.5 ? 0.8 : 0.5)
-                    let alpha = thin ? 0.88 : 0.10 + next() * 0.22
+                    let roll = next(&lineSeed)
+                    let width: CGFloat = roll < 0.07 ? 1.8 + next(&lineSeed) * 1.2 : (roll < 0.3 ? 1.1 : 0.6)
+                    let alpha = roll < 0.07 ? 0.7 + next(&lineSeed) * 0.25 : 0.05 + next(&lineSeed) * next(&lineSeed) * 0.42
                     context.fill(Path(CGRect(x: x, y: 0, width: width, height: size.height)), with: .color(.black.opacity(alpha)))
-                    x += width + 2.5 + next() * 5
+                    x += width + 1.5 + next(&lineSeed) * next(&lineSeed) * 14
                 }
             }
         }
@@ -646,6 +656,84 @@ extension IslandResidentIcon {
         case .dayProgress, .weekProgress, .monthProgress, .yearProgress: true
         default: false
         }
+    }
+}
+
+/// 图标格里的一枚磁贴：黑胶囊里是图标和值（百分比几种下面一条小进度条），下面一行小字。
+/// 单独成一个视图：每枚各有一份悬停状态，停到哪枚哪枚亮边
+private struct ResidentIconTile: View {
+    let icon: IslandResidentIcon
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let content = icon.sampleContent()
+        Button(action: action) {
+            VStack(spacing: 1) {
+                VStack(spacing: 3) {
+                    HStack(spacing: 5) {
+                        if let appIcon = content.appIcon {
+                            Image(nsImage: appIcon).resizable().frame(width: 14, height: 14)
+                        } else {
+                            Image(systemName: content.symbolName)
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(content.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(content.tint)
+                    // 百分比那几种：值下面一条小进度条（和 NookX 的格子一样）
+                    if icon.showsProgressInGrid {
+                        progress(fraction: Self.percent(content.text), tint: content.tint)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(minWidth: 75)
+                .frame(maxWidth: .infinity, minHeight: 33)
+                .background(Capsule().fill(.black))
+                .overlay {
+                    Capsule().strokeBorder(Color.white.opacity(hovering ? 0.45 : 0), lineWidth: 1)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Circle()
+                            .fill(Color(islandHex: 0xDCE8F6))
+                            .overlay(Circle().strokeBorder(Color(islandHex: 0x5A9CF8), lineWidth: 2.5))
+                            .frame(width: 10, height: 10)
+                            .offset(x: 7, y: -5)
+                    }
+                }
+                Text(icon.title)
+                    .font(IslandTheme.Typography.caption)
+                    .foregroundStyle(IslandTheme.Palette.secondaryText)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandPressStyle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help("\(icon.title)\(selected ? "，再点一次取消" : "")")
+        .accessibilityLabel(Text(icon.title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func progress(fraction: Double, tint: Color) -> some View {
+        Capsule()
+            .fill(Color.white.opacity(0.22))
+            .overlay(alignment: .leading) {
+                Capsule().fill(tint).frame(width: max(2, 28 * fraction))
+            }
+            .frame(width: 28, height: 2.5)
+    }
+
+    private static func percent(_ text: String) -> Double {
+        let digits = text.prefix { $0.isNumber || $0 == "." }
+        return min(max((Double(digits) ?? 0) / 100, 0.02), 1)
     }
 }
 
@@ -746,56 +834,11 @@ private struct IslandResidentIconCard: View {
     }
 
     private func tile(_ icon: IslandResidentIcon) -> some View {
-        let selected = leadingRaw == icon.rawValue || trailingRaw == icon.rawValue
-        let content = icon.sampleContent()
-        return Button {
-            withAnimation(.smooth(duration: 0.2)) { select(icon) }
-        } label: {
-            VStack(spacing: 1) {
-                VStack(spacing: 3) {
-                    HStack(spacing: 5) {
-                        if let appIcon = content.appIcon {
-                            Image(nsImage: appIcon).resizable().frame(width: 14, height: 14)
-                        } else {
-                            Image(systemName: content.symbolName)
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        Text(content.text)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(content.tint)
-                    // 百分比那几种：值下面一条小进度条（和 NookX 的格子一样）
-                    if icon.showsProgressInGrid {
-                        progress(fraction: Self.percent(content.text), tint: content.tint)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(minWidth: 75)
-                .frame(maxWidth: .infinity, minHeight: 33)
-                .background(Capsule().fill(.black))
-                .overlay(alignment: .topTrailing) {
-                    if selected {
-                        Circle()
-                            .fill(Color(islandHex: 0xDCE8F6))
-                            .overlay(Circle().strokeBorder(Color(islandHex: 0x5A9CF8), lineWidth: 2.5))
-                            .frame(width: 10, height: 10)
-                            .offset(x: 7, y: -5)
-                    }
-                }
-                Text(icon.title)
-                    .font(IslandTheme.Typography.caption)
-                    .foregroundStyle(IslandTheme.Palette.secondaryText)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("\(icon.title)\(selected ? "，再点一次取消" : "")")
-        .accessibilityLabel(Text(icon.title))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        ResidentIconTile(
+            icon: icon,
+            selected: leadingRaw == icon.rawValue || trailingRaw == icon.rawValue,
+            action: { withAnimation(.smooth(duration: 0.2)) { select(icon) } }
+        )
     }
 
     private func select(_ icon: IslandResidentIcon) {
@@ -804,19 +847,5 @@ private struct IslandResidentIconCard: View {
         } else {
             trailingRaw = trailingRaw == icon.rawValue ? "" : icon.rawValue
         }
-    }
-
-    private func progress(fraction: Double, tint: Color) -> some View {
-        Capsule()
-            .fill(Color.white.opacity(0.22))
-            .overlay(alignment: .leading) {
-                Capsule().fill(tint).frame(width: max(2, 28 * fraction))
-            }
-            .frame(width: 28, height: 2.5)
-    }
-
-    private static func percent(_ text: String) -> Double {
-        let digits = text.prefix { $0.isNumber || $0 == "." }
-        return min(max((Double(digits) ?? 0) / 100, 0.02), 1)
     }
 }

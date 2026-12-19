@@ -44,7 +44,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case shelf
     case shortcuts
     case notes
-    // iMac：统一通知与关怀提醒（页面是 iMac 自己的 IslandRemindersSettingsView）
+    // iMac：统一通知与关怀提醒——已经换成主窗口「实时活动」页里的新式的行（IslandRealtimeSections），
+    // 这个值只留给搜索索引当归属用，没有页面
     case reminders
     case about
 
@@ -2209,7 +2210,7 @@ private struct ExternalDisplayIntegrationsSection: View {
     }
 }
 
-private struct HUDSelectionCard<Preview: View>: View {
+struct HUDSelectionCard<Preview: View>: View {
     let title: String
     let isSelected: Bool
     let action: () -> Void

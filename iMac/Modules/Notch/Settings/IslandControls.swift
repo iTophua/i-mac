@@ -16,6 +16,7 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
 
     @Namespace private var namespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering: Option?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -45,7 +46,7 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
         } label: {
             label(option)
                 .font(IslandTheme.Typography.rowStrong)
-                .foregroundStyle(isSelected ? Color.white : IslandTheme.Palette.secondaryText)
+                .foregroundStyle(isSelected ? Color.white : (hovering == option ? Color.white.opacity(0.8) : IslandTheme.Palette.secondaryText))
                 .lineLimit(1)
                 .padding(.horizontal, fillsWidth ? 0 : 15)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
@@ -59,7 +60,16 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
+        .onHover { entered in
+            // 从一格挪到相邻一格时退出的回调可能晚于进入：只有「离开的正是自己」才清掉
+            if entered {
+                hovering = option
+            } else if hovering == option {
+                hovering = nil
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -270,4 +280,41 @@ enum IslandWingSide: String, CaseIterable, Identifiable {
     var title: String { self == .leading ? "左侧" : "右侧" }
 
     var other: IslandWingSide { self == .leading ? .trailing : .leading }
+}
+
+// MARK: - 悬停与按压
+
+/// 按下去稍微一沉：整块淡一点、缩一点点。列表行、按钮、磁贴都用它（`.plain` 按下去没有任何反应）
+struct IslandPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.62 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+/// 鼠标停上来时垫一层淡淡的底：能点的行、磁贴用
+struct IslandHoverHighlightModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var active: Bool
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.white.opacity(hovering && active ? 0.06 : 0))
+            )
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+extension View {
+    func islandHoverHighlight(cornerRadius: CGFloat = 8, active: Bool = true) -> some View {
+        modifier(IslandHoverHighlightModifier(cornerRadius: cornerRadius, active: active))
+    }
 }

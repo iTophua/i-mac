@@ -288,13 +288,15 @@ struct IslandIconRow<Trailing: View>: View {
         Group {
             if let action {
                 Button(action: action) { content }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandPressStyle())
             } else {
                 content
             }
         }
         .opacity(enabled ? 1 : 0.55)
         .disabled(!enabled)
+        // 能点的行（列表里跳转用的）停上来垫一层底，看得出点得动
+        .islandHoverHighlight(active: action != nil && enabled)
         .islandRowAnchor(alwaysSeparatedBelow: true)
         .islandSearchable(title)
     }

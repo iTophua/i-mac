@@ -87,7 +87,7 @@ struct IslandQuickMenu: View {
     // 展开方式 / 多屏显示 / 全屏时隐藏：和灵动岛主窗口「主页」里的同名行共用同一组绑定（IslandSettingBindings），
     // 连带动作写在那里
 
-    /// 关怀提醒的四个开关（和主窗口「实时活动」里是同一组；间隔在那里调，时段在「关怀提醒与免打扰」里）
+    /// 关怀提醒的四个开关（和主窗口「实时活动」里是同一组；间隔、时段都在那一页调）
     private func careSetting<Value>(_ key: Defaults.Keys.Key<Value>) -> Binding<Value> {
         Binding(
             get: { Defaults[key] },
@@ -95,7 +95,7 @@ struct IslandQuickMenu: View {
         )
     }
 
-    /// 通知免打扰的手动开关（和「实时活动 › 关怀提醒与免打扰」里是同一个）
+    /// 通知免打扰的手动开关（和主窗口「实时活动 › 免打扰 › 现在开启」是同一个）
     private var doNotDisturb: Binding<Bool> {
         Binding(
             get: { Defaults[.islandDoNotDisturbManual] },

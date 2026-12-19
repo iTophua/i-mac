@@ -30,7 +30,7 @@ import Defaults
 ///   settings.close                                                       关灵动岛主窗口
 ///   settings.grow                                                        把主窗口拉到整屏高（截靠下的设置行用）
 ///   settings.scroll + name=<0…1>                                         把窗口里最高的 NSScrollView 滚到该比例处（主窗口的内容区是 SwiftUI 的滚动视图，够不着；滚动用辅助功能按滚动条的翻页区）
-///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮（页 id 写 legacy:<页签> 时走上游的高亮）
+///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮（页 id 写 detail:<id> 是新样式子页；写 legacy:<页签> 走上游的高亮）
 ///   settings.preview + name=closed|open / side=leading|trailing           主页岛预览的状态、正在编辑哪一侧
 ///   notch.snapshot + file=<png 前缀>                                         把每块屏的刘海窗口内容离屏画成图（锁屏时也能截）
 ///   settings.snapshot + file=<png>                                          把灵动岛主窗口内容离屏画成图（锁屏时也能截）
@@ -332,6 +332,11 @@ final class DebugCommandBridge {
                     IslandSettingsRouter.shared.go(to: .page(page))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                         IslandHighlight.shared.highlight(owner: page, title: rowTitle)
+                    }
+                } else if pageID.hasPrefix("detail:"), let route = IslandSettingsRouter.shared.route(named: pageID) {
+                    IslandSettingsRouter.shared.go(to: route)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        IslandHighlight.shared.highlight(owner: route.owner, title: rowTitle)
                     }
                 } else if let route = IslandSettingsRouter.shared.route(named: "legacy:" + pageID) {
                     IslandSettingsRouter.shared.go(to: route)

@@ -70,6 +70,7 @@
 		17063AAF2BE9A96A80E88AED /* CalendarAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DC90F8113E7B291CA73D86E /* CalendarAccess.swift */; };
 		171860B8B64A5E7CCC6E42A3 /* IslandWingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994406E68E916BACD79D7418 /* IslandWingViews.swift */; };
 		177D406AA93AE1E41143FA33 /* BluetoothStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6AD6AA5946D064A75887D18 /* BluetoothStore.swift */; };
+		17876520D02210500C8B7F1E /* IslandGeneralSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0503F41E4B5ED43555C5B708 /* IslandGeneralSections.swift */; };
 		17FBD21372DEAEE38D494A26 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A85037FFF7544BA0EFF0404D /* ContentView.swift */; };
 		1844447F36C1B32118198180 /* KeyboardShortcutsHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA99463F50BD8D4165D7658E /* KeyboardShortcutsHelper.swift */; };
 		188003CD8B5A0F86738B74C0 /* PluginRunnerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ACC5B06D13ABBE852926E0A /* PluginRunnerView.swift */; };
@@ -116,6 +117,7 @@
 		2DA880E96D3B2B9374605A9D /* AppleScriptError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B8CB6A126A28725E7A948BE /* AppleScriptError.swift */; };
 		2DB7AF7FA794F60D9387B348 /* DynamicIslandApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52EA9145135558263D4FD7DF /* DynamicIslandApp.swift */; };
 		2DB9DCFC658DD00DF3071B5C /* CleanExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0AC7CB1FAA214DD955B5FC /* CleanExecutor.swift */; };
+		2E6E820F2CA6E859F1B1D048 /* IslandFlowSoundSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B4C2202DABCB0EB431E9E0 /* IslandFlowSoundSections.swift */; };
 		2E86EEB4D46367C593D3180A /* ClockTimerMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85A54F1B853E276ADABEC82 /* ClockTimerMirror.swift */; };
 		2FC1891A645FB6F09E30DA10 /* RunningApplicationsCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DB07608417EBE6C646CCA18 /* RunningApplicationsCache.swift */; };
 		306DDA69045550CE247607AA /* ScreenRecordingManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C398698A6B04D82A367E038E /* ScreenRecordingManager.swift */; };
@@ -173,7 +175,6 @@
 		48432F167F10C7C2EBEC3118 /* FullscreenHidePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EABEF9FFF76AE113087D2AED /* FullscreenHidePolicy.swift */; };
 		48DFE984B6435E27FD4ED948 /* TranslateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D73EE82E224718D0785ED05 /* TranslateStore.swift */; };
 		48E3C74C23B105C9D4910087 /* SpaceLensPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B58B0A3E58970D77BA03F467 /* SpaceLensPage.swift */; };
-		49F0CB7E99B860209BF4CE3D /* IslandRemindersSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FD62FC7B25D3B4EDBA57F5 /* IslandRemindersSettingsView.swift */; };
 		49F8661DEDD262AB49916709 /* Pow in Frameworks */ = {isa = PBXBuildFile; productRef = 4808864C1F8A3363183942C8 /* Pow */; };
 		4AF68124F5E50240E7C32F13 /* SoftwareUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA335880704BB09DCF2501F5 /* SoftwareUpdater.swift */; };
 		4B9A375DF4E421A308860113 /* SkyLightWindow in Frameworks */ = {isa = PBXBuildFile; productRef = EE2A9381CDA4E5FEF8D003EF /* SkyLightWindow */; };
@@ -404,6 +405,7 @@
 		B800240D35E5C018A43641CF /* UsageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 663BC1B6EAE0898D982C6460 /* UsageProvider.swift */; };
 		B85287814ADCB983B66673B9 /* LocalSendLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4386B8B940C930A97F5E7ECA /* LocalSendLiveActivity.swift */; };
 		B88BC7D6625D6B5468346321 /* BundleInfos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5746569CCE8CA9C00F5B77F4 /* BundleInfos.swift */; };
+		B8AA680B6A719812C6A52BA3 /* IslandRealtimeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0EA7B4B4887AEDF28674EEC /* IslandRealtimeSections.swift */; };
 		B9D905FD7076F189F99A3433 /* AppleNotesSyncManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78BB6AE7E6BAE2E1A2756AC0 /* AppleNotesSyncManager.swift */; };
 		BA56E7C43F3C1659DD6EBC4B /* SparkleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA68D7072E7E8082B39EB55C /* SparkleView.swift */; };
 		BA65DA5F22D0C94A7BB2C9AC /* MinimalisticMusicPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0DD7218E8A5779D840803B /* MinimalisticMusicPlayerView.swift */; };
@@ -414,6 +416,7 @@
 		BC376BD6AF5D54CB170064BE /* PlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D34A35A1E31444D3AAD758DA /* PlaybackState.swift */; };
 		BD02EEAB0C20D619CD81B731 /* ProcessCensus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67CEA706810D3C240466B388 /* ProcessCensus.swift */; };
 		BD031F3AD895CF48D3781534 /* SystemTimerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34627EE8F7B8120D6623FD77 /* SystemTimerBridge.swift */; };
+		BD57F488A560E41883F1D4A7 /* IslandHUDSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E8F6408F3225362DF4B8AE /* IslandHUDSections.swift */; };
 		BD5EB8B482EF5D4F4D5DF047 /* PluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 035546FC868ED75CEFFE9566 /* PluginModels.swift */; };
 		BD9D7590175C7E58DF467767 /* AirDropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 867652DF58C7DEB054C67822 /* AirDropView.swift */; };
 		BE10D72BAC24B3BDA33272C0 /* ExtensionActivityModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8E004791CBF5FECF1D1A466 /* ExtensionActivityModels.swift */; };
@@ -573,6 +576,7 @@
 		043EFC66669E112628163E8F /* SystemOSDManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemOSDManager.swift; sourceTree = "<group>"; };
 		049EDF7D703EC4D762E52A29 /* LiquidGlassBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassBackground.swift; sourceTree = "<group>"; };
 		04F817C55253FF59AD8F6BC2 /* airpodsPro3.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = airpodsPro3.mov; sourceTree = "<group>"; };
+		0503F41E4B5ED43555C5B708 /* IslandGeneralSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandGeneralSections.swift; sourceTree = "<group>"; };
 		055DC095F7E835A8E4DC73BF /* ClipboardOCRProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardOCRProcessor.swift; sourceTree = "<group>"; };
 		05806093EA08F713D32E3C3E /* JSONLUsageParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONLUsageParser.swift; sourceTree = "<group>"; };
 		0698FE3101D0348E4D807CC7 /* mediaremote-adapter.pl */ = {isa = PBXFileReference; lastKnownFileType = text.script.perl; path = "mediaremote-adapter.pl"; sourceTree = "<group>"; };
@@ -728,6 +732,7 @@
 		50EF0B2B6CEC47E45D21B611 /* AssociatedObject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssociatedObject.swift; sourceTree = "<group>"; };
 		51A9E97280D9BC85BFF7538C /* AudioProcessQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioProcessQuery.swift; sourceTree = "<group>"; };
 		51E414BC496F1B31EE7C5124 /* CapsLockManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapsLockManager.swift; sourceTree = "<group>"; };
+		52B4C2202DABCB0EB431E9E0 /* IslandFlowSoundSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandFlowSoundSections.swift; sourceTree = "<group>"; };
 		52EA9145135558263D4FD7DF /* DynamicIslandApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicIslandApp.swift; sourceTree = "<group>"; };
 		53918FD24999AEF66372BF74 /* NetEaseLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetEaseLyrics.swift; sourceTree = "<group>"; };
 		5400DD3241012E7B98712D2C /* unlock.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = unlock.mp3; sourceTree = "<group>"; };
@@ -909,7 +914,6 @@
 		A895A9B860404C446EFF29CE /* SpotifyLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyLoginSheet.swift; sourceTree = "<group>"; };
 		A8C971B25A1841B6D1B94226 /* AppIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIndex.swift; sourceTree = "<group>"; };
 		A9AFDE95928813462C0B6863 /* airpodsMax.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = airpodsMax.mov; sourceTree = "<group>"; };
-		A9FD62FC7B25D3B4EDBA57F5 /* IslandRemindersSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandRemindersSettingsView.swift; sourceTree = "<group>"; };
 		AA132BE948DAF0C0DE206FD8 /* iMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA4D9FACEE5F108352545FF1 /* MusicControlWindowManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicControlWindowManager.swift; sourceTree = "<group>"; };
 		AA640BB59DC80CDAC76BDD0C /* DynamicIslandBattery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicIslandBattery.swift; sourceTree = "<group>"; };
@@ -1064,6 +1068,7 @@
 		EFEC7D52C160960E2767270C /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		F067BB5100E7D9D79A78951F /* BluetoothBatteryReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothBatteryReader.swift; sourceTree = "<group>"; };
 		F0E492FFAE0652BFBE7EA605 /* TimerIconAnimation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerIconAnimation.swift; sourceTree = "<group>"; };
+		F0EA7B4B4887AEDF28674EEC /* IslandRealtimeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandRealtimeSections.swift; sourceTree = "<group>"; };
 		F10564226E19BF1ADBB452EE /* LauncherPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherPanelView.swift; sourceTree = "<group>"; };
 		F1177A3A8DCE5955B6FCD746 /* ExtensionLockScreenWidgetPresentationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionLockScreenWidgetPresentationController.swift; sourceTree = "<group>"; };
 		F193A56C495853B2F2574CE1 /* ShelfPersistenceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfPersistenceService.swift; sourceTree = "<group>"; };
@@ -1071,6 +1076,7 @@
 		F29E3C019D2E68AE9D9B510C /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
 		F3839F1F34595112D48E4E85 /* ModuleHotkeySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleHotkeySection.swift; sourceTree = "<group>"; };
 		F3B488CF4B33013A35A22B25 /* CaptureRegionBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureRegionBorder.swift; sourceTree = "<group>"; };
+		F3E8F6408F3225362DF4B8AE /* IslandHUDSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandHUDSections.swift; sourceTree = "<group>"; };
 		F58518F7082FBDBF3C0D9412 /* IslandNotificationPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandNotificationPanel.swift; sourceTree = "<group>"; };
 		F6030BC182000D7F12A50F62 /* matters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = matters.swift; sourceTree = "<group>"; };
 		F631E9C26A67A7D2FDE964BD /* MonitorHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorHistoryStore.swift; sourceTree = "<group>"; };
@@ -1362,7 +1368,6 @@
 				E8307A7E0B7DBD25EB0CE404 /* IslandNotification.swift */,
 				D3200FA2C49254F54270E891 /* IslandNotificationCenter.swift */,
 				F58518F7082FBDBF3C0D9412 /* IslandNotificationPanel.swift */,
-				A9FD62FC7B25D3B4EDBA57F5 /* IslandRemindersSettingsView.swift */,
 			);
 			path = Notifications;
 			sourceTree = "<group>";
@@ -1693,8 +1698,12 @@
 			isa = PBXGroup;
 			children = (
 				AFD2CBF57B49CC0B93CB9695 /* IslandControls.swift */,
+				52B4C2202DABCB0EB431E9E0 /* IslandFlowSoundSections.swift */,
+				0503F41E4B5ED43555C5B708 /* IslandGeneralSections.swift */,
 				E211CC8DC1E2A0721A57392E /* IslandHomePage.swift */,
+				F3E8F6408F3225362DF4B8AE /* IslandHUDSections.swift */,
 				EA1894D0A81E4B9853B3603A /* IslandPages.swift */,
+				F0EA7B4B4887AEDF28674EEC /* IslandRealtimeSections.swift */,
 				3DBA2E2BC737034F653A66BC /* IslandRows.swift */,
 				0B7B275CF672676F96572B44 /* IslandSettingBindings.swift */,
 				038C89A3F9D4B8581CA7BC6B /* IslandSettingsWindow.swift */,
@@ -2774,13 +2783,16 @@
 				13DC2C8FA4240F64C21AEE26 /* IslandControls.swift in Sources */,
 				92E4FF50BE09464F52CC1CE6 /* IslandDoNotDisturb.swift in Sources */,
 				0BB61BA552106CBA2945BDDA /* IslandEngineState.swift in Sources */,
+				2E6E820F2CA6E859F1B1D048 /* IslandFlowSoundSections.swift in Sources */,
+				17876520D02210500C8B7F1E /* IslandGeneralSections.swift in Sources */,
+				BD57F488A560E41883F1D4A7 /* IslandHUDSections.swift in Sources */,
 				F10EE8778918395CE21FABD2 /* IslandHomePage.swift in Sources */,
 				DBCDC4B5206D956836DD355F /* IslandNotification.swift in Sources */,
 				447367BAE0C292B59AA0FB7C /* IslandNotificationCenter.swift in Sources */,
 				6E611AADBB63A291CC72DB79 /* IslandNotificationPanel.swift in Sources */,
 				3CEE602B621BCD9BF2C94296 /* IslandPages.swift in Sources */,
 				79F81AC73C8490F0BEC66A26 /* IslandQuickMenu.swift in Sources */,
-				49F0CB7E99B860209BF4CE3D /* IslandRemindersSettingsView.swift in Sources */,
+				B8AA680B6A719812C6A52BA3 /* IslandRealtimeSections.swift in Sources */,
 				1DEB180F30A26B67A0EE525D /* IslandResidentIcon.swift in Sources */,
 				4F0AB869EB5A0D99523A98DE /* IslandRows.swift in Sources */,
 				40F7AA800B5C7D06B9A615AB /* IslandSettingBindings.swift in Sources */,

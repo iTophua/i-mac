@@ -59,28 +59,24 @@ struct IslandLegacySectionContent: View {
 
     var body: some View {
         switch tab {
-        case .general: AtollGeneralSettings(embedded: true)
         // 这一节是给 Form 用的段落构造函数，自己不成页，得包一层表单
         case .behaviour:
             Form { AtollGeneralSettings(embedded: true, highlightTab: .behaviour).NotchBehaviour() }
                 .formStyle(.grouped)
         case .appearance: Appearance()
         case .lockScreen: LockScreenSettings()
-        case .media: Media()
         case .devices: DevicesSettingsView()
         case .extensions: ExtensionsSettingsView()
         case .timer: TimerSettings()
         case .calendar: CalendarSettings()
-        case .hudAndOSD: HUDAndOSDSettingsView()
         case .battery: Charge()
         case .screenAssistant: ScreenAssistantSettings()
         case .downloads: Downloads()
         case .shelf: Shelf()
         case .notes: NotesSettingsView()
         case .liveActivities: LiveActivitiesSettings()
-        case .reminders: IslandRemindersSettingsView()
-        case .appearanceOverview, .gestures, .shortcuts, .widgets, .imac, .about:
-            // 快捷键和手势已经换成新式的行，走左栏的「快捷键与手势」页
+        case .hudAndOSD, .media, .general, .appearanceOverview, .gestures, .shortcuts, .widgets, .imac, .about, .reminders:
+            // 快捷键、手势、关怀提醒、HUD、音乐、通用都已换成新式的行，没有旧式页
             EmptyView()
         }
     }
@@ -315,7 +311,7 @@ struct IslandSoundDevicesPage: View {
             IslandLabeledSection("battery.100percent", "更多") {
                 IslandCard {
                     IslandNavRow(tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7), title: "HUD 与屏幕提示", subtitle: "亮度、音量、键盘背光提示的样式和位置") {
-                        router.go(to: .legacy(.hudAndOSD))
+                        router.go(to: .detail(.hudDetails))
                     }
                     IslandNavRow(tile: IslandTile("person.crop.circle.badge.checkmark", tint: .sky, size: 26, radius: 7), title: "设备提示的样式", subtitle: "蓝牙 HUD 的图标样式、按电量着色") {
                         router.go(to: .legacy(.devicesDetails))
@@ -332,33 +328,48 @@ struct IslandSoundDevicesPage: View {
 // MARK: - 流光声域
 
 struct IslandFlowSoundPage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
     @Default(.enableLyrics) private var enableLyrics
     @Default(.islandWingLyrics) private var wingLyrics
     @Default(.islandWingLyricSide) private var lyricSideRaw
     @Default(.enableRealTimeWaveform) private var realTimeWaveform
-    @Default(.playerColorTinting) private var colorTinting
     @Default(.enableSneakPeek) private var sneakPeek
+    @Default(.showSneakPeekOnTrackChange) private var sneakPeekOnTrackChange
+    @Default(.playerColorTinting) private var colorTinting
+    @Default(.showStandardMediaControls) private var showStandardMediaControls
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             banner
-            IslandSection("歌词", icon: "music.quarternote.3", reset: IslandReset([.init(.enableLyrics), .init(.islandWingLyrics), .init(.islandWingLyricSide)])) {
-                IslandToggleRow(title: "显示歌词", info: "展开态的播放器里显示逐字歌词；也是翅膀歌词的总开关", isOn: $enableLyrics)
-                IslandToggleRow(title: "收起时翅膀显示当前一句", isOn: $wingLyrics, enabled: enableLyrics)
-                IslandPopupRow(title: "歌词位置", selection: $lyricSideRaw, options: IslandWingLyricSide.allCases.map(\.rawValue), titles: { IslandWingLyricSide(rawValue: $0)?.title ?? $0 }, enabled: wingLyrics && enableLyrics)
-            }
-            IslandSection("收起态", icon: "waveform", reset: IslandReset([.init(.enableRealTimeWaveform), .init(.enableSneakPeek)])) {
-                IslandToggleRow(title: "实时频谱", info: "刘海里跟着声音跳动的频谱", isOn: $realTimeWaveform)
-                IslandToggleRow(title: "切歌时显示速览", info: "换歌后在刘海下面掉出歌名和歌手", isOn: $sneakPeek)
-            }
-            IslandSection("展开态", icon: "play.rectangle.on.rectangle", reset: IslandReset([.init(.playerColorTinting)])) {
-                IslandToggleRow(title: "播放器用封面取色", isOn: $colorTinting)
-                IslandNavRow(tile: IslandTile("slider.horizontal.3", tint: .magenta, size: 26, radius: 7), title: "右侧音频样式与全部音乐设置", subtitle: "音乐来源、可视化样式、波形进度条、随机与循环按钮") {
-                    router.go(to: .legacy(.musicDetails))
-                }
+            // 最常用的几行放头里；其余音乐设置是从上游整段搬过来的（IslandFlowSoundSections）
+            lyricSection
+            collapsedSection
+            expandedSection
+            IslandFlowSoundSections()
+        }
+    }
 
-            }
+    private var lyricSection: some View {
+        IslandSection("歌词", icon: "music.quarternote.3", reset: IslandReset([.init(.enableLyrics), .init(.islandWingLyrics), .init(.islandWingLyricSide)])) {
+            IslandToggleRow(title: "显示歌词", info: "展开态的播放器里显示逐字歌词；也是翅膀歌词的总开关", isOn: $enableLyrics, enabled: !enableMinimalisticUI && showStandardMediaControls)
+            IslandToggleRow(title: "收起时翅膀显示当前一句", isOn: $wingLyrics, enabled: enableLyrics)
+            IslandPopupRow(title: "歌词位置", selection: $lyricSideRaw, options: IslandWingLyricSide.allCases.map(\.rawValue), titles: { IslandWingLyricSide(rawValue: $0)?.title ?? $0 }, enabled: wingLyrics && enableLyrics)
+        }
+    }
+
+    private var collapsedSection: some View {
+        IslandSection("收起态", icon: "waveform", reset: IslandReset([
+            .init(.enableRealTimeWaveform), .init(.enableSneakPeek), .init(.showSneakPeekOnTrackChange),
+        ])) {
+            IslandToggleRow(title: "实时频谱", info: "刘海里跟着声音跳动的频谱", isOn: $realTimeWaveform)
+            IslandToggleRow(title: "显示速览", info: "刘海下面掉出正在播放的歌名和歌手（也能用快捷键唤出来）", isOn: $sneakPeek)
+            IslandToggleRow(title: "切歌时显示速览", isOn: $sneakPeekOnTrackChange, enabled: sneakPeek)
+        }
+    }
+
+    private var expandedSection: some View {
+        IslandSection("展开态", icon: "play.rectangle.on.rectangle", reset: IslandReset([.init(.playerColorTinting)])) {
+            IslandToggleRow(title: "播放器用封面取色", isOn: $colorTinting)
         }
     }
 
@@ -430,128 +441,11 @@ struct IslandFlowSoundPage: View {
 
 // MARK: - 实时活动
 
+/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 更多（整页在 IslandRealtimeSections 里，
+/// 是从旧式的「关怀提醒与免打扰」一行一行搬过来的）
 struct IslandRealtimePage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
-    @Default(.careWaterEnabled) private var waterEnabled
-    @Default(.careWaterInterval) private var waterInterval
-    @Default(.careSedentaryEnabled) private var sedentaryEnabled
-    @Default(.careSedentaryMinutes) private var sedentaryMinutes
-    @Default(.careSleepEnabled) private var sleepEnabled
-    @Default(.careSleepTime) private var sleepTime
-    @Default(.careOffWorkEnabled) private var offWorkEnabled
-    @Default(.careOffWorkTime) private var offWorkTime
-    @Default(.islandNotificationPresentation) private var presentation
-    @Default(.islandNotificationsEnabled) private var notificationsEnabled
-    @Default(.islandNotificationDuration) private var duration
-    @Default(.islandNotificationSound) private var sound
-    @Default(.islandNotificationVolume) private var volume
-
-    private static let intervals = [30, 45, 60, 90, 120]
-    private static let sedentaryOptions = [30, 45, 60, 90]
-    private static let sleepTimes = [22 * 60 + 30, 23 * 60, 23 * 60 + 30, 24 * 60]
-    private static let offWorkTimes = [17 * 60 + 30, 18 * 60, 18 * 60 + 30, 19 * 60]
-    private static let durations: [Double] = [4, 6, 8, 12]
-    private static let sounds = ["", "Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink"]
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            careSection
-            soundSection
-            IslandLabeledSection("square.grid.2x2", "更多") {
-                IslandCard {
-                    IslandNavRow(tile: IslandTile("bolt.badge.clock", tint: .bronze, size: 26, radius: 7), title: "实时活动卡片", subtitle: "日历日程、提醒事项、计时、下载这些放进岛里的卡片各开不开") {
-                        router.go(to: .legacy(.liveActivities))
-                    }
-
-                    IslandNavRow(tile: IslandTile("arrow.down.circle.fill", tint: .teal, size: 26, radius: 7), title: "下载进度", subtitle: "下载时在岛上显示进度") {
-                        router.go(to: .legacy(.downloads))
-                    }
-
-                    IslandNavRow(tile: IslandTile("moon.fill", tint: .indigo, size: 26, radius: 7), title: "免打扰与全部提醒设置", subtitle: "免打扰时段、喝水目标、关怀的显示方式") {
-                        router.go(to: .legacy(.remindersDetails))
-                    }
-
-                }
-            }
-        }
-    }
-
-    private var careSection: some View {
-        IslandSection("日常关怀", icon: "cup.and.saucer.fill", reset: IslandReset([
-            .init(.careWaterEnabled), .init(.careWaterInterval), .init(.careSedentaryEnabled), .init(.careSedentaryMinutes),
-            .init(.careSleepEnabled), .init(.careSleepTime), .init(.careOffWorkEnabled), .init(.careOffWorkTime),
-            .init(.islandNotificationPresentation),
-        ])) {
-            IslandCareRow(
-                tile: IslandTile("cup.and.saucer.fill", tint: .sky, size: 26, radius: 7), title: "喝水",
-                subtitle: "隔一阵子提醒一次；时段和每日目标在「关怀提醒与免打扰」里", isOn: $waterEnabled,
-                picker: { IslandMenuPicker(title: "喝水间隔", selection: $waterInterval, options: Self.withCurrent(Self.intervals, current: waterInterval), label: { "\($0) 分钟" }, width: 110)
- }            )
-            IslandCareRow(
-                tile: IslandTile("chair.lounge.fill", tint: .green, size: 26, radius: 7), title: "久坐",
-                subtitle: "坐久了提醒起来活动；离开 3 分钟算活动过", isOn: $sedentaryEnabled,
-                picker: { IslandMenuPicker(title: "久坐间隔", selection: $sedentaryMinutes, options: Self.withCurrent(Self.sedentaryOptions, current: sedentaryMinutes), label: { "\($0) 分钟" }, width: 110)
- }            )
-            IslandCareRow(
-                tile: IslandTile("moon.zzz.fill", tint: .indigo, size: 26, radius: 7), title: "睡觉",
-                subtitle: "到点提醒该睡了", isOn: $sleepEnabled,
-                picker: { IslandMenuPicker(title: "入睡时间", selection: $sleepTime, options: Self.withCurrent(Self.sleepTimes, current: sleepTime), label: Self.clock, width: 110)
- }            )
-            IslandCareRow(
-                tile: IslandTile("briefcase.fill", tint: .amber, size: 26, radius: 7), title: "下班倒计时",
-                subtitle: "下班前开始倒数，收起态的翅膀上显示还剩多久", isOn: $offWorkEnabled,
-                picker: { IslandMenuPicker(title: "下班时间", selection: $offWorkTime, options: Self.withCurrent(Self.offWorkTimes, current: offWorkTime), label: Self.clock, width: 110)
- }            )
-            IslandPopupRow(title: "关怀显示方式", selection: $presentation, options: IslandNotification.Presentation.allCases, titles: { $0.title })
-        }
-    }
-
-    private var soundSection: some View {
-        IslandSection("通知与声音", icon: "bell.fill", reset: IslandReset([
-            .init(.islandNotificationsEnabled), .init(.islandNotificationDuration), .init(.islandNotificationSound), .init(.islandNotificationVolume),
-        ])) {
-            IslandToggleRow(title: "通知总开关", info: "关掉后所有通知都不出（计时结束这类照常）", isOn: $notificationsEnabled)
-            IslandPopupRow(title: "通知停留", selection: $duration, options: Self.durations, titles: { "\(Int($0)) 秒" }, enabled: notificationsEnabled)
-            IslandPopupRow(title: "提示音", selection: $sound, options: Self.sounds, titles: { $0.isEmpty ? "不出声" : $0 }, enabled: notificationsEnabled)
-            IslandSliderRow(title: "提示音音量", value: $volume, range: 0...1, step: 0.05, enabled: notificationsEnabled && !sound.isEmpty) { "\(Int($0 * 100))%" }
-        }
-    }
-
-    /// 旧页里能用选择器挑任意值：新页的弹出块除了固定几档，把现在设的那个也列进去，不然设过的值回不去
-    private static func withCurrent(_ options: [Int], current: Int) -> [Int] {
-        Array(Set(options + [current])).sorted()
-    }
-
-    private static func clock(_ minutes: Int) -> String {
-        let total = minutes % (24 * 60)
-        return String(format: "%02d:%02d", total / 60, total % 60)
-    }
-}
-
-/// 关怀的一项：磁贴 + 名字 + 说明，右边是间隔 / 时间的弹出块（开着时才出来）和开关。
-/// 单独成一个视图，别让整页的泛型嵌得太深（太深了 SwiftUI 实例化类型时会爆栈）
-private struct IslandCareRow<Picker: View>: View {
-    let tile: IslandTile
-    let title: String
-    let subtitle: String
-    @Binding var isOn: Bool
-    @ViewBuilder let picker: () -> Picker
-
-    init(tile: IslandTile, title: String, subtitle: String, isOn: Binding<Bool>, @ViewBuilder picker: @escaping () -> Picker) {
-        self.tile = tile
-        self.title = title
-        self.subtitle = subtitle
-        self._isOn = isOn
-        self.picker = picker
-    }
-
-    var body: some View {
-        IslandIconRow(tile: tile, title: title, subtitle: subtitle) {
-            if isOn {
-                picker().padding(.trailing, 4)
-            }
-            IslandToggle(isOn: $isOn, label: title)
-        }
+        IslandRealtimeSections()
     }
 }
 
@@ -567,44 +461,56 @@ extension IslandNotification.Presentation {
 
 // MARK: - 功能增强
 
-/// 岛上其余的组件：每一样一段列表，点进去是它自己的设置页
+/// 岛上其余的组件：每一样一段列表，点进去是它自己的设置页（新换了样式的子页，或还没换装的旧式页）
 struct IslandEnhancementsPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
 
-    private let groups: [(title: String, icon: String, rows: [(page: IslandLegacyPage, subtitle: String)])] = [
-        ("控制与提示", "speaker.wave.2.fill", [
-            (.hudAndOSD, "亮度、音量、键盘背光提示的样式和位置"),
-            (.screenAssistant, "鼠标推到屏幕边角弹出的快捷面板"),
-        ]),
-        ("小组件", "square.grid.2x2", [
-            (.calendar, "日程、提醒事项和周视图"),
-            (.timer, "倒计时、秒表、闹钟和预设"),
-            (.notes, "贴在岛上的笔记和清单"),
-            (.battery, "电池图标、百分比和低电量提示"),
-        ]),
-        ("显示与锁屏", "lock.display", [
-            (.lockScreen, "锁屏上的时钟、天气、媒体卡片和计时"),
-            (.extensions, "BetterDisplay、Lunar 这类外接屏工具的联动"),
-        ]),
-        ("外观", "paintpalette", [
-            (.advancedAppearance, "圆角、阴影、岛体颜色、尺寸与空闲动画"),
-        ]),
-    ]
+    private struct Entry: Identifiable {
+        let route: IslandRoute
+        let subtitle: String
+        var id: String { route.saveName }
+    }
+
+    private static let hud = Entry(route: .detail(.hudDetails), subtitle: "亮度、音量、键盘背光提示的样式和位置")
+    private static let screenAssistant = Entry(route: .legacy(.screenAssistant), subtitle: "鼠标推到屏幕边角弹出的快捷面板")
+    private static let calendar = Entry(route: .legacy(.calendar), subtitle: "日程、提醒事项和周视图")
+    private static let timer = Entry(route: .legacy(.timer), subtitle: "倒计时、秒表、闹钟和预设")
+    private static let notes = Entry(route: .legacy(.notes), subtitle: "贴在岛上的笔记和清单")
+    private static let battery = Entry(route: .legacy(.battery), subtitle: "电池图标、百分比和低电量提示")
+    private static let lockScreen = Entry(route: .legacy(.lockScreen), subtitle: "锁屏上的时钟、天气、媒体卡片和计时")
+    private static let extensionsPage = Entry(route: .legacy(.extensions), subtitle: "BetterDisplay、Lunar 这类外接屏工具的联动")
+    private static let appearance = Entry(route: .legacy(.advancedAppearance), subtitle: "圆角、阴影、岛体颜色、尺寸与空闲动画")
+
+    private var groups: [(title: String, icon: String, rows: [Entry])] {
+        [
+            ("控制与提示", "speaker.wave.2.fill", [Self.hud, Self.screenAssistant]),
+            ("小组件", "square.grid.2x2", [Self.calendar, Self.timer, Self.notes, Self.battery]),
+            ("显示与锁屏", "lock.display", [Self.lockScreen, Self.extensionsPage]),
+            ("外观", "paintpalette", [Self.appearance]),
+        ]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                 IslandLabeledSection(group.icon, group.title) {
                     IslandCard {
-                        ForEach(Array(group.rows.enumerated()), id: \.offset) { index, row in
-                            IslandNavRow(tile: row.page.tile, title: row.page.title, subtitle: row.subtitle) {
-                                router.go(to: .legacy(row.page))
-                            }
-
+                        ForEach(group.rows) { entry in
+                            entryRow(entry)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func entryRow(_ entry: Entry) -> some View {
+        IslandNavRow(
+            tile: IslandTile(entry.route.symbol, tint: entry.route.tint, size: 26, radius: 7),
+            title: entry.route.title,
+            subtitle: entry.subtitle
+        ) {
+            router.go(to: entry.route)
         }
     }
 }
@@ -679,8 +585,9 @@ struct IslandKeysGesturesPage: View {
 // MARK: - 通用设置
 
 struct IslandGeneralPage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
     @Default(.islandSettingsWindowOpaque) private var windowOpaque
+    // 「岛跟着主屏走」绑的是带连带动作的 Binding，视图自己也要观察这个键，重置后开关才跟着复位
+    @Default(.automaticallySwitchDisplay) private var followsMainDisplay
     @Default(.islandSettingsWindowFog) private var windowFog
     @Default(.hideDynamicIslandFromScreenCapture) private var hideFromCapture
     @Default(.showOnAllDisplays) private var showOnAllDisplays
@@ -723,13 +630,8 @@ struct IslandGeneralPage: View {
                 IslandToggleRow(title: "刘海里显示网络状态", info: "断网、换了网络时提示", isOn: $networkStatus)
                 IslandToggleRow(title: "极简界面", info: "展开后只有播放器，没有页签、小组件和翅膀", isOn: IslandSettingBindings.minimalisticUI)
             }
-            IslandLabeledSection("gearshape", "更多") {
-                IslandCard {
-                    IslandNavRow(tile: IslandTile("gearshape", tint: .gray, size: 26, radius: 7), title: "全部通用设置", subtitle: "指定一块屏、刘海的高度与宽度、菜单栏图标、保持唤醒") {
-                        router.go(to: .legacy(.generalDetails))
-                    }
-                }
-            }
+            // 其余的通用设置是从上游整段搬过来的（IslandGeneralSections）
+            IslandGeneralSections()
             Text("开机启动、界面语言、托盘图标这些是 iMac 整个 app 的设置，在 iMac 设置中心的「通用」里。")
                 .font(IslandTheme.Typography.subtitle)
                 .foregroundStyle(IslandTheme.Palette.secondaryText)
@@ -992,8 +894,6 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, legacy: nil, title: "展开 / 收缩速度", keywords: ["速度", "动画", "快", "慢", "animation"], rowTitle: nil),
         .init(owner: .dashboard, legacy: nil, title: "触控板震动反馈", keywords: ["震动", "触控板", "反馈", "haptic"], rowTitle: nil),
         .init(owner: .dashboard, legacy: nil, title: "常驻图标显示", keywords: ["常驻图标", "翅膀", "图标", "网速", "电量", "resident"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "播放时显示当前歌词", keywords: ["歌词", "翅膀", "音乐", "lyric"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "歌词位置", keywords: ["歌词", "位置", "左侧", "右侧", "lyric"], rowTitle: nil),
         .init(owner: .dashboard, legacy: nil, title: "前台应用联动", keywords: ["前台应用", "应用名", "frontmost", "联动"], rowTitle: nil),
         // 文件暂存
         .init(owner: .fileShelf, legacy: nil, title: "在灵动岛显示", keywords: ["文件暂存", "暂存", "shelf", "拖文件"], rowTitle: nil),
@@ -1010,19 +910,12 @@ enum IslandPageSearchEntries {
         // 流光声域
         .init(owner: .flowSound, legacy: nil, title: "显示歌词", keywords: ["歌词", "音乐", "lyrics"], rowTitle: nil),
         .init(owner: .flowSound, legacy: nil, title: "收起时翅膀显示当前一句", keywords: ["歌词", "翅膀", "收起"], rowTitle: nil),
+        .init(owner: .flowSound, legacy: nil, title: "歌词位置", keywords: ["歌词", "位置", "左侧", "右侧", "lyric"], rowTitle: nil),
         .init(owner: .flowSound, legacy: nil, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum"], rowTitle: nil),
+        .init(owner: .flowSound, legacy: nil, title: "显示速览", keywords: ["速览", "歌名", "sneak peek"], rowTitle: nil),
         .init(owner: .flowSound, legacy: nil, title: "切歌时显示速览", keywords: ["切歌", "速览", "sneak peek"], rowTitle: nil),
         .init(owner: .flowSound, legacy: nil, title: "播放器用封面取色", keywords: ["封面", "取色", "颜色", "播放器"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "右侧音频样式与全部音乐设置", keywords: ["音乐", "音频样式", "可视化", "音乐来源"], rowTitle: nil),
-        // 实时活动
-        .init(owner: .realtime, legacy: nil, title: "喝水", keywords: ["喝水", "关怀", "提醒", "water"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "久坐", keywords: ["久坐", "关怀", "提醒", "sedentary"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "睡觉", keywords: ["睡觉", "入睡", "关怀", "提醒", "sleep"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "下班倒计时", keywords: ["下班", "倒计时", "关怀", "off work"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "关怀显示方式", keywords: ["关怀", "通知", "卡片", "胶囊"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "通知总开关", keywords: ["通知", "实时活动", "notification"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "提示音", keywords: ["通知", "提示音", "声音", "sound"], rowTitle: nil),
-        .init(owner: .realtime, legacy: nil, title: "免打扰与全部提醒设置", keywords: ["免打扰", "提醒", "dnd"], rowTitle: nil),
+        // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
         .init(owner: .keysGestures, legacy: nil, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"], rowTitle: nil),
         .init(owner: .keysGestures, legacy: nil, title: "启用全局快捷键", keywords: ["快捷键", "全局"], rowTitle: nil),
@@ -1032,7 +925,7 @@ enum IslandPageSearchEntries {
         .init(owner: .general, legacy: nil, title: "窗口雾层", keywords: ["窗口", "雾层", "透明", "背景"], rowTitle: nil),
         .init(owner: .general, legacy: nil, title: "不透明背景", keywords: ["窗口", "背景", "不透明"], rowTitle: nil),
         .init(owner: .general, legacy: nil, title: "截图与录屏时隐藏", keywords: ["截图", "录屏", "隐藏", "隐私"], rowTitle: nil),
-        .init(owner: .general, legacy: nil, title: "岛跟着鼠标换屏", keywords: ["多屏", "换屏", "鼠标"], rowTitle: nil),
+        .init(owner: .general, legacy: nil, title: "岛跟着主屏走", keywords: ["多屏", "主屏", "换屏", "鼠标"], rowTitle: nil),
         .init(owner: .general, legacy: nil, title: "极简界面", keywords: ["极简", "界面", "minimalistic"], rowTitle: nil),
     ]
 }

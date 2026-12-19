@@ -209,7 +209,7 @@ struct IslandPillButton: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(style.fill))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
         .disabled(!enabled)
     }
 }
@@ -230,7 +230,7 @@ struct IslandChromeButton: View {
                 .background(Capsule().fill(IslandTheme.Palette.chrome))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
         .disabled(!enabled)
         .help(help)
         .accessibilityLabel(help)
@@ -257,7 +257,7 @@ struct IslandSmallButton: View {
             .frame(minHeight: IslandTheme.Metric.smallButtonHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
         .disabled(!enabled)
     }
 }
