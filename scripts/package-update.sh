@@ -13,6 +13,13 @@ APP="${1:?用法: package-update.sh <iMac.app> <输出目录>}"
 OUT="${2:?用法: package-update.sh <iMac.app> <输出目录>}"
 IDENTITY="iMac Local Signing"
 SPARKLE_BIN="${SPARKLE_BIN:-}"
+# 没给 SPARKLE_BIN 就从产物路径推：产物在 <dd>/Build/Products/<配置>/，SourcePackages 在 <dd>/ 下
+if [ -z "${SPARKLE_BIN}" ] && [ -d "${APP}" ]; then
+    CANDIDATE=$(cd "$(dirname "${APP}")/../../.." 2>/dev/null && pwd)/SourcePackages/artifacts/sparkle/Sparkle/bin
+    if [ -x "${CANDIDATE}/sign_update" ]; then
+        SPARKLE_BIN="${CANDIDATE}"
+    fi
+fi
 
 TAG=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)
 if [ -z "${TAG}" ]; then
