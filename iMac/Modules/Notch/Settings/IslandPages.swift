@@ -53,30 +53,20 @@ struct IslandPageContent: View {
     }
 }
 
-/// 旧式页的内容：上游的表单段落（它们自己会滚，外面不能再包滚动视图）
+/// 旧式页的内容：上游的表单段落（它们自己会滚，外面不能再包滚动视图）。
+/// 只剩三页还没换装；其余上游页签都搬成了新样式的子页（IslandDetailPage）
 struct IslandLegacySectionContent: View {
     let tab: SettingsTab
 
     var body: some View {
         switch tab {
-        // 这一节是给 Form 用的段落构造函数，自己不成页，得包一层表单
         case .behaviour:
+            // 这一节是给 Form 用的段落构造函数，自己不成页，得包一层表单
             Form { AtollGeneralSettings(embedded: true, highlightTab: .behaviour).NotchBehaviour() }
                 .formStyle(.grouped)
-        case .appearance: Appearance()
-        case .lockScreen: LockScreenSettings()
         case .devices: DevicesSettingsView()
-        case .extensions: ExtensionsSettingsView()
-        case .timer: TimerSettings()
-        case .calendar: CalendarSettings()
-        case .battery: Charge()
-        case .screenAssistant: ScreenAssistantSettings()
-        case .downloads: Downloads()
         case .shelf: Shelf()
-        case .notes: NotesSettingsView()
-        case .liveActivities: LiveActivitiesSettings()
-        case .hudAndOSD, .media, .general, .appearanceOverview, .gestures, .shortcuts, .widgets, .imac, .about, .reminders:
-            // 快捷键、手势、关怀提醒、HUD、音乐、通用都已换成新式的行，没有旧式页
+        default:
             EmptyView()
         }
     }
@@ -173,18 +163,22 @@ struct IslandUnavailablePage: View {
 
 // MARK: - 主题 / 应用启动台 / 番茄钟
 
+/// 主题页：岛体的主题（四季 / 节日 / 随时令）还在制作中，先把「外形与尺寸」（上游外观页一行行搬来的）放在这里；
+/// 页头一段说明讲清楚哪些有了、哪些没有
 struct IslandThemePage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
-
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            IslandUnavailablePage(
-                symbol: "paintpalette", tint: .purple, title: "主题还在制作中",
-                message: "计划做四季、节日、随时令和跟随时间变化的岛体主题，现在岛体只有纯黑一种。圆角、阴影这些已有的外形设置先放在「外形与尺寸」里。",
-                buttonTitle: "打开外形与尺寸"
-            ) {
-                router.go(to: .legacy(.advancedAppearance))
+            IslandCard {
+                IslandIconRow(
+                    tile: IslandTile("paintpalette.fill", tint: .purple, size: 26, radius: 7),
+                    title: "岛体主题还在制作中",
+                    subtitle: "计划做四季、节日、随时令和跟随时间变化的岛体主题。下面是现在已经有的：形状、圆角、阴影、大小、页签栏、玻璃材质、媒体配色、空闲动画"
+                ) {
+                    EmptyView()
+                }
             }
+            .padding(.horizontal, -IslandTheme.Metric.cardBleed)
+            IslandAppearanceSections()
         }
     }
 }
@@ -220,7 +214,7 @@ struct IslandPomodoroPage: View {
                 message: "专注、短休、长休的循环，加任务和大计时，是接下来要做的。岛上现在已经有倒计时、秒表和闹钟。",
                 buttonTitle: "查看计时器与闹钟"
             ) {
-                router.go(to: .legacy(.pomodoroTimer))
+                router.go(to: .detail(.timerDetails))
             }
         }
     }
@@ -317,7 +311,7 @@ struct IslandSoundDevicesPage: View {
                         router.go(to: .legacy(.devicesDetails))
                     }
                     IslandNavRow(tile: IslandTile("battery.100percent", tint: .green, size: 26, radius: 7), title: "电池", subtitle: "刘海里的电池图标、百分比和低电量提示") {
-                        router.go(to: .legacy(.battery))
+                        router.go(to: .detail(.batteryDetails))
                     }
                 }
             }
@@ -334,7 +328,6 @@ struct IslandFlowSoundPage: View {
     @Default(.enableRealTimeWaveform) private var realTimeWaveform
     @Default(.enableSneakPeek) private var sneakPeek
     @Default(.showSneakPeekOnTrackChange) private var sneakPeekOnTrackChange
-    @Default(.playerColorTinting) private var colorTinting
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
 
@@ -344,7 +337,6 @@ struct IslandFlowSoundPage: View {
             // 最常用的几行放头里；其余音乐设置是从上游整段搬过来的（IslandFlowSoundSections）
             lyricSection
             collapsedSection
-            expandedSection
             IslandFlowSoundSections()
         }
     }
@@ -364,12 +356,6 @@ struct IslandFlowSoundPage: View {
             IslandToggleRow(title: "实时频谱", info: "刘海里跟着声音跳动的频谱", isOn: $realTimeWaveform)
             IslandToggleRow(title: "显示速览", info: "刘海下面掉出正在播放的歌名和歌手（也能用快捷键唤出来）", isOn: $sneakPeek)
             IslandToggleRow(title: "切歌时显示速览", isOn: $sneakPeekOnTrackChange, enabled: sneakPeek)
-        }
-    }
-
-    private var expandedSection: some View {
-        IslandSection("展开态", icon: "play.rectangle.on.rectangle", reset: IslandReset([.init(.playerColorTinting)])) {
-            IslandToggleRow(title: "播放器用封面取色", isOn: $colorTinting)
         }
     }
 
@@ -461,7 +447,7 @@ extension IslandNotification.Presentation {
 
 // MARK: - 功能增强
 
-/// 岛上其余的组件：每一样一段列表，点进去是它自己的设置页（新换了样式的子页，或还没换装的旧式页）
+/// 岛上其余的组件：每一样一段列表，点进去是它自己的设置页（新样式的子页，或还没换装的旧式页）
 struct IslandEnhancementsPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
 
@@ -472,14 +458,14 @@ struct IslandEnhancementsPage: View {
     }
 
     private static let hud = Entry(route: .detail(.hudDetails), subtitle: "亮度、音量、键盘背光提示的样式和位置")
-    private static let screenAssistant = Entry(route: .legacy(.screenAssistant), subtitle: "鼠标推到屏幕边角弹出的快捷面板")
-    private static let calendar = Entry(route: .legacy(.calendar), subtitle: "日程、提醒事项和周视图")
-    private static let timer = Entry(route: .legacy(.timer), subtitle: "倒计时、秒表、闹钟和预设")
-    private static let notes = Entry(route: .legacy(.notes), subtitle: "贴在岛上的笔记和清单")
-    private static let battery = Entry(route: .legacy(.battery), subtitle: "电池图标、百分比和低电量提示")
-    private static let lockScreen = Entry(route: .legacy(.lockScreen), subtitle: "锁屏上的时钟、天气、媒体卡片和计时")
-    private static let extensionsPage = Entry(route: .legacy(.extensions), subtitle: "BetterDisplay、Lunar 这类外接屏工具的联动")
-    private static let appearance = Entry(route: .legacy(.advancedAppearance), subtitle: "圆角、阴影、岛体颜色、尺寸与空闲动画")
+    private static let screenAssistant = Entry(route: .detail(.screenAssistantDetails), subtitle: "鼠标推到屏幕边角弹出的快捷面板")
+    private static let calendar = Entry(route: .detail(.calendarDetails), subtitle: "日程、提醒事项和周视图")
+    private static let timer = Entry(route: .detail(.timerDetails), subtitle: "倒计时、秒表、闹钟和预设")
+    private static let notes = Entry(route: .detail(.notesDetails), subtitle: "贴在岛上的笔记和清单")
+    private static let battery = Entry(route: .detail(.batteryDetails), subtitle: "电池图标、百分比和低电量提示")
+    private static let lockScreen = Entry(route: .detail(.lockScreenDetails), subtitle: "锁屏上的天气、媒体卡片、计时和小组件")
+    private static let extensionsPage = Entry(route: .detail(.extensionsDetails), subtitle: "扩展能往岛上放实时活动、锁屏小组件和自己的页面；各应用的授权在这里管")
+    private static let appearance = Entry(route: .page(.theme), subtitle: "圆角、阴影、大小、页签栏、空闲动画")
 
     private var groups: [(title: String, icon: String, rows: [Entry])] {
         [
@@ -914,7 +900,6 @@ enum IslandPageSearchEntries {
         .init(owner: .flowSound, legacy: nil, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum"], rowTitle: nil),
         .init(owner: .flowSound, legacy: nil, title: "显示速览", keywords: ["速览", "歌名", "sneak peek"], rowTitle: nil),
         .init(owner: .flowSound, legacy: nil, title: "切歌时显示速览", keywords: ["切歌", "速览", "sneak peek"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "播放器用封面取色", keywords: ["封面", "取色", "颜色", "播放器"], rowTitle: nil),
         // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
         .init(owner: .keysGestures, legacy: nil, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"], rowTitle: nil),

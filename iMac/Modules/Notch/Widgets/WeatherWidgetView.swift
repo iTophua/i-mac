@@ -193,9 +193,9 @@ struct WeatherWidgetView: View {
                 .foregroundStyle(.white.opacity(0.7))
             Button {
                 if missingLocation {
-                    // 定位与城市在灵动岛设置的「功能增强 › 锁屏」里（天气那一套设置都在那边）：打开主窗口直接跳过去
+                    // 定位与城市在灵动岛设置的「功能增强 › 锁屏」子页里（天气那一套设置都在那边）：打开主窗口直接跳过去
                     IslandSettingsWindowController.shared.show()
-                    IslandSettingsRouter.shared.go(to: .legacy(.lockScreen))
+                    IslandSettingsRouter.shared.go(to: .detail(.lockScreenDetails))
                 } else {
                     hasAttemptedRefresh = false
                     Task { await refresh() }

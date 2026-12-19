@@ -1354,7 +1354,7 @@ struct Downloads: View {
                     }
                 }
 
-                Text(style.rawValue)
+                Text(LocalizedStringKey(style.rawValue))
                     .font(.caption)
                     .fontWeight(.medium)
                     .lineLimit(2)
@@ -5004,7 +5004,7 @@ struct Appearance: View {
     }
 }
 
-private struct LockScreenWeatherCustomLocationField: View {
+struct LockScreenWeatherCustomLocationField: View {
     @Default(.lockScreenWeatherCustomLocationName) private var savedName
     @State private var query = ""
     @State private var isSearching = false
@@ -5885,7 +5885,7 @@ extension LockScreenSettings {
     }
 }
 
-private struct LockScreenGlassVariantPreviewCell: View {
+struct LockScreenGlassVariantPreviewCell: View {
     @Binding var variant: LiquidGlassVariant
 
     private let cornerRadius: CGFloat = 16
@@ -6200,7 +6200,7 @@ private struct LockScreenPositioningControls: View {
     }
 }
 
-private struct LockScreenPositioningPreview: View {
+struct LockScreenPositioningPreview: View {
     @Binding var weatherOffset: Double
     @Binding var timerOffset: Double
     @Binding var musicOffset: Double
@@ -6747,7 +6747,7 @@ struct SettingsSegmentedPicker<Item: Hashable>: View {
     }
 }
 
-private struct LockScreenIconStyleCard: View {
+struct LockScreenIconStyleCard: View {
     let title: String
     let systemImage: String
     let isSelected: Bool
@@ -7280,7 +7280,7 @@ struct TimerSettings: View {
     }
 }
 
-private struct TimerDurationStepperRow: View {
+struct TimerDurationStepperRow: View {
     let title: String
     @Binding var value: Int
     let range: ClosedRange<Int>
@@ -7328,7 +7328,7 @@ private struct TimerPresetListView: View {
     }
 }
 
-private struct TimerPresetEditorRow: View {
+struct TimerPresetEditorRow: View {
     @Binding var preset: TimerPreset
     let isFirst: Bool
     let isLast: Bool
@@ -7452,7 +7452,7 @@ private struct TimerPresetEditorRow: View {
     }
 }
 
-private struct TimerPresetComponentControl: View {
+struct TimerPresetComponentControl: View {
     let title: String
     @Binding var value: Int
     let range: ClosedRange<Int>

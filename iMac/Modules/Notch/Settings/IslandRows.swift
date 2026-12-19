@@ -116,6 +116,12 @@ struct IslandResetButton: View {
                 modified = reset.isModified
             }
         }
+        // 自定义状态的键（小组件顺序、协调器上的 @AppStorage）没有可订阅的：盯着 UserDefaults 的变更通知
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            if reset.keys.contains(where: { $0.observed == nil }) {
+                modified = reset.isModified
+            }
+        }
     }
 }
 

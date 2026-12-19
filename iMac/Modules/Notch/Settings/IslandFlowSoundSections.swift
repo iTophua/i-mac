@@ -371,6 +371,8 @@ private struct IslandFlowSoundLockScreenMediaSection: View {
 /// 上游「媒体播放实时活动」那一段里不和歌词、封面有关的行（那一段太长，拆成了这里的、歌词的和封面的三段）
 private struct IslandFlowSoundPlaybackSection: View {
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+    /// 协调器上的 @AppStorage 不发变更通知：段里自己观察同一个键，重置之后开关才跟着翻回去
+    @AppStorage("musicLiveActivityEnabled") private var musicLiveActivityObserved = true
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
     @Default(.musicControlWindowEnabled) private var musicControlWindowEnabled

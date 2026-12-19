@@ -170,7 +170,7 @@ struct ExtensionsSettingsView: View {
 }
 
 @MainActor
-private struct ExtensionEntryRow: View {
+struct ExtensionEntryRow: View {
     @ObservedObject private var authManager = ExtensionAuthorizationManager.shared
     @ObservedObject private var liveActivityManager = ExtensionLiveActivityManager.shared
     @ObservedObject private var widgetManager = ExtensionLockScreenWidgetManager.shared

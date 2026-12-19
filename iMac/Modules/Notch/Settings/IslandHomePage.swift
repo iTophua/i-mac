@@ -88,7 +88,7 @@ struct IslandHomePage: View {
                 }
             }
             IslandNavRow(tile: IslandTile("slider.horizontal.3", tint: .purple, size: 26, radius: 7), title: "更多外形设置", subtitle: "圆角、阴影、岛体颜色、尺寸与空闲动画") {
-                router.go(to: .legacy(.advancedAppearance))
+                router.go(to: .page(.theme))
             }
         }
     }

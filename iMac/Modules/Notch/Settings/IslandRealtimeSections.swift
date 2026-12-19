@@ -416,14 +416,14 @@ private struct ReminderMoreSection: View {
                     title: "实时活动卡片",
                     subtitle: "日历日程、提醒事项、计时、下载这些放进岛里的卡片各开不开"
                 ) {
-                    router.go(to: .legacy(.liveActivities))
+                    router.go(to: .detail(.liveActivityDetails))
                 }
                 IslandNavRow(
                     tile: IslandTile("arrow.down.circle.fill", tint: .teal, size: 26, radius: 7),
                     title: "下载进度",
                     subtitle: "下载时在岛上显示进度"
                 ) {
-                    router.go(to: .legacy(.downloads))
+                    router.go(to: .detail(.downloadsDetails))
                 }
             }
         }
