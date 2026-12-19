@@ -37,6 +37,13 @@ struct IslandQuickMenu: View {
             ))
         }
         Toggle("全屏 app 下隐藏", isOn: hidesInFullscreen)
+        Toggle("勿扰（通知不弹出）", isOn: doNotDisturb)
+        Menu("关怀提醒") {
+            Toggle("喝水提醒", isOn: careSetting(.careWaterEnabled))
+            Toggle("久坐提醒", isOn: careSetting(.careSedentaryEnabled))
+            Toggle("入睡提醒", isOn: careSetting(.careSleepEnabled))
+            Toggle("下班提醒", isOn: careSetting(.careOffWorkEnabled))
+        }
 
         Divider()
 
@@ -81,6 +88,22 @@ struct IslandQuickMenu: View {
                     NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
                 }
             }
+        )
+    }
+
+    /// 关怀提醒的四个开关（和设置 → 提醒里是同一组；间隔、时段在那里调）
+    private func careSetting<Value>(_ key: Defaults.Keys.Key<Value>) -> Binding<Value> {
+        Binding(
+            get: { Defaults[key] },
+            set: { Defaults[key] = $0 }
+        )
+    }
+
+    /// 通知免打扰的手动开关（和设置 → 提醒里是同一个）
+    private var doNotDisturb: Binding<Bool> {
+        Binding(
+            get: { Defaults[.islandDoNotDisturbManual] },
+            set: { Defaults[.islandDoNotDisturbManual] = $0 }
         )
     }
 

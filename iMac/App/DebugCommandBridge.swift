@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import Defaults
 
 /// Debug 自测的侧信道（发布构建里没有）。自测灵动岛时 Debug 实例和正式版同时在跑，
 /// 同一个 `imac://` 深链会被投给哪一个不确定；Darwin 通知只送达监听它的进程，
@@ -18,6 +19,9 @@ import AppKit
 ///   notch.board + name=edit|lock|expand|collapse                               编辑模式 / 小锁 / 日历卡片放大
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
+///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
+///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
+///   notch.dnd                                                             切换通知免打扰的手动开关
 ///   settings.open + module=<模块 id>                                     打开设置并直达模块页
 ///   settings.page + name=<灵动岛设置子页 id>                              切换嵌入式灵动岛设置的子页
 ///   settings.close                                                       关设置窗口
@@ -54,6 +58,46 @@ final class DebugCommandBridge {
             nil,
             .deliverImmediately
         )
+    }
+
+    /// 自测样例：往统一通知中心发一条（clear 是清空），用来核对通知面板的位置、样式、计时与免打扰
+    private func postSampleNotification(_ kind: String) {
+        let center = IslandNotificationCenter.shared
+        switch kind {
+        case "clear":
+            center.clearAll()
+        case "card":
+            center.post(IslandNotification(
+                category: .schedule, title: "10:30 产品评审",
+                body: "还有 15 分钟开始。会议链接已经准备好了，点「加入」直接进。",
+                presentation: .card, duration: 0,
+                actions: [
+                    IslandNotification.Action(id: "join", title: "加入会议") { NSLog("[iMac][debugcmd] 样例通知：加入会议") },
+                    IslandNotification.Action(id: "later", title: "稍后提醒", isPrimary: false) { NSLog("[iMac][debugcmd] 样例通知：稍后提醒") },
+                ]
+            ))
+        case "actions":
+            center.post(IslandNotification(
+                category: .reminder, title: "取快递", body: "菜鸟驿站，下班顺路",
+                duration: 0,
+                actions: [IslandNotification.Action(id: "done", title: "完成") { NSLog("[iMac][debugcmd] 样例通知：完成") }]
+            ))
+        case "repeat":
+            center.post(IslandNotification(
+                category: .care, title: "该喝水了", symbolName: "drop",
+                duration: 3, repeatInterval: 4, repeatCount: 2
+            ))
+        case "timer":
+            center.post(IslandNotification(
+                category: .timer, title: "专注 25:00 结束了", body: "休息一下吧",
+                duration: 0, breaksThroughDoNotDisturb: true,
+                actions: [IslandNotification.Action(id: "ok", title: "知道了") { NSLog("[iMac][debugcmd] 样例通知：知道了") }]
+            ))
+        default:
+            center.post(IslandNotification(
+                category: .system, title: "这是一条测试通知", body: "从岛的下边缘掉出来，停 8 秒后收回", duration: 8
+            ))
+        }
     }
 
     private func performPendingCommand() {
@@ -147,6 +191,16 @@ final class DebugCommandBridge {
             default:
                 break
             }
+        case "notch.notify":
+            // name=capsule|card|actions|repeat|timer|clear：往统一通知中心发一条样例（或清空），
+            // 用来核对通知面板的位置、样式、计时与免打扰
+            postSampleNotification(object["name"] ?? "capsule")
+        case "notch.care":
+            // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒
+            CareReminderScheduler.shared.debugFire(object["name"] ?? "water")
+        case "notch.dnd":
+            // 切换通知免打扰的手动开关
+            Defaults[.islandDoNotDisturbManual].toggle()
         case "settings.open":
             // module=<模块 id>：打开设置窗口并直达该模块页
             if let moduleID = object["module"] { ModuleSettingsShortcut.open(moduleID: moduleID) }

@@ -63,6 +63,8 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case shelf
     case shortcuts
     case notes
+    // iMac：统一通知与关怀提醒（页面是 iMac 自己的 IslandRemindersSettingsView）
+    case reminders
     case about
 
     var id: String { rawValue }
@@ -77,7 +79,7 @@ extension SettingsTab {
         case .general, .appearance:                                          return .core
         case .media, .liveActivities, .lockScreen, .devices:                 return .mediaAndDisplay
         case .hudAndOSD, .battery:                                           return .system
-        case .timer, .calendar, .notes:                                      return .productivity
+        case .timer, .calendar, .reminders, .notes:                          return .productivity
         case .screenAssistant, .shelf,
              .downloads, .shortcuts:                                         return .utilities
         case .extensions:                                                    return .integrations
@@ -104,6 +106,7 @@ extension SettingsTab {
         case .shelf: return String(localized: "Shelf")
         case .shortcuts: return String(localized: "Shortcuts")
         case .notes: return String(localized: "Notes")
+        case .reminders: return "提醒"
         case .about: return String(localized: "About")
         case .imac: return String(localized: "iMac")
         }
@@ -127,6 +130,7 @@ extension SettingsTab {
         case .shelf: return "books.vertical"
         case .shortcuts: return "keyboard"
         case .notes: return "note.text"
+        case .reminders: return "bell.badge"
         case .about: return "info.circle"
         case .imac: return "square.grid.2x2"
         }
@@ -150,6 +154,7 @@ extension SettingsTab {
         case .shelf: return .brown
         case .shortcuts: return .orange
         case .notes: return Color(red: 0.979, green: 0.716, blue: 0.153, opacity: 1.000)
+        case .reminders: return .mint
         case .about: return .secondary
         case .imac: return .teal
         }
@@ -630,6 +635,7 @@ struct SettingsView: View {
             .timer,
             .calendar,
             .notes,
+            .reminders,
             // Utilities
             .screenAssistant,
             .shelf,
@@ -1117,6 +1123,17 @@ struct SettingsView: View {
             // Notes
             SettingsSearchEntry(tab: .notes, title: "Sync with Apple Notes", keywords: ["notes", "sync", "apple"], highlightID: SettingsTab.notes.highlightID(for: "Sync with Apple Notes")),
             SettingsSearchEntry(tab: .notes, title: "Sync Now", keywords: ["notes", "sync"], highlightID: SettingsTab.notes.highlightID(for: "Sync Now")),
+
+            // iMac：提醒与通知（页面是 iMac 自己的，标题直接是中文）
+            SettingsSearchEntry(tab: .reminders, title: "在灵动岛上显示通知", keywords: ["notification", "通知", "提醒", "岛"], highlightID: SettingsTab.reminders.highlightID(for: "在灵动岛上显示通知")),
+            SettingsSearchEntry(tab: .reminders, title: "呈现方式", keywords: ["notification", "capsule", "card", "通知", "胶囊", "卡片"], highlightID: SettingsTab.reminders.highlightID(for: "呈现方式")),
+            SettingsSearchEntry(tab: .reminders, title: "提示音", keywords: ["sound", "volume", "提示音", "音量", "声音"], highlightID: SettingsTab.reminders.highlightID(for: "提示音")),
+            SettingsSearchEntry(tab: .reminders, title: "免打扰", keywords: ["dnd", "do not disturb", "免打扰", "静音", "勿扰"], highlightID: SettingsTab.reminders.highlightID(for: "现在开启")),
+            SettingsSearchEntry(tab: .reminders, title: "每日定时", keywords: ["schedule", "dnd", "定时", "免打扰"], highlightID: SettingsTab.reminders.highlightID(for: "每日定时")),
+            SettingsSearchEntry(tab: .reminders, title: "喝水提醒", keywords: ["water", "drink", "care", "喝水", "关怀", "提醒"], highlightID: SettingsTab.reminders.highlightID(for: "喝水提醒")),
+            SettingsSearchEntry(tab: .reminders, title: "久坐提醒", keywords: ["sedentary", "sit", "stand", "久坐", "活动", "关怀"], highlightID: SettingsTab.reminders.highlightID(for: "久坐提醒")),
+            SettingsSearchEntry(tab: .reminders, title: "入睡提醒", keywords: ["sleep", "bed", "night", "入睡", "睡觉", "睡眠"], highlightID: SettingsTab.reminders.highlightID(for: "入睡提醒")),
+            SettingsSearchEntry(tab: .reminders, title: "下班提醒", keywords: ["off work", "leave", "下班", "下班倒计时"], highlightID: SettingsTab.reminders.highlightID(for: "下班提醒")),
         ]
     }
 
@@ -1198,6 +1215,10 @@ struct SettingsView: View {
         case .notes:
             SettingsForm(tab: .notes) {
                 NotesSettingsView()
+            }
+        case .reminders:
+            SettingsForm(tab: .reminders) {
+                IslandRemindersSettingsView()
             }
         case .about:
             if let controller = updaterController {

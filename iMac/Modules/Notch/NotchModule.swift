@@ -30,6 +30,9 @@ final class NotchModule: AppModule {
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
+        // 统一通知的免打扰、关怀提醒的计时跟着引擎一起起停
+        IslandDoNotDisturb.shared.start()
+        CareReminderScheduler.shared.start()
         CommandRegistry.shared.register(
             CommandRegistry.Command(
                 id: "notch.toggle",
@@ -97,6 +100,10 @@ final class NotchModule: AppModule {
         // 小组件板的编辑 / 放大是看着主页时的临时状态，窗口拆掉时板子收不到消失回调，
         // 在这里兜底清掉，免得下次启用时一打开就是编辑模式
         IslandBoardState.shared.endTransientModes()
+        // 通知面板是挂在刘海下面的另一个窗口：连同没显示完的通知一起清掉
+        IslandNotificationCenter.shared.clearAll()
+        IslandDoNotDisturb.shared.stop()
+        CareReminderScheduler.shared.stop()
         for (screen, window) in delegate.windows {
             delegate.viewModels[screen]?.onViewTeardown?()
             delegate.viewModels[screen]?.onViewTeardown = nil
