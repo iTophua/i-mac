@@ -437,6 +437,8 @@ enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .appearanceOverview, title: "点击展开", keywords: ["click", "expand", "open", "点击", "展开"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "点击展开")),
         SettingsSearchEntry(tab: .appearanceOverview, title: "多屏显示", keywords: ["multi-display", "external monitor", "多屏", "显示器"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "多屏显示")),
         SettingsSearchEntry(tab: .appearanceOverview, title: "全屏时隐藏", keywords: ["fullscreen", "hide", "全屏", "隐藏"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "全屏时隐藏")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "保持展开", keywords: ["keep", "expanded", "lock", "pin", "保持", "展开", "小锁", "锁定"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "保持展开")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "小锁按钮", keywords: ["lock", "button", "header", "小锁", "按钮", "页眉"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "小锁按钮")),
         SettingsSearchEntry(tab: .appearanceOverview, title: "歌词位置", keywords: ["lyrics", "wing", "side", "歌词", "翅膀", "位置", "左侧", "右侧"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "歌词位置")),
 
         // iMac：提醒与通知（页面是 iMac 自己的，标题直接是中文）

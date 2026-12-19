@@ -1,3 +1,4 @@
+import AppKit
 import Defaults
 import Foundation
 import SwiftUI
@@ -56,6 +57,7 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
     case weekProgress
     case monthProgress
     case yearProgress
+    case frontmostApp
 
     var id: String { rawValue }
 
@@ -78,6 +80,7 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
         case .weekProgress: return "本周进度"
         case .monthProgress: return "本月进度"
         case .yearProgress: return "今年进度"
+        case .frontmostApp: return "前台应用"
         }
     }
 
@@ -101,6 +104,7 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
         case .weekProgress: return "calendar.day.timeline.leading"
         case .monthProgress: return "calendar.badge.clock"
         case .yearProgress: return "globe"
+        case .frontmostApp: return "app"
         }
     }
 
@@ -108,7 +112,7 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
     var needsMetrics: Bool {
         switch self {
         case .networkSpeed, .battery, .bluetooth, .cpu, .memory, .disk, .cpuMemory, .temperature, .fan: return true
-        case .clock, .weather, .calendar, .offWork, .dayProgress, .weekProgress, .monthProgress, .yearProgress: return false
+        case .clock, .weather, .calendar, .offWork, .dayProgress, .weekProgress, .monthProgress, .yearProgress, .frontmostApp: return false
         }
     }
 
@@ -157,6 +161,12 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
             return IslandWingContent(kind: .resident(self), symbolName: "thermometer.medium", text: "45°", detail: "处理器 45°", tint: white, reserveText: "188°")
         case .fan:
             return IslandWingContent(kind: .resident(self), symbolName: "fan.fill", text: "1720", detail: "风扇 1720 转/分", tint: white, reserveText: "8888")
+        case .frontmostApp:
+            let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")
+            return IslandWingContent(
+                kind: .resident(self), symbolName: "app", text: "Safari", detail: "com.apple.Safari", tint: white, reserveText: nil,
+                appIcon: safari.map { NSWorkspace.shared.icon(forFile: $0.path) }
+            )
         case .dayProgress, .weekProgress, .monthProgress, .yearProgress:
             let percent = Self.periodProgress(of: self, now: now)
             return IslandWingContent(
@@ -229,8 +239,10 @@ struct IslandWingContent: Equatable {
     let detail: String
     let tint: Color
     /// 会变的数字（网速、CPU…）平时按这个占位字符串的宽度排版，数字变了翅膀不抖；
-    /// 它同时也是这只翅膀「最窄的样子」的那一行（`IslandWingView` 拿它量）。歌词按内容宽，nil
+    /// 它同时也是这只翅膀「最窄的样子」的那一行（`IslandWingView` 拿它量）。歌词和前台应用的名字按内容宽，nil
     let reserveText: String?
+    /// 图标位上画的不是 SF Symbol 而是一张图（前台应用的图标）时给它
+    var appIcon: NSImage? = nil
 }
 
 extension Optional where Wrapped == IslandWingContent {

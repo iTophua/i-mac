@@ -10,6 +10,8 @@ struct IslandAppearanceOverviewPage: View {
     @Default(.islandResidentIconLeading) private var leadingRaw
     @Default(.islandResidentIconTrailing) private var trailingRaw
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    @Default(.islandShowsLockButton) private var showsLockButton
+    @Default(.islandKeepExpanded) private var keepExpanded
 
     @State private var previewState: IslandPreviewState = .closed
     /// 预览看第几块屏（按序号记：两台同型号的显示器名字一样，按名字记会串）
@@ -72,14 +74,20 @@ struct IslandAppearanceOverviewPage: View {
 
             Section {
                 IslandToggleStrip(items: [
-                    // 这四个开关和右键快切菜单共用同一组绑定：连带动作（通知窗口层建 / 拆刘海、
-                    // 关悬停时打开势、写三档选择器）写在 IslandSettingBindings 里
+                    // 前四个开关和右键快切菜单共用同一组绑定，连带动作（通知窗口层建 / 拆刘海、
+                    // 关悬停时打开势、写三档选择器、解锁后让岛复查悬停）写在 IslandSettingBindings 里。
+                    // 保持展开和小锁在极简界面下没有意义（页眉不出小锁），拨不动
                     IslandToggleStripItem(title: "悬停展开", isOn: IslandSettingBindings.opensOnHover),
                     IslandToggleStripItem(title: "点击展开", isOn: IslandSettingBindings.clicksToExpand, highlightID: Self.highlight("点击展开")),
                     IslandToggleStripItem(title: "多屏显示", isOn: IslandSettingBindings.showsOnAllDisplays, highlightID: Self.highlight("多屏显示")),
                     IslandToggleStripItem(title: "全屏时隐藏", isOn: IslandSettingBindings.hidesInFullscreen, highlightID: Self.highlight("全屏时隐藏")),
+                    IslandToggleStripItem(title: "保持展开", isOn: IslandSettingBindings.keepsExpanded, highlightID: Self.highlight("保持展开"), isEnabled: !enableMinimalisticUI),
                     IslandToggleStripItem(title: "常驻图标", isOn: $residentIconsEnabled, highlightID: Self.highlight("常驻图标显示")),
                 ])
+
+                Toggle("页眉显示小锁按钮", isOn: $showsLockButton)
+                    .disabled(enableMinimalisticUI)
+                    .settingsHighlight(id: Self.highlight("小锁按钮"))
             } footer: {
                 Text(stripFooter)
             }
@@ -148,7 +156,10 @@ struct IslandAppearanceOverviewPage: View {
         if Defaults[.hideNotchOption] == .nowPlayingOnly {
             return "全屏时隐藏现在是「仅当前正在播放的全屏 app」才隐藏，另外两档在通用页里选。"
         }
-        return "悬停展开：鼠标移到刘海上就展开；点击展开：点一下刘海才展开。多屏显示管刘海出现在哪些屏幕上。"
+        if keepExpanded && !showsLockButton {
+            return "保持展开开着的时候小锁按钮一定显示（要能点开），关掉它只是平时不显示。"
+        }
+        return "悬停展开：鼠标移到刘海上就展开；点击展开：点一下刘海才展开。保持展开：展开后鼠标移走也不收，点小锁才收。多屏显示管刘海出现在哪些屏幕上。"
     }
 
     /// 一侧的图标选择：点哪一格选图标，顺便把这一侧切成正在编辑的（预览跟着亮那一侧）

@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// 右键快切菜单和设置页「外观 › 概览」的开关带共用的几个开关：改这些偏好时带着各自需要的连带动作，
-/// 两处的读法也一样，不会出现菜单里是「开」、设置里是「关」
+/// 两处的读法也一样，不会出现菜单里是「开」、设置里是「关」（保持展开只在设置页用，放一起是因为它也要带动作）
 enum IslandSettingBindings {
     /// 「悬停展开」。关掉后手势要开着，否则没法用滑动收放
     static var opensOnHover: Binding<Bool> {
@@ -12,6 +12,18 @@ enum IslandSettingBindings {
             set: { value in
                 Defaults[.openNotchOnHover] = value
                 if !value { Defaults[.enableGestures] = true }
+            }
+        )
+    }
+
+    /// 「保持展开」：开了马上锁上（板子正显示着的话），关了马上解锁
+    static var keepsExpanded: Binding<Bool> {
+        Binding(
+            get: { Defaults[.islandKeepExpanded] },
+            set: { value in
+                Defaults[.islandKeepExpanded] = value
+                // Binding 的 setter 是 Sendable 闭包，板子状态在主线程上；开关只在主线程被拨
+                MainActor.assumeIsolated { IslandBoardState.shared.keepExpanded = value }
             }
         )
     }

@@ -403,12 +403,19 @@ struct IslandWingFace: View {
         }
     }
 
-    /// 翅膀的骨架：图标 + 一行字 + 左右内边距
+    /// 翅膀的骨架：图标 + 一行字 + 左右内边距。带了图（前台应用的图标）就画图，不然画 SF Symbol
     static func chrome<Label: View>(_ content: IslandWingContent, @ViewBuilder label: () -> Label) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: content.symbolName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(content.tint)
+            if let appIcon = content.appIcon {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 13, height: 13)
+            } else {
+                Image(systemName: content.symbolName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(content.tint)
+            }
             label()
         }
         .padding(.horizontal, 12)
@@ -425,7 +432,7 @@ struct IslandWingFace: View {
             .lineLimit(1)
             .fixedSize()
         } else {
-            // 歌词按内容宽，太长截断
+            // 歌词 / 前台应用的名字按内容宽，太长截断
             Text(content.text)
                 .lineLimit(1)
                 .truncationMode(.tail)

@@ -209,7 +209,7 @@ struct IslandWidgetBoard: View {
         .onAppear {
             let token = UUID()
             presentedToken = token
-            IslandBoardState.shared.presentingToken = token
+            IslandBoardState.shared.boardAppeared(token: token)
             let suppression = UUID()
             drag.onDragActivityChanged = { active in
                 // 根视图挂着下滑展开、横滑切歌、上滑收起几个手势。拖卡片时给它们递一张

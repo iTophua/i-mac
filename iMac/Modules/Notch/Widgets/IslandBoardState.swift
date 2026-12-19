@@ -1,5 +1,15 @@
 import Combine
+import Defaults
 import Foundation
+import SwiftUI
+
+// 主页小组件板和它页眉的偏好键
+extension Defaults.Keys {
+    /// 展开后鼠标移走也不收起（等于小锁默认开着；对标 NookX 的「移出后保持展开」）
+    static let islandKeepExpanded = Key<Bool>("island.keepExpanded", default: false)
+    /// 展开后的页眉右侧要不要显示小锁按钮（锁着的时候总会显示，不然没处解锁；极简界面下页眉本身不出按钮）
+    static let islandShowsLockButton = Key<Bool>("island.showsLockButton", default: true)
+}
 
 /// 灵动岛主页「小组件板」的会话级状态（不持久化：每次启动回到默认）
 @MainActor
@@ -36,6 +46,15 @@ final class IslandBoardState: ObservableObject {
 
     private init() {}
 
+    /// 组件板出现了（每块屏各有一份，`token` 认是哪一份）。设置了「保持展开」的话，这次展开就先锁上
+    func boardAppeared(token: UUID) {
+        presentingToken = token
+        if Defaults[.islandKeepExpanded] {
+            // 小锁藏着的时候这一下会凭空多出一个按钮，带着动画出
+            withAnimation(.smooth(duration: 0.25)) { keepExpanded = true }
+        }
+    }
+
     func setDraggingCard(_ dragging: Bool) {
         isDraggingCard = dragging
     }
@@ -44,7 +63,8 @@ final class IslandBoardState: ObservableObject {
     /// 编辑模式是明牌的进 / 出：鼠标移开也不收，点「完成」才退——否则拖到边上、
     /// 或者移除卡片把刘海收窄之后，岛会自己关掉
     var preventsAutoClose: Bool {
-        keepExpanded || isDraggingCard || isEditing || autoCloseSuppressedUntil > Date()
+        // 极简界面下页眉不出小锁，锁上了没处解——那就干脆不算锁
+        (keepExpanded && !Defaults[.enableMinimalisticUI]) || isDraggingCard || isEditing || autoCloseSuppressedUntil > Date()
     }
 
     func suppressAutoClose(for seconds: TimeInterval) {

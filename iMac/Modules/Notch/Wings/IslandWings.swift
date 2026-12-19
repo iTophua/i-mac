@@ -39,6 +39,9 @@ final class IslandWings: ObservableObject {
     private(set) var debugTrailingIcon: IslandResidentIcon?
     private(set) var debugLyric: String?
     private(set) var debugLyricsEnabled: Bool?
+    /// 前台应用的图标，按 bundle id 缓存（取图标要走磁盘）
+    private static var appIconCache: [String: NSImage] = [:]
+
     /// 自测：顶替真实菜单——假设刘海两侧到最近的菜单各剩这么宽（inf = 那一侧没菜单）。nil = 量真实菜单。
     /// 翅膀内容没变时落位也会变，所以要发布出去，ContentView 才会重画
     @Published private(set) var debugRooms: (leading: CGFloat, trailing: CGFloat)?
@@ -106,6 +109,12 @@ final class IslandWings: ObservableObject {
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.refresh() }
         .store(in: &cancellables)
+        // 前台应用联动：换了个应用在前台就换显示。单独订阅：它只要重排两侧内容，不用重起采样 / 对表
+        NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshContents() }
+            .store(in: &cancellables)
         // 睡醒之后整分钟的拍子可能已经偏了：重新对一次表
         NSWorkspace.shared.notificationCenter
             .publisher(for: NSWorkspace.didWakeNotification)
@@ -428,6 +437,23 @@ final class IslandWings: ObservableObject {
                 reserveText: "8888"
             )
 
+        case .frontmostApp:
+            // 对标 NookX 的「前台应用联动」：平时显示前台应用的名字和图标，悬停看 bundle id。
+            // iMac 自己在前台（比如设置窗口刚关掉那一下）不算，不然闪一下
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  let name = app.localizedName ?? app.bundleIdentifier else { return nil }
+            let shortName = name.count > 14 ? String(name.prefix(13)) + "…" : name
+            return IslandWingContent(
+                kind: .resident(icon),
+                symbolName: "app",
+                text: shortName,
+                detail: app.bundleIdentifier ?? name,
+                tint: white,
+                reserveText: nil,
+                appIcon: Self.appIcon(for: app)
+            )
+
         case .dayProgress, .weekProgress, .monthProgress, .yearProgress:
             let percent = IslandResidentIcon.periodProgress(of: icon, now: now)
             let remainingSeconds = IslandResidentIcon.periodRemaining(of: icon, now: now)
@@ -441,6 +467,16 @@ final class IslandWings: ObservableObject {
                 reserveText: "100%"
             )
         }
+    }
+
+    /// 前台应用的图标：按 bundle id 缓存；拿不到就 nil（画占位的 SF Symbol）
+    private static func appIcon(for app: NSRunningApplication) -> NSImage? {
+        let key = app.bundleIdentifier ?? String(app.processIdentifier)
+        if let cached = appIconCache[key] { return cached }
+        guard let bundleURL = app.bundleURL else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: bundleURL.path)
+        appIconCache[key] = icon
+        return icon
     }
 
     /// 蓝牙设备的图标：从名字里认耳机 / 鼠标 / 键盘，认不出用无线的波点

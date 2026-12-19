@@ -209,20 +209,30 @@ struct DynamicIslandHeader: View {
                     // 只在主页上，而且不绑「组件板正在显示」：进编辑本身就会把板子叫出来，
                     // 绑上的话移除卡片退回上游布局后这个入口就没了，岛上再也加不回来
                     let onHome = coordinator.currentView == .home && !enableMinimalisticUI
+                    // iMac：小锁可以在设置里藏掉，但锁着的时候一定得有——不然没处解锁。
+                    // 解锁后让岛复查一次悬停：在设置里关掉「保持展开」时指针不在岛上，不复查它就一直开着。
+                    // 挂在一个看不见的占位视图上（不随着小锁按钮一起出没）
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .onChange(of: board.keepExpanded) { _, locked in
+                            if !locked { vm.shouldRecheckHover.toggle() }
+                        }
                     if onHome || board.keepExpanded {
                         let locked = board.keepExpanded
-                        Button {
-                            board.keepExpanded.toggle()
-                        } label: {
-                            Capsule()
-                                .fill(locked ? Color.white.opacity(0.22) : .black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph(locked ? "lock.fill" : "lock.open")
-                                }
+                        if Defaults[.islandShowsLockButton] || board.keepExpanded {
+                            Button {
+                                board.keepExpanded.toggle()
+                            } label: {
+                                Capsule()
+                                    .fill(locked ? Color.white.opacity(0.22) : .black)
+                                    .frame(width: 30, height: 30)
+                                    .overlay {
+                                        headerGlyph(locked ? "lock.fill" : "lock.open")
+                                    }
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .help(locked ? "保持展开：已开启（点按取消）" : "保持展开：点按后鼠标移走也不收起")
                         }
-                        .buttonStyle(PlainButtonStyle())
-                        .help(locked ? "保持展开：已开启（点按取消）" : "保持展开：点按后鼠标移走也不收起")
 
                         if onHome {
                             Button {

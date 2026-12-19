@@ -77,6 +77,8 @@ struct IslandToggleStripItem: Identifiable {
     let isOn: Binding<Bool>
     /// 搜索跳转用的高亮标识（见 `settingsHighlight`），和别的页里同一行的标识一致
     var highlightID: String?
+    /// 关掉时这一格变灰、拨不动
+    var isEnabled = true
 
     var id: String { title }
 }
@@ -100,6 +102,7 @@ struct IslandToggleStrip: View {
                         .controlSize(.small)
                 }
                 .frame(maxWidth: .infinity)
+                .disabled(!item.isEnabled)
                 .settingsHighlightIfPresent(item.highlightID)
 
                 if index < items.count - 1 {
