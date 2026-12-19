@@ -804,24 +804,34 @@ struct ContentView: View {
                 }
             }
             .sensoryFeedback(.alignment, trigger: haptics)
+            // iMac：右键快切菜单（设置入口、展开方式、多屏、外接屏形态、外观…）。
+            // 上游这里只有一项「设置」和一段注释掉的「编辑」（作者标了不管用）
             .contextMenu {
-                Button("Settings") {
-                    // iMac：岛内的设置入口直达「灵动岛」模块设置页（与其它模块面板一致），
-                    // 不只是打开设置中心
-                    ModuleSettingsShortcut.open(moduleID: "notch")
+                IslandQuickMenu()
+            }
+            // 菜单是另一个窗口：鼠标移到菜单项上不能当成「移出刘海」把岛收了，否则展开态下
+            // 菜单一出来岛就没了。NSMenu 开始 / 结束跟踪时各发一次通知（按文档是主菜单各发
+            // 一次）；这里按层数记，子菜单如果也发同样配得平。通知万一没发出来就退回上游的
+            // 行为：岛在菜单出来后收起，菜单本身照常可用
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                if menuTrackingDepth == 0 {
+                    vm.setAutoCloseSuppression(true, token: menuTrackingToken)
                 }
-//                Button("Edit") { // Doesnt work....
-//                    let dn = DynamicNotch(content: EditPanelView())
-//                    dn.toggle()
-//                }
-//                #if DEBUG
-//                .disabled(false)
-//                #else
-//                .disabled(true)
-//                #endif
-//                .keyboardShortcut("E", modifiers: .command)
+                menuTrackingDepth += 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                menuTrackingDepth = max(0, menuTrackingDepth - 1)
+                if menuTrackingDepth == 0 {
+                    vm.setAutoCloseSuppression(false, token: menuTrackingToken)
+                    // 菜单开着期间指针可能已经离开刘海，关掉后补一次悬停复查
+                    vm.shouldRecheckHover.toggle()
+                }
             }
     }
+
+    /// iMac：正在被跟踪的菜单层数
+    @State private var menuTrackingDepth = 0
+    @State private var menuTrackingToken = UUID()
 
     private var rootBodyView: some View {
         ZStack(alignment: .top) {

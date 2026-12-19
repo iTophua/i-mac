@@ -390,6 +390,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func cleanupWindows(shouldInvert: Bool = false) {
         if shouldInvert ? !Defaults[.showOnAllDisplays] : Defaults[.showOnAllDisplays] {
             for (screen, window) in windows {
+                // iMac：视图模型随窗口一起丢掉，展开态要在这里收干净（方向键监护、自动收起抑制）
+                if viewModels[screen]?.notchState == .open { viewModels[screen]?.close() }
                 // Tear down the hosted ContentView before dropping the window
                 // (`.onDisappear` is unreliable for borderless panels).
                 viewModels[screen]?.onViewTeardown?()
@@ -400,6 +402,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             windows.removeAll()
             viewModels.removeAll()
         } else if let window = window {
+            // iMac：这个视图模型是常驻的，之后还会被拿去建新窗口。原来只关窗不收状态，
+            // 「在所有显示器上显示」开了又关之后岛会以展开态出现在主屏，直到鼠标进出一次
+            if vm.notchState == .open { vm.close() }
             vm.onViewTeardown?()
             vm.onViewTeardown = nil
             NotchSpaceManager.shared.notchSpace.windows.remove(window)

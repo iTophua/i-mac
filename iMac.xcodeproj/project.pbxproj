@@ -258,6 +258,7 @@
 		789B08706FA3B90983688993 /* EditPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69D1FBE6F35456783F9B4926 /* EditPanelView.swift */; };
 		79A7B7996636ADC361D45AA4 /* SSHStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD201C30FA24FE4731F4F93 /* SSHStore.swift */; };
 		79C98DB968ED1DB5ECBE5CD9 /* Color+AccentColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B1B755877C8FF73B3562063 /* Color+AccentColor.swift */; };
+		79F81AC73C8490F0BEC66A26 /* IslandQuickMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 699EC7088349C42FD0B367A8 /* IslandQuickMenu.swift */; };
 		7A06EE091BCC0228AD3E9D32 /* AppIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C971B25A1841B6D1B94226 /* AppIndex.swift */; };
 		7A365668DD14E6CDD8BE687F /* DynamicIslandViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 280DFF99B1C08085B653E83B /* DynamicIslandViewModel.swift */; };
 		7B35692E3BB4EAE430C98CCE /* ImageProcessingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 428759DC8953F8DF60233C0B /* ImageProcessingService.swift */; };
@@ -746,6 +747,7 @@
 		67CEA706810D3C240466B388 /* ProcessCensus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessCensus.swift; sourceTree = "<group>"; };
 		67D00DE8D59446452A2AB70B /* LLMUsageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMUsageManager.swift; sourceTree = "<group>"; };
 		684B78458CF27A056A86F88C /* SpeedTestService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedTestService.swift; sourceTree = "<group>"; };
+		699EC7088349C42FD0B367A8 /* IslandQuickMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandQuickMenu.swift; sourceTree = "<group>"; };
 		69D1FBE6F35456783F9B4926 /* EditPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditPanelView.swift; sourceTree = "<group>"; };
 		69DFE24FD2D708AB6107771D /* TemporaryFileStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryFileStorageService.swift; sourceTree = "<group>"; };
 		69EF1D775F6AC4F55CC62032 /* LockScreenMusicPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenMusicPanel.swift; sourceTree = "<group>"; };
@@ -1864,6 +1866,7 @@
 		9E88DAABE2491C9CFD0536CF /* Notch */ = {
 			isa = PBXGroup;
 			children = (
+				699EC7088349C42FD0B367A8 /* IslandQuickMenu.swift */,
 				AE0C89E2001167573DC1C890 /* NotchModule.swift */,
 				3B93E6C314F4901A72C8E93C /* Widgets */,
 			);
@@ -2693,6 +2696,7 @@
 				5A63F2DE716ED27010C0C34B /* InlineHUD.swift in Sources */,
 				66C08269CDB3533742409715 /* IslandBoardState.swift in Sources */,
 				0BB61BA552106CBA2945BDDA /* IslandEngineState.swift in Sources */,
+				79F81AC73C8490F0BEC66A26 /* IslandQuickMenu.swift in Sources */,
 				E72408787FF91673A3B8AAED /* IslandWidgetBoard.swift in Sources */,
 				E9916B23599019C4F190B13E /* IslandWidgetRegistry.swift in Sources */,
 				114F2F392A06910E44E38099 /* IslandWidgets.swift in Sources */,
