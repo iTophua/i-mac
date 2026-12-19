@@ -87,8 +87,9 @@ else
 fi
 codesign --verify --deep --strict "$APP"
 
-# sign_update 在 Sparkle 包的二进制产物里（打更新包要用）；找不到不影响构建
-SPARKLE_BIN=$(cd "$(dirname "$APP")/../.." && pwd)/SourcePackages/artifacts/sparkle/Sparkle/bin
+# sign_update 在 Sparkle 包的二进制产物里（打更新包要用）；找不到不影响构建。
+# 产物在 <dd>/Build/Products/<配置>/ 下，SourcePackages 在 <dd>/ 下，往上三层
+SPARKLE_BIN=$(cd "$(dirname "$APP")/../../.." && pwd)/SourcePackages/artifacts/sparkle/Sparkle/bin
 if [ ! -x "$SPARKLE_BIN/sign_update" ]; then
     SPARKLE_BIN=""
 fi
