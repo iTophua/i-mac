@@ -42,8 +42,9 @@ struct RealTimeWaveformScrubberView: View {
     private func startTimer() {
         timer?.invalidate()
         let newTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
-            let tapMagnitudes = AudioTapStub.shared.getSmoothedMagnitudes(count: 64)
+            // iMac：直接按要画的条数取对数频带（原来接的是恒为 0 的占位）
             let barCount = Defaults[.visualizerBarCount]
+            let tapMagnitudes = AudioTap.shared.spectrumBands(barCount)
             var newMags: [Float] = []
             if tapMagnitudes.count >= barCount {
                 newMags = Array(tapMagnitudes.prefix(barCount))

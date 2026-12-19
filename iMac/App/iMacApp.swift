@@ -33,6 +33,19 @@ final class iMacAppDelegate: AppDelegate {
         if !ModuleRegistry.shared.isEnabled(NotchModule.shared.id) {
             notchSuppressed = true
         }
+        #if DEBUG
+        // 自测：`-imac.audioTapPID <pid>` 把指定进程纳入音频 tap（命令行工具 afplay 没有
+        // bundle id，不在目标名单里；指定进程不需要授权）。`-imac.audioTapAll` 是采全部
+        // 进程的全局 tap，可能触发系统的授权提示，只在对授权心里有数时用
+        let arguments = CommandLine.arguments
+        if arguments.contains("-imac.audioTapAll") { AudioTap.debugCaptureAll = true }
+        if let index = arguments.firstIndex(of: "-imac.audioTapPID"), index + 1 < arguments.count,
+           let pid = Int32(arguments[index + 1]) {
+            AudioTap.debugTapPID = pid
+        }
+        // 自测对照：`-imac.legacyHome` 让主页退回上游原来的固定一行（不进小组件板）
+        if arguments.contains("-imac.legacyHome") { IslandBoardState.shared.debugForceLegacy = true }
+        #endif
         super.applicationDidFinishLaunching(notification)
 
         // 关停 Atoll 的第二套全局热键。它用 KeyboardShortcuts 库注册，与 iMac

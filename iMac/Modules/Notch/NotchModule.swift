@@ -94,6 +94,9 @@ final class NotchModule: AppModule {
     /// （onDisappear 对无边框面板不可靠）；DynamicIslandWindow 的
     /// isReleasedWhenClosed=false，close 不会过度释放。
     private func teardownNotchWindows(on delegate: AppDelegate) {
+        // 小组件板的编辑 / 放大是看着主页时的临时状态，窗口拆掉时板子收不到消失回调，
+        // 在这里兜底清掉，免得下次启用时一打开就是编辑模式
+        IslandBoardState.shared.endTransientModes()
         for (screen, window) in delegate.windows {
             delegate.viewModels[screen]?.onViewTeardown?()
             delegate.viewModels[screen]?.onViewTeardown = nil

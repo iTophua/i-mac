@@ -200,6 +200,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
     
+    /// iMac：目标进程的集合可能变了（曲目换到别的 app），让 tap 重建——走 AudioTap
+    /// 自己的 restartCapture（有防抖，并在重建时重新核对采集条件）
+    private func restartAudioTapCapture() {
+        guard AudioTap.captureWanted else { return }
+        AudioTap.shared.restartCapture()
+    }
+
     /// Setup observers for music player state changes to restart AudioTap capture
     private func setupAudioTapMusicObservers() {
         // Registration is additive and this runs again every time the waveform setting is
@@ -209,21 +216,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         tearDownAudioTapMusicObservers()
 
         // Listen for app launches to restart capture when music apps are opened
-        let targetBundleIDs = [
-            "com.apple.Music",
-            "com.spotify.client",
-            "com.amazon.music",
-            "com.netease.163music",
-            "com.tencent.QQMusicMac",
-            "sh.cider.genten.mac",
-            "com.apple.Safari",
-            "com.tidal.desktop",
-            "tv.plex.plexamp",
-            "com.roon.Roon",
-            "com.audirvana.Audirvana-Studio",
-            "com.vox.vox",
-            "com.coppertino.Vox",
-        ]
+        let targetBundleIDs = AudioTap.targetBundleIDs
         
         let launchToken = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
@@ -235,7 +228,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                   targetBundleIDs.contains(bundleID) else { return }
             
             // A target music app was launched, restart capture to include it
-            if Defaults[.enableRealTimeWaveform] {
+            if AudioTap.captureWanted {
                 print("🎵 [AudioTap] Music app launched: \(bundleID), restarting capture...")
                 // Give the app a moment to fully launch
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
@@ -255,7 +248,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                   targetBundleIDs.contains(bundleID) else { return }
             
             // A target music app was terminated, restart capture to update the list
-            if Defaults[.enableRealTimeWaveform] {
+            if AudioTap.captureWanted {
                 print("🎵 [AudioTap] Music app terminated: \(bundleID), restarting capture...")
                 AudioTap.shared.restartCapture()
             }
@@ -270,7 +263,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { _ in
-            if Defaults[.enableRealTimeWaveform] {
+            if AudioTap.captureWanted {
                 print("🔀 [AudioTap] Audio route changed, restarting capture...")
                 AudioTap.shared.restartCapture()
             }
@@ -838,18 +831,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         // Observe enableRealTimeWaveform changes
-        Defaults.publisher(.enableRealTimeWaveform, options: [])
+        // iMac：波形进度条和音乐可视化任一打开就要采；关掉最后一个才停。
+        // 模块关闭时不启采集（重开模块时按当前键值重启）
+        Defaults.publisher(keys: [.enableRealTimeWaveform, .useMusicVisualizer], options: [])
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] change in
-                if change.newValue {
-                    // iMac 定制：模块关闭时不启采集（重开模块时按当前键值重启）
-                    guard let self, !self.notchSuppressed else { return }
+            .sink { [weak self] _ in
+                guard let self, !self.notchSuppressed else { return }
+                if AudioTap.captureWanted {
                     AudioTap.shared.startCapture()
                     self.setupAudioTapMusicObservers()
                 } else {
                     AudioTap.shared.stopCapture()
-                    self?.tearDownAudioTapMusicObservers()
+                    self.tearDownAudioTapMusicObservers()
                 }
+            }
+            .store(in: &cancellables)
+        // 「正在播放」的 app 变了就重建 tap：目标名单要把它算进去。
+        // 订阅会立刻发一次当前值，先接住它（启动时正在播的曲目也要算进目标名单）
+        var isFirstPlayingAppValue = true
+        MusicManager.shared.$bundleIdentifier
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] bundleIdentifier in
+                // 先记下来再判断要不要重建：采集关着时换的歌，等打开采集也要采得到
+                AudioTap.shared.setNowPlayingBundleID(bundleIdentifier)
+                // 第一次是订阅时的当前值：引擎启动时会按它建 tap，不必重建
+                if isFirstPlayingAppValue {
+                    isFirstPlayingAppValue = false
+                    return
+                }
+                guard let self, !self.notchSuppressed, AudioTap.captureWanted else { return }
+                self.restartAudioTapCapture()
             }
             .store(in: &cancellables)
         
@@ -1176,7 +1188,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 networkConnectivityManager.startMonitoring()
             }
         }
-        if Defaults[.enableRealTimeWaveform] {
+        if AudioTap.captureWanted {
             AudioTap.shared.startCapture()
             setupAudioTapMusicObservers()
         }

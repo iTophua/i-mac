@@ -12,6 +12,12 @@ import AppKit
 /// 支持的命令：
 ///   notch.tab + name=home|shelf|timer|notes|llmUsage                  展开并切页签
 ///   notch.close                                                          收起
+///   notch.audio + name=<文件>                                             把 16 个频带的能量追加写进文件
+///   notch.widgets + name=+<id>,-<id>                                   打开 / 关闭主页小组件（写偏好，测完要恢复）
+///   notch.music + name=on|off                                             假的「正在播放」曲目（核对播放器卡片排版）
+///   notch.board + name=edit|lock|expand|collapse                               编辑模式 / 小锁 / 日历卡片放大
+///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
+///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   settings.open + module=<模块 id>                                     打开设置并直达模块页
 ///   settings.page + name=<灵动岛设置子页 id>                              切换嵌入式灵动岛设置的子页
 ///   settings.close                                                       关设置窗口
@@ -66,6 +72,81 @@ final class DebugCommandBridge {
             if let name = object["name"] { NotchModule.shared.debugOpenTab(named: name) }
         case "notch.close":
             NotchModule.shared.debugClose()
+        case "notch.audio":
+            // 把音频 tap 的状态和 16 个频带的当前能量追加写进 name=<文件>（给脚本读，
+            // 用来验证可视化真的在出数）
+            if let path = object["name"] {
+                let bands = AudioTap.shared.spectrumBands(16)
+                let line = bands.map { String(format: "%.3f", $0) }.joined(separator: " ")
+                    + "  max=\(String(format: "%.3f", bands.max() ?? 0))  \(AudioTap.shared.debugCaptureStatus)\n"
+                if let handle = FileHandle(forWritingAtPath: path) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: Data(line.utf8))
+                    try? handle.close()
+                } else {
+                    try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
+                }
+            }
+        case "notch.widgets":
+            // name=+timer,+notes / -timer,-notes：打开 / 关闭主页小组件（会写用户偏好，
+            // 自测脚本负责在结束时恢复原值）
+            for token in (object["name"] ?? "").split(separator: ",").map(String.init) {
+                guard token.count > 1 else { continue }
+                let id = String(token.dropFirst())
+                guard IslandWidgetRegistry.shared.descriptor(id: id) != nil else { continue }
+                IslandWidgetRegistry.shared.setEnabled(id: id, token.hasPrefix("+"))
+            }
+        case "notch.music":
+            // name=on / off：往音乐管理器里塞一份假的「正在播放」曲目，用来核对播放器卡片
+            // 的排版（本机没法替用户放歌）。off 恢复占位值
+            let music = MusicManager.shared
+            if object["name"] == "on" {
+                music.songTitle = "夜空中最亮的星"
+                music.artistName = "逃跑计划"
+                music.album = "世界"
+                music.songDuration = 252
+                music.elapsedTime = 68
+                music.isPlaying = true
+            } else {
+                // 占位歌名是 MusicManager 判断「没有在播」的依据之一（它内部有一份占位名单）
+                music.songTitle = "I'm Handsome"
+                music.artistName = "Me"
+                music.album = "Self Love"
+                music.songDuration = 0
+                music.elapsedTime = 0
+                music.isPlaying = false
+            }
+        case "notch.board":
+            // name=edit / lock / expand / collapse：切换小组件板的编辑模式、小锁、
+            // 日历卡片的放大态。name=<文件>：把板子的布局数据追加写进文件
+            //（卡片区宽度、要的宽高，核对尺寸计算用）
+            switch object["name"] {
+            case "edit": IslandBoardState.shared.isEditing.toggle()
+            case "lock": IslandBoardState.shared.keepExpanded.toggle()
+            case "expand": IslandBoardState.shared.expandedID = IslandWidgets.calendar.id
+            case "collapse": IslandBoardState.shared.expandedID = nil
+            case .some(let name) where name.hasPrefix("dragtest|"):
+                // name=dragtest|<文件>：跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
+                let failures = IslandCardDragState.debugSelfTest()
+                let line = (failures.isEmpty ? "拖动算法自测 13 项全过" : "拖动算法自测未通过：\(failures.joined(separator: "；"))") + "\n"
+                if let path = name.split(separator: "|", maxSplits: 1).last.map(String.init),
+                   let handle = FileHandle(forWritingAtPath: path) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: Data(line.utf8))
+                    try? handle.close()
+                }
+            case .some(let path) where path.hasPrefix("/"):
+                let line = IslandWidgetBoard.debugDescription + "\n"
+                if let handle = FileHandle(forWritingAtPath: path) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: Data(line.utf8))
+                    try? handle.close()
+                } else {
+                    try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
+                }
+            default:
+                break
+            }
         case "settings.open":
             // module=<模块 id>：打开设置窗口并直达该模块页
             if let moduleID = object["module"] { ModuleSettingsShortcut.open(moduleID: moduleID) }

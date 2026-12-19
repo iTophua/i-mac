@@ -22,6 +22,20 @@ import EventKit
 
 // MARK: - Shared auto-scroll helpers
 
+/// iMac：主页小组件板把整行日历放进卡片时，直接给它内容区的高度。
+/// 这个视图原本按 `vm.notchSize` 减固定数自己算，那是按「直接铺在主页内容区」算的；
+/// 卡片里还扣着名字一条和内边距，照原式子会高出十来点、盖过名字药丸
+private struct StandaloneCalendarHeightOverrideKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var standaloneCalendarHeightOverride: CGFloat? {
+        get { self[StandaloneCalendarHeightOverrideKey.self] }
+        set { self[StandaloneCalendarHeightOverrideKey.self] = newValue }
+    }
+}
+
 /// Partition events into all-day and timed groups.
 func partitionEvents(_ events: [EventModel]) -> (allDay: [EventModel], timed: [EventModel]) {
     (events.filter { $0.isAllDay }, events.filter { !$0.isAllDay })
@@ -497,6 +511,8 @@ struct StandaloneCalendarView: View {
     @Default(.hideCompletedReminders) private var hideCompletedReminders
     @Default(.calendarViewMode) private var mode
     @Default(.showCalendarDatePicker) private var showDatePicker
+    // iMac：小组件板的卡片给了内容区高度时，不再按刘海高度自己算
+    @Environment(\.standaloneCalendarHeightOverride) private var standaloneCalendarHeightOverride
 
     private let calendar = Calendar.current
 
@@ -614,6 +630,10 @@ struct StandaloneCalendarView: View {
     }
 
     private var maxTabContentHeight: CGFloat {
+        // iMac：小组件板的卡片给了高度就用它
+        if let standaloneCalendarHeightOverride {
+            return max(130, standaloneCalendarHeightOverride)
+        }
         let available = resolvedNotchHeight - headerHeight - 36
         return max(130, available)
     }

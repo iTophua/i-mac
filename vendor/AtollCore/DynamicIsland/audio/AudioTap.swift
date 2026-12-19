@@ -52,6 +52,9 @@ let audioIOProc: AudioDeviceIOProc = {
 
         // Pass the mono array directly to C++
         scanner.bridge.processBuffer(floatData, count: floatCount)
+        // iMac：同一帧再喂给实时频谱（音乐可视化用；上面那套只有 6 个频带，是给
+        // 应用音量电平表用的）
+        scanner.spectrum.push(floatData, count: Int(floatCount))
         
         // Debug: log periodically with audio level info
         callbackCount += 1
@@ -110,7 +113,32 @@ class AudioTap: NSObject {
     static let shared = AudioTap()
     
     let bridge = AudioBridge()
+    /// iMac：实时频谱（对数频带，给音乐可视化与波形进度条用）
+    let spectrum = AudioSpectrumAnalyzer()
+    /// iMac：自测用。开着时建「全局 tap」（采所有进程的声音），否则只采目标播放器。
+    /// 由 Debug 启动参数 `-imac.audioTapAll` 置位，正式版恒为 false。注意全局 tap
+    /// 可能触发系统的「录制系统音频」授权提示，自测优先用 `debugTapPID`
+    static var debugCaptureAll = false
+    /// iMac：自测用。指定一个 pid，把它的进程也纳入 tap（指定进程的 tap 不需要授权；
+    /// 命令行工具 afplay 没有 bundle id，只能这样采）。由 `-imac.audioTapPID <pid>` 置位
+    static var debugTapPID: pid_t?
+    /// iMac：「正在播放」的那个 app 的 bundle id，由 AppDelegate 在曲目变化时写入——
+    /// 目标进程解析时会把它算进去，这样不在固定名单里的播放器也能出可视化。
+    /// 解析跑在 audioQueue 上，所以写入也排到同一个队列，避免两边同时碰它
+    private var nowPlayingBundleID: String?
+
+    func setNowPlayingBundleID(_ bundleIdentifier: String?) {
+        audioQueue.async { [weak self] in
+            self?.nowPlayingBundleID = bundleIdentifier
+        }
+    }
     var isPaused: Bool = false
+
+    /// 需要采集的两个开关：波形进度条、音乐可视化，任一打开就要采
+    static var captureWanted: Bool {
+        Defaults[.enableRealTimeWaveform] || Defaults[.useMusicVisualizer]
+            || debugCaptureAll || debugTapPID != nil
+    }
     private var displayMagnitudes: [Float] = Array(repeating: 0, count: 6)
 
     // CoreAudio stuff
@@ -126,7 +154,8 @@ class AudioTap: NSObject {
     // Debounce restart requests
     private var pendingRestartWorkItem: DispatchWorkItem?
 
-    private let targetBundleIDs = [
+    /// 会被采声的播放器。AppDelegate 观察应用启动时用的也是这一份
+    static let targetBundleIDs = [
         "com.apple.Music",
         "com.spotify.client",
         "com.amazon.music",
@@ -140,7 +169,23 @@ class AudioTap: NSObject {
         "com.audirvana.Audirvana-Studio",
         "com.vox.vox",
         "com.coppertino.Vox",
+        // iMac：常见浏览器与视频播放器（网页里放音乐 / 视频时也要出可视化）
+        "com.google.Chrome",
+        "com.brave.Browser",
+        "com.microsoft.edgemac",
+        "org.mozilla.firefox",
+        "com.colliderli.iina",
+        "org.videolan.vlc",
+        "io.mpv",
     ]
+    private var targetBundleIDs: [String] {
+        // 「正在播放」的 app 也算目标（它可能不在固定名单里，比如小众播放器）
+        if let nowPlayingBundleID, !nowPlayingBundleID.isEmpty,
+           !Self.targetBundleIDs.contains(nowPlayingBundleID) {
+            return Self.targetBundleIDs + [nowPlayingBundleID]
+        }
+        return Self.targetBundleIDs
+    }
 
     private override init() {
         super.init()
@@ -161,6 +206,19 @@ class AudioTap: NSObject {
     func getSmoothedMagnitudes() -> [Float] {
         return displayMagnitudes
     }
+
+    /// iMac：`count` 个对数频带的实时能量（0…1）。没在采集时输出衰减到 0
+    func spectrumBands(_ count: Int) -> [Float] {
+        spectrum.bands(count: count, active: captureIsRunning && !isPaused)
+    }
+
+    #if DEBUG
+    /// iMac：自测用，采集状态与是否收到过数据
+    var debugCaptureStatus: String {
+        let status = spectrum.debugStatus
+        return "running=\(captureIsRunning) paused=\(isPaused) push=\(status.pushCount) samples=\(status.receivedSamples)"
+    }
+    #endif
 
     /// Bumped by every stop. A deferred start (waiting for the aggregate device to come
     /// alive) only proceeds if no stop or restart has happened since it was scheduled.
@@ -201,10 +259,17 @@ class AudioTap: NSObject {
         var address = Self.processObjectListAddress
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self, self.processListListener != nil,
-                  Defaults[.enableRealTimeWaveform] else { return }
+                  Self.captureWanted else { return }
             let targets = Set(self.resolveTargetProcessObjects(verbose: false))
             guard targets != self.attemptedProcessObjects else { return }
-            print("🔄 [AudioTap] Target audio processes changed, rebuilding tap")
+            let difference = targets.symmetricDifference(self.attemptedProcessObjects)
+            var names: [String] = []
+            for object in difference {
+                let bundle = getBundleIdentifier(for: object) ?? "?"
+                let pidText = getPID(for: object).map { String($0) } ?? "?"
+                names.append("\(object)(\(bundle) pid \(pidText))")
+            }
+            print("🔄 [AudioTap] Target audio processes changed, rebuilding tap — 变化: \(names)")
             DispatchQueue.main.async {
                 self.restartCapture()
             }
@@ -237,13 +302,19 @@ class AudioTap: NSObject {
         let sortedTargetProcessObjects = resolveTargetProcessObjects(verbose: true)
         attemptedProcessObjects = Set(sortedTargetProcessObjects)
 
-        if sortedTargetProcessObjects.isEmpty {
+        if sortedTargetProcessObjects.isEmpty, !Self.debugCaptureAll {
             print("⚠️ [AudioTap] None of our target apps are running right now.")
             return
         }
 
-        let description = CATapDescription()
-        description.processes = sortedTargetProcessObjects
+        let description: CATapDescription
+        if Self.debugCaptureAll {
+            // 自测：全局 tap（Swift 侧的精简写法，见 CoreAudio 的 Swift 接口）
+            description = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+        } else {
+            description = CATapDescription()
+            description.processes = sortedTargetProcessObjects
+        }
         description.isMixdown = true
         description.isMono = true
         
@@ -279,7 +350,7 @@ class AudioTap: NSObject {
         // Create the Aggregate Device (a "virtual microphone" that we can route the tap into)
         let tapList = [[kAudioSubTapUIDKey: tapUID]]
         let aggregateDict: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Atoll_Virtual_Tap",
+            kAudioAggregateDeviceNameKey: "iMac_Virtual_Tap",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: true,  // Hides it from the user's sound settings
             kAudioAggregateDeviceTapListKey: tapList,
@@ -366,6 +437,12 @@ class AudioTap: NSObject {
 
         // Preserve the previous PID translation as a fallback for applications
         // whose CoreAudio process does not publish a bundle identifier.
+        // 自测：指定的 pid 无条件纳入（没有 bundle id 的命令行播放器）
+        if let pid = Self.debugTapPID, let processObject = getAudioObjectID(for: pid) {
+            targetProcessObjects.insert(processObject)
+            if verbose { print("🎯 [AudioTap] Debug: tapping pid \(pid) (AudioObjectID: \(processObject))") }
+        }
+
         for app in NSWorkspace.shared.runningApplications {
             guard let bundleIdentifier = app.bundleIdentifier,
                   targetBundleIDs.contains(bundleIdentifier) else { continue }
@@ -510,8 +587,10 @@ class AudioTap: NSObject {
                 // Re-read the setting instead of trusting the state at scheduling time: the
                 // waveform can be switched off during the debounce window, and a stale
                 // restart must not bring capture back up behind the user's back.
-                guard Defaults[.enableRealTimeWaveform] else {
-                    print("⏹️ [AudioTap] Waveform disabled during restart, staying stopped")
+                // iMac：采集条件改成 captureWanted（可视化开着也要采）——原来只看波形开关，
+                // 只开可视化时一次重建就会把采集永久停掉
+                guard Self.captureWanted else {
+                    print("⏹️ [AudioTap] Capture switched off during restart, staying stopped")
                     return
                 }
                 self?.startCaptureSync()

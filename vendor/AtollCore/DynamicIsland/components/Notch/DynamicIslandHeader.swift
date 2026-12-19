@@ -27,6 +27,7 @@ struct DynamicIslandHeader: View {
     @ObservedObject var shelfState = ShelfStateViewModel.shared
     @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var doNotDisturbManager = DoNotDisturbManager.shared
+    @ObservedObject private var board = IslandBoardState.shared
     @State private var showTimerPopover = false
     @Default(.enableTimerFeature) var enableTimerFeature
     @Default(.timerDisplayMode) var timerDisplayMode
@@ -203,6 +204,46 @@ struct DynamicIslandHeader: View {
                         }
                     }
                     
+                    // iMac：小组件板的两个按钮。小锁（点了保持展开，鼠标移走不收）在主页上出现，
+                    // 锁着期间切到别的页签也在——不然没处解锁；编辑（添加 / 移除 / 排序小组件）
+                    // 只在主页上，而且不绑「组件板正在显示」：进编辑本身就会把板子叫出来，
+                    // 绑上的话移除卡片退回上游布局后这个入口就没了，岛上再也加不回来
+                    let onHome = coordinator.currentView == .home && !enableMinimalisticUI
+                    if onHome || board.keepExpanded {
+                        let locked = board.keepExpanded
+                        Button {
+                            board.keepExpanded.toggle()
+                        } label: {
+                            Capsule()
+                                .fill(locked ? Color.white.opacity(0.22) : .black)
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    headerGlyph(locked ? "lock.fill" : "lock.open")
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help(locked ? "保持展开：已开启（点按取消）" : "保持展开：点按后鼠标移走也不收起")
+
+                        if onHome {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    board.isEditing.toggle()
+                                    // 进编辑前先退出放大：放大态下其余卡片都不在板上，没法排
+                                    if board.isEditing { board.expandedID = nil }
+                                }
+                            } label: {
+                                Capsule()
+                                    .fill(board.isEditing ? Color.white.opacity(0.22) : .black)
+                                    .frame(width: 30, height: 30)
+                                    .overlay {
+                                        headerGlyph(board.isEditing ? "checkmark" : "slider.horizontal.3")
+                                    }
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                .help(board.isEditing ? "完成编辑" : "编辑小组件")
+                        }
+                    }
+
                     if Defaults[.settingsIconInNotch] {
                         Button(action: {
                             // iMac：岛内的设置入口直达「灵动岛」模块设置页（与其它模块面板一致），

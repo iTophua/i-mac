@@ -21,9 +21,12 @@ import Defaults
 struct AudioVisualizerView: View {
     @Binding var isPlaying: Bool
     @Default(.enableRealTimeWaveform) private var enableRealTimeWaveform
+    @Default(.useMusicVisualizer) private var useMusicVisualizer
     
     var body: some View {
-        if enableRealTimeWaveform {
+        // iMac：音乐可视化开着时也走实时数据——采集条件已经包含它（见 AudioTap.captureWanted），
+        // 再显示随机跳动就是「采了声却不用」
+        if enableRealTimeWaveform || useMusicVisualizer {
             RealTimeAudioSpectrumView(isPlaying: $isPlaying)
         } else {
             AudioSpectrumView(isPlaying: $isPlaying)

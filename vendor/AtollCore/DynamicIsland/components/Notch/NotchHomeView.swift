@@ -915,6 +915,9 @@ struct NotchHomeView: View {
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @ObservedObject private var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
     @ObservedObject private var musicManager = MusicManager.shared
+    // iMac：主页是不是小组件板取决于注册表和面板状态，变了要重画
+    @ObservedObject private var widgetRegistry = IslandWidgetRegistry.shared
+    @ObservedObject private var islandBoard = IslandBoardState.shared
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
     @Default(.showCalendar) private var showCalendar
@@ -980,50 +983,61 @@ struct NotchHomeView: View {
                 } else {
                     MinimalisticMusicPlayerView(albumArtNamespace: albumArtNamespace)
                 }
+            } else if IslandWidgetBoard.isActive {
+                // iMac：常规模式换成小组件板（卡片 + 名字药丸 + 编辑模式）。
+                // 显示哪些卡片由 IslandWidgets 的「可用 / 开关」决定。板上加了别的组件时
+                // 小组件板优先于歌词侧栏；只剩播放器一张、而设置本来指向歌词侧栏时，
+                // isActive 为 false，走下面上游那条路
+                IslandWidgetBoard(context: IslandWidgetContext(albumArtNamespace: albumArtNamespace))
             } else if shouldShowSideLyrics {
                 sideLyricsContent
             } else {
-                HStack(alignment: .top, spacing: SideLyricsLayout.hStackSpacing) {
-                    // Normal mode: Show full music player with optional calendar and webcam
-                    if shouldShowMusicPlayer {
-                        MusicPlayerView(albumArtNamespace: albumArtNamespace)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if showCalendar && showCalendarDeferred
-                        && (!shouldShowMusicPlayer || showCalendarBesideMusicPlayer) {
-                        Group {
-                            if shouldShowMusicPlayer {
-                                CalendarView()
-                            } else {
-                                StandaloneCalendarView()
-                            }
-                        }
-                        .frame(
-                            maxWidth: sharesRowWithPlayerAndMirror ? HomeWidgetsLayout.calendarWidth : .infinity,
-                            alignment: .leading
-                        )
-                        .onHover { isHovering in
-                            vm.isHoveringCalendar = isHovering
-                        }
-                        .environmentObject(vm)
-                    }
-
-                    if mirrorIsVisible {
-                        if sharesRowWithPlayerAndMirror {
-                            cameraPreview
-                                .frame(width: HomeWidgetsLayout.mirrorWidth)
-                        } else {
-                            cameraPreview
-                        }
-                    }
-                }
+                legacyRowContent
             }
         }
         .transition(.opacity.animation(.smooth.speed(0.9))
             .combined(with: .move(edge: .top)))
         .blur(radius: vm.notchState == .closed ? 30 : 0)
         .padding(Defaults[.enableMinimalisticUI] ? 0 : 8) //Putting the main padding for home view here for consistency
+    }
+
+    /// 原来的固定一行（播放器 + 日历 + 镜子）。小组件板没有可显示的卡片时退回到它
+    private var legacyRowContent: some View {
+        HStack(alignment: .top, spacing: SideLyricsLayout.hStackSpacing) {
+            // Normal mode: Show full music player with optional calendar and webcam
+            if shouldShowMusicPlayer {
+                MusicPlayerView(albumArtNamespace: albumArtNamespace)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if showCalendar && showCalendarDeferred
+                && (!shouldShowMusicPlayer || showCalendarBesideMusicPlayer) {
+                Group {
+                    if shouldShowMusicPlayer {
+                        CalendarView()
+                    } else {
+                        StandaloneCalendarView()
+                    }
+                }
+                .frame(
+                    maxWidth: sharesRowWithPlayerAndMirror ? HomeWidgetsLayout.calendarWidth : .infinity,
+                    alignment: .leading
+                )
+                .onHover { isHovering in
+                    vm.isHoveringCalendar = isHovering
+                }
+                .environmentObject(vm)
+            }
+
+            if mirrorIsVisible {
+                if sharesRowWithPlayerAndMirror {
+                    cameraPreview
+                        .frame(width: HomeWidgetsLayout.mirrorWidth)
+                } else {
+                    cameraPreview
+                }
+            }
+        }
     }
 
     private var sideLyricsContent: some View {

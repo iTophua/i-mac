@@ -2668,6 +2668,8 @@ struct ContentView: View {
         // down the NSView that is acting as the drag source and cancelling the
         // session — an independent second cause of "drag-out doesn't work".
         coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed || ShelfSelectionModel.shared.isDragging || SharingStateManager.shared.preventNotchClose
+            // iMac：小组件板的小锁、拖动卡片排序（指针会离开刘海）、编辑模式
+            || IslandBoardState.shared.preventsAutoClose
     }
     
     // Helper to prevent rapid haptic feedback

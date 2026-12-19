@@ -101,8 +101,8 @@ class RealTimeAudioSpectrum: NSView {
             return
         }
         
-        // Get real-time magnitudes from AudioTap
-        let magnitudes = AudioTapStub.shared.getSmoothedMagnitudes(count: 64)
+        // iMac：从音频 tap 的实时频谱取数（之前接的是恒为 0 的占位，可视化从没动过）
+        let magnitudes = AudioTap.shared.spectrumBands(barLayers.count)
         
         // Update each bar with its corresponding band magnitude
         for (index, barLayer) in barLayers.enumerated() {
@@ -160,12 +160,4 @@ struct RealTimeAudioSpectrumView: NSViewRepresentable {
     RealTimeAudioSpectrumView(isPlaying: .constant(true))
         .frame(width: 16, height: 20)
         .padding()
-}
-
-
-// AudioTap 桩（C++ 桥接未编译，波形功能降级为无数据）
-final class AudioTapStub {
-    static let shared = AudioTapStub()
-    var frequencyData: [Float] { [] }
-    func getSmoothedMagnitudes(count: Int) -> [Float] { Array(repeating: 0, count: count) }
 }

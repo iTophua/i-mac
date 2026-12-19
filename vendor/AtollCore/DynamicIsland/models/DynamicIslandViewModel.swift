@@ -330,7 +330,13 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             MusicManager.shared.$isPlaying.map { _ in () }.eraseToAnyPublisher(),
             MusicManager.shared.$songTitle.map { _ in () }.eraseToAnyPublisher(),
             MusicManager.shared.$artistName.map { _ in () }.eraseToAnyPublisher(),
-            WebcamManager.shared.$cameraAvailable.map { _ in () }.eraseToAnyPublisher()
+            WebcamManager.shared.$cameraAvailable.map { _ in () }.eraseToAnyPublisher(),
+            // iMac：便签 / 计时器卡片跟着这两个开关出没，设置里改了主页要的宽高也跟着变
+            Defaults.publisher(.enableNotes, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.enableTimerFeature, options: []).map { _ in () }.eraseToAnyPublisher(),
+            // iMac：主页小组件板的卡片增减、排序、编辑与放大都会改主页要的宽高
+            IslandWidgetRegistry.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            IslandBoardState.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
         )
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in

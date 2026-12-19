@@ -1,0 +1,70 @@
+import Combine
+import Foundation
+
+/// 灵动岛主页「小组件板」的会话级状态（不持久化：每次启动回到默认）
+@MainActor
+final class IslandBoardState: ObservableObject {
+    static let shared = IslandBoardState()
+
+    /// 编辑模式：卡片可整张拖动排序、可移除，底部出现「添加组件」栏
+    @Published var isEditing = false
+
+    /// 小锁：开着时鼠标移走也不收起，再点一次才解锁
+    @Published var keepExpanded = false
+
+    /// 放大查看的组件：整行只显示这一张卡片、换成它的完整版（日历的周 / 月视图）。
+    /// 没有别的卡片时日历本来就独占一行，不算放大
+    @Published var expandedID: String?
+
+    /// 有卡片正被拖着排序。拖动中指针会离开刘海，期间不能让岛自动收起
+    @Published private(set) var isDraggingCard = false
+    /// 到这个时间点之前不自动收起。移除卡片后刘海会跟着变窄，指针可能已经落在岛外，
+    /// 给窗口一点时间收完再复查悬停，不然岛在卡片消失的动画中途就收了
+    private var autoCloseSuppressedUntil = Date.distantPast
+
+    /// 此刻正在显示组件板的那一份（每块屏各有一份）。板子消失时是异步清状态的，
+    /// 靠它确认要清的还是自己那一份——切走又很快切回时，旧板的清理不能把新板打回去
+    var presentingToken: UUID?
+
+    #if DEBUG
+    /// 自测用：小组件板的卡片区宽度，按所在的屏幕记（多屏时每块屏一份数，`notch.board` 命令读）
+    var debugBoardWidths: [String: CGFloat] = [:]
+    /// 自测用：启动参数 `-imac.legacyHome` 让主页退回上游原来的固定一行，
+    /// 用来和小组件板做对照
+    var debugForceLegacy = false
+    #endif
+
+    private init() {}
+
+    func setDraggingCard(_ dragging: Bool) {
+        isDraggingCard = dragging
+    }
+
+    /// 此刻该不该拦住「鼠标移开就收起」：小锁开着、正在拖卡片、正在编辑，或者刚移除过卡片。
+    /// 编辑模式是明牌的进 / 出：鼠标移开也不收，点「完成」才退——否则拖到边上、
+    /// 或者移除卡片把刘海收窄之后，岛会自己关掉
+    var preventsAutoClose: Bool {
+        keepExpanded || isDraggingCard || isEditing || autoCloseSuppressedUntil > Date()
+    }
+
+    func suppressAutoClose(for seconds: TimeInterval) {
+        autoCloseSuppressedUntil = max(autoCloseSuppressedUntil, Date().addingTimeInterval(seconds))
+    }
+
+    /// 板子消失（切页签、收起）时由 `token` 那一份来结束编辑与放大。之后又有新的板子
+    /// 显示出来的话，状态归新板子管，这一次就不动。小锁是用户明确要的「保持展开」，不在这里清
+    func endTransientModes(ifPresented token: UUID) {
+        guard presentingToken == token else { return }
+        presentingToken = nil
+        endTransientModes()
+    }
+
+    /// 结束编辑、放大与拖动。灵动岛窗口被整体拆掉时板子收不到消失回调，由模块那边兜底调
+    func endTransientModes() {
+        isEditing = false
+        expandedID = nil
+        presentingToken = nil
+        autoCloseSuppressedUntil = .distantPast
+        setDraggingCard(false)
+    }
+}

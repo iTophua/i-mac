@@ -173,7 +173,10 @@ class DynamicIslandViewCoordinator: ObservableObject {
 
     var availableStandardTabs: [NotchOpenDestination] {
         StandardNotchTabAvailability(
-            home: Defaults[.enableMinimalisticUI] || Defaults[.showStandardMediaControls] || Defaults[.showCalendar] || Defaults[.showMirror],
+            // iMac：小组件板上有只能待在主页的组件时，主页页签也算可用
+            home: Defaults[.enableMinimalisticUI] || Defaults[.showStandardMediaControls]
+                || Defaults[.showCalendar] || Defaults[.showMirror]
+                || IslandWidgetRegistry.shared.requiresHomeTab,
             shelf: Defaults[.dynamicShelf],
             timer: Defaults[.enableTimerFeature] && Defaults[.timerDisplayMode] == .tab,
             llmUsage: Defaults[.enableLLMUsageFeature],

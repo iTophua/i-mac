@@ -103,7 +103,14 @@ func homeContentRequiredNotchWidth() -> CGFloat {
             + SideLyricsLayout.hStackSpacing * 2
             + SideLyricsLayout.combinedInset
         : 0
-    return max(sideLyricsRequiredNotchWidth(), widgetsWidth)
+    // iMac：主页是小组件板时，这一排卡片放不下就得加宽；歌词侧栏那一套宽度只在
+    // 真用上那个布局时才算（小组件板优先）。注册表是主线程对象，这两个函数只在
+    // 主线程上被调用（SwiftUI 布局和窗口尺寸），所以直接断言
+    let boardIsActive = MainActor.assumeIsolated { IslandWidgetBoard.isActive }
+    let boardWidth = MainActor.assumeIsolated { IslandWidgetBoard.requiredNotchWidth }
+    return max(boardIsActive ? 0 : sideLyricsRequiredNotchWidth(),
+               boardIsActive ? 0 : widgetsWidth,
+               boardWidth)
 }
 
 var openNotchSize: CGSize {
@@ -141,8 +148,9 @@ func maxAllowedNotchWidth() -> CGFloat {
 func enabledStandardTabCount() -> Int {
     var count = 0
 
-    // Home tab
-    if Defaults[.showStandardMediaControls] || Defaults[.showCalendar] || Defaults[.showMirror] {
+    // Home tab（iMac：小组件板上有只能待在主页的组件时，主页页签也要算上）
+    if Defaults[.showStandardMediaControls] || Defaults[.showCalendar] || Defaults[.showMirror]
+        || MainActor.assumeIsolated({ IslandWidgetRegistry.shared.requiresHomeTab }) {
         count += 1
     }
 
@@ -299,6 +307,13 @@ func inlineLyricsAdjustedNotchSize(
     else {
         return baseSize
     }
+
+    // iMac：主页是小组件板而播放器卡片不在板上时（被移走了，或日历放大占满一行），
+    // 不用给它留这一行
+    let boardHidesPlayer = MainActor.assumeIsolated {
+        IslandWidgetBoard.isActive && !IslandWidgetBoard.cards.contains { $0.id == IslandWidgets.music.id }
+    }
+    guard !boardHidesPlayer else { return baseSize }
 
     var adjustedSize = baseSize
     adjustedSize.height += inlineLyricsLineHeight
