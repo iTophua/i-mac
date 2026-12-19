@@ -1124,6 +1124,11 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .notes, title: "Sync with Apple Notes", keywords: ["notes", "sync", "apple"], highlightID: SettingsTab.notes.highlightID(for: "Sync with Apple Notes")),
             SettingsSearchEntry(tab: .notes, title: "Sync Now", keywords: ["notes", "sync"], highlightID: SettingsTab.notes.highlightID(for: "Sync Now")),
 
+            // iMac：收起态的翅膀（页面是 iMac 自己的，标题直接是中文）
+            SettingsSearchEntry(tab: .appearance, title: "左侧常驻图标", keywords: ["wing", "resident", "icon", "closed", "常驻", "图标", "翅膀", "收起", "网速", "电量", "时钟"], highlightID: SettingsTab.appearance.highlightID(for: "左侧常驻图标")),
+            SettingsSearchEntry(tab: .appearance, title: "右侧常驻图标", keywords: ["wing", "resident", "icon", "closed", "常驻", "图标", "翅膀", "收起", "网速", "电量", "天气"], highlightID: SettingsTab.appearance.highlightID(for: "右侧常驻图标")),
+            SettingsSearchEntry(tab: .appearance, title: "播放时显示当前歌词", keywords: ["lyrics", "wing", "closed", "歌词", "翅膀", "收起"], highlightID: SettingsTab.appearance.highlightID(for: "播放时显示当前歌词")),
+
             // iMac：提醒与通知（页面是 iMac 自己的，标题直接是中文）
             SettingsSearchEntry(tab: .reminders, title: "在灵动岛上显示通知", keywords: ["notification", "通知", "提醒", "岛"], highlightID: SettingsTab.reminders.highlightID(for: "在灵动岛上显示通知")),
             SettingsSearchEntry(tab: .reminders, title: "呈现方式", keywords: ["notification", "capsule", "card", "通知", "胶囊", "卡片"], highlightID: SettingsTab.reminders.highlightID(for: "呈现方式")),
@@ -5783,7 +5788,10 @@ struct Appearance: View {
                 customBadge(text: "Beta")
             }
         }
-    }
+
+            // iMac：收起态的翅膀（常驻图标 / 当前歌词），页面是 iMac 自己的
+            IslandClosedStateSettingsSection()
+        }
 
     private func enforceLockScreenGlassConsistency() {
         if lockScreenGlassStyle == .frosted && lockScreenGlassCustomizationMode != .standard {

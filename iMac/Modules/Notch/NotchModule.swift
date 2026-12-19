@@ -27,6 +27,8 @@ final class NotchModule: AppModule {
         if let delegate = NSApp.delegate as? AppDelegate {
             delegate.notchSuppressed = false
             delegate.startIslandEngine()
+            // 收起态的翅膀（常驻图标 / 当前歌词）：先起，窗口才知道要不要给翅膀留宽度
+            IslandWings.shared.start()
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
@@ -104,6 +106,7 @@ final class NotchModule: AppModule {
         IslandNotificationCenter.shared.clearAll()
         IslandDoNotDisturb.shared.stop()
         CareReminderScheduler.shared.stop()
+        IslandWings.shared.stop()
         for (screen, window) in delegate.windows {
             delegate.viewModels[screen]?.onViewTeardown?()
             delegate.viewModels[screen]?.onViewTeardown = nil

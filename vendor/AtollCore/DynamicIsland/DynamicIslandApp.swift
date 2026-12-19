@@ -450,7 +450,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         -> NSWindow
     {
         // Use the current required size instead of always using openNotchSize
-        let baseSize = calculateRequiredNotchSize()
+        let baseSize = applyingIslandWingFloor(calculateRequiredNotchSize(), notchWidth: viewModel.closedNotchSize.width)
         let requiredSize = adjustedSizeForScreen(baseSize, screen: screen)
         let roundedWidth = requiredSize.width.rounded()
         let roundedHeight = requiredSize.height.rounded()
@@ -705,11 +705,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         resizeWindows(to: size, animated: animated, force: force)
     }
 
-    private func resizeWindows(to size: CGSize, animated: Bool, force: Bool) {
-        guard size.width > 0, size.height > 0 else { return }
+    /// iMac：收起态的翅膀开了或关了（常驻图标 / 当前歌词），窗口要的宽度跟着变，重量一次。
+    /// 翅膀自己只会越来越宽地长，窗口不跟着变就会被窗口边裁掉
+    func refreshWindowSize() {
+        updateWindowSizeIfNeeded()
+    }
+
+    /// iMac：窗口平时按展开态的页签留大小，收起态的翅膀（常驻图标 / 当前歌词）可能长得比主页还宽。
+    /// 这里按翅膀最长能长到多少兜一个底。窗口是透明的，宽出来的部分不吃点击。
+    /// 刘海宽要取这一块屏的视图模型的：实体刘海屏和外接屏的收起态宽度不一样，
+    /// 拿 AppDelegate 自己那个（默认值）算会窄一截，翅膀长到头就被窗口边裁掉
+    private func applyingIslandWingFloor(_ size: CGSize, notchWidth: CGFloat) -> CGSize {
+        let floor = IslandWings.shared.windowWidthFloor(notchWidth: notchWidth)
+        guard floor > size.width else { return size }
+        return CGSize(width: floor, height: size.height)
+    }
+
+    private func resizeWindows(to requestedSize: CGSize, animated: Bool, force: Bool) {
+        guard requestedSize.width > 0, requestedSize.height > 0 else { return }
 
         if Defaults[.showOnAllDisplays] {
             for (screen, window) in windows {
+                let size = applyingIslandWingFloor(requestedSize, notchWidth: viewModels[screen]?.closedNotchSize.width ?? vm.closedNotchSize.width)
                 let screenSize = adjustedSizeForScreen(size, screen: screen)
                 if force || window.frame.size != screenSize {
                     resizeWindow(window, on: screen, to: screenSize, animated: animated)
@@ -718,6 +735,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let window {
             let screen = window.screen ?? NSScreen.screens.first { $0.frame.intersects(window.frame) } ?? NSScreen.main ?? NSScreen.screens.first
             guard let screen else { return }
+            let size = applyingIslandWingFloor(requestedSize, notchWidth: viewModels[screen]?.closedNotchSize.width ?? vm.closedNotchSize.width)
             let screenSize = adjustedSizeForScreen(size, screen: screen)
             if force || window.frame.size != screenSize {
                 resizeWindow(window, on: screen, to: screenSize, animated: animated)

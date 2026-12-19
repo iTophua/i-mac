@@ -544,7 +544,9 @@ final class MetricsCollector: ObservableObject {
         }
     }
 
-    private struct Baseline {
+    /// 差分基线。灵动岛收起态的常驻图标（网速 / CPU / 内存…）只借 `takeSnapshot` 这个纯采样函数，
+    /// 自己攒基线——不走 `sample()`，所以不会触发监控告警和历史落盘
+    struct Baseline {
         var total: UInt64
         var idle: UInt64
         var user: UInt64
@@ -557,7 +559,9 @@ final class MetricsCollector: ObservableObject {
 
     // MARK: - 静态采样实现
 
-    nonisolated private static func takeSnapshot(baseline: Baseline?) -> (snapshot: MetricsSnapshot, newTotal: UInt64, newIdle: UInt64, newUser: UInt64, newSystem: UInt64, newCoreTotals: [UInt64], newCoreIdles: [UInt64], newNet: (UInt64, UInt64)) {
+    /// 只读系统计数、不碰采集器任何状态的一次采样（重活在调用方给的后台上下文里跑）。
+    /// 调用方自己保存返回的 `new*` 当下一次的 `baseline`
+    nonisolated static func takeSnapshot(baseline: Baseline?) -> (snapshot: MetricsSnapshot, newTotal: UInt64, newIdle: UInt64, newUser: UInt64, newSystem: UInt64, newCoreTotals: [UInt64], newCoreIdles: [UInt64], newNet: (UInt64, UInt64)) {
         var snapshot = MetricsSnapshot()
 
         // ---- CPU 总占用（HOST_CPU_LOAD_INFO 差分）----

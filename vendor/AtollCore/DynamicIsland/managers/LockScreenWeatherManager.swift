@@ -93,11 +93,13 @@ final class LockScreenWeatherManager: ObservableObject {
         return await locationProvider.currentLocation()
     }
 
-    /// iMac：要不要天气数据。锁屏天气开着，或者主页的天气卡片开着（卡片由用户主动添加，
-    /// 添加即同意联网和定位）。锁屏天气关着不等于不要天气
+    /// iMac：要不要天气数据。锁屏天气开着、主页的天气卡片开着，或者收起态的常驻图标选了天气
+    ///（卡片和图标都由用户主动选，选了即同意联网和定位）。锁屏天气关着不等于不要天气
     private var weatherWanted: Bool {
         Defaults[.enableLockScreenWeatherWidget]
             || IslandWidgets.weather.isEnabled(in: IslandWidgetRegistry.shared)
+            || IslandWings.shared.leadingIcon == .weather
+            || IslandWings.shared.trailingIcon == .weather
     }
 
     func showWeatherWidget() {

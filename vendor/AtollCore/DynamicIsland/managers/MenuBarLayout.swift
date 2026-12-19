@@ -120,6 +120,11 @@ final class MenuBarLayout: ObservableObject {
     /// guessing.
     @Published private(set) var appMenuBar: AppMenuBar?
 
+    /// iMac：这次进程里有没有量到过一次结果（哪怕是「量不到」）。刚起跟踪、第一下还没量完的
+    /// 那一刻，调用方可以先别把要给菜单让位的东西摆出去，免得先长出来、量完再缩回去。
+    /// 量过一次就一直算量过：岛开合会让跟踪停下再起，停下的那段时间读数只是略旧，不是没有
+    @Published private(set) var hasMeasured = false
+
     /// Menus change with the frontmost app, and within an app as its windows
     /// change, so a slow poll backs up the activation notice. It runs only
     /// while something actually needs the measurement.
@@ -172,6 +177,22 @@ final class MenuBarLayout: ObservableObject {
             if coreReach <= rightRoom && gatheredReach <= leftRoom { return .leading }
         }
         return .retracted
+    }
+
+    /// iMac：刘海两侧各有多少地方——到各自那侧最近的菜单为止。收起态的翅膀按它限宽
+    /// （见 `IslandClosedWingLayout`），放不下就截短，不去挤菜单。
+    /// 和上面 `placement` 里的 leftRoom / rightRoom 是同一个算法，抽出来给翅膀用
+    nonisolated static func rooms(
+        notch: ClosedRange<CGFloat>,
+        menuSpans: [ClosedRange<CGFloat>],
+        gap: CGFloat
+    ) -> (leading: CGFloat, trailing: CGFloat) {
+        let split = (notch.lowerBound + notch.upperBound) / 2
+        let leftLimit = menuSpans.filter { ($0.lowerBound + $0.upperBound) / 2 < split }
+            .map(\.upperBound).max().map { $0 + gap } ?? -.infinity
+        let rightLimit = menuSpans.filter { ($0.lowerBound + $0.upperBound) / 2 >= split }
+            .map(\.lowerBound).min().map { $0 - gap } ?? .infinity
+        return (leading: notch.lowerBound - leftLimit, trailing: rightLimit - notch.upperBound)
     }
 
     /// Whether a closed activity should make way for the menus at all.
@@ -256,10 +277,12 @@ final class MenuBarLayout: ObservableObject {
         guard !inFlight else { return }
         guard AXIsProcessTrusted() else {
             appMenuBar = nil
+            hasMeasured = true
             return
         }
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
             appMenuBar = nil
+            hasMeasured = true
             return
         }
 
@@ -270,6 +293,7 @@ final class MenuBarLayout: ObservableObject {
             let menus = Self.appMenuBar(pid: pid)
             await MainActor.run {
                 self.inFlight = false
+                self.hasMeasured = true
                 guard self.trackers > 0 else { return }
                 if self.appMenuBar != menus { self.appMenuBar = menus }
             }

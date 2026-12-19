@@ -44,6 +44,25 @@ struct IslandQuickMenu: View {
             Toggle("入睡提醒", isOn: careSetting(.careSleepEnabled))
             Toggle("下班提醒", isOn: careSetting(.careOffWorkEnabled))
         }
+        Menu("常驻图标显示") {
+            Picker("左侧", selection: residentIcon(.islandResidentIconLeading)) {
+                Text("不显示").tag("")
+                ForEach(IslandResidentIcon.allCases) { icon in
+                    Label(icon.title, systemImage: icon.symbolName).tag(icon.rawValue)
+                }
+            }
+            Picker("右侧", selection: residentIcon(.islandResidentIconTrailing)) {
+                Text("不显示").tag("")
+                ForEach(IslandResidentIcon.allCases) { icon in
+                    Label(icon.title, systemImage: icon.symbolName).tag(icon.rawValue)
+                }
+            }
+            Divider()
+            Toggle("播放时显示当前歌词", isOn: Binding(
+                get: { Defaults[.islandWingLyrics] },
+                set: { Defaults[.islandWingLyrics] = $0 }
+            ))
+        }
 
         Divider()
 
@@ -104,6 +123,14 @@ struct IslandQuickMenu: View {
         Binding(
             get: { Defaults[.islandDoNotDisturbManual] },
             set: { Defaults[.islandDoNotDisturbManual] = $0 }
+        )
+    }
+
+    /// 一侧的常驻图标（和设置 → 外观 → 收起态里是同一组；空字符串 = 不显示）
+    private func residentIcon(_ key: Defaults.Keys.Key<String>) -> Binding<String> {
+        Binding(
+            get: { Defaults[key] },
+            set: { Defaults[key] = $0 }
         )
     }
 

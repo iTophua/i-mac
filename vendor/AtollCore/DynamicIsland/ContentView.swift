@@ -64,6 +64,16 @@ struct ContentView: View {
     @State private var closedPlacementWidth: CGFloat = 0
     /// Whether the closed activity can gather its wings on one side.
     @State private var closedWingsGatherable = false
+    // iMac：收起态的翅膀（常驻图标 / 当前歌词，见 IslandClosedWingLayout）
+    /// 两只翅膀的尺子：想占多宽、最窄多宽、此刻画出来多宽（见 `IslandWingMetrics`）。
+    /// 落位只看前两把——它们不随限宽变，不然「限宽 → 落位 → 又限宽」会来回抖
+    @State private var islandWingMetrics = IslandWingMetrics.zero
+    /// 翅膀这一刻有没有内容（不管此刻放没放得下）：菜单要为它一直量着，见 `needsMenuBarTracking`
+    @ObservedObject private var islandWings = IslandWings.shared
+    /// 上游此刻显示的是不是「空着的刘海」（没有别的实时活动）
+    @State private var islandNotchIsIdle = false
+    /// 上游内容自己的宽（不含翅膀），见 `recordClosedCoreWidth`
+    @State private var islandCoreWidth: CGFloat = 0
     @ObservedObject var capsLockManager = CapsLockManager.shared
     @ObservedObject var extensionLiveActivityManager = ExtensionLiveActivityManager.shared
     @ObservedObject var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
@@ -610,9 +620,32 @@ struct ContentView: View {
             return activeClosedBatterySurfaceShape
         }
         if isDynamicIslandMode {
-            return AnyShape(currentPillShape)
+            return islandWingSurface(currentPillShape)
         }
-        return AnyShape(currentNotchShape)
+        return islandWingSurface(currentNotchShape)
+    }
+
+    /// iMac：收起态长了翅膀（常驻图标 / 当前歌词）时，整块表面只盖「中间 + 此刻实际长着的翅膀」
+    /// （见 `IslandWingSurfaceShape`）；没长翅膀时就是上游原来的形状
+    private func islandWingSurface<Base: Shape>(_ base: Base) -> AnyShape {
+        guard vm.notchState == .closed, islandWingMetrics.renderedSpan > 0 else { return AnyShape(base) }
+        return AnyShape(IslandWingSurfaceShape(
+            base: AnyShape(base),
+            coreWidth: islandCoreSlotWidth,
+            leadingWing: islandWingMetrics.leading.rendered,
+            trailingWing: islandWingMetrics.trailing.rendered,
+            horizontalPadding: notchHorizontalPadding,
+            placement: closedActivityPlacement
+        ))
+    }
+
+    /// iMac：中间那一块在翅膀布局里占的宽，和 `IslandClosedWingLayout` 用同一个算式
+    private var islandCoreSlotWidth: CGFloat {
+        IslandClosedWingLayout.coreSlotWidth(
+            natural: islandCoreWidth,
+            coreMinWidth: closedMusicCenterWidth,
+            reach: islandWingMetrics.renderedSpan / 2
+        )
     }
 
     var body: some View {
@@ -1025,7 +1058,30 @@ struct ContentView: View {
         vm.notchState == .closed
             && !vm.hideOnClosed
             && !isIslandMode
-            && closedContentWidth > vm.closedNotchSize.width
+            && (closedContentWidth > vm.closedNotchSize.width || islandWingsWantRoom)
+    }
+
+    /// iMac：这块屏上刘海窗口的半宽（窗口中心和刘海中心是同一个点）。拿不到就是 nil，翅膀只按菜单限宽
+    private var islandWindowHalfWidth: CGFloat? {
+        guard let screen = currentScreen, let delegate = AppDelegate.shared else { return nil }
+        let window = Defaults[.showOnAllDisplays] ? delegate.windows[screen] : delegate.window
+        guard let window, window.frame.width > 0 else { return nil }
+        return window.frame.width / 2
+    }
+
+    /// iMac：翅膀最外沿到窗口边至少留这么多（阴影 + 一点余量）
+    private static let islandWindowMargin: CGFloat = 14
+
+    /// iMac：常驻图标 / 歌词翅膀这会儿有东西要长。它们按前台 app 的菜单限宽，所以菜单得一直量着。
+    /// 按画出来的宽度判断会来回：被菜单挤掉 → 不量了 → 又长出来 → 又被挤掉。这里只看有没有内容
+    private var islandWingsWantRoom: Bool {
+        !lockScreenManager.isLocked && (islandWings.leading != nil || islandWings.trailing != nil)
+    }
+
+    /// iMac：翅膀要给菜单让位，菜单却还没量出来（刚起引擎那一下）。不用让位的时候不算：
+    /// 浮动岛形态、没给辅助功能权限的机器上菜单量不量都一样
+    private var islandMenusPending: Bool {
+        islandWingsWantRoom && needsMenuBarTracking && !menuBarLayout.hasMeasured
     }
 
     private func syncMenuBarTracking() {
@@ -1062,6 +1118,23 @@ struct ContentView: View {
     /// floating island, no accessibility permission or a full-screen app all
     /// leave it where it belongs.
     private var closedActivityPlacement: ClosedActivityPlacement {
+        closedSurfacePlan?.placement ?? .centered
+    }
+
+    /// iMac：收起态这一整块的落位，连同两侧还给翅膀剩多少地方（见 `IslandClosedWingLayout`）。
+    ///
+    /// 上游内容的位置照上游原来的规矩定，iMac 的翅膀不参与——翅膀放不放得下是它自己的事：
+    /// 剩的地方够就长，不够就把歌词截短，连最窄的样子都放不下就不长。反过来（让翅膀把上游的
+    /// 封面 / 频谱一起挤没）不划算：那是正在放歌的标志，翅膀只是锦上添花
+    private struct ClosedSurfacePlan: Equatable {
+        var placement: ClosedActivityPlacement
+        /// 各侧去掉上游内容之后还能长翅膀的宽度；收拢时两只都算在那一侧
+        var wingRoomLeading: CGFloat
+        var wingRoomTrailing: CGFloat
+    }
+
+    /// `nil` = 不用给菜单让位（没给辅助功能权限、浮动岛形态、展开态……），翅膀也就不限宽
+    private var closedSurfacePlan: ClosedSurfacePlan? {
         // A connectivity HUD must remain centred on the physical notch: its
         // middle transparent lane is what keeps both wings visible. Moving or
         // folding it would put that lane underneath the camera housing and clip
@@ -1076,33 +1149,95 @@ struct ContentView: View {
                   isExpansionVisible: isCurrentScreenExpansionVisible
               ),
               closedPlacementWidth > 0,
-              let menus = menuBarLayout.appMenuBar,
               let screen = currentScreen
-        else { return .centered }
+        else { return nil }
 
+        let notch = physicalNotchSpan(on: screen)
+        // 自测（notch.wings rooms=左,右）：用给定的两侧余量顶替真实菜单，后面走同一条路
+        let screenSpans: [ClosedRange<CGFloat>]
+        if let rooms = islandWings.debugRooms {
+            var spans: [ClosedRange<CGFloat>] = []
+            if rooms.leading.isFinite { spans.append(0...(notch.lowerBound - rooms.leading - MenuBarLayout.clearanceGap)) }
+            if rooms.trailing.isFinite { spans.append((notch.upperBound + rooms.trailing + MenuBarLayout.clearanceGap)...screen.frame.maxX) }
+            screenSpans = spans
+        } else {
+            guard let menus = menuBarLayout.appMenuBar else { return nil }
+            screenSpans = menus.spans(
+                onScreen: screen.frame,
+                primaryScreenMaxY: NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+            )
+        }
         let padding = notchHorizontalPadding * 2
+        // `closedPlacementWidth` 是上游内容自己的宽，不含 iMac 的翅膀（见 recordClosedCoreWidth）
         let surfaceWidth = closedPlacementWidth + padding
         let coreWidth = closedWingsGatherable
             ? min(surfaceWidth, max(vm.closedNotchSize.width, 96) + padding)
             : surfaceWidth
-        let screenSpans = menus.spans(
-            onScreen: screen.frame,
-            primaryScreenMaxY: NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
-        )
-        let placement = MenuBarLayout.placement(
-            notch: physicalNotchSpan(on: screen),
+        let upstreamWings = surfaceWidth - coreWidth
+        var placement = MenuBarLayout.placement(
+            notch: notch,
             coreWidth: coreWidth,
-            wingsWidth: surfaceWidth - coreWidth,
+            wingsWidth: upstreamWings,
             menuSpans: screenSpans,
             canGatherWings: closedWingsGatherable,
             gap: MenuBarLayout.clearanceGap
         )
+
+        // 翅膀还剩多少地方：这一侧到最近的菜单为止，去掉上游内容伸出来的那一段。
+        // 再以窗口边为界——收拢后两只都在窗口中心的一侧，离中心比居中时远，窗口没那么宽的话
+        // 就截短，不能让窗口边把翅膀裁掉一截
+        var rooms = MenuBarLayout.rooms(notch: notch, menuSpans: screenSpans, gap: MenuBarLayout.clearanceGap)
+        if let windowHalf = islandWindowHalfWidth {
+            let bound = windowHalf - (notch.upperBound - notch.lowerBound) / 2 - Self.islandWindowMargin
+            rooms.leading = min(rooms.leading, bound)
+            rooms.trailing = min(rooms.trailing, bound)
+        }
+        let coreReach = max(0, (coreWidth - (notch.upperBound - notch.lowerBound)) / 2)
+
+        // iMac：空着的刘海上（没有别的实时活动）再给自己的两只翅膀定位置——上游这时总是居中，
+        // 翅膀放不放得下、要不要收拢到另一侧见 `IslandWingPlacement.idle`。
+        // 用的是翅膀「想占多宽 / 最窄多宽」的尺子：它们不随这一侧的限宽变，判断才有稳定的结论
+        if placement == .centered, islandNotchIsIdle {
+            placement = IslandWingPlacement.idle(
+                coreReach: coreReach,
+                upstreamWings: upstreamWings,
+                leading: islandWingMetrics.leading,
+                trailing: islandWingMetrics.trailing,
+                rooms: rooms
+            )
+        }
+
         // The pointer on the notch means the user is reaching for the activity,
         // not the menus: unfold it so its hover controls (the recording stop
         // button, for one) can be reached. Gathered wings stay put, since
         // re-centring them would move them out from under the pointer.
-        if placement == .retracted && isHovering { return .centered }
-        return placement
+        if placement == .retracted && isHovering { placement = .centered }
+
+        var roomLeading: CGFloat
+        var roomTrailing: CGFloat
+        switch placement {
+        case .centered:
+            roomLeading = rooms.leading - coreReach - upstreamWings / 2
+            roomTrailing = rooms.trailing - coreReach - upstreamWings / 2
+        case .trailing:
+            // 两只都在右侧：本来就在右侧的那只先占（想占多少给多少，放不下截短），另一只用剩下的
+            let total = rooms.trailing - coreReach - upstreamWings
+            roomTrailing = total
+            roomLeading = total - min(islandWingMetrics.trailing.natural, max(total, 0))
+        case .leading:
+            // 两只都在左侧，镜像
+            let total = rooms.leading - coreReach - upstreamWings
+            roomLeading = total
+            roomTrailing = total - min(islandWingMetrics.leading.natural, max(total, 0))
+        case .retracted:
+            roomLeading = 0
+            roomTrailing = 0
+        }
+        return ClosedSurfacePlan(
+            placement: placement,
+            wingRoomLeading: max(roomLeading, 0),
+            wingRoomTrailing: max(roomTrailing, 0)
+        )
     }
 
     /// Sideways shift of the whole closed surface. Gathered wings make the
@@ -1130,12 +1265,69 @@ struct ContentView: View {
     /// fill what it is offered reports exactly the folded width; taking that
     /// as its size would unfold it, and the next measurement would fold it
     /// again, so only a width beyond the folded one is news.
+    ///
+    /// iMac：量到的总宽含收起态的翅膀（悬停命中区、收拢后的居中偏移要按它算）；给位置用的
+    /// `closedPlacementWidth` 却只取上游内容自己的宽——没有翅膀时两者是同一个数
     private func recordClosedContentWidth(_ width: CGFloat) {
         closedContentWidth = width
-        guard !isHovering, !isSneakPeekVisibleOnCurrentScreen, !isCurrentScreenExpansionVisible else { return }
-        if closedActivityPlacement == .retracted, width <= retractedClosedContentWidth + 0.5 { return }
-        closedPlacementWidth = width
+        recordClosedCoreWidth(islandCoreWidth)
     }
+
+    private func recordClosedCoreWidth(_ coreWidth: CGFloat) {
+        guard coreWidth > 0 else { return }
+        guard !isHovering, !isSneakPeekVisibleOnCurrentScreen, !isCurrentScreenExpansionVisible else { return }
+        if closedActivityPlacement == .retracted, coreWidth <= retractedClosedContentWidth + 0.5 { return }
+        closedPlacementWidth = coreWidth
+    }
+
+    /// iMac：翅膀和上游的封面 / 频谱翅膀同高（不悬停时比刘海矮 12pt，悬停时长回去）
+    private var islandWingHeight: CGFloat {
+        max(0, vm.effectiveClosedNotchHeight - (isHovering ? 0 : 12))
+    }
+
+    /// iMac：此刻能不能长翅膀——只在收起、没被藏起来、没有速览 / 展开中的临时内容时。
+    /// 速览（音量 / 亮度）自己也占着刘海两侧，NookX 这时也是把别的翅膀收掉只留 HUD
+    private var islandWingsAllowed: Bool {
+        vm.notchState == .closed
+            && !vm.hideOnClosed
+            && !lockScreenManager.isLocked
+            && !isSneakPeekVisibleOnCurrentScreen
+            && !isCurrentScreenExpansionVisible
+            && !enableMinimalisticUI
+            && !islandMenusPending
+    }
+
+    #if DEBUG
+    /// iMac 自测：落位相关的内部状态一览（为什么给 / 不给菜单让位）
+    private func islandDebugReport() -> String {
+        let plan = closedSurfacePlan
+        let yields = MenuBarLayout.yieldsToMenus(
+            isNotchClosed: vm.notchState == .closed,
+            isHiddenOnClosed: vm.hideOnClosed,
+            isIslandMode: isIslandMode,
+            isConnectivityHUDVisible: isConnectivityHUDVisible,
+            isSneakPeekVisible: isSneakPeekVisibleOnCurrentScreen,
+            isExpansionVisible: isCurrentScreenExpansionVisible
+        )
+        let placement = plan.map { "\($0.placement)" } ?? "nil"
+        // 没有菜单的那一侧剩余空间是无穷大
+        func width(_ value: CGFloat) -> String {
+            value.isFinite ? String(format: "%.1f", value) : "inf"
+        }
+        func room(_ value: CGFloat?) -> String {
+            guard let value else { return "-1" }
+            return width(value)
+        }
+        return "placement=\(placement) roomLeading=\(room(plan?.wingRoomLeading)) roomTrailing=\(room(plan?.wingRoomTrailing))"
+            + " | coreWidth=\(width(islandCoreWidth)) slot=\(width(islandCoreSlotWidth)) placementWidth=\(width(closedPlacementWidth))"
+            + " contentWidth=\(width(closedContentWidth))"
+            + " wings=\(width(islandWingMetrics.leading.rendered))/\(width(islandWingMetrics.trailing.rendered))"
+            + " natural=\(width(islandWingMetrics.leading.natural))/\(width(islandWingMetrics.trailing.natural))"
+            + " minimum=\(width(islandWingMetrics.leading.minimum))/\(width(islandWingMetrics.trailing.minimum))"
+            + " gatherable=\(closedWingsGatherable) idle=\(islandNotchIsIdle) tracking=\(isTrackingMenuBar)"
+            + " menus=\(menuBarLayout.appMenuBar != nil) measured=\(menuBarLayout.hasMeasured) yields=\(yields) hover=\(isHovering)"
+    }
+    #endif
 
     @ViewBuilder
       func NotchLayout() -> some View {
@@ -1192,6 +1384,12 @@ struct ContentView: View {
                           && coordinator.sneakPeek.value < 0
                           && AirPodsListeningMode.fromHUDSymbol(coordinator.sneakPeek.icon) != nil
 
+                      // iMac：收起态的翅膀（常驻图标 / 当前歌词）长在上游内容的两侧。
+                      // 没有翅膀时这个布局原样透传，展开态不受影响
+                      let islandPlan = closedSurfacePlan
+                      IslandClosedWingLayout(placement: islandPlan?.placement ?? .centered, coreMinWidth: closedMusicCenterWidth) {
+                      IslandWingView(isLeading: true, height: islandWingHeight, isVisible: islandWingsAllowed, maxWidth: islandPlan?.wingRoomLeading)
+                      Group {
                       if currentScreenExpansionType == .battery
                             && isBatteryHUDVisibleOnCurrentScreen
                             && vm.notchState == .closed
@@ -1258,8 +1456,20 @@ struct ContentView: View {
                           DynamicIslandHeader()
                               .frame(height: (Defaults[.enableMinimalisticUI] && isDynamicIslandMode) ? nil : max(24, vm.effectiveClosedNotchHeight))
                        } else {
-                           Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
+                           Rectangle().fill(.clear)
+                               .frame(width: vm.closedNotchSize.width - 20, height: vm.effectiveClosedNotchHeight)
+                               // iMac：告诉外面这是「空着的刘海」——这时自己的两只翅膀可以收拢到一侧
+                               .preference(key: IslandIdleNotchKey.self, value: true)
                        }
+                      }
+                      // 上游内容自己的宽（不含翅膀），位置按它定
+                      .background {
+                          GeometryReader { geometry in
+                              Color.clear.preference(key: IslandCoreWidthKey.self, value: geometry.size.width)
+                          }
+                      }
+                      IslandWingView(isLeading: false, height: islandWingHeight, isVisible: islandWingsAllowed, maxWidth: islandPlan?.wingRoomTrailing)
+                      }
                       
                       if isSneakPeekVisibleOnCurrentScreen {
                           if (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && (coordinator.sneakPeek.type != .timer) && (coordinator.sneakPeek.type != .reminder) && (coordinator.sneakPeek.type != .capsLock) && !coordinator.sneakPeek.type.isExtensionPayload && !Defaults[.inlineHUD] && !isAirPodsListeningModeSneak && ((coordinator.sneakPeek.type != .volume && coordinator.sneakPeek.type != .brightness && coordinator.sneakPeek.type != .backlight) || vm.notchState == .closed) {
@@ -1366,6 +1576,25 @@ struct ContentView: View {
                   closedPlacementWidth = 0
                   recordClosedContentWidth(closedContentWidth)
               }
+              .onPreferenceChange(IslandCoreWidthKey.self) { coreWidth in
+                  guard coreWidth != islandCoreWidth else { return }
+                  islandCoreWidth = coreWidth
+                  recordClosedCoreWidth(coreWidth)
+              }
+              .onPreferenceChange(IslandWingMetricsKey.self) { metrics in
+                  guard metrics != islandWingMetrics else { return }
+                  islandWingMetrics = metrics
+              }
+              .onPreferenceChange(IslandIdleNotchKey.self) { idle in
+                  islandNotchIsIdle = idle
+              }
+              #if DEBUG
+              // iMac 自测：自测通道要读落位相关的内部状态时（notch.wings name=dump）写一份过去。
+              // 两块屏各有一个 ContentView，按屏幕名各写各的
+              .onReceive(NotificationCenter.default.publisher(for: .iMacDebugWingsReport)) { _ in
+                  IslandWings.shared.debugPlans[currentScreen?.localizedName ?? "?"] = islandDebugReport()
+              }
+              #endif
               // Retracted: the surface keeps only its notch-sized middle. The
               // content still lays out at its own width and the notch's clip
               // shape trims the wings, so nothing inside has to know.
@@ -2193,8 +2422,10 @@ struct ContentView: View {
         if lockScreenManager.isLocked {
             EmptyView()
         } else if Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI] {
+            // iMac：收起态的翅膀会让窗口比展开态还宽（见 AppDelegate.applyingIslandWingFloor），
+            // 拖放的命中区不跟着撑——还是只盖当前页签这一块，免得文件拖到菜单栏上就误开暂存
             Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: dynamicNotchSize.width + 24, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onDrop(of: [.data], isTargeted: $vm.dragDetectorTargeting) { _ in true }
                 .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
@@ -2605,13 +2836,37 @@ struct ContentView: View {
         let placement = closedActivityPlacement
         let surfaceWidth = (placement == .retracted ? retractedClosedContentWidth : closedContentWidth)
             + notchHorizontalPadding * 2
-        let width = max(max(closedWidth, recordingSize?.width ?? 0) + 24, surfaceWidth)
+        let baseWidth = max(max(closedWidth, recordingSize?.width ?? 0) + 24, 0)
+        let width = max(baseWidth, surfaceWidth)
         // Gathered wings move the whole surface to one side (see
         // `closedSurfaceOffset`); the hit area moves with it.
-        let minX = screen.frame.midX + closedSurfaceOffset - width / 2
+        let centreX = screen.frame.midX + closedSurfaceOffset
+        var minX = centreX - width / 2
+        var maxX = centreX + width / 2
+        // iMac：翅膀左右不对称时布局照样按对称报宽（见 `IslandClosedWingLayout`），空出来的那一侧
+        // 槽里什么都没画。它不算悬停区：鼠标一过中间那块的边就算离开，和看得见的黑面一致
+        if placement != .retracted, islandWingMetrics.renderedSpan > 0 {
+            let half = islandCoreSlotWidth / 2 + notchHorizontalPadding
+            let leading = islandWingMetrics.leading.rendered
+            let trailing = islandWingMetrics.trailing.rendered
+            var barMinX = centreX - half
+            var barMaxX = centreX + half
+            switch placement {
+            case .centered, .retracted:
+                barMinX -= leading
+                barMaxX += trailing
+            case .trailing:
+                barMaxX += trailing + leading
+            case .leading:
+                barMinX -= leading + trailing
+            }
+            // 刘海本体那一块照旧留余量
+            minX = min(barMinX, centreX - baseWidth / 2)
+            maxX = max(barMaxX, centreX + baseWidth / 2)
+        }
         let minY = screen.frame.maxY - height
 
-        return location.x >= minX && location.x <= minX + width
+        return location.x >= minX && location.x <= maxX
             && location.y >= minY && location.y <= screen.frame.maxY
     }
 

@@ -140,7 +140,8 @@ struct WeatherWidgetView: View {
     }
 
     /// 管理器只会给出这十几个图标，按它翻中文；认不出就退回它给的说明
-    private static func chineseCondition(for symbol: String) -> String? {
+    ///（收起态的天气常驻图标也用它，见 IslandWings）
+    static func chineseCondition(for symbol: String) -> String? {
         switch symbol {
         case "sun.max.fill", "moon.stars.fill": return "晴"
         case "cloud.sun.fill", "cloud.moon.fill": return "多云"

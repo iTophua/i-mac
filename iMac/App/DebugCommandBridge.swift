@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import ApplicationServices
 import Defaults
 
 /// Debug 自测的侧信道（发布构建里没有）。自测灵动岛时 Debug 实例和正式版同时在跑，
@@ -22,6 +23,7 @@ import Defaults
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.dnd                                                             切换通知免打扰的手动开关
+///   notch.wings + name=off|dump / left=<图标> / right=<图标> / lyric=<一句词> / lyrics=0 / rooms=<左>,<右> / file=<文件>   收起态的翅膀（常驻图标 / 歌词；rooms 顶替真实菜单的两侧余量，inf = 没菜单，空 = 量真实菜单）
 ///   settings.open + module=<模块 id>                                     打开设置并直达模块页
 ///   settings.page + name=<灵动岛设置子页 id>                              切换嵌入式灵动岛设置的子页
 ///   settings.close                                                       关设置窗口
@@ -97,6 +99,73 @@ final class DebugCommandBridge {
             center.post(IslandNotification(
                 category: .system, title: "这是一条测试通知", body: "从岛的下边缘掉出来，停 8 秒后收回", duration: 8
             ))
+        }
+    }
+
+    /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
+    private func debugWings(_ object: [String: String]) {
+        let wings = IslandWings.shared
+        switch object["name"] {
+        case "off":
+            wings.debugClearOverrides()
+        case "dump":
+            // 落位相关的内部状态在 ContentView 里：发个通知让它写过来，下一轮再读
+            NotificationCenter.default.post(name: .iMacDebugWingsReport, object: nil)
+            guard let path = object["file"] else { return }
+            func describe(_ content: IslandWingContent?) -> [String: Any] {
+                guard let content else { return ["shown": false] }
+                return [
+                    "shown": true, "symbol": content.symbolName, "text": content.text,
+                    "detail": content.detail, "reserve": content.reserveText ?? "",
+                ]
+            }
+            var report: [String: Any] = [
+                "leading": describe(wings.leading),
+                "trailing": describe(wings.trailing),
+            ]
+            #if DEBUG
+            // 两块屏各报一份（键是屏幕名）
+            report["plan"] = wings.debugPlans
+            #endif
+            // 有没有辅助功能权限决定要不要给菜单让位（没有就不量菜单）
+            report["accessibility"] = AXIsProcessTrusted()
+            if let metrics = wings.debugMetrics {
+                report["metrics"] = [
+                    "cpu": metrics.cpuUsage,
+                    "memUsed": metrics.memoryUsed,
+                    "memTotal": metrics.memoryTotal,
+                    "netDown": metrics.networkDownBytesPerSec,
+                    "netUp": metrics.networkUpBytesPerSec,
+                    "diskFree": metrics.diskFree,
+                    "diskTotal": metrics.diskTotal,
+                    "battery": metrics.batteryPercent,
+                    "charging": metrics.batteryCharging,
+                    "bluetooth": metrics.bluetoothBatteries,
+                ] as [String: Any]
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: path))
+            }
+        default:
+            var leading = wings.debugLeadingIcon
+            var trailing = wings.debugTrailingIcon
+            var lyric = wings.debugLyric
+            var lyricsEnabled = wings.debugLyricsEnabled
+            var rooms = wings.debugRooms
+            if let left = object["left"] { leading = IslandResidentIcon.named(left) }
+            if let right = object["right"] { trailing = IslandResidentIcon.named(right) }
+            if let text = object["lyric"] { lyric = text.isEmpty ? nil : text }
+            if let flag = object["lyrics"] { lyricsEnabled = flag == "1" }
+            if let text = object["rooms"] {
+                // "192,inf" / "600,32" / ""（清掉，回去量真实菜单）
+                let parts = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                func side(_ raw: String) -> CGFloat? {
+                    if raw == "inf" { return .infinity }
+                    return Double(raw).map { CGFloat($0) }
+                }
+                rooms = parts.count == 2 ? side(parts[0]).flatMap { l in side(parts[1]).map { (l, $0) } } : nil
+            }
+            wings.debugOverride(leading: leading, trailing: trailing, lyric: lyric, lyricsEnabled: lyricsEnabled, rooms: rooms)
         }
     }
 
@@ -201,6 +270,11 @@ final class DebugCommandBridge {
         case "notch.dnd":
             // 切换通知免打扰的手动开关
             Defaults[.islandDoNotDisturbManual].toggle()
+        case "notch.wings":
+            // 收起态的翅膀（不写偏好）：name=off 清掉自测覆盖；left=<图标> / right=<图标>（空 = 不显示）
+            // 临时指定两侧的常驻图标，lyric=<一句词> 显示歌词翅膀，lyrics=0 关掉真实歌词；
+            // name=dump + file=<文件> 把此刻两侧的内容和采样读数写进文件
+            debugWings(object)
         case "settings.open":
             // module=<模块 id>：打开设置窗口并直达该模块页
             if let moduleID = object["module"] { ModuleSettingsShortcut.open(moduleID: moduleID) }
