@@ -201,15 +201,11 @@ struct ProfileCard: View {
 // MARK: - Profile Settings Configuration
 
 func applyProfileSettings(_ profiles: Set<String>) {
-    // Clipboard is ALWAYS enabled (per user request)
-    Defaults[.enableClipboardManager] = true
+    // iMac：剪贴板 / 终端 / 系统统计 / 取色器已删（各有自己的模块），档案里不再开关它们
     
     // Developer Profile Settings
     let isDeveloper = profiles.contains("developer")
     if isDeveloper {
-        Defaults[.enableColorPickerFeature] = true
-        Defaults[.enableStatsFeature] = true
-        Defaults[.enableTerminalFeature] = true
         Defaults[.enableTimerFeature] = true
         Defaults[.enableScreenAssistant] = true
         Defaults[.showMirror] = false
@@ -219,11 +215,9 @@ func applyProfileSettings(_ profiles: Set<String>) {
     // Designer Profile Settings
     let isDesigner = profiles.contains("designer")
     if isDesigner {
-        Defaults[.enableColorPickerFeature] = true
         Defaults[.showMirror] = true
         Defaults[.lightingEffect] = true
         Defaults[.inlineHUD] = true
-        Defaults[.enableStatsFeature] = false
         Defaults[.enableTimerFeature] = false
         Defaults[.enableMinimalisticUI] = false
         Defaults[.enableScreenAssistant] = false
@@ -233,9 +227,7 @@ func applyProfileSettings(_ profiles: Set<String>) {
     let isLightUse = profiles.contains("lightuse")
     if isLightUse {
         Defaults[.enableMinimalisticUI] = true
-        Defaults[.enableColorPickerFeature] = false
         Defaults[.showMirror] = false
-        Defaults[.enableStatsFeature] = false
         Defaults[.enableTimerFeature] = true
         Defaults[.inlineHUD] = true
         Defaults[.enableScreenAssistant] = false
@@ -247,9 +239,7 @@ func applyProfileSettings(_ profiles: Set<String>) {
     if isStudent {
         Defaults[.enableTimerFeature] = true
         Defaults[.showCalendar] = true
-        Defaults[.enableColorPickerFeature] = false
         Defaults[.showMirror] = false
-        Defaults[.enableStatsFeature] = false
         Defaults[.enableMinimalisticUI] = false
         Defaults[.enableScreenAssistant] = false
     }

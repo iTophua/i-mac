@@ -24,18 +24,12 @@ struct DynamicIslandHeader: View {
     @EnvironmentObject var webcamManager: WebcamManager
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
-    @ObservedObject var clipboardManager = ClipboardManager.shared
     @ObservedObject var shelfState = ShelfStateViewModel.shared
     @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var doNotDisturbManager = DoNotDisturbManager.shared
-    @State private var showClipboardPopover = false
-    @State private var showColorPickerPopover = false
     @State private var showTimerPopover = false
     @Default(.enableTimerFeature) var enableTimerFeature
     @Default(.timerDisplayMode) var timerDisplayMode
-    @Default(.showClipboardIcon) var showClipboardIcon
-    @Default(.showColorPickerIcon) var showColorPickerIcon
-    @Default(.clipboardDisplayMode) var clipboardDisplayMode
     @Default(.showBatteryIndicator) var showBatteryIndicator
     @Default(.showBatteryPercentInside) var showBatteryPercentInside
     @Default(.showMinimalisticBatteryIndicator) var showMinimalisticBatteryIndicator
@@ -50,13 +44,11 @@ struct DynamicIslandHeader: View {
     ///
     /// Equal point size is equal *cap height*, which is not equal optical size.
     /// Measured at 15pt medium: `gearshape` covers 289pt² of ink against
-    /// `web.camera`'s 208 — 39% more — and `list.clipboard` stands 19pt tall
-    /// against `timer`'s 16. These sizes were solved so every glyph lands on
-    /// 16pt of ink height, which is what actually makes a mixed row look even.
+    /// `web.camera`'s 208 — 39% more. These sizes were solved so every glyph
+    /// lands on the same ink height, which is what actually makes a mixed row
+    /// look even.
     private static let headerGlyphSizes: [String: CGFloat] = [
         "web.camera": 14.5,
-        "list.clipboard": 13,
-        "eyedropper": 14.3,
         "timer": 14.4,
         "gearshape": 14.2,
         // Not solved against measured ink the way the others were: the three
@@ -68,9 +60,8 @@ struct DynamicIslandHeader: View {
 
     /// One glyph in the header row, on a common centre.
     ///
-    /// The 20pt box clears the largest frame any of these symbols asks for
-    /// (19pt, `list.clipboard`), so none of them is clipped — a smaller box
-    /// silently cuts the tall ones.
+    /// The 20pt box clears the largest frame any of these symbols asks for,
+    /// so none of them is clipped — a smaller box silently cuts the tall ones.
     private func headerGlyph(_ name: String, color: Color = .white) -> some View {
         Image(systemName: name)
             .foregroundColor(color)
@@ -125,50 +116,8 @@ struct DynamicIslandHeader: View {
                         .buttonStyle(PlainButtonStyle())
                     }
                     
-                    if Defaults[.enableClipboardManager]
-                        && showClipboardIcon
-                        && clipboardDisplayMode != .separateTab {
-                        Button(action: {
-                            // Switch behavior based on display mode
-                            switch clipboardDisplayMode {
-                            case .panel:
-                                ClipboardPanelManager.shared.toggleClipboardPanel()
-                            case .popover:
-                                showClipboardPopover.toggle()
-                            case .separateTab, .notchTab:
-                                coordinator.currentView = .notes
-                            }
-                        }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("list.clipboard")
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .popover(isPresented: $showClipboardPopover, arrowEdge: .bottom) {
-                            ClipboardPopover()
-                            .notchPopoverStyle()
-                        }
-                        .onChange(of: showClipboardPopover) { isActive in
-                            vm.isClipboardPopoverActive = isActive
-                            
-                            // If popover was closed, trigger a hover recheck
-                            if !isActive {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                    vm.shouldRecheckHover.toggle()
-                                }
-                            }
-                        }
-                        .onAppear {
-                            if Defaults[.enableClipboardManager] && !clipboardManager.isMonitoring {
-                                clipboardManager.startMonitoring()
-                            }
-                        }
-                    }
-                    
                     // Per-app 音量混音器（上游 #805）：按应用调音量/静音
+                    // （iMac：这里原有的剪贴板按钮已随灵动岛自带的剪贴板一起删除）
                     if enablePerAppVolume && showPerAppVolumeIcon {
                         Button(action: {
                             withAnimation(.smooth) {
@@ -198,7 +147,7 @@ struct DynamicIslandHeader: View {
                         }
                     }
 
-                    // 快捷开关：防休眠（取色器左侧；点亮 = 断言生效中）
+                    // 快捷开关：防休眠（点亮 = 断言生效中）
                     if showKeepAwakeHeaderToggle {
                         Button {
                             // 先落局部再写 Defaults：@Default 包装在赋值后同步翻新，
@@ -224,40 +173,6 @@ struct DynamicIslandHeader: View {
                         .help(keepAwakeEnabled ? "防休眠：已开启（点按关闭）" : "防休眠：已关闭（点按开启）")
                     }
 
-                    // ColorPicker button
-                    if Defaults[.enableColorPickerFeature] && showColorPickerIcon{
-                        Button(action: {
-                            switch Defaults[.colorPickerDisplayMode] {
-                            case .panel:
-                                ColorPickerPanelManager.shared.toggleColorPickerPanel()
-                            case .popover:
-                                showColorPickerPopover.toggle()
-                            }
-                        }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("eyedropper")
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .popover(isPresented: $showColorPickerPopover, arrowEdge: .bottom) {
-                            ColorPickerPopover()
-                            .notchPopoverStyle()
-                        }
-                        .onChange(of: showColorPickerPopover) { isActive in
-                            vm.isColorPickerPopoverActive = isActive
-                            
-                            // If popover was closed, trigger a hover recheck
-                            if !isActive {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                    vm.shouldRecheckHover.toggle()
-                                }
-                            }
-                        }
-                    }
-                    
                     if Defaults[.enableTimerFeature] && timerDisplayMode == .popover {
                         Button(action: {
                             withAnimation(.smooth) {
@@ -303,15 +218,14 @@ struct DynamicIslandHeader: View {
                     }
                     
                     // Screen Recording Indicator
-                    if Defaults[.enableScreenRecordingDetection] && Defaults[.showRecordingIndicator] && !shouldSuppressStatusIndicators {
+                    if Defaults[.enableScreenRecordingDetection] && Defaults[.showRecordingIndicator] {
                         RecordingIndicator()
                             .frame(width: 30, height: 30) // Same size as other header elements
                     }
 
                     if Defaults[.enableDoNotDisturbDetection]
                         && Defaults[.showDoNotDisturbIndicator]
-                        && doNotDisturbManager.isDoNotDisturbActive
-                        && !shouldSuppressStatusIndicators {
+                        && doNotDisturbManager.isDoNotDisturbActive {
                         FocusIndicator()
                             .frame(width: 30, height: 30)
                             .transition(.opacity)
@@ -365,29 +279,6 @@ struct DynamicIslandHeader: View {
                 vm.isPerAppVolumePopoverActive = false
             }
         }
-        .onChange(of: coordinator.shouldToggleClipboardPopover) { _ in
-            // Only toggle if clipboard is enabled
-            if Defaults[.enableClipboardManager] {
-                switch clipboardDisplayMode {
-                case .panel:
-                    ClipboardPanelManager.shared.toggleClipboardPanel()
-                case .popover:
-                    showClipboardPopover.toggle()
-                case .separateTab, .notchTab:
-                    if coordinator.currentView == .notes {
-                        coordinator.currentView = .home
-                    } else {
-                        coordinator.currentView = .notes
-                    }
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ToggleClipboardPopover"))) { _ in
-            // Handle keyboard shortcut for popover mode
-            if Defaults[.enableClipboardManager] && clipboardDisplayMode == .popover {
-                showClipboardPopover.toggle()
-            }
-        }
         .onChange(of: enableTimerFeature) { _, newValue in
             if !newValue {
                 showTimerPopover = false
@@ -400,16 +291,6 @@ struct DynamicIslandHeader: View {
                 vm.isTimerPopoverActive = false
             }
         }
-    }
-}
-
-private extension DynamicIslandHeader {
-    var shouldSuppressStatusIndicators: Bool {
-        Defaults[.settingsIconInNotch]
-            && Defaults[.enableClipboardManager]
-            && Defaults[.showClipboardIcon]
-            && Defaults[.showColorPickerIcon]
-            && Defaults[.enableTimerFeature]
     }
 }
 
