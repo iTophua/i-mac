@@ -284,6 +284,7 @@
 		839AA364216DB0E7B0257CF2 /* LockScreenCalendarEventRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A240E3A7D94DA98FA65709DC /* LockScreenCalendarEventRow.swift */; };
 		83AA87250603E168D4C37218 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB445DD2228052C8C1C4AE3 /* PermissionManager.swift */; };
 		83CBD893A240527CB7672459 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFEC7D52C160960E2767270C /* OnboardingView.swift */; };
+		855A1509AB4CBB7527859A28 /* WeatherWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4540C15F19BD2A1736AEDF /* WeatherWidgetView.swift */; };
 		85DF0B4D50E7A8A9593F795F /* AlbumArtFlipModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A37832CF241884C1DC98BAF /* AlbumArtFlipModifier.swift */; };
 		864AF4D2420937C86DA43AD0 /* MarqueeTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9139ACEE82E4EE4F77C369A9 /* MarqueeTextView.swift */; };
 		8688ED34CC3A0960CF9310B7 /* airpodsGen3.mov in Resources */ = {isa = PBXBuildFile; fileRef = BD9FAD393E807404D4439BD0 /* airpodsGen3.mov */; };
@@ -723,6 +724,7 @@
 		582D114DFC0E071F5F9E4260 /* DynamicIsland.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DynamicIsland.entitlements; sourceTree = "<group>"; };
 		5A11A8B3F1A87733A5A145CF /* QuickShareService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickShareService.swift; sourceTree = "<group>"; };
 		5A14F0FFEFA6555D88EDA972 /* RecordingLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLiveActivity.swift; sourceTree = "<group>"; };
+		5A4540C15F19BD2A1736AEDF /* WeatherWidgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherWidgetView.swift; sourceTree = "<group>"; };
 		5A6284E2C55C212DE3F3C947 /* CircularHUDWindowManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CircularHUDWindowManager.swift; sourceTree = "<group>"; };
 		5B70B26033BD76D41DDBBC1F /* TimerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerManager.swift; sourceTree = "<group>"; };
 		5B963B6BFE3899BC417BA4E6 /* AtollExtensionKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AtollExtensionKit; path = vendor/AtollExtensionKit; sourceTree = SOURCE_ROOT; };
@@ -1327,6 +1329,7 @@
 				887A71E06E2C03A0ADC6ACB7 /* IslandWidgetBoard.swift */,
 				A70D4BBE81AD947E84843F7E /* IslandWidgetRegistry.swift */,
 				2B787355A5882A27D67A9510 /* IslandWidgets.swift */,
+				5A4540C15F19BD2A1736AEDF /* WeatherWidgetView.swift */,
 			);
 			path = Widgets;
 			sourceTree = "<group>";
@@ -2979,6 +2982,7 @@
 				6501540BCB6D4C1AEB5F42F5 /* VerticalHUDWindowManager.swift in Sources */,
 				AEC9B3F534761D78AB56B743 /* View+Parallax3D.swift in Sources */,
 				FBB324A697617265D89D3012 /* VolumeCapsuleSlider.swift in Sources */,
+				855A1509AB4CBB7527859A28 /* WeatherWidgetView.swift in Sources */,
 				B67CD0AC3509F85752F99FBC /* WebcamManager.swift in Sources */,
 				31E8FA3D5BCCB2D92DE75FCB /* WebcamView.swift in Sources */,
 				FEFBAB8514BF3318301E5B94 /* WelcomeView.swift in Sources */,

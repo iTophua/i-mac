@@ -10,6 +10,7 @@ enum IslandWidgets {
         [
             music,
             calendar,
+            weather,
             notes,
             timer,
             mirror,
@@ -67,6 +68,22 @@ enum IslandWidgets {
         }
     )
 
+    /// 天气：当前温度与天况、最高最低、空气质量与日出日落。数据沿用锁屏天气那一套
+    ///（要联网和定位），所以默认关，由用户在「添加组件」里自己加
+    @MainActor static let weather = IslandWidgetDescriptor(
+        id: "weather",
+        title: "天气",
+        symbolName: "cloud.sun",
+        width: 136,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(WeatherWidgetView())
+        }
+    )
+
     /// 便签：最近三条，点一条进便签页。便签功能关着时没有内容
     @MainActor static let notes = IslandWidgetDescriptor(
         id: "notes",
@@ -75,6 +92,7 @@ enum IslandWidgets {
         width: 124,
         enabledByDefault: false,
         featureKey: nil,
+        keepsHomeTab: true,
         isAvailable: { Defaults[.enableNotes] },
         unavailableHint: "要先在设置里打开便签",
         makeView: { _ in

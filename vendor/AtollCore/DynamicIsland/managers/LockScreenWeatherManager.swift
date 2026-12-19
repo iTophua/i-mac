@@ -93,10 +93,19 @@ final class LockScreenWeatherManager: ObservableObject {
         return await locationProvider.currentLocation()
     }
 
+    /// iMac：要不要天气数据。锁屏天气开着，或者主页的天气卡片开着（卡片由用户主动添加，
+    /// 添加即同意联网和定位）。锁屏天气关着不等于不要天气
+    private var weatherWanted: Bool {
+        Defaults[.enableLockScreenWeatherWidget]
+            || IslandWidgets.weather.isEnabled(in: IslandWidgetRegistry.shared)
+    }
+
     func showWeatherWidget() {
         guard Defaults[.enableLockScreenWeatherWidget] else {
+            // iMac：主页的天气卡片开着时 snapshot 里是给卡片看的天气，锁屏面板要的配件快照
+            // 只投给面板，不覆盖它
             if let accessorySnapshot = makeSnapshotWithoutWeather() {
-                snapshot = accessorySnapshot
+                if !weatherWanted { snapshot = accessorySnapshot }
                 deliver(accessorySnapshot, forceShow: true)
             } else {
                 LockScreenWeatherPanelManager.shared.hide()
@@ -143,7 +152,9 @@ final class LockScreenWeatherManager: ObservableObject {
     @discardableResult
     func refresh(force: Bool = false) async -> LockScreenWeatherSnapshot? {
         NSLog("LockScreenWeatherManager: refresh requested (force=%@)", force ? "true" : "false")
-        guard Defaults[.enableLockScreenWeatherWidget] else {
+        // iMac：主页的天气卡片开着时也要取——锁屏天气关着不等于不要天气
+        //（卡片由用户主动添加，添加即同意联网和定位）
+        guard weatherWanted else {
             // No location or network access while weather is off.
             let accessorySnapshot = makeSnapshotWithoutWeather()
             snapshot = accessorySnapshot
@@ -157,7 +168,9 @@ final class LockScreenWeatherManager: ObservableObject {
             let remaining = interval - Date().timeIntervalSince(lastFetchDate)
             NSLog("LockScreenWeatherManager: skipping refresh (%.0f s remaining until next fetch)", max(remaining, 0))
             if let payload = latestWeatherPayload {
-                if Defaults[.lockScreenBatteryShowsBluetooth] {
+                // iMac：主页的天气卡片也会走到这里，每次展开岛调一遍会去跑 system_profiler；
+                // 蓝牙电量只是锁屏组件的一部分，锁屏天气关着就不用刷
+                if Defaults[.enableLockScreenWeatherWidget], Defaults[.lockScreenBatteryShowsBluetooth] {
                     BluetoothAudioManager.shared.refreshConnectedDeviceBatteries()
                 }
                 let snapshot = makeSnapshot(from: payload)
@@ -181,7 +194,9 @@ final class LockScreenWeatherManager: ObservableObject {
             )
             let payload = try await fetchWeatherPayload(location: location)
             latestWeatherPayload = payload
-            if Defaults[.lockScreenBatteryShowsBluetooth] {
+            // iMac：主页的天气卡片也会走到这里，每次展开岛调一遍会去跑 system_profiler；
+            // 蓝牙电量只是锁屏组件的一部分，锁屏天气关着就不用刷
+            if Defaults[.enableLockScreenWeatherWidget], Defaults[.lockScreenBatteryShowsBluetooth] {
                 BluetoothAudioManager.shared.refreshConnectedDeviceBatteries()
             }
             let snapshot = makeSnapshot(from: payload)
@@ -189,6 +204,9 @@ final class LockScreenWeatherManager: ObservableObject {
             lastFetchDate = Date()
             deliver(snapshot, forceShow: false)
             NSLog("LockScreenWeatherManager: weather refresh succeeded")
+            return snapshot
+        } catch is CancellationError {
+            // iMac：主页的卡片随岛收起会被取消，不算失败，手里有什么就给什么
             return snapshot
         } catch {
             NSLog("LockScreenWeatherManager: failed to fetch weather - \(error.localizedDescription)")
@@ -375,6 +393,8 @@ final class LockScreenWeatherManager: ObservableObject {
 
     private func handleAccessoryUpdate(triggerBluetoothRefresh: Bool) {
         guard Defaults[.enableLockScreenWeatherWidget] else {
+            // iMac：主页的天气卡片开着时不动 snapshot（配件变化只影响锁屏面板，见 deliver）
+            if weatherWanted { return }
             if let accessorySnapshot = makeSnapshotWithoutWeather() {
                 snapshot = accessorySnapshot
                 deliver(accessorySnapshot, forceShow: false)
@@ -394,6 +414,21 @@ final class LockScreenWeatherManager: ObservableObject {
 
     private func deliver(_ snapshot: LockScreenWeatherSnapshot, forceShow: Bool) {
         guard LockScreenManager.shared.currentLockStatus else { return }
+
+        // iMac：锁屏天气关着时不把天气数据送到锁屏面板上（主页的天气卡片会带着天气走到这里），
+        // 面板只认配件那部分
+        guard Defaults[.enableLockScreenWeatherWidget] else {
+            if let accessorySnapshot = makeSnapshotWithoutWeather() {
+                if forceShow {
+                    LockScreenWeatherPanelManager.shared.show(with: accessorySnapshot)
+                } else {
+                    LockScreenWeatherPanelManager.shared.update(with: accessorySnapshot)
+                }
+            } else {
+                LockScreenWeatherPanelManager.shared.hide()
+            }
+            return
+        }
 
         if forceShow {
             LockScreenWeatherPanelManager.shared.show(with: snapshot)

@@ -6262,7 +6262,10 @@ struct LockScreenSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Show lock screen weather"))
 
-                if enableLockScreenWeatherWidget {
+                // iMac：主页的天气卡片也用这一套设置（定位、城市、数据源、单位、空气质量），
+                // 卡片开着时即使锁屏天气关着也要能改
+                if enableLockScreenWeatherWidget
+                    || IslandWidgets.weather.isEnabled(in: IslandWidgetRegistry.shared) {
                     // 组件明暗外观（上游 #689）：整套状态组件按所选外观绘制，亮色壁纸下可读
                     SettingsSegmentedPicker(
                         "Widget appearance",
