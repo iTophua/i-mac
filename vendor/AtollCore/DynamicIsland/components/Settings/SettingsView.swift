@@ -18,13 +18,13 @@ import SwiftUIIntrospect
 import UniformTypeIdentifiers
 
 /// Groups for organizing settings tabs in the sidebar.
-/// iMac：灵动岛主窗口（IslandSettingsWindow）的旧式页、搜索索引和自测命令都按它的原始值找页面，所以不再是私有的
+/// iMac：灵动岛主窗口（IslandSettingsWindow）按它的原始值把换装前存下的页签名落到现在的页，所以不再是私有的
 enum SettingsTab: String, CaseIterable, Identifiable {
     case imac
     /// iMac：外观概览、手势、主页小组件三页已经换成主窗口「主页」「快捷键与手势」里的新式的行，
     /// 这几个值只留给搜索索引当归属用，没有页面
     case appearanceOverview
-    /// iMac：展开方式的更多设置（上游通用页里的 NotchBehaviour 那一节），主窗口「主页 › 展开与动画」点进来的旧式页
+    /// iMac：展开方式的更多设置（上游通用页里的 NotchBehaviour 那一节），主窗口「主页 › 展开与动画」点进来的子页
     case behaviour
     case gestures
     case widgets
@@ -820,7 +820,7 @@ struct AtollGeneralSettings: View {
                 Text("Notch Height")
             }
             // iMac：「刘海上的一行开关」（NotchBehaviour）和手势（gestureControls）两节不在这里显示：
-            // 前者是主窗口「主页 › 展开与动画」点进来的旧式页（IslandLegacySectionContent），后者换成了新式的行
+            // 前者是主窗口「主页 › 展开与动画」点进来的子页（IslandBehaviourSections），后者换成了新式的行
         }
         .toolbar {
             // iMac 嵌入模式：退出由设置窗口右上角电源按钮统一提供，页内不再重复
@@ -3602,7 +3602,7 @@ struct CalendarSettings: View {
     }
 }
 
-private extension DevicesSettingsView {
+extension DevicesSettingsView {
     enum BluetoothHUDIconStyle: String {
         case symbol
         case threeD
@@ -3610,7 +3610,7 @@ private extension DevicesSettingsView {
         var title: String {
             switch self {
             case .symbol:
-                return "Symbol"
+                return "符号"
             case .threeD:
                 return "3D"
             }

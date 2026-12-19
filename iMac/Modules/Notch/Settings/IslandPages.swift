@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - 页面分发
 
-/// 左栏某一页的内容（旧式页不经过这里，面板单独渲染它们）
+/// 左栏某一页的内容（从某页点进去的子页在 IslandDetailContent 里）
 struct IslandPageContent: View {
     let page: IslandPage
 
@@ -53,30 +53,10 @@ struct IslandPageContent: View {
     }
 }
 
-/// 旧式页的内容：上游的表单段落（它们自己会滚，外面不能再包滚动视图）。
-/// 只剩三页还没换装；其余上游页签都搬成了新样式的子页（IslandDetailPage）
-struct IslandLegacySectionContent: View {
-    let tab: SettingsTab
-
-    var body: some View {
-        switch tab {
-        case .behaviour:
-            // 这一节是给 Form 用的段落构造函数，自己不成页，得包一层表单
-            Form { AtollGeneralSettings(embedded: true, highlightTab: .behaviour).NotchBehaviour() }
-                .formStyle(.grouped)
-        case .devices: DevicesSettingsView()
-        case .shelf: Shelf()
-        default:
-            EmptyView()
-        }
-    }
-}
-
 /// 面板头部右上角的配件：多数页是「重置」，少数页是动作按钮
 struct IslandPageActions: View {
     let route: IslandRoute
     let keys: [IslandResetKey]
-    @ObservedObject var legacyHighlight: SettingsHighlightCoordinator
 
     var body: some View {
         switch route {
@@ -98,8 +78,6 @@ struct IslandPageActions: View {
                     IslandSettingsRouter.shared.scrollTopRequest += 1
                 }
             }
-        case .legacy:
-            EmptyView()
         case .page(.dashboard):
             // 主页的东西多，「恢复灵动岛默认设置」只放一个圆钮
             if !keys.isEmpty {
@@ -222,6 +200,88 @@ struct IslandPomodoroPage: View {
 
 // MARK: - 文件暂存
 
+/// 文件暂存页末尾：共享服务选哪一个（隔空投送 / LocalSend / 邮件 / 信息…，列表来自系统的共享服务）；
+/// 选了 LocalSend 时下面跟它的设备选择器外观
+struct IslandShelfShareSections: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 25) {
+            IslandShelfShareProviderSection()
+            IslandLocalSendSections()
+        }
+    }
+}
+
+private struct IslandShelfShareProviderSection: View {
+    @Default(.quickShareProvider) private var quickShareProvider
+    @ObservedObject private var quickShareService = QuickShareService.shared
+
+    /// 系统认得的共享服务里现在装了的那些；现在设的那个不在列表里时也列上，不然设过的值回不去
+    private var providerIDs: [String] {
+        var ids = quickShareService.availableProviders.map(\.id)
+        if !quickShareProvider.isEmpty, !ids.contains(quickShareProvider) {
+            ids.append(quickShareProvider)
+        }
+        return ids
+    }
+
+    var body: some View {
+        IslandSection("共享服务", icon: "square.and.arrow.up", reset: IslandReset([.init(.quickShareProvider)])) {
+            IslandPopupRow(
+                title: "共享服务", info: "暂存区里的文件点「共享」时用哪一个；选 LocalSend 的话，下面多出它设备选择器的外观",
+                selection: $quickShareProvider,
+                options: providerIDs,
+                titles: { Self.title(of: $0) },
+                width: 200
+            )
+        }
+        // 上游打开旧设置页时顺手发现一遍系统里的共享服务（惰性的，不叫它列表里只有当前值）
+        .task { QuickShareService.shared.ensureDiscovered() }
+    }
+
+    /// 常见的几个给中文名，别的照系统给的名字原样显示
+    private static func title(of id: String) -> String {
+        switch id {
+        case "AirDrop": "隔空投送"
+        case "Mail": "邮件"
+        case "Messages": "信息"
+        case "Notes": "备忘录"
+        case "Reminders": "提醒事项"
+        case "Add to Safari Reading List": "加入 Safari 阅读列表"
+        case "System Share Menu": "系统共享菜单"
+        default: id
+        }
+    }
+}
+
+/// 上游「权限」那一节：没有「完全磁盘访问」、也没同时拿到「文稿」和「下载」文件夹的访问时，暂存开不了；
+/// 只开了文件夹访问时，再提醒一句「完全磁盘访问」是给全局模式用的
+private struct IslandShelfPermissionsSection: View {
+    @ObservedObject private var folderAccess = ShelfFolderAccessPermissionStore.shared
+    @ObservedObject private var fullDiskAccess = FullDiskAccessPermissionStore.shared
+
+    var body: some View {
+        let canEnableShelf = fullDiskAccess.isAuthorized || folderAccess.hasDocumentsAndDownloadsAccess
+        if !canEnableShelf || !fullDiskAccess.isAuthorized {
+            IslandLabeledSection("folder.badge.questionmark", "权限") {
+                IslandCard {
+                    if !canEnableShelf {
+                        IslandInlineRow(title: "需要「文稿」和「下载」文件夹的访问权限", info: "暂存区要能读这两个文件夹里的文件；开了「完全磁盘访问」也可以") {
+                            IslandPillButton(title: "请求访问") { folderAccess.requestAccessPrompt() }
+                            IslandPillButton(title: "打开系统设置") { folderAccess.openSystemSettings() }
+                        }
+                    }
+                    if !fullDiskAccess.isAuthorized {
+                        IslandInlineRow(title: "「完全磁盘访问」用于全局模式", info: "没有它时暂存区只能读「文稿」和「下载」里的文件；开了才能从电脑上任何地方往岛上拖") {
+                            IslandPillButton(title: "请求访问") { fullDiskAccess.requestAccessPrompt() }
+                            IslandPillButton(title: "打开系统设置") { fullDiskAccess.openSystemSettings() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct IslandShelfPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
     @Default(.dynamicShelf) private var enabled
@@ -232,11 +292,19 @@ struct IslandShelfPage: View {
     @Default(.autoRemoveShelfItems) private var autoRemove
     @Default(.enableShelfConversion) private var conversion
     @Default(.shelfConversionReplacesOriginalItem) private var replaceOriginal
+    @ObservedObject private var folderAccess = ShelfFolderAccessPermissionStore.shared
+    @ObservedObject private var fullDiskAccess = FullDiskAccessPermissionStore.shared
+
+    /// 上游：有「完全磁盘访问」，或者「文稿」「下载」两个文件夹都能读，暂存才开得了
+    private var canEnableShelf: Bool {
+        fullDiskAccess.isAuthorized || folderAccess.hasDocumentsAndDownloadsAccess
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
+            IslandShelfPermissionsSection()
             IslandSection("灵动岛", icon: "laptopcomputer", reset: IslandReset([.init(.dynamicShelf)])) {
-                IslandIconRow(tile: IslandTile("tray.full", tint: .tan, size: 26, radius: 7), title: "在灵动岛显示", subtitle: "关闭后隐藏灵动岛上的暂存页，也不再接收拖入的文件") {
+                IslandIconRow(tile: IslandTile("tray.full", tint: .tan, size: 26, radius: 7), title: "在灵动岛显示", subtitle: "关闭后隐藏灵动岛上的暂存页，也不再接收拖入的文件", enabled: canEnableShelf) {
                     IslandToggle(isOn: $enabled, label: "在灵动岛显示")
                 }
             }
@@ -254,13 +322,7 @@ struct IslandShelfPage: View {
                 IslandToggleRow(title: "右键菜单里加「转换为」", info: "暂存区里的文件右键能转成它转得成的格式", isOn: $conversion)
                 IslandToggleRow(title: "转换后替换原文件", isOn: $replaceOriginal, enabled: conversion)
             }
-            IslandLabeledSection("square.and.arrow.up", "共享服务") {
-                IslandCard {
-                    IslandNavRow(tile: IslandTile("dot.radiowaves.left.and.right", tint: .green, size: 26, radius: 7), title: "共享服务与 LocalSend", subtitle: "选一个默认的共享服务，设置本机在 LocalSend 里的名字") {
-                        router.go(to: .legacy(.shelfDetails))
-                    }
-                }
-            }
+            IslandShelfShareSections()
         }
     }
 }
@@ -272,10 +334,6 @@ struct IslandSoundDevicesPage: View {
     @Default(.enablePerAppVolume) private var perAppVolume
     @Default(.showPerAppVolumeIcon) private var perAppIcon
     @Default(.showBluetoothDeviceConnections) private var bluetoothConnections
-    @Default(.useCircularBluetoothBatteryIndicator) private var circularBattery
-    @Default(.showBluetoothBatteryPercentageText) private var batteryText
-    @Default(.showBluetoothDeviceNameMarquee) private var nameMarquee
-    @Default(.showAirPodsListeningModeChanges) private var listeningMode
     @Default(.useColorCodedBatteryDisplay) private var colorCoded
 
     var body: some View {
@@ -289,26 +347,21 @@ struct IslandSoundDevicesPage: View {
                         .disabled(!perAppVolume)
                 }
             }
+            // 环形电量、百分比、名字滚动、聆听模式那四行在「设备提示的样式」子页里，这里只留总开关和入口
             IslandSection("蓝牙音频设备", icon: "dot.radiowaves.left.and.right", reset: IslandReset([
-                .init(.showBluetoothDeviceConnections), .init(.useCircularBluetoothBatteryIndicator),
-                .init(.showBluetoothBatteryPercentageText), .init(.showBluetoothDeviceNameMarquee),
-                .init(.showAirPodsListeningModeChanges),
+                .init(.showBluetoothDeviceConnections),
             ])) {
                 IslandIconRow(tile: IslandTile("headphones", tint: .sky, size: 26, radius: 7), title: "耳机与音箱的连接提示", subtitle: "连上、断开时从岛上掉出设备名和电量") {
                     IslandToggle(isOn: $bluetoothConnections, label: "耳机与音箱的连接提示")
                 }
-                IslandToggleRow(title: "环形电量指示", info: "电量画成一圈环，不是一根横条", isOn: $circularBattery, enabled: bluetoothConnections)
-                IslandToggleRow(title: "提示里显示电量百分比", isOn: $batteryText, enabled: bluetoothConnections)
-                IslandToggleRow(title: "设备名太长时滚动显示", isOn: $nameMarquee, enabled: bluetoothConnections)
-                IslandToggleRow(title: "AirPods 切换聆听模式时提示", isOn: $listeningMode, enabled: bluetoothConnections)
             }
             IslandLabeledSection("battery.100percent", "更多") {
                 IslandCard {
                     IslandNavRow(tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7), title: "HUD 与屏幕提示", subtitle: "亮度、音量、键盘背光提示的样式和位置") {
                         router.go(to: .detail(.hudDetails))
                     }
-                    IslandNavRow(tile: IslandTile("person.crop.circle.badge.checkmark", tint: .sky, size: 26, radius: 7), title: "设备提示的样式", subtitle: "蓝牙 HUD 的图标样式、按电量着色") {
-                        router.go(to: .legacy(.devicesDetails))
+                    IslandNavRow(tile: IslandTile("headphones", tint: .sky, size: 26, radius: 7), title: "设备提示的样式", subtitle: "蓝牙 HUD 的图标样式、按电量着色") {
+                        router.go(to: .detail(.deviceHUDDetails))
                     }
                     IslandNavRow(tile: IslandTile("battery.100percent", tint: .green, size: 26, radius: 7), title: "电池", subtitle: "刘海里的电池图标、百分比和低电量提示") {
                         router.go(to: .detail(.batteryDetails))
@@ -447,7 +500,7 @@ extension IslandNotification.Presentation {
 
 // MARK: - 功能增强
 
-/// 岛上其余的组件：每一样一段列表，点进去是它自己的设置页（新样式的子页，或还没换装的旧式页）
+/// 岛上其余的组件：每一样一段列表，点进去是它自己的设置页（新样式的子页）
 struct IslandEnhancementsPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
 
@@ -868,49 +921,55 @@ struct IslandGuidePage: View {
 enum IslandPageSearchEntries {
     static let entries: [IslandSearchEntry] = [
         // 主页
-        .init(owner: .dashboard, legacy: nil, title: "灵动岛形态", keywords: ["形态", "刘海", "胶囊", "悬浮", "外接屏", "shape"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "更多外形设置", keywords: ["外形", "圆角", "阴影", "尺寸", "外观"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "灵动岛显示策略", keywords: ["多屏", "所有屏幕", "显示器", "外接屏", "display"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "全屏时隐藏", keywords: ["全屏", "隐藏", "fullscreen", "视频"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "灵动岛展开模式", keywords: ["悬停", "悬浮", "点击", "展开", "hover", "click"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "悬停触发延迟", keywords: ["延迟", "悬停", "hover", "秒"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "移出后保持展开", keywords: ["保持展开", "小锁", "固定", "expand"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "展开 / 收起快捷键", keywords: ["快捷键", "展开", "收起", "hotkey"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "显示固定展开按钮", keywords: ["小锁", "固定展开", "锁", "lock"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "展开 / 收缩速度", keywords: ["速度", "动画", "快", "慢", "animation"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "触控板震动反馈", keywords: ["震动", "触控板", "反馈", "haptic"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "常驻图标显示", keywords: ["常驻图标", "翅膀", "图标", "网速", "电量", "resident"], rowTitle: nil),
-        .init(owner: .dashboard, legacy: nil, title: "前台应用联动", keywords: ["前台应用", "应用名", "frontmost", "联动"], rowTitle: nil),
+        .init(owner: .dashboard, title: "灵动岛形态", keywords: ["形态", "刘海", "胶囊", "悬浮", "外接屏", "shape"]),
+        .init(owner: .dashboard, title: "更多外形设置", keywords: ["外形", "圆角", "阴影", "尺寸", "外观"]),
+        .init(owner: .dashboard, title: "灵动岛显示策略", keywords: ["多屏", "所有屏幕", "显示器", "外接屏", "display"]),
+        .init(owner: .dashboard, title: "全屏时隐藏", keywords: ["全屏", "隐藏", "fullscreen", "视频"]),
+        .init(owner: .dashboard, title: "灵动岛展开模式", keywords: ["悬停", "悬浮", "点击", "展开", "hover", "click"]),
+        .init(owner: .dashboard, title: "悬停触发延迟", keywords: ["延迟", "悬停", "hover", "秒"]),
+        .init(owner: .dashboard, title: "移出后保持展开", keywords: ["保持展开", "小锁", "固定", "expand"]),
+        .init(owner: .dashboard, title: "展开 / 收起快捷键", keywords: ["快捷键", "展开", "收起", "hotkey"]),
+        .init(owner: .dashboard, title: "显示固定展开按钮", keywords: ["小锁", "固定展开", "锁", "lock"]),
+        .init(owner: .dashboard, title: "展开 / 收缩速度", keywords: ["速度", "动画", "快", "慢", "animation"]),
+        .init(owner: .dashboard, title: "触控板震动反馈", keywords: ["震动", "触控板", "反馈", "haptic"]),
+        .init(owner: .dashboard, title: "常驻图标显示", keywords: ["常驻图标", "翅膀", "图标", "网速", "电量", "resident"]),
+        .init(owner: .dashboard, title: "前台应用联动", keywords: ["前台应用", "应用名", "frontmost", "联动"]),
         // 文件暂存
-        .init(owner: .fileShelf, legacy: nil, title: "在灵动岛显示", keywords: ["文件暂存", "暂存", "shelf", "拖文件"], rowTitle: nil),
-        .init(owner: .fileShelf, legacy: nil, title: "拖入文件后打开暂存页", keywords: ["暂存", "拖入", "展开"], rowTitle: nil),
-        .init(owner: .fileShelf, legacy: nil, title: "扩大拖入的感应区", keywords: ["暂存", "感应", "拖入"], rowTitle: nil),
-        .init(owner: .fileShelf, legacy: nil, title: "拖出时复制一份", keywords: ["暂存", "复制", "拖出", "copy"], rowTitle: nil),
-        .init(owner: .fileShelf, legacy: nil, title: "拖出后从暂存区移除", keywords: ["暂存", "移除", "拖出"], rowTitle: nil),
-        .init(owner: .fileShelf, legacy: nil, title: "右键菜单里加「转换为」", keywords: ["转换", "格式", "convert"], rowTitle: nil),
+        .init(owner: .fileShelf, title: "共享服务", keywords: ["文件暂存", "暂存", "共享", "分享", "隔空投送", "AirDrop", "LocalSend"]),
+        .init(owner: .fileShelf, title: "需要「文稿」和「下载」文件夹的访问权限", keywords: ["文件暂存", "暂存", "权限", "文件夹", "文稿", "下载"]),
+        .init(owner: .fileShelf, title: "「完全磁盘访问」用于全局模式", keywords: ["文件暂存", "暂存", "权限", "完全磁盘访问"]),
+        .init(owner: .fileShelf, title: "拖出后移走原文件", keywords: ["暂存", "拖出", "移动", "原文件"]),
+        .init(owner: .fileShelf, title: "转换后替换原文件", keywords: ["暂存", "转换", "格式", "替换"]),
+        .init(owner: .fileShelf, title: "在灵动岛显示", keywords: ["文件暂存", "暂存", "shelf", "拖文件"]),
+        .init(owner: .fileShelf, title: "拖入文件后打开暂存页", keywords: ["暂存", "拖入", "展开"]),
+        .init(owner: .fileShelf, title: "扩大拖入的感应区", keywords: ["暂存", "感应", "拖入"]),
+        .init(owner: .fileShelf, title: "拖出时复制一份", keywords: ["暂存", "复制", "拖出", "copy"]),
+        .init(owner: .fileShelf, title: "拖出后从暂存区移除", keywords: ["暂存", "移除", "拖出"]),
+        .init(owner: .fileShelf, title: "右键菜单里加「转换为」", keywords: ["转换", "格式", "convert"]),
         // 声音与设备
-        .init(owner: .soundDevices, legacy: nil, title: "列出最近发过声的应用", keywords: ["应用音量", "音量", "静音", "volume"], rowTitle: nil),
-        .init(owner: .soundDevices, legacy: nil, title: "耳机与音箱的连接提示", keywords: ["蓝牙", "耳机", "音箱", "airpods", "bluetooth"], rowTitle: nil),
-        .init(owner: .soundDevices, legacy: nil, title: "环形电量指示", keywords: ["蓝牙", "电量", "环形"], rowTitle: nil),
-        .init(owner: .soundDevices, legacy: nil, title: "HUD 与屏幕提示", keywords: ["hud", "osd", "亮度", "音量", "提示"], rowTitle: nil),
+        .init(owner: .soundDevices, title: "单独设过音量的应用", keywords: ["应用音量", "音量", "图标", "刘海"]),
+        .init(owner: .soundDevices, title: "设备提示的样式", keywords: ["蓝牙", "设备", "提示", "HUD", "图标样式", "电量"]),
+        .init(owner: .soundDevices, title: "列出最近发过声的应用", keywords: ["应用音量", "音量", "静音", "volume"]),
+        .init(owner: .soundDevices, title: "耳机与音箱的连接提示", keywords: ["蓝牙", "耳机", "音箱", "airpods", "bluetooth"]),
+        .init(owner: .soundDevices, title: "HUD 与屏幕提示", keywords: ["hud", "osd", "亮度", "音量", "提示"]),
         // 流光声域
-        .init(owner: .flowSound, legacy: nil, title: "显示歌词", keywords: ["歌词", "音乐", "lyrics"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "收起时翅膀显示当前一句", keywords: ["歌词", "翅膀", "收起"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "歌词位置", keywords: ["歌词", "位置", "左侧", "右侧", "lyric"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "显示速览", keywords: ["速览", "歌名", "sneak peek"], rowTitle: nil),
-        .init(owner: .flowSound, legacy: nil, title: "切歌时显示速览", keywords: ["切歌", "速览", "sneak peek"], rowTitle: nil),
+        .init(owner: .flowSound, title: "显示歌词", keywords: ["歌词", "音乐", "lyrics"]),
+        .init(owner: .flowSound, title: "收起时翅膀显示当前一句", keywords: ["歌词", "翅膀", "收起"]),
+        .init(owner: .flowSound, title: "歌词位置", keywords: ["歌词", "位置", "左侧", "右侧", "lyric"]),
+        .init(owner: .flowSound, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum"]),
+        .init(owner: .flowSound, title: "显示速览", keywords: ["速览", "歌名", "sneak peek"]),
+        .init(owner: .flowSound, title: "切歌时显示速览", keywords: ["切歌", "速览", "sneak peek"]),
         // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
-        .init(owner: .keysGestures, legacy: nil, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"], rowTitle: nil),
-        .init(owner: .keysGestures, legacy: nil, title: "启用全局快捷键", keywords: ["快捷键", "全局"], rowTitle: nil),
-        .init(owner: .keysGestures, legacy: nil, title: "启用手势", keywords: ["手势", "触控板", "滑动", "gesture"], rowTitle: nil),
-        .init(owner: .keysGestures, legacy: nil, title: "在刘海上左右滑动切歌", keywords: ["手势", "切歌", "滑动"], rowTitle: nil),
+        .init(owner: .keysGestures, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"]),
+        .init(owner: .keysGestures, title: "启用全局快捷键", keywords: ["快捷键", "全局"]),
+        .init(owner: .keysGestures, title: "启用手势", keywords: ["手势", "触控板", "滑动", "gesture"]),
+        .init(owner: .keysGestures, title: "在刘海上左右滑动切歌", keywords: ["手势", "切歌", "滑动"]),
         // 通用
-        .init(owner: .general, legacy: nil, title: "窗口雾层", keywords: ["窗口", "雾层", "透明", "背景"], rowTitle: nil),
-        .init(owner: .general, legacy: nil, title: "不透明背景", keywords: ["窗口", "背景", "不透明"], rowTitle: nil),
-        .init(owner: .general, legacy: nil, title: "截图与录屏时隐藏", keywords: ["截图", "录屏", "隐藏", "隐私"], rowTitle: nil),
-        .init(owner: .general, legacy: nil, title: "岛跟着主屏走", keywords: ["多屏", "主屏", "换屏", "鼠标"], rowTitle: nil),
-        .init(owner: .general, legacy: nil, title: "极简界面", keywords: ["极简", "界面", "minimalistic"], rowTitle: nil),
+        .init(owner: .general, title: "窗口雾层", keywords: ["窗口", "雾层", "透明", "背景"]),
+        .init(owner: .general, title: "不透明背景", keywords: ["窗口", "背景", "不透明"]),
+        .init(owner: .general, title: "截图与录屏时隐藏", keywords: ["截图", "录屏", "隐藏", "隐私"]),
+        .init(owner: .general, title: "岛跟着主屏走", keywords: ["多屏", "主屏", "换屏", "鼠标"]),
+        .init(owner: .general, title: "极简界面", keywords: ["极简", "界面", "minimalistic"]),
     ]
 }

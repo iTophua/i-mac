@@ -25,12 +25,12 @@ import Defaults
 ///   notch.dnd                                                             切换通知免打扰的手动开关
 ///   notch.wings + name=off|dump / left=<图标> / right=<图标> / lyric=<一句词> / lyrics=0 / rooms=<左>,<右> / file=<文件>   收起态的翅膀（常驻图标 / 歌词；rooms 顶替真实菜单的两侧余量，inf = 没菜单，空 = 量真实菜单）
 ///   settings.open + module=notch|all                                    开灵动岛主窗口（默认）/ iMac 设置中心
-///   settings.page + name=<左栏页 id> 或 legacy:<上游页签>                  切到主窗口的那一页
+///   settings.page + name=<左栏页 id> 或 detail:<子页 id>                切到主窗口的那一页（legacy:<上游页签> 是换装前的叫法，落到它现在的页）
 ///   settings.sidebar + name=collapse|expand                               收起 / 展开左栏
 ///   settings.close                                                       关灵动岛主窗口
 ///   settings.grow                                                        把主窗口拉到整屏高（截靠下的设置行用）
 ///   settings.scroll + name=<0…1>                                         把窗口里最高的 NSScrollView 滚到该比例处（主窗口的内容区是 SwiftUI 的滚动视图，够不着；滚动用辅助功能按滚动条的翻页区）
-///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮（页 id 写 detail:<id> 是新样式子页；写 legacy:<页签> 走上游的高亮）
+///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮（页 id 也可以写 detail:<子页 id>；换装前的叫法 legacy:<上游页签> 落到它现在所在的页）
 ///   settings.preview + name=closed|open / side=leading|trailing           主页岛预览的状态、正在编辑哪一侧
 ///   notch.snapshot + file=<png 前缀>                                         把每块屏的刘海窗口内容离屏画成图（锁屏时也能截）
 ///   settings.snapshot + file=<png>                                          把灵动岛主窗口内容离屏画成图（锁屏时也能截）
@@ -303,7 +303,7 @@ final class DebugCommandBridge {
                 IslandSettingsWindowController.shared.show()
             }
         case "settings.page":
-            // name=<左栏页的 id>（dashboard / theme / fileShelf …）或 legacy:<上游页签>：切到那一页
+            // name=<左栏页的 id>（dashboard / theme / fileShelf …）或 detail:<子页 id>（换装前的叫法 legacy:<上游页签> 也认）：切到那一页
             if let name = object["name"], let route = IslandSettingsRouter.shared.route(named: name) {
                 IslandSettingsRouter.shared.go(to: route)
             }
@@ -333,15 +333,11 @@ final class DebugCommandBridge {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                         IslandHighlight.shared.highlight(owner: page, title: rowTitle)
                     }
-                } else if pageID.hasPrefix("detail:"), let route = IslandSettingsRouter.shared.route(named: pageID) {
+                } else if let route = IslandSettingsRouter.shared.route(named: pageID) {
+                    // detail:<子页 id>（换装前的叫法 legacy:<上游页签> 也认）：切过去再高亮
                     IslandSettingsRouter.shared.go(to: route)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                         IslandHighlight.shared.highlight(owner: route.owner, title: rowTitle)
-                    }
-                } else if let route = IslandSettingsRouter.shared.route(named: "legacy:" + pageID) {
-                    IslandSettingsRouter.shared.go(to: route)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        NotificationCenter.default.post(name: SettingsHighlightCoordinator.highlightRequestNotification, object: target)
                     }
                 }
             }

@@ -111,32 +111,6 @@ enum IslandPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// 还是上游表单样式的设置页（没换装的那些）。从新页面的列表点进去，左栏仍高亮它所属的页
-struct IslandLegacyPage: Hashable {
-    let tab: SettingsTab
-    let title: String
-    let symbol: String
-    let tint: IslandTile.Tint
-    let owner: IslandPage
-
-    static let shelfDetails = IslandLegacyPage(tab: .shelf, title: "共享服务与 LocalSend", symbol: "tray.full", tint: .tan, owner: .fileShelf)
-    /// 上游通用页里「刘海上的一行开关」那一节：悬停区外扩、悬浮胶囊的顶边距、空闲时隐藏、隐藏后悬停直接展开
-    static let behaviourDetails = IslandLegacyPage(tab: .behaviour, title: "展开方式的更多设置", symbol: "cursorarrow.click", tint: .blue, owner: .dashboard)
-    static let devicesDetails = IslandLegacyPage(tab: .devices, title: "设备提示的样式", symbol: "speaker.wave.2.fill", tint: .coral, owner: .soundDevices)
-
-    /// 还没换装的三页。其余上游页签都搬成了新样式的子页（IslandDetailPage）
-    static let all: [IslandLegacyPage] = [shelfDetails, behaviourDetails, devicesDetails]
-
-    /// 某一页能进的旧式页（搜索跳转用）
-    static func legacyPages(for tab: SettingsTab, owner: IslandPage) -> [IslandLegacyPage] {
-        all.filter { $0.tab == tab && $0.owner == owner }
-    }
-
-    var tile: IslandTile {
-        IslandTile(symbol, tint: tint, size: 26, radius: 7)
-    }
-}
-
 /// 已经换成新样式、但从某一页的列表点进来的设置页（不在左栏里）。上游那一节一行一行搬过来的
 struct IslandDetailPage: Hashable {
     let id: String
@@ -147,6 +121,8 @@ struct IslandDetailPage: Hashable {
     let owner: IslandPage
 
     static let hudDetails = IslandDetailPage(id: "hud", title: "HUD 与屏幕提示", symbol: "speaker.wave.2.fill", tint: .coral, owner: .soundDevices)
+    static let deviceHUDDetails = IslandDetailPage(id: "deviceHUD", title: "设备提示的样式", symbol: "headphones", tint: .sky, owner: .soundDevices)
+    static let behaviourDetails = IslandDetailPage(id: "behaviour", title: "展开方式的更多设置", symbol: "cursorarrow.click", tint: .blue, owner: .dashboard)
     static let appearanceDetails = IslandDetailPage(id: "appearance", title: "外形与尺寸", symbol: "paintpalette", tint: .purple, owner: .theme)
     static let batteryDetails = IslandDetailPage(id: "battery", title: "电池", symbol: "battery.100percent", tint: .green, owner: .enhancements)
     static let downloadsDetails = IslandDetailPage(id: "downloads", title: "下载进度", symbol: "arrow.down.circle.fill", tint: .teal, owner: .realtime)
@@ -159,8 +135,9 @@ struct IslandDetailPage: Hashable {
     static let extensionsDetails = IslandDetailPage(id: "extensions", title: "第三方扩展", symbol: "puzzlepiece.extension", tint: .steel, owner: .enhancements)
 
     static let all = [
-        hudDetails, appearanceDetails, batteryDetails, downloadsDetails, calendarDetails, liveActivityDetails,
-        timerDetails, notesDetails, lockScreenDetails, screenAssistantDetails, extensionsDetails,
+        hudDetails, deviceHUDDetails, behaviourDetails, appearanceDetails, batteryDetails, downloadsDetails,
+        calendarDetails, liveActivityDetails, timerDetails, notesDetails, lockScreenDetails,
+        screenAssistantDetails, extensionsDetails,
     ]
 
     /// 每个子页的内容（从上游表单一行一行搬来的那些段）
@@ -169,6 +146,8 @@ struct IslandDetailPage: Hashable {
     static func content(for page: IslandDetailPage) -> some View {
         switch page.id {
         case hudDetails.id: IslandHUDSections()
+        case deviceHUDDetails.id: IslandDeviceHUDSections()
+        case behaviourDetails.id: IslandBehaviourSections()
         case appearanceDetails.id: IslandAppearanceSections()
         case batteryDetails.id: IslandBatterySections()
         case downloadsDetails.id: IslandDownloadsSections()
@@ -186,6 +165,8 @@ struct IslandDetailPage: Hashable {
     /// 每个子页的搜索条目（各文件末尾的 searchEntries）
     static let searchSources: [(page: IslandDetailPage, entries: [(title: String, keywords: [String])])] = [
         (hudDetails, IslandHUDSections.searchEntries),
+        (deviceHUDDetails, IslandDeviceHUDSections.searchEntries),
+        (behaviourDetails, IslandBehaviourSections.searchEntries),
         (appearanceDetails, IslandAppearanceSections.searchEntries),
         (batteryDetails, IslandBatterySections.searchEntries),
         (downloadsDetails, IslandDownloadsSections.searchEntries),
@@ -199,17 +180,15 @@ struct IslandDetailPage: Hashable {
     ]
 }
 
-/// 主窗口此刻显示什么：左栏的一页、从某页点进来的一个新样式设置页，或一个旧式设置页
+/// 主窗口此刻显示什么：左栏的一页，或从某页点进来的一个新样式子页
 enum IslandRoute: Hashable {
     case page(IslandPage)
     case detail(IslandDetailPage)
-    case legacy(IslandLegacyPage)
 
     var owner: IslandPage {
         switch self {
         case .page(let page): page
         case .detail(let detail): detail.owner
-        case .legacy(let legacy): legacy.owner
         }
     }
 
@@ -217,7 +196,6 @@ enum IslandRoute: Hashable {
         switch self {
         case .page(let page): page.title
         case .detail(let detail): detail.title
-        case .legacy(let legacy): legacy.title
         }
     }
 
@@ -225,7 +203,6 @@ enum IslandRoute: Hashable {
         switch self {
         case .page(let page): page.symbol
         case .detail(let detail): detail.symbol
-        case .legacy(let legacy): legacy.symbol
         }
     }
 
@@ -233,7 +210,6 @@ enum IslandRoute: Hashable {
         switch self {
         case .page(let page): page.tint
         case .detail(let detail): detail.tint
-        case .legacy(let legacy): legacy.tint
         }
     }
 
@@ -241,7 +217,32 @@ enum IslandRoute: Hashable {
         switch self {
         case .page(let page): page.rawValue
         case .detail(let detail): "detail:" + detail.id
-        case .legacy(let legacy): "legacy:" + legacy.tab.rawValue
+        }
+    }
+
+    /// 上游设置页签的原始值 → 它现在在哪（换装前存下来的「上次停在」和自测命令还用它找）
+    static func migrated(fromTab tab: SettingsTab) -> IslandRoute {
+        switch tab {
+        case .hudAndOSD: .detail(.hudDetails)
+        case .devices: .detail(.deviceHUDDetails)
+        case .behaviour: .detail(.behaviourDetails)
+        case .appearance: .detail(.appearanceDetails)
+        case .battery: .detail(.batteryDetails)
+        case .downloads: .detail(.downloadsDetails)
+        case .calendar: .detail(.calendarDetails)
+        case .liveActivities: .detail(.liveActivityDetails)
+        case .timer: .detail(.timerDetails)
+        case .notes: .detail(.notesDetails)
+        case .lockScreen: .detail(.lockScreenDetails)
+        case .screenAssistant: .detail(.screenAssistantDetails)
+        case .extensions: .detail(.extensionsDetails)
+        case .media: .page(.flowSound)
+        case .general: .page(.general)
+        case .reminders: .page(.realtime)
+        case .shelf: .page(.fileShelf)
+        case .shortcuts, .gestures: .page(.keysGestures)
+        case .appearanceOverview, .widgets: .page(.dashboard)
+        case .imac, .about: .page(.help)
         }
     }
 }
@@ -314,68 +315,28 @@ final class IslandSettingsRouter: ObservableObject {
         IslandSearchIndex.results(for: searchText)
     }
 
-    /// 上次停在哪：认 `IslandRoute.saveName` 的三种写法；再认几个已经换掉了的旧式页名，别让它们落回主页
+    /// 上次停在哪：认 `IslandRoute.saveName` 的两种写法，再认换装前存的 `legacy:<上游页签>`
     static func route(fromSavedName saved: String) -> IslandRoute? {
-        if saved.hasPrefix("legacy:"), let legacy = IslandLegacyPage.all.first(where: { "legacy:" + $0.tab.rawValue == saved }) {
-            return .legacy(legacy)
-        }
         if saved.hasPrefix("detail:"), let detail = IslandDetailPage.all.first(where: { "detail:" + $0.id == saved }) {
             return .detail(detail)
         }
-        // 已经换装的旧式页名：落到它的新去处
         if saved.hasPrefix("legacy:"), let tab = SettingsTab(rawValue: String(saved.dropFirst("legacy:".count))) {
-            switch tab {
-            case .hudAndOSD: return .detail(.hudDetails)
-            case .appearance: return .detail(.appearanceDetails)
-            case .battery: return .detail(.batteryDetails)
-            case .downloads: return .detail(.downloadsDetails)
-            case .calendar: return .detail(.calendarDetails)
-            case .liveActivities: return .detail(.liveActivityDetails)
-            case .timer: return .detail(.timerDetails)
-            case .notes: return .detail(.notesDetails)
-            case .lockScreen: return .detail(.lockScreenDetails)
-            case .screenAssistant: return .detail(.screenAssistantDetails)
-            case .extensions: return .detail(.extensionsDetails)
-            case .media: return .page(.flowSound)
-            case .general: return .page(.general)
-            case .reminders: return .page(.realtime)
-            default: break
-            }
+            return .some(IslandRoute.migrated(fromTab: tab))
         }
         return IslandPage(rawValue: saved).map { IslandRoute.page($0) }
     }
 
-    /// 按名字找一条路由：左栏页的原始值、`legacy:<上游页签>` 开头的旧式页，或 `detail:<id>` 开头的新样式子页
+    /// 按名字找一条路由：左栏页的原始值、`detail:<id>` 开头的子页，或 `legacy:<上游页签>`（换装前的叫法，落到它现在的地方）
     func route(named name: String) -> IslandRoute? {
-        if name.hasPrefix("legacy:") {
-            let tab = String(name.dropFirst("legacy:".count))
-            return IslandLegacyPage.all.first { $0.tab.rawValue == tab }.map { IslandRoute.legacy($0) }
-        }
-        if name.hasPrefix("detail:") {
-            let id = String(name.dropFirst("detail:".count))
-            return IslandDetailPage.all.first { $0.id == id }.map { IslandRoute.detail($0) }
-        }
-        return IslandPage(rawValue: name).map { IslandRoute.page($0) }
+        Self.route(fromSavedName: name)
     }
 
-    /// 打开一条搜索结果：换到那一页，把那一行滚到眼前并闪一下。旧式页的高亮走上游那套协调器
+    /// 打开一条搜索结果：换到那一页，把那一行滚到眼前并闪一下
     func open(entry: IslandSearchEntry) {
         searchText = ""
-        if let legacy = entry.legacy {
-            go(to: .legacy(legacy))
-            if let rowTitle = entry.rowTitle {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    NotificationCenter.default.post(
-                        name: SettingsHighlightCoordinator.highlightRequestNotification,
-                        object: "\(legacy.tab.rawValue)|\(rowTitle)"
-                    )
-                }
-            }
-        } else {
-            go(to: entry.detail.map { IslandRoute.detail($0) } ?? .page(entry.owner))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                IslandHighlight.shared.highlight(owner: entry.owner, title: entry.title)
-            }
+        go(to: entry.detail.map { IslandRoute.detail($0) } ?? .page(entry.owner))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            IslandHighlight.shared.highlight(owner: entry.owner, title: entry.title)
         }
     }
 
@@ -437,19 +398,15 @@ extension View {
     }
 }
 
-/// 主窗口搜索的一条：写在哪个页（或哪个旧式页）、叫什么、还能按什么词搜到
+/// 主窗口搜索的一条：写在哪个页（或哪个子页）、叫什么、还能按什么词搜到
 struct IslandSearchEntry: Identifiable {
     let owner: IslandPage
-    /// 在旧式页里时这是那一个旧式页
-    let legacy: IslandLegacyPage?
-    /// 行在新样式的子页里时这是那一个子页；左栏页上的行这里是 nil
+    /// 行在子页里时这是那一个子页；左栏页上的行这里是 nil
     var detail: IslandDetailPage? = nil
     let title: String
     let keywords: [String]
-    /// 在旧式页里时：那一行在上游表单里的英文标题（高亮请求按它找）
-    let rowTitle: String?
 
-    var id: String { "\(legacy?.tab.rawValue ?? detail?.id ?? owner.rawValue)-\(title)" }
+    var id: String { "\(detail?.id ?? owner.rawValue)-\(title)" }
 }
 
 enum IslandSearchIndex {
@@ -458,51 +415,30 @@ enum IslandSearchIndex {
     static let newStyleEntries: [IslandSearchEntry] =
         IslandPageSearchEntries.entries
         + IslandRealtimeSections.searchEntries.map {
-            IslandSearchEntry(owner: .realtime, legacy: nil, title: $0.title, keywords: $0.keywords, rowTitle: nil)
+            IslandSearchEntry(owner: .realtime, title: $0.title, keywords: $0.keywords)
         }
         + IslandFlowSoundSections.searchEntries.map {
-            IslandSearchEntry(owner: .flowSound, legacy: nil, title: $0.title, keywords: $0.keywords, rowTitle: nil)
+            IslandSearchEntry(owner: .flowSound, title: $0.title, keywords: $0.keywords)
         }
         + IslandGeneralSections.searchEntries.map {
-            IslandSearchEntry(owner: .general, legacy: nil, title: $0.title, keywords: $0.keywords, rowTitle: nil)
+            IslandSearchEntry(owner: .general, title: $0.title, keywords: $0.keywords)
+        }
+        + IslandLocalSendSections.searchEntries.map {
+            IslandSearchEntry(owner: .fileShelf, title: $0.title, keywords: $0.keywords)
         }
         + IslandDetailPage.searchSources.flatMap { source in
             source.entries.map {
                 // 外形与尺寸那几段就嵌在主题页里，搜索直接落到主题页；它的子页只留给旧页签名的迁移
-                IslandSearchEntry(owner: source.page.owner, legacy: nil, detail: source.page == .appearanceDetails ? nil : source.page, title: $0.title, keywords: $0.keywords, rowTitle: nil)
+                IslandSearchEntry(owner: source.page.owner, detail: source.page == .appearanceDetails ? nil : source.page, title: $0.title, keywords: $0.keywords)
             }
         }
 
-    /// 上游表单里的行，原样带过来，只留还在旧式页里的那些
-    static let legacyEntries: [IslandSearchEntry] = SettingsSearchIndex.entries.compactMap { entry in
-        guard let owner = legacyOwner(for: entry.tab) else { return nil }
-        let legacy = IslandLegacyPage.legacyPages(for: entry.tab, owner: owner).first
-        return IslandSearchEntry(
-            owner: owner, legacy: legacy, title: entry.localizedTitle,
-            keywords: entry.keywords + [entry.title], rowTitle: entry.title
-        )
-    }
-
-    private static let allEntries: [IslandSearchEntry] = newStyleEntries + legacyEntries
-
-    /// 哪些上游页签还是旧式页（搜索跳过去时直接开那一页）
-    private static func legacyOwner(for tab: SettingsTab) -> IslandPage? {
-        switch tab {
-        case .shelf: .fileShelf
-        case .behaviour: .dashboard
-        case .devices: .soundDevices
-        // 其余页签都已换成新样式的行（各页自带搜索条目），上游索引里它们的条目不再要
-        case .appearance, .lockScreen, .media, .general, .extensions, .timer, .calendar, .hudAndOSD, .battery,
-             .screenAssistant, .downloads, .shortcuts, .notes, .reminders, .liveActivities,
-             .appearanceOverview, .gestures, .widgets, .imac, .about:
-            nil
-        }
-    }
+    private static var allEntries: [IslandSearchEntry] { newStyleEntries }
 
     static func results(for rawQuery: String) -> [IslandSearchEntry] {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
-        // 按「在哪 + 叫什么」去重；新式的行排在前面，同名的旧式行不会被挤掉
+        // 按「在哪 + 叫什么」去重：同一个键在两页各有一行时两条都留着，各跳各的
         var seen = Set<String>()
         return Array(allEntries.filter { entry in
             guard seen.insert(entry.id).inserted else { return false }
@@ -537,7 +473,6 @@ struct IslandSettingsWindowView: View {
         )
         .preferredColorScheme(.dark)
         .tint(IslandTheme.Palette.accent)
-        .formStyle(.grouped)
         .animation(.smooth(duration: 0.24), value: router.sidebarCollapsed)
     }
 }
@@ -703,7 +638,7 @@ private struct IslandSidebar: View {
                                     .font(IslandTheme.Typography.rowStrong)
                                     .foregroundStyle(IslandTheme.Palette.text)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Text(entry.legacy?.title ?? entry.detail?.title ?? entry.owner.title)
+                                Text(entry.detail?.title ?? entry.owner.title)
                                     .font(IslandTheme.Typography.caption)
                                     .foregroundStyle(IslandTheme.Palette.secondaryText)
                                     .lineLimit(1)
@@ -785,7 +720,6 @@ private struct IslandSidebar: View {
 private struct IslandPanel: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
     @ObservedObject private var highlight = IslandHighlight.shared
-    @StateObject private var legacyHighlight = SettingsHighlightCoordinator()
     /// 这一页的各段往上报的键：页头的「重置」用
     @State private var pageKeys: [IslandResetKey] = []
 
@@ -845,18 +779,6 @@ private struct IslandPanel: View {
                     }
                 }
             }
-        case .legacy(let legacy):
-            // 上游的表单自己会滚，不能再包一层
-            NavigationStack {
-                SettingsForm(tab: legacy.tab) {
-                    IslandLegacySectionContent(tab: legacy.tab)
-                }
-                .padding(.top, IslandTheme.Metric.headerHeight)
-            }
-            .id(legacy)
-            .environmentObject(legacyHighlight)
-            .scrollContentBackground(.hidden)
-            .background(IslandTheme.Palette.panel)
         }
     }
 
@@ -871,7 +793,7 @@ private struct IslandPanel: View {
                 .foregroundStyle(IslandTheme.Palette.text)
                 .lineLimit(1)
             Spacer(minLength: 12)
-            IslandPageActions(route: router.route, keys: pageKeys, legacyHighlight: legacyHighlight)
+            IslandPageActions(route: router.route, keys: pageKeys)
         }
         .padding(.leading, 16)
         .padding(.trailing, 14)
@@ -1037,8 +959,6 @@ struct IslandScrollContent: View {
             IslandPageContent(page: page)
         case .detail(let page):
             IslandDetailContent(page: page)
-        case .legacy:
-            EmptyView()
         }
     }
 }

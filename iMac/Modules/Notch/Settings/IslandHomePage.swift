@@ -26,6 +26,7 @@ struct IslandHomePage: View {
     // 绑的是带连带动作的 Binding，视图自己也要观察它，重置后开关才跟着复位
     @Default(.islandKeepExpanded) private var keepExpanded
     @Default(.islandFrontAppLink) private var frontAppLink
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var previewExpanded = false
     @State private var editingSide: IslandWingSide = .trailing
@@ -181,7 +182,8 @@ struct IslandHomePage: View {
 
     private var expansionSection: some View {
         IslandSection("展开与动画", icon: "sparkles", reset: IslandReset([
-            .init(.openNotchOnHover), .init(.islandClickToExpand), .init(.minimumHoverDuration),
+            .init(.openNotchOnHover), .init(.islandClickToExpand),
+            .init(.minimumHoverDuration) { Self.notifyWindowsResized() },
             .init(.islandKeepExpanded) { IslandBoardState.shared.keepExpanded = false },
             .init(.islandShowsLockButton),
         ])) {
@@ -190,6 +192,10 @@ struct IslandHomePage: View {
                 options: [false, true], titles: { $0 ? "鼠标悬浮展开" : "点击展开" }
             )
             IslandSliderRow(title: "悬停触发延迟", info: "鼠标停到刘海上多久算想展开", value: $hoverDelay, range: 0...1, step: 0.1, enabled: openOnHover) { String(format: "%.1f 秒", $0) }
+                // 上游：悬停时长变了要让窗口层重量一次。只在过了档的时候发（滑杆拖动中每个事件都写绑定，不能挂在绑定的 set 上）
+                .onChange(of: hoverDelay) { _, _ in
+                    NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+                }
             IslandToggleRow(title: "移出后保持展开", info: "展开后鼠标移走也不收，要收起点页眉的小锁", isOn: IslandSettingBindings.keepsExpanded, enabled: !enableMinimalisticUI)
             IslandInlineRow(title: "展开 / 收起快捷键", info: "在任何 app 里按它都能展开或收起灵动岛；在「快捷键与手势」里改") {
                 IslandPillButton(title: Self.shortcutText(.toggleNotchOpen), style: .gray) {
@@ -200,8 +206,8 @@ struct IslandHomePage: View {
                 }
             }
             IslandToggleRow(title: "显示固定展开按钮", info: "展开后的页眉右侧有一颗小锁；保持展开开着时它一定显示", isOn: $showsLockButton, enabled: !enableMinimalisticUI)
-            IslandNavRow(tile: IslandTile("cursorarrow.click", tint: .blue, size: 26, radius: 7), title: "展开方式的更多设置", subtitle: "悬停区外扩、悬浮胶囊的顶边距、空闲时隐藏") {
-                router.go(to: .legacy(.behaviourDetails))
+            IslandNavRow(tile: IslandTile("cursorarrow.click", tint: .blue, size: 26, radius: 7), title: "展开方式的更多设置", subtitle: "悬停区外扩、记住上一个页签、悬浮胶囊的顶边距、没有刘海的屏幕上藏到悬停") {
+                router.go(to: .detail(.behaviourDetails))
             }
         }
     }
@@ -245,6 +251,14 @@ struct IslandHomePage: View {
     private var feedbackSection: some View {
         IslandSection("动画与反馈", icon: "sparkles", reset: IslandReset([.init(.notchAnimationSpeed), .init(.enableHaptics)])) {
             IslandSegmentRow(title: "展开 / 收缩速度", selection: speedStep, options: SpeedStep.allCases, titles: \.title)
+            // 上游：系统开着「减少动态效果」时动画速度不起作用，跟一句说明
+            if reduceMotion {
+                Text("关闭系统的「减少动态效果」后，动画速度才会生效")
+                    .font(IslandTheme.Typography.subtitle)
+                    .foregroundStyle(IslandTheme.Palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, IslandTheme.Metric.stackedBottom)
+            }
             IslandToggleRow(title: "触控板震动反馈", info: "展开、收起时触控板轻轻震一下（支持的机型才有）", isOn: $enableHaptics)
         }
     }
