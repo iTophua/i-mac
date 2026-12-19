@@ -31,6 +31,18 @@ final class MenuBarCoordinator: NSObject {
                 keywords: ["settings", "sz", "设置", "preferences"]
             ) { SettingsWindowController.shared.showWindow() }
         )
+        // 在线更新入口（装在 /Applications 的副本才有；开发构建不参与）
+        if UpdateCoordinator.shared.isActive {
+            CommandRegistry.shared.register(
+                CommandRegistry.Command(
+                    id: "app.checkUpdates",
+                    title: "检查更新",
+                    subtitle: "应用 · 关于与更新",
+                    symbolName: "arrow.down.circle",
+                    keywords: ["update", "gx", "gengxin", "更新", "版本"]
+                ) { UpdateCoordinator.shared.checkOrShow() }
+            )
+        }
         #if DEBUG
         // 自检通道（发布构建里没有）：imac://settings-debugclose——验证「关掉设置后
         // Dock 图标是否还在」要先开监控维护中心再关设置，没有别的办法从外部关这个窗口
@@ -277,6 +289,20 @@ final class MenuBarCoordinator: NSObject {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        // 在线更新：探到新版本就直接开更新窗，否则打开「关于与更新」页检查
+        if UpdateCoordinator.shared.isActive {
+            let hasUpdate = UpdateCoordinator.shared.available != nil
+            let updateItem = NSMenuItem(
+                title: hasUpdate
+                    ? "有新版本 \(UpdateCoordinator.shared.available?.displayVersionString ?? "")…"
+                    : "检查更新…",
+                action: hasUpdate ? #selector(showUpdate) : #selector(checkForUpdates),
+                keyEquivalent: ""
+            )
+            updateItem.target = self
+            menu.addItem(updateItem)
+        }
+
         let aboutItem = NSMenuItem(
             title: "关于 iMac",
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
@@ -324,6 +350,14 @@ final class MenuBarCoordinator: NSObject {
 
     @objc private func openSettings() {
         SettingsWindowController.shared.showWindow()
+    }
+
+    @objc private func checkForUpdates() {
+        UpdateCoordinator.shared.checkOrShow()
+    }
+
+    @objc private func showUpdate() {
+        UpdateCoordinator.shared.showUpdate()
     }
 
     @objc private func openMaintenanceCenter() {

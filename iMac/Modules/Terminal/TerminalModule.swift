@@ -113,6 +113,17 @@ final class TerminalModule: NSObject, AppModule {
             || id.hasPrefix("terminal.debug")
     }
 
+    /// 还在跑 shell 的格子数（抽屉 + 普通窗口）。重新启动 app 会结束它们，
+    /// 在线更新装完要重启时拿这个数提示
+    var runningPaneCount: Int {
+        let models = [drawerSessions] + Array(windowSessionsMetadata.values)
+        return models.reduce(0) { total, model in
+            total + model.sessions.reduce(0) {
+                $0 + $1.panes.filter { $0.state == .running && $0.view.process != nil }.count
+            }
+        }
+    }
+
     deinit {
         // 抽屉会话随模块释放
     }

@@ -16,6 +16,9 @@ Package.resolved
 Pods/
 Carthage/Build/
 
+# Python（scripts/make_appcast.py 的字节码缓存）
+__pycache__/
+
 # macOS
 .DS_Store
 *.dSYM

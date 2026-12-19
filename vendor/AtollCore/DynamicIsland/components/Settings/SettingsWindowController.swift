@@ -53,9 +53,9 @@ class SettingsWindowController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
     
-    /// iMac 层：关于与更新页用（Sparkle 检查更新）
-    var updater: SPUStandardUpdaterController? { updaterController }
-
+    /// 上游 Atoll 的接口。注意它会重建设置窗口的内容视图——在 iMac 里调用会连带
+    /// 再挂一个侧栏收起按钮。在线更新不走这里：看 iMac/App/UpdateCoordinator.swift，
+    /// 「关于与更新」页直接观察它
     func setUpdaterController(_ controller: SPUStandardUpdaterController) {
         self.updaterController = controller
         // Recreate the content view with the proper updater controller

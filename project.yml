@@ -128,8 +128,11 @@ targets:
       properties:
         CFBundleDisplayName: iMac
         CFBundleIconFile: icon
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        # 版本号引用构建变量：scripts/version.sh 按 tag + 提交数算出来，经
+        # xcodebuild 覆盖写入（CI 发版和本机 release.sh 同一套）。Xcode 里直接
+        # ⌘R 用上面 settings 的基准值 0.1.0 / 1——开发构建不参与在线更新
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSMinimumSystemVersion: "26.0"
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleAllowMixedLocalizations: true
@@ -165,6 +168,17 @@ targets:
           - CFBundleURLName: com.itophua.imac
             CFBundleURLSchemes: [imac]
         NSHumanReadableCopyright: ""
+        # 在线更新（Sparkle 2）。feed 指向本仓库最新 Release 的 appcast.xml，
+        # 由 .github/workflows/release.yml 在推送 tag 时生成并上传。
+        # SUPublicEDKey 是 EdDSA 签名密钥对的公钥；私钥（.certs/sparkle_eddsa.seed，
+        # 不入库）在本机和仓库 Secrets 里，sign_update 用它给每个更新包签名。
+        # SUEnableAutomaticChecks=false：Sparkle 自带的定时检查关着——它发现新版会
+        # 直接弹窗；调度交给 UpdateCoordinator 做静默探测，用户点了才出更新窗。
+        # SUAllowsAutomaticUpdates=false：不提供「自动下载并安装」，安装永远由用户点。
+        SUFeedURL: "https://github.com/iTophua/i-mac/releases/latest/download/appcast.xml"
+        SUPublicEDKey: "Pb9dbvYdiR21Fme/4qHdr/KzphoZHNtnoopOntsNL7w="
+        SUEnableAutomaticChecks: false
+        SUAllowsAutomaticUpdates: false
         NSPrincipalClass: NSApplication
         # Thaw SkyLight 私有框架路径（布局页图像捕获用 dlopen；缺失即 fatalError 崩溃）
         ThawSkyLightFrameworkPath: /System/Library/PrivateFrameworks/SkyLight.framework/SkyLight

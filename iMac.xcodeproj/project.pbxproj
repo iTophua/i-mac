@@ -127,6 +127,7 @@
 		375E5D3907A4B9420670D71B /* ClipboardModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF048F05FAC943F6F4CE35BF /* ClipboardModule.swift */; };
 		37E4B01D195F6D7BBD434B0C /* ColorCodedProgressBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5AED86E2C34EA997BBC629D /* ColorCodedProgressBar.swift */; };
 		3806B181B61BCD50908FCA93 /* NotchNotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C53F8605E1279A863641F9A7 /* NotchNotesView.swift */; };
+		3921AF5EA5ADEB0BC9768C66 /* UpdateCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98E038979DD6B82B42DD8310 /* UpdateCoordinator.swift */; };
 		39324C9D136743ABEC9D1F20 /* QuickLookService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D53B7D169C28A22141DE9D /* QuickLookService.swift */; };
 		393E790D762F3B3D054DA9E5 /* SiriVisibilityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1BED57A5BA3F659009823A9 /* SiriVisibilityMonitor.swift */; };
 		3979DF936736A824EEFB224B /* SpotifyLibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C95EE307ADC2648A1EFF81 /* SpotifyLibraryManager.swift */; };
@@ -845,6 +846,7 @@
 		96971C68DBCB3573E990096E /* SystemKeyboardBacklightController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemKeyboardBacklightController.swift; sourceTree = "<group>"; };
 		97340E5EA08EB48377F3AE85 /* EditorToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorToolbar.swift; sourceTree = "<group>"; };
 		97BDE81291B823B432FCD770 /* BetterDisplayManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterDisplayManager.swift; sourceTree = "<group>"; };
+		98E038979DD6B82B42DD8310 /* UpdateCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCoordinator.swift; sourceTree = "<group>"; };
 		99399ED33CC8E56B712AE0F9 /* TerminalSessionsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSessionsViewModel.swift; sourceTree = "<group>"; };
 		99E1B12F434DB380CAE0863C /* ExtensionXPCService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionXPCService.swift; sourceTree = "<group>"; };
 		9A5ED7CC685B8B4857CFFD3D /* Environment+LockScreenReplica.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Environment+LockScreenReplica.swift"; sourceTree = "<group>"; };
@@ -1871,6 +1873,7 @@
 			children = (
 				811EFB668AC93AB6B489A924 /* iMacApp.swift */,
 				9556DF1A46F882A6D53021A6 /* MenuBarCoordinator.swift */,
+				98E038979DD6B82B42DD8310 /* UpdateCoordinator.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -2970,6 +2973,7 @@
 				982006FB2285306794A8FDD3 /* UninstallPane.swift in Sources */,
 				C6D3E2DFCC8D4B25875A506D /* UninstallerService.swift in Sources */,
 				0B0C0E81E0D0ECC404215384 /* UpdateChannel.swift in Sources */,
+				3921AF5EA5ADEB0BC9768C66 /* UpdateCoordinator.swift in Sources */,
 				A6C99D168629F229422CD0BC /* UpdateViews.swift in Sources */,
 				B800240D35E5C018A43641CF /* UsageProvider.swift in Sources */,
 				DA92DEF3A32F4B0D079DC795 /* VerticalHUDView.swift in Sources */,

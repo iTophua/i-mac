@@ -1,0 +1,77 @@
+name: Release
+
+# 构建只在推送 vX.Y.Z 的 tag 时触发：构建签名 → 打成 Sparkle 更新包 → 发成 GitHub Release，
+# 装好的 iMac 在「关于与更新」里就能收到。tag 的格式由 scripts/package-update.sh 把关。
+# 手动触发（workflow_dispatch）只演练构建并上传一份产物：不发 Release、不需要 Secrets。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # macOS 26 Arm64：项目的部署目标是 26.0
+    runs-on: macos-latest
+    env:
+      DERIVED_DATA: ${{ runner.temp }}/DerivedData
+      DIST: ${{ runner.temp }}/dist
+      PRODUCT_FILE: ${{ runner.temp }}/product.env
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 版本号、版本说明要完整的 tag 和提交历史
+          fetch-depth: 0
+
+      - name: 环境
+        run: |
+          xcodebuild -version
+          xcrun metal -v
+
+      - name: 缓存 SwiftPM 包
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.DERIVED_DATA }}/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+
+      - name: 导入签名证书
+        if: github.event_name == 'push'
+        env:
+          P12_BASE64: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: scripts/ci-signing.sh
+
+      - name: 构建
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: |
+          scripts/build-release.sh "$PRODUCT_FILE"
+          cat "$PRODUCT_FILE" >> "$GITHUB_ENV"
+
+      - name: 打包、签名、生成更新源
+        if: github.event_name == 'push'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: scripts/package-update.sh "$PRODUCT" "$DIST"
+
+      - name: 上传构建产物（演练）
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: iMac-app
+          path: ${{ env.PRODUCT }}
+
+      - name: 创建 Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            "$DIST/iMac-$VERSION.zip" "$DIST/appcast.xml" "$DIST/release-notes-$VERSION.html" \
+            --title "iMac $VERSION" \
+            --notes-file "$DIST/release-notes-$VERSION.html" \
+            --verify-tag

@@ -499,8 +499,12 @@ private struct ModuleDetailPage: View {
 // MARK: - 关于与更新页
 
 private struct AboutPage: View {
+    @ObservedObject private var update = UpdateCoordinator.shared
+
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-"
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return build.isEmpty ? short : "\(short)（构建 \(build)）"
     }
 
     var body: some View {
@@ -518,12 +522,24 @@ private struct AboutPage: View {
                 Text("版本 \(version)")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.65))
-                Button("检查更新") {
-                    SettingsWindowController.shared.updater?.updater.checkForUpdates()
+                if let status = update.statusText {
+                    Text(status)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(update.available == nil ? Color.white.opacity(0.55) : dsHex(0x22D3EE))
+                }
+                Button(update.buttonTitle) {
+                    if update.available != nil {
+                        update.showUpdate()
+                    } else {
+                        update.checkNow()
+                    }
                 }
                 .buttonStyle(BrandGlassButtonStyle())
+                .disabled(!update.isActive || update.probe == .checking)
                 .padding(.top, 4)
-                .help("基于 Sparkle。开发期可手动检查；发布渠道配置后自动提醒。")
+                .help(update.isActive
+                    ? "静默检查 GitHub Release 有没有新版本；有就交给 Sparkle 下载安装。"
+                    : "开发构建不参与在线更新：装进 /Applications 的副本才会检查。")
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 22)
@@ -557,6 +573,21 @@ private struct AboutPage: View {
             .padding(20)
 
             Form {
+                Section {
+                    Toggle("自动检查更新", isOn: $update.automaticallyChecks)
+                        .disabled(!update.isActive)
+                    LabeledContent("上次检查") {
+                        Text(update.lastCheckText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("更新")
+                } footer: {
+                    Text(update.isActive
+                        ? "后台每天静默检查一次，有新版本只在这里和托盘菜单标记，不弹窗；下载和安装都由你点了才开始。基于 Sparkle。"
+                        : "开发构建不参与在线更新。")
+                }
                 Section("开源致谢") {
                     LabeledContent("Atoll（DynamicIsland）") {
                         Text("GPL-3.0 · 灵动岛")

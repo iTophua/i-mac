@@ -63,6 +63,10 @@ final class iMacAppDelegate: AppDelegate {
         ModuleRegistry.shared.register(NotchModule.shared)
         ModuleRegistry.shared.register(PluginModule.shared)
 
+        // 在线更新（装在 /Applications 的副本才启用；开发构建不参与）。
+        // 要排在菜单栏图标之前：托盘菜单和启动台入口按它是否启用来决定挂不挂「检查更新」
+        UpdateCoordinator.shared.start()
+
         // 唯一菜单栏图标（模块之后创建：菜单内容包含各模块入口）
         MenuBarCoordinator.shared.start()
 
