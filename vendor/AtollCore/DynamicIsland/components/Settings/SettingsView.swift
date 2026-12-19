@@ -18,35 +18,17 @@ import SwiftUIIntrospect
 import UniformTypeIdentifiers
 
 /// Groups for organizing settings tabs in the sidebar.
-private enum SettingsTabGroup: String, CaseIterable, Identifiable {
-    case core
-    case mediaAndDisplay
-    case system
-    case productivity
-    case utilities
-    case developer
-    case integrations
-    case info
-
-    var id: String { rawValue }
-
-    /// Display title for the section header.  `nil` means no visible header.
-    var title: String? {
-        switch self {
-        case .core:             return nil
-        case .mediaAndDisplay:  return String(localized: "Media & Display")
-        case .system:           return String(localized: "System")
-        case .productivity:     return String(localized: "Productivity")
-        case .utilities:        return String(localized: "Utilities")
-        case .developer:        return String(localized: "Developer")
-        case .integrations:     return String(localized: "Integrations")
-        case .info:             return nil
-        }
-    }
-}
-
-private enum SettingsTab: String, CaseIterable, Identifiable {
+/// iMac：新外壳（IslandSettingsView）按它的原始值认页内分段，搜索索引和深链也用，所以不再是私有的
+enum SettingsTab: String, CaseIterable, Identifiable {
     case imac
+    /// iMac：外观概览（岛预览 / 开关带 / 收起态常驻图标），页面是 iMac 自己的 IslandAppearanceOverviewPage
+    case appearanceOverview
+    /// iMac：展开与行为（上游通用页里的 NotchBehaviour 那一节，页面外壳是 iMac 的）
+    case behaviour
+    /// iMac：手势（上游通用页里的 gestureControls 那一节）
+    case gestures
+    /// iMac：主页小组件（iMac 自己的 IslandWidgetsSettingsPage）
+    case widgets
     case general
     case liveActivities
     case appearance
@@ -73,23 +55,12 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 extension SettingsTab: Hashable {}
 
 extension SettingsTab {
-    /// Which sidebar group this tab belongs to.
-    var group: SettingsTabGroup {
-        switch self {
-        case .general, .appearance:                                          return .core
-        case .media, .liveActivities, .lockScreen, .devices:                 return .mediaAndDisplay
-        case .hudAndOSD, .battery:                                           return .system
-        case .timer, .calendar, .reminders, .notes:                          return .productivity
-        case .screenAssistant, .shelf,
-             .downloads, .shortcuts:                                         return .utilities
-        case .extensions:                                                    return .integrations
-        case .imac:                                                          return .core
-        case .about:                                                         return .info
-        }
-    }
-
     var title: String {
         switch self {
+        case .appearanceOverview: return "外观概览"
+        case .behaviour: return "展开与行为"
+        case .gestures: return "手势"
+        case .widgets: return "主页小组件"
         case .general: return String(localized: "General")
         case .liveActivities: return String(localized: "Live Activities")
         case .appearance: return String(localized: "Appearance")
@@ -114,6 +85,10 @@ extension SettingsTab {
 
     var systemImage: String {
         switch self {
+        case .appearanceOverview: return "circle.dashed.inset.filled"
+        case .behaviour: return "arrow.up.and.down"
+        case .gestures: return "hand.draw"
+        case .widgets: return "square.grid.2x2"
         case .general: return "gear"
         case .liveActivities: return "waveform.path.ecg"
         case .appearance: return "paintpalette"
@@ -136,36 +111,12 @@ extension SettingsTab {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .general: return .blue
-        case .liveActivities: return .pink
-        case .appearance: return .purple
-        case .lockScreen: return .orange
-        case .media: return .green
-        case .devices: return Color(red: 0.1, green: 0.11, blue: 0.12)
-        case .extensions: return Color(red: 0.557, green: 0.353, blue: 0.957)
-        case .timer: return .red
-        case .calendar: return .cyan
-        case .hudAndOSD: return .indigo
-        case .battery: return Color(red: 0.202, green: 0.783, blue: 0.348, opacity: 1.000)
-        case .screenAssistant: return .pink
-        case .downloads: return .gray
-        case .shelf: return .brown
-        case .shortcuts: return .orange
-        case .notes: return Color(red: 0.979, green: 0.716, blue: 0.153, opacity: 1.000)
-        case .reminders: return .mint
-        case .about: return .secondary
-        case .imac: return .teal
-        }
-    }
-
     func highlightID(for title: String) -> String {
         "\(rawValue)-\(title)"
     }
 }
 
-private struct SettingsSearchEntry: Identifiable {
+struct SettingsSearchEntry: Identifiable {
     let tab: SettingsTab
     let title: String
     let keywords: [String]
@@ -182,6 +133,323 @@ private struct SettingsSearchEntry: Identifiable {
     }
 
     var id: String { "\(tab.rawValue)-\(title)" }
+}
+
+/// iMac：灵动岛设置的搜索索引。原来是 `SettingsView` 的私有属性，新外壳 `IslandSettingsView`
+/// 也要按它搜，所以搬到这里；只建一次（每条要查一次本地化，270 多条）
+enum SettingsSearchIndex {
+    static let entries: [SettingsSearchEntry] = [
+        // General
+        SettingsSearchEntry(tab: .general, title: "Enable Minimalistic UI", keywords: ["minimalistic", "ui mode", "general"], highlightID: SettingsTab.general.highlightID(for: "Enable Minimalistic UI")),
+        SettingsSearchEntry(tab: .general, title: "Show battery indicator", keywords: ["battery", "indicator"], highlightID: SettingsTab.general.highlightID(for: "Show battery indicator in Minimalistic UI")),
+        SettingsSearchEntry(tab: .general, title: "Show battery percentage inside icon", keywords: ["battery", "percentage", "inside", "icon"], highlightID: SettingsTab.general.highlightID(for: "Show battery percentage inside icon")),
+        SettingsSearchEntry(tab: .general, title: "Keep the Mac awake (caffeine)", keywords: ["awake", "caffeine"], highlightID: SettingsTab.general.highlightID(for: "Keep the Mac awake (caffeine)")),
+        SettingsSearchEntry(tab: .general, title: "Keep the display awake as well", keywords: ["display", "awake"], highlightID: SettingsTab.general.highlightID(for: "Keep the display awake as well")),
+        SettingsSearchEntry(tab: .general, title: "Show quick toggle in island header", keywords: ["quick", "toggle", "island", "header"], highlightID: SettingsTab.general.highlightID(for: "Show quick toggle in island header")),
+        SettingsSearchEntry(tab: .gestures, title: "Media change with horizontal gestures", keywords: ["media", "change", "horizontal", "gestures"], highlightID: SettingsTab.gestures.highlightID(for: "Horizontal media gestures")),
+        SettingsSearchEntry(tab: .gestures, title: "Gesture skip behavior", keywords: ["gesture", "skip", "behavior"], highlightID: SettingsTab.gestures.highlightID(for: "Gesture skip behavior")),
+        SettingsSearchEntry(tab: .general, title: "Menubar icon", keywords: ["menu bar", "status bar", "icon"], highlightID: SettingsTab.general.highlightID(for: "Menubar icon")),
+        SettingsSearchEntry(tab: .general, title: "Launch at login", keywords: ["autostart", "startup"], highlightID: SettingsTab.general.highlightID(for: "Launch at login")),
+        SettingsSearchEntry(tab: .general, title: "Show on all displays", keywords: ["multi-display", "external monitor"], highlightID: SettingsTab.general.highlightID(for: "Show on all displays")),
+        SettingsSearchEntry(tab: .general, title: "Show on a specific display", keywords: ["preferred screen", "display picker"], highlightID: SettingsTab.general.highlightID(for: "Show on a specific display")),
+        SettingsSearchEntry(tab: .general, title: "Automatically switch displays", keywords: ["auto switch", "displays"], highlightID: SettingsTab.general.highlightID(for: "Automatically switch displays")),
+        SettingsSearchEntry(tab: .general, title: "Hide Dynamic Island during screenshots & recordings", keywords: ["privacy", "screenshot", "recording"], highlightID: SettingsTab.general.highlightID(for: "Hide Dynamic Island during screenshots & recordings")),
+        SettingsSearchEntry(tab: .general, title: "Show network status in the notch", keywords: ["network", "wifi", "wi-fi", "hotspot", "internet", "offline", "网络", "断网", "热点"], highlightID: SettingsTab.general.highlightID(for: "Show network status in the notch")),
+        SettingsSearchEntry(tab: .gestures, title: "Enable gestures", keywords: ["gestures", "trackpad"], highlightID: SettingsTab.gestures.highlightID(for: "Enable gestures")),
+        SettingsSearchEntry(tab: .gestures, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.gestures.highlightID(for: "Close gesture")),
+        SettingsSearchEntry(tab: .gestures, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.gestures.highlightID(for: "Reverse swipe gestures")),
+        SettingsSearchEntry(tab: .gestures, title: "Reverse scroll gestures", keywords: ["reverse", "scroll", "open", "close"], highlightID: SettingsTab.gestures.highlightID(for: "Reverse scroll gestures")),
+        SettingsSearchEntry(tab: .gestures, title: "Swipe between tabs", keywords: ["swipe", "tabs", "trackpad", "gesture", "滑动", "页签切换"], highlightID: SettingsTab.gestures.highlightID(for: "Swipe between tabs")),
+        SettingsSearchEntry(tab: .gestures, title: "Arrow key seek", keywords: ["arrow", "keyboard", "key", "seek", "scrub", "rewind", "方向键", "快进"], highlightID: SettingsTab.gestures.highlightID(for: "Arrow key seek")),
+        SettingsSearchEntry(tab: .behaviour, title: "Notch animation speed", keywords: ["animation", "speed", "notch", "动画", "速度"], highlightID: SettingsTab.behaviour.highlightID(for: "Notch animation speed")),
+        SettingsSearchEntry(tab: .behaviour, title: "Island top margin", keywords: ["dynamic island", "pill", "gap", "offset", "menu bar", "external display", "顶边距", "外接屏"], highlightID: SettingsTab.behaviour.highlightID(for: "Island top margin")),
+        SettingsSearchEntry(tab: .behaviour, title: "Open the full notch when hovered", keywords: ["hide", "hover", "external", "non-notch", "open directly", "expand", "悬停", "直接展开"], highlightID: SettingsTab.behaviour.highlightID(for: "Open the full notch when hovered")),
+        SettingsSearchEntry(tab: .behaviour, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.behaviour.highlightID(for: "Extend hover area")),
+        SettingsSearchEntry(tab: .behaviour, title: "Enable haptics", keywords: ["haptic", "feedback"], highlightID: SettingsTab.behaviour.highlightID(for: "Enable haptics")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus as brief toast", keywords: ["focus", "brief", "toast"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus as brief toast")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Caps Lock Indicator", keywords: ["caps", "lock", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Caps Lock Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Caps Lock label", keywords: ["caps", "lock", "label"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Caps Lock label")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Caps Lock color", keywords: ["caps", "lock", "color"], highlightID: SettingsTab.liveActivities.highlightID(for: "Caps Lock color")),
+        SettingsSearchEntry(tab: .behaviour, title: "Open notch on hover", keywords: ["hover to open", "auto open"], highlightID: SettingsTab.behaviour.highlightID(for: "Open notch on hover")),
+        SettingsSearchEntry(tab: .behaviour, title: "External display style", keywords: ["dynamic island", "pill", "external display", "non-notch", "floating", "capsule"], highlightID: SettingsTab.behaviour.highlightID(for: "External display style")),
+        SettingsSearchEntry(tab: .behaviour, title: "Hide until hovered", keywords: ["hide", "hover", "external", "non-notch", "auto hide", "slide"], highlightID: SettingsTab.behaviour.highlightID(for: "Hide until hovered")),
+        SettingsSearchEntry(tab: .general, title: "Notch display height", keywords: ["display height", "menu bar size"], highlightID: SettingsTab.general.highlightID(for: "Notch display height")),
+
+        // Live Activities
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable Screen Recording Detection", keywords: ["screen recording", "indicator", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Recording Indicator", keywords: ["recording indicator", "red dot", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Recording Controls", keywords: ["screen recording", "stop button", "indicator", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Controls")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Recording Hover Style", keywords: ["screen recording", "hover", "inline", "stop", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Hover Style")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus Detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable Camera Detection", keywords: ["camera", "privacy indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Camera Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable Microphone Detection", keywords: ["microphone", "privacy"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Microphone Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable music live activity", keywords: ["music", "now playing"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable music live activity")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable reminder live activity")),
+
+        // Battery (Charge)
+        SettingsSearchEntry(tab: .battery, title: "Show battery indicator", keywords: ["battery hud", "charge"], highlightID: SettingsTab.battery.highlightID(for: "Show battery indicator")),
+        SettingsSearchEntry(tab: .battery, title: "Show battery percentage", keywords: ["battery percent"], highlightID: SettingsTab.battery.highlightID(for: "Show battery percentage")),
+        SettingsSearchEntry(tab: .battery, title: "Show power status notifications", keywords: ["notifications", "power"], highlightID: SettingsTab.battery.highlightID(for: "Show power status notifications")),
+        SettingsSearchEntry(tab: .battery, title: "Show power status icons", keywords: ["power icons", "charging icon"], highlightID: SettingsTab.battery.highlightID(for: "Show power status icons")),
+        SettingsSearchEntry(tab: .battery, title: "Play low battery alert sound", keywords: ["low battery", "alert", "sound"], highlightID: SettingsTab.battery.highlightID(for: "Play low battery alert sound")),
+        SettingsSearchEntry(tab: .battery, title: "Charging HUD", keywords: ["battery", "charging", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Charging HUD")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery HUD", keywords: ["battery", "low", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Low battery HUD")),
+        SettingsSearchEntry(tab: .battery, title: "Fully charged HUD", keywords: ["battery", "full", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Fully charged HUD")),
+        SettingsSearchEntry(tab: .battery, title: "Charging duration", keywords: ["charging", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Charging duration")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery duration", keywords: ["low battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Low battery duration")),
+        SettingsSearchEntry(tab: .battery, title: "Full battery duration", keywords: ["full battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Full battery duration")),
+        SettingsSearchEntry(tab: .battery, title: "Test charging HUD", keywords: ["battery", "test", "charging", "preview"], highlightID: nil),
+        SettingsSearchEntry(tab: .battery, title: "Test low battery HUD", keywords: ["battery", "test", "low", "preview"], highlightID: nil),
+        SettingsSearchEntry(tab: .battery, title: "Test full battery HUD", keywords: ["battery", "test", "full", "preview"], highlightID: nil),
+        SettingsSearchEntry(tab: .devices, title: "Show AirPods listening mode changes", keywords: ["airpods", "listening", "mode", "changes"], highlightID: SettingsTab.devices.highlightID(for: "Show AirPods listening mode changes")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Low battery style")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery threshold", keywords: ["battery", "threshold", "percent"], highlightID: SettingsTab.battery.highlightID(for: "Low battery threshold")),
+        SettingsSearchEntry(tab: .battery, title: "Full battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Full battery style")),
+        SettingsSearchEntry(tab: .battery, title: "Full charge threshold", keywords: ["battery", "threshold", "full"], highlightID: SettingsTab.battery.highlightID(for: "Full charge threshold")),
+
+        // HUDs
+        SettingsSearchEntry(tab: .devices, title: "Show Bluetooth device connections", keywords: ["bluetooth", "hud"], highlightID: SettingsTab.devices.highlightID(for: "Show Bluetooth device connections")),
+        SettingsSearchEntry(tab: .devices, title: "Use circular battery indicator", keywords: ["battery", "circular"], highlightID: SettingsTab.devices.highlightID(for: "Use circular battery indicator")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Play feedback when volume is changed", keywords: ["play", "feedback", "volume", "changed"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Play feedback when volume is changed")),
+        SettingsSearchEntry(tab: .devices, title: "Show battery percentage text in HUD", keywords: ["battery text"], highlightID: SettingsTab.devices.highlightID(for: "Show battery percentage text in HUD")),
+        SettingsSearchEntry(tab: .devices, title: "Scroll device name in HUD", keywords: ["marquee", "device name"], highlightID: SettingsTab.devices.highlightID(for: "Scroll device name in HUD")),
+        SettingsSearchEntry(tab: .devices, title: "Use 3D Bluetooth HUD icon", keywords: ["bluetooth", "3d", "animation", "mov"], highlightID: SettingsTab.devices.highlightID(for: "Use 3D Bluetooth HUD icon")),
+        SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
+        SettingsSearchEntry(tab: .devices, title: "Show app volume icon in the notch", keywords: ["per app volume", "icon", "notch", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Show app volume icon in the notch")),
+        SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
+        SettingsSearchEntry(tab: .devices, title: "Color-coded battery display", keywords: ["color", "battery"], highlightID: SettingsTab.devices.highlightID(for: "Color-coded battery display")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Color-coded volume display", keywords: ["volume", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Color-coded volume display")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Smooth color transitions", keywords: ["gradient", "smooth"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Smooth color transitions")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Show percentages beside progress bars", keywords: ["percentages", "progress"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Show percentages beside progress bars")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "HUD style", keywords: ["inline", "compact"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "HUD style")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Progressbar style", keywords: ["progress", "style"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Progressbar style")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Enable glowing effect", keywords: ["glow", "indicator"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable glowing effect")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Use accent color", keywords: ["accent", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Use accent color")),
+
+        // Custom OSD
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Enable Custom OSD", keywords: ["osd", "on-screen display", "custom osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable Custom OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Volume OSD", keywords: ["volume", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness OSD", keywords: ["brightness", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Keyboard Backlight OSD", keywords: ["keyboard", "backlight", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Keyboard Backlight OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Material", keywords: ["material", "frosted", "liquid", "glass", "solid", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Material")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Icon & Progress Color", keywords: ["color", "icon", "white", "black", "gray", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Icon & Progress Color")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Volume step", keywords: ["volume", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume step")),
+        SettingsSearchEntry(tab: .media, title: "Show media controls in Dynamic Island", keywords: ["media", "controls", "dynamic", "island"], highlightID: SettingsTab.media.highlightID(for: "Show media controls in Dynamic Island")),
+        SettingsSearchEntry(tab: .media, title: "Always show volume control", keywords: ["volume", "control"], highlightID: SettingsTab.media.highlightID(for: "Always show volume control")),
+        SettingsSearchEntry(tab: .media, title: "Show song title and artist on non-notch displays", keywords: ["song", "title", "artist", "notch", "displays"], highlightID: SettingsTab.media.highlightID(for: "Show song title and artist in closed notch")),
+        SettingsSearchEntry(tab: .media, title: "Enable real-time waveform", keywords: ["real", "time", "waveform"], highlightID: SettingsTab.media.highlightID(for: "Enable real-time waveform")),
+        SettingsSearchEntry(tab: .media, title: "Show merged AirPlay and output devices", keywords: ["merged", "airplay", "output", "devices"], highlightID: SettingsTab.media.highlightID(for: "Show merged AirPlay and output devices")),
+        SettingsSearchEntry(tab: .media, title: "Enable media panel blur", keywords: ["media", "panel", "blur"], highlightID: SettingsTab.media.highlightID(for: "Enable media panel blur")),
+        SettingsSearchEntry(tab: .media, title: "Fullscreen artwork on right-click", keywords: ["fullscreen", "artwork", "right", "click"], highlightID: SettingsTab.media.highlightID(for: "Fullscreen artwork on right-click")),
+        SettingsSearchEntry(tab: .media, title: "Use album art layout over fullscreen canvas", keywords: ["album", "layout", "fullscreen", "canvas"], highlightID: SettingsTab.media.highlightID(for: "Use album art layout over fullscreen canvas")),
+        SettingsSearchEntry(tab: .media, title: "Keep album art visible during fullscreen artwork", keywords: ["album", "visible", "fullscreen", "artwork"], highlightID: SettingsTab.media.highlightID(for: "Keep album art visible during fullscreen artwork")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Volume fine step", keywords: ["volume", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume fine step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness step", keywords: ["brightness", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness fine step", keywords: ["brightness", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness fine step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC app integration", keywords: ["ddc", "third party", "external", "display", "betterdisplay", "lunar"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC app integration")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC provider", keywords: ["provider", "betterdisplay", "lunar", "integration", "refresh detection"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC provider")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Enable external volume control listener", keywords: ["external volume", "ddc volume", "betterdisplay volume", "lunar volume", "disable native volume"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable external volume control listener")),
+
+        SettingsSearchEntry(tab: .calendar, title: "Enable third-party calendar app launch", keywords: ["third", "party", "calendar", "launch"], highlightID: SettingsTab.calendar.highlightID(for: "Enable third-party calendar app launch")),
+        SettingsSearchEntry(tab: .calendar, title: "Calendar App", keywords: ["calendar"], highlightID: SettingsTab.calendar.highlightID(for: "Calendar App")),
+        SettingsSearchEntry(tab: .calendar, title: "Fantastical Default View", keywords: ["fantastical", "default", "view"], highlightID: SettingsTab.calendar.highlightID(for: "Fantastical Default View")),
+        // Media
+        SettingsSearchEntry(tab: .media, title: "Music Source", keywords: ["media source", "controller"], highlightID: SettingsTab.media.highlightID(for: "Music Source")),
+        SettingsSearchEntry(tab: .media, title: "Skip buttons", keywords: ["skip", "controls", "±10"], highlightID: SettingsTab.media.highlightID(for: "Skip buttons")),
+        SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
+        SettingsSearchEntry(tab: .media, title: "Show lyrics", keywords: ["lyrics", "song text", "side panel", "calendar", "inline"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Lyric highlight")),
+        SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing", "逐字", "歌词"], highlightID: SettingsTab.media.highlightID(for: "Word-by-word timing")),
+        SettingsSearchEntry(tab: .media, title: "Lyrics cache", keywords: ["lyrics", "cache", "disk", "storage", "offline", "clear", "歌词", "缓存"], highlightID: SettingsTab.media.highlightID(for: "Lyrics cache")),
+        SettingsSearchEntry(tab: .media, title: "Keep lyrics under the closed notch", keywords: ["lyrics", "pin", "pinned", "closed notch", "always show"], highlightID: SettingsTab.media.highlightID(for: "Keep lyrics under the closed notch")),
+        SettingsSearchEntry(tab: .media, title: "Pinned lyric context", keywords: ["pinned lyrics", "lyric context", "lyrics lines", "closed notch", "lyrics height"], highlightID: SettingsTab.media.highlightID(for: "Pinned lyric context")),
+        SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
+        SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
+        SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
+        SettingsSearchEntry(tab: .media, title: "Auto-hide inactive notch media player", keywords: ["auto hide", "inactive", "placeholder", "notch media"], highlightID: SettingsTab.media.highlightID(for: "Auto-hide inactive notch media player")),
+        SettingsSearchEntry(tab: .media, title: "Show Change Media Output control", keywords: ["airplay", "route picker", "media output"], highlightID: SettingsTab.media.highlightID(for: "Show Change Media Output control")),
+        SettingsSearchEntry(tab: .media, title: "Enable album art parallax", keywords: ["parallax", "lock screen", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax")),
+        SettingsSearchEntry(tab: .media, title: "Enable album art parallax effect", keywords: ["parallax", "parallax effect", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax effect")),
+
+        // Calendar
+        SettingsSearchEntry(tab: .calendar, title: "Show calendar", keywords: ["calendar", "events"], highlightID: SettingsTab.calendar.highlightID(for: "Show calendar")),
+        SettingsSearchEntry(tab: .calendar, title: "Show beside music player", keywords: ["calendar", "music", "hide", "home", "日历", "播放器"], highlightID: SettingsTab.calendar.highlightID(for: "Show beside music player")),
+        SettingsSearchEntry(tab: .calendar, title: "Show date picker", keywords: ["calendar", "minimal", "month", "week", "日期选择", "月", "周"], highlightID: SettingsTab.calendar.highlightID(for: "Show date picker")),
+        SettingsSearchEntry(tab: .calendar, title: "Calendar view", keywords: ["calendar", "view", "3-day", "week", "month", "日历", "视图", "三天", "周视图", "月视图"], highlightID: SettingsTab.calendar.highlightID(for: "Calendar view")),
+        SettingsSearchEntry(tab: .calendar, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.calendar.highlightID(for: "Enable reminder live activity")),
+        SettingsSearchEntry(tab: .calendar, title: "Countdown style", keywords: ["reminder countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Countdown style")),
+        SettingsSearchEntry(tab: .calendar, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.calendar.highlightID(for: "Show lock screen reminder")),
+        SettingsSearchEntry(tab: .appearance, title: "Lock screen material", keywords: ["lock", "screen", "material"], highlightID: SettingsTab.appearance.highlightID(for: "Lock screen material")),
+        SettingsSearchEntry(tab: .appearance, title: "Lock screen glass mode", keywords: ["lock", "screen", "glass", "mode"], highlightID: SettingsTab.appearance.highlightID(for: "Lock screen glass mode")),
+        SettingsSearchEntry(tab: .appearance, title: "Music panel variant", keywords: ["music", "panel", "variant"], highlightID: SettingsTab.appearance.highlightID(for: "Music panel variant (appearance)")),
+        SettingsSearchEntry(tab: .appearance, title: "Timer widget variant", keywords: ["timer", "widget", "variant"], highlightID: SettingsTab.appearance.highlightID(for: "Timer widget variant (appearance)")),
+        SettingsSearchEntry(tab: .appearance, title: "Mirror Camera", keywords: ["mirror", "camera"], highlightID: SettingsTab.appearance.highlightID(for: "Mirror Camera")),
+        SettingsSearchEntry(tab: .appearance, title: "Customize physical notch width", keywords: ["customize", "physical", "notch", "width"], highlightID: SettingsTab.appearance.highlightID(for: "Customize physical notch width")),
+        SettingsSearchEntry(tab: .appearance, title: "Closed notch / pill width", keywords: ["closed", "notch", "pill", "width"], highlightID: SettingsTab.appearance.highlightID(for: "Closed notch / pill width")),
+        SettingsSearchEntry(tab: .calendar, title: "Show next calendar event", keywords: ["calendar widget", "lock screen", "next event"], highlightID: SettingsTab.calendar.highlightID(for: "Show next calendar event")),
+        SettingsSearchEntry(tab: .calendar, title: "Show events within the next", keywords: ["calendar widget", "lookahead"], highlightID: SettingsTab.calendar.highlightID(for: "Show events within the next")),
+        SettingsSearchEntry(tab: .calendar, title: "Show events from all calendars", keywords: ["calendar widget", "selection"], highlightID: SettingsTab.calendar.highlightID(for: "Show events from all calendars")),
+        SettingsSearchEntry(tab: .calendar, title: "Show countdown", keywords: ["calendar widget", "countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Show countdown")),
+        SettingsSearchEntry(tab: .calendar, title: "Show event for entire duration", keywords: ["calendar widget", "duration"], highlightID: SettingsTab.calendar.highlightID(for: "Show event for entire duration")),
+        SettingsSearchEntry(tab: .calendar, title: "Hide active event and show next upcoming event", keywords: ["calendar widget", "after start"], highlightID: SettingsTab.calendar.highlightID(for: "Hide active event and show next upcoming event")),
+        SettingsSearchEntry(tab: .calendar, title: "Show time remaining", keywords: ["calendar widget", "remaining"], highlightID: SettingsTab.calendar.highlightID(for: "Show time remaining")),
+        SettingsSearchEntry(tab: .calendar, title: "Show start time after event begins", keywords: ["calendar widget", "start time"], highlightID: SettingsTab.calendar.highlightID(for: "Show start time after event begins")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Glass mode", keywords: ["glass", "mode"], highlightID: SettingsTab.lockScreen.highlightID(for: "Glass mode")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show merged AirPlay and output devices", keywords: ["merged", "airplay", "output", "devices"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show merged AirPlay and output devices")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use enhanced liquid border", keywords: ["enhanced", "liquid", "border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use enhanced liquid border")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Music panel variant", keywords: ["music", "panel", "variant"], highlightID: SettingsTab.lockScreen.highlightID(for: "Music panel variant")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Fullscreen artwork on right-click", keywords: ["fullscreen", "artwork", "right", "click"], highlightID: SettingsTab.lockScreen.highlightID(for: "Fullscreen artwork on right-click")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use album art layout over fullscreen canvas", keywords: ["album", "layout", "fullscreen", "canvas"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use album art layout over fullscreen canvas")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Keep album art visible during fullscreen artwork", keywords: ["album", "visible", "fullscreen", "artwork"], highlightID: SettingsTab.lockScreen.highlightID(for: "Keep album art visible during fullscreen artwork")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show sunrise time", keywords: ["sunrise", "time"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show sunrise time")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show focus widget", keywords: ["focus", "widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show focus widget")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show next calendar event", keywords: ["next", "calendar", "event"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show next calendar event")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show events within the next", keywords: ["events", "next"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show events within the next")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show events from all calendars", keywords: ["events", "calendars"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show events from all calendars")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show countdown", keywords: ["countdown"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show countdown")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show event for entire duration", keywords: ["event", "entire", "duration"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show event for entire duration")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Hide active event and show next upcoming event", keywords: ["active", "event", "next", "upcoming"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide active event and show next upcoming event")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show time remaining", keywords: ["time", "remaining"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show time remaining")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show start time after event begins", keywords: ["start", "time", "event", "begins"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show start time after event begins")),
+        SettingsSearchEntry(tab: .calendar, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.calendar.highlightID(for: "Chip color")),
+        SettingsSearchEntry(tab: .calendar, title: "Hide all-day events", keywords: ["calendar", "all-day"], highlightID: SettingsTab.calendar.highlightID(for: "Hide all-day events")),
+        SettingsSearchEntry(tab: .calendar, title: "Hide completed reminders", keywords: ["reminder", "completed"], highlightID: SettingsTab.calendar.highlightID(for: "Hide completed reminders")),
+        SettingsSearchEntry(tab: .calendar, title: "Show full event titles", keywords: ["calendar", "titles"], highlightID: SettingsTab.calendar.highlightID(for: "Show full event titles")),
+        SettingsSearchEntry(tab: .calendar, title: "Auto-scroll to next event", keywords: ["calendar", "scroll"], highlightID: SettingsTab.calendar.highlightID(for: "Auto-scroll to next event")),
+
+        // Shelf
+        SettingsSearchEntry(tab: .shelf, title: "Enable shelf", keywords: ["shelf", "dock"], highlightID: SettingsTab.shelf.highlightID(for: "Enable shelf")),
+        SettingsSearchEntry(tab: .shelf, title: "Open shelf tab by default if items added", keywords: ["auto open", "shelf tab"], highlightID: SettingsTab.shelf.highlightID(for: "Open shelf tab by default if items added")),
+        SettingsSearchEntry(tab: .shelf, title: "Expanded drag detection area", keywords: ["shelf", "drag"], highlightID: SettingsTab.shelf.highlightID(for: "Expanded drag detection area")),
+        SettingsSearchEntry(tab: .shelf, title: "Copy items on drag", keywords: ["shelf", "drag", "copy"], highlightID: SettingsTab.shelf.highlightID(for: "Copy items on drag")),
+        SettingsSearchEntry(tab: .shelf, title: "Allow moving files when dragging out", keywords: ["shelf", "drag", "move", "files", "拖出", "移动"], highlightID: SettingsTab.shelf.highlightID(for: "Allow moving files when dragging out")),
+        SettingsSearchEntry(tab: .shelf, title: "Enable File Conversion", keywords: ["shelf", "convert", "format", "image", "video", "audio", "转换", "格式"], highlightID: SettingsTab.shelf.highlightID(for: "Enable File Conversion")),
+        SettingsSearchEntry(tab: .shelf, title: "Replace the Original Item", keywords: ["shelf", "convert", "replace", "original", "替换", "原文件"], highlightID: SettingsTab.shelf.highlightID(for: "Replace the Original Item")),
+        SettingsSearchEntry(tab: .shelf, title: "Remove from shelf after dragging", keywords: ["shelf", "drag", "remove"], highlightID: SettingsTab.shelf.highlightID(for: "Remove from shelf after dragging")),
+        SettingsSearchEntry(tab: .shelf, title: "Quick Share Service", keywords: ["shelf", "share", "airdrop", "localsend"], highlightID: SettingsTab.shelf.highlightID(for: "Quick Share Service")),
+        SettingsSearchEntry(tab: .shelf, title: "LocalSend Device Picker Style", keywords: ["localsend", "glass", "picker", "material"], highlightID: SettingsTab.shelf.highlightID(for: "Device Picker Style")),
+
+        // Appearance
+        SettingsSearchEntry(tab: .appearance, title: "Main screen style", keywords: ["dynamic island", "pill", "non-notch", "display style", "notch style"], highlightID: SettingsTab.appearance.highlightID(for: "Main screen style")),
+        SettingsSearchEntry(tab: .appearance, title: "Settings icon in notch", keywords: ["settings button", "toolbar"], highlightID: SettingsTab.appearance.highlightID(for: "Settings icon in notch")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable window shadow", keywords: ["shadow", "appearance"], highlightID: SettingsTab.appearance.highlightID(for: "Enable window shadow")),
+        SettingsSearchEntry(tab: .appearance, title: "Corner radius scaling", keywords: ["corner radius", "shape"], highlightID: SettingsTab.appearance.highlightID(for: "Corner radius scaling")),
+        SettingsSearchEntry(tab: .appearance, title: "Tab bar position", keywords: ["tabs", "tab bar", "rail", "left", "leading", "sidebar", "标签栏", "左侧"], highlightID: SettingsTab.appearance.highlightID(for: "Tab bar position")),
+        SettingsSearchEntry(tab: .appearance, title: "Switch tabs on hover", keywords: ["tabs", "hover", "switch", "悬停", "切换"], highlightID: SettingsTab.appearance.highlightID(for: "Switch tabs on hover")),
+        SettingsSearchEntry(tab: .appearance, title: "Use simpler close animation", keywords: ["close animation", "notch"], highlightID: SettingsTab.appearance.highlightID(for: "Use simpler close animation")),
+        SettingsSearchEntry(tab: .appearance, title: "Notch Width", keywords: ["expanded notch", "width", "resize"], highlightID: SettingsTab.appearance.highlightID(for: "Expanded notch width")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable colored spectrograms", keywords: ["spectrogram", "audio"], highlightID: SettingsTab.appearance.highlightID(for: "Enable colored spectrograms")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable blur effect behind album art", keywords: ["blur", "album art"], highlightID: SettingsTab.appearance.highlightID(for: "Enable blur effect behind album art")),
+        SettingsSearchEntry(tab: .appearance, title: "Slider color", keywords: ["slider", "accent"], highlightID: SettingsTab.appearance.highlightID(for: "Slider color")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable Dynamic mirror", keywords: ["mirror", "reflection"], highlightID: SettingsTab.appearance.highlightID(for: "Enable Dynamic mirror")),
+        SettingsSearchEntry(tab: .appearance, title: "Mirror shape", keywords: ["mirror shape", "circle", "rectangle"], highlightID: SettingsTab.appearance.highlightID(for: "Mirror shape")),
+        SettingsSearchEntry(tab: .appearance, title: "Idle Animation", keywords: ["face animation", "idle", "cool face"], highlightID: SettingsTab.appearance.highlightID(for: "Idle Animation")),
+        SettingsSearchEntry(tab: .appearance, title: "App icon", keywords: ["app icon", "custom icon"], highlightID: SettingsTab.appearance.highlightID(for: "App icon")),
+        SettingsSearchEntry(tab: .timer, title: "Timer controls appear as", keywords: ["timer", "controls", "appear"], highlightID: SettingsTab.timer.highlightID(for: "Timer controls appear as")),
+        SettingsSearchEntry(tab: .timer, title: "Custom timer style", keywords: ["custom", "timer", "style"], highlightID: SettingsTab.timer.highlightID(for: "Custom timer style")),
+        SettingsSearchEntry(tab: .timer, title: "Show preset list in timer tab", keywords: ["preset", "list", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Show preset list in timer tab")),
+
+        // Lock Screen
+        SettingsSearchEntry(tab: .lockScreen, title: "Preview lock screen widgets", keywords: ["preview", "lock screen", "widgets"], highlightID: SettingsTab.lockScreen.highlightID(for: "Preview lock screen widgets")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Enable lock screen live activity", keywords: ["lock screen", "live activity"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable lock screen live activity")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Play lock/unlock sounds", keywords: ["chime", "sound"], highlightID: SettingsTab.lockScreen.highlightID(for: "Play lock/unlock sounds")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Live activity icon", keywords: ["lock", "fingerprint", "touch id", "unlock", "biometric", "icon style"], highlightID: SettingsTab.lockScreen.highlightID(for: "Live activity icon")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Siri detection speed", keywords: ["siri", "detection speed", "widgets", "hide"], highlightID: SettingsTab.lockScreen.highlightID(for: "Siri detection speed")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Material", keywords: ["glass", "frosted", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Material")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen media panel", keywords: ["media panel", "lock screen media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen media panel")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show media app icon", keywords: ["app icon", "media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show media app icon")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Always show volume control", keywords: ["volume", "slider", "lock screen", "media output", "accessibility"], highlightID: SettingsTab.lockScreen.highlightID(for: "Always show volume control")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Widget appearance", keywords: ["appearance", "theme", "dark", "light", "contrast", "wallpaper"], highlightID: SettingsTab.lockScreen.highlightID(for: "Widget appearance")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer glass material")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer liquid mode")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer widget variant")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen weather", keywords: ["weather widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen weather")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Layout", keywords: ["inline", "circular", "weather layout"], highlightID: SettingsTab.lockScreen.highlightID(for: "Layout")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Weather data provider", keywords: ["wttr", "open meteo"], highlightID: SettingsTab.lockScreen.highlightID(for: "Weather data provider")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Temperature unit", keywords: ["celsius", "fahrenheit"], highlightID: SettingsTab.lockScreen.highlightID(for: "Temperature unit")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Hide widgets during screen saver", keywords: ["screensaver", "screen saver", "immersive", "屏保", "屏幕保护"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide widgets during screen saver")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Open player with large album art", keywords: ["expanded", "large album art", "artwork", "播放器", "大封面"], highlightID: SettingsTab.lockScreen.highlightID(for: "Open player with large album art")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use a custom location", keywords: ["city", "location", "weather", "自定义", "城市", "天气"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use a custom location")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show location label", keywords: ["location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show location label")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show charging status", keywords: ["charging", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging status")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show charging percentage", keywords: ["charging percentage"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging percentage")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show battery indicator", keywords: ["battery gauge", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show battery indicator")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use MacBook icon when on battery", keywords: ["laptop icon", "battery"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use MacBook icon when on battery")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show Bluetooth battery", keywords: ["bluetooth", "gauge"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show Bluetooth battery")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show AQI widget", keywords: ["air quality", "aqi"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show AQI widget")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Air quality scale", keywords: ["aqi", "scale"], highlightID: SettingsTab.lockScreen.highlightID(for: "Air quality scale")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use colored gauges", keywords: ["gauge tint", "monochrome"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use colored gauges")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen reminder")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.lockScreen.highlightID(for: "Chip color")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Reminder alignment", keywords: ["reminder", "alignment", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder alignment")),
+        SettingsSearchEntry(tab: .lockScreen, title: "Reminder vertical offset", keywords: ["reminder", "offset", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder vertical offset")),
+
+        // Extensions
+        SettingsSearchEntry(tab: .extensions, title: "Enable third-party extensions", keywords: ["extensions", "authorization", "third party"], highlightID: SettingsTab.extensions.highlightID(for: "Enable third-party extensions")),
+        SettingsSearchEntry(tab: .extensions, title: "Allow extension live activities", keywords: ["extensions", "live activities", "permissions"], highlightID: SettingsTab.extensions.highlightID(for: "Allow extension live activities")),
+        SettingsSearchEntry(tab: .extensions, title: "Allow extension lock screen widgets", keywords: ["extensions", "lock screen", "widgets"], highlightID: SettingsTab.extensions.highlightID(for: "Allow extension lock screen widgets")),
+        SettingsSearchEntry(tab: .extensions, title: "Enable extension diagnostics logging", keywords: ["extensions", "diagnostics", "logging"], highlightID: SettingsTab.extensions.highlightID(for: "Enable extension diagnostics logging")),
+        SettingsSearchEntry(tab: .extensions, title: "Manage app permissions", keywords: ["extensions", "permissions", "apps"], highlightID: SettingsTab.extensions.highlightID(for: "App permissions list")),
+
+        // Shortcuts
+        SettingsSearchEntry(tab: .shortcuts, title: "Enable global keyboard shortcuts", keywords: ["keyboard", "shortcut"], highlightID: SettingsTab.shortcuts.highlightID(for: "Enable global keyboard shortcuts")),
+
+        // Timer
+        SettingsSearchEntry(tab: .timer, title: "Enable timer feature", keywords: ["timer", "enable"], highlightID: SettingsTab.timer.highlightID(for: "Enable timer feature")),
+        SettingsSearchEntry(tab: .timer, title: "Mirror macOS Clock timers", keywords: ["system timer", "clock app"], highlightID: SettingsTab.timer.highlightID(for: "Mirror macOS Clock timers")),
+        SettingsSearchEntry(tab: .timer, title: "Show lock screen timer widget", keywords: ["lock screen", "timer widget"], highlightID: SettingsTab.timer.highlightID(for: "Show lock screen timer widget")),
+        SettingsSearchEntry(tab: .timer, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.timer.highlightID(for: "Timer surface")),
+        SettingsSearchEntry(tab: .timer, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.timer.highlightID(for: "Timer glass material")),
+        SettingsSearchEntry(tab: .timer, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Timer liquid mode")),
+        SettingsSearchEntry(tab: .timer, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.timer.highlightID(for: "Timer widget variant")),
+        SettingsSearchEntry(tab: .timer, title: "Timer tint", keywords: ["timer colour", "preset"], highlightID: SettingsTab.timer.highlightID(for: "Timer tint")),
+        SettingsSearchEntry(tab: .timer, title: "Solid colour", keywords: ["timer colour", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Solid colour")),
+        SettingsSearchEntry(tab: .timer, title: "Progress style", keywords: ["progress", "bar", "ring"], highlightID: SettingsTab.timer.highlightID(for: "Progress style")),
+        SettingsSearchEntry(tab: .timer, title: "Ring duration", keywords: ["timer", "alert", "ring", "duration", "sound", "计时", "响铃", "时长"], highlightID: SettingsTab.timer.highlightID(for: "Timer alerts")),
+        SettingsSearchEntry(tab: .timer, title: "Remind again after", keywords: ["timer", "alert", "repeat", "interval", "remind", "计时", "重复", "提醒间隔"], highlightID: SettingsTab.timer.highlightID(for: "Timer alerts")),
+        SettingsSearchEntry(tab: .timer, title: "Accent colour", keywords: ["accent", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Accent colour")),
+        SettingsSearchEntry(tab: .timer, title: "Show pause/stop controls in the notch", keywords: ["timer", "pause", "stop", "controls", "inline"], highlightID: SettingsTab.timer.highlightID(for: "Show pause/stop controls in the notch")),
+
+
+        // Screen Assistant
+        SettingsSearchEntry(tab: .screenAssistant, title: "Enable Screen Assistant", keywords: ["screen assistant", "ai"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Enable Screen Assistant")),
+        SettingsSearchEntry(tab: .screenAssistant, title: "Display Mode", keywords: ["screen assistant", "mode"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Display Mode")),
+
+        // Downloads
+        SettingsSearchEntry(tab: .downloads, title: "Enable download detection", keywords: ["download", "detection", "browser"], highlightID: SettingsTab.downloads.highlightID(for: "Enable download detection")),
+        SettingsSearchEntry(tab: .downloads, title: "Download indicator style", keywords: ["download", "indicator", "style"], highlightID: SettingsTab.downloads.highlightID(for: "Download indicator style")),
+
+        // Notes
+        SettingsSearchEntry(tab: .notes, title: "Sync with Apple Notes", keywords: ["notes", "sync", "apple"], highlightID: SettingsTab.notes.highlightID(for: "Sync with Apple Notes")),
+        SettingsSearchEntry(tab: .notes, title: "Sync Now", keywords: ["notes", "sync"], highlightID: SettingsTab.notes.highlightID(for: "Sync Now")),
+
+        // iMac：收起态的翅膀（页面是 iMac 自己的，标题直接是中文）
+        SettingsSearchEntry(tab: .appearanceOverview, title: "左侧常驻图标", keywords: ["wing", "resident", "icon", "closed", "常驻", "图标", "翅膀", "收起", "网速", "电量", "时钟"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "左侧常驻图标")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "右侧常驻图标", keywords: ["wing", "resident", "icon", "closed", "常驻", "图标", "翅膀", "收起", "网速", "电量", "天气"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "右侧常驻图标")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "播放时显示当前歌词", keywords: ["lyrics", "wing", "closed", "歌词", "翅膀", "收起"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "播放时显示当前歌词")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "常驻图标显示", keywords: ["wing", "resident", "icons", "常驻", "图标", "翅膀", "收起"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "常驻图标显示")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "点击展开", keywords: ["click", "expand", "open", "点击", "展开"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "点击展开")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "多屏显示", keywords: ["multi-display", "external monitor", "多屏", "显示器"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "多屏显示")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "全屏时隐藏", keywords: ["fullscreen", "hide", "全屏", "隐藏"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "全屏时隐藏")),
+        SettingsSearchEntry(tab: .appearanceOverview, title: "歌词位置", keywords: ["lyrics", "wing", "side", "歌词", "翅膀", "位置", "左侧", "右侧"], highlightID: SettingsTab.appearanceOverview.highlightID(for: "歌词位置")),
+
+        // iMac：提醒与通知（页面是 iMac 自己的，标题直接是中文）
+        SettingsSearchEntry(tab: .reminders, title: "在灵动岛上显示通知", keywords: ["notification", "通知", "提醒", "岛"], highlightID: SettingsTab.reminders.highlightID(for: "在灵动岛上显示通知")),
+        SettingsSearchEntry(tab: .reminders, title: "呈现方式", keywords: ["notification", "capsule", "card", "通知", "胶囊", "卡片"], highlightID: SettingsTab.reminders.highlightID(for: "呈现方式")),
+        SettingsSearchEntry(tab: .reminders, title: "提示音", keywords: ["sound", "volume", "提示音", "音量", "声音"], highlightID: SettingsTab.reminders.highlightID(for: "提示音")),
+        SettingsSearchEntry(tab: .reminders, title: "免打扰", keywords: ["dnd", "do not disturb", "免打扰", "静音", "勿扰"], highlightID: SettingsTab.reminders.highlightID(for: "现在开启")),
+        SettingsSearchEntry(tab: .reminders, title: "每日定时", keywords: ["schedule", "dnd", "定时", "免打扰"], highlightID: SettingsTab.reminders.highlightID(for: "每日定时")),
+        SettingsSearchEntry(tab: .reminders, title: "喝水提醒", keywords: ["water", "drink", "care", "喝水", "关怀", "提醒"], highlightID: SettingsTab.reminders.highlightID(for: "喝水提醒")),
+        SettingsSearchEntry(tab: .reminders, title: "久坐提醒", keywords: ["sedentary", "sit", "stand", "久坐", "活动", "关怀"], highlightID: SettingsTab.reminders.highlightID(for: "久坐提醒")),
+        SettingsSearchEntry(tab: .reminders, title: "入睡提醒", keywords: ["sleep", "bed", "night", "入睡", "睡觉", "睡眠"], highlightID: SettingsTab.reminders.highlightID(for: "入睡提醒")),
+        SettingsSearchEntry(tab: .reminders, title: "下班提醒", keywords: ["off work", "leave", "下班", "下班倒计时"], highlightID: SettingsTab.reminders.highlightID(for: "下班提醒")),
+    ]
 }
 
 final class SettingsHighlightCoordinator: ObservableObject {
@@ -216,7 +484,7 @@ final class SettingsHighlightCoordinator: ObservableObject {
             }
     }
 
-    fileprivate func focus(on entry: SettingsSearchEntry) {
+    func focus(on entry: SettingsSearchEntry) {
         guard let highlightID = entry.highlightID else { return }
         pendingScrollRequest = ScrollRequest(id: highlightID, tab: entry.tab)
         activateHighlight(id: highlightID)
@@ -298,7 +566,7 @@ extension View {
     }
 }
 
-private struct SettingsForm<Content: View>: View {
+struct SettingsForm<Content: View>: View {
     let tab: SettingsTab
     @ViewBuilder var content: () -> Content
 
@@ -320,928 +588,12 @@ private struct SettingsForm<Content: View>: View {
     }
 }
 
-struct SettingsView: View {
-    @State private var selectedTab: SettingsTab = .imac
-    @State private var searchText: String = ""
-    /// iMac 层注入：外部选页请求（设置窗口每次打开拉回 iMac 页）
-    private struct ExternalTabRequest { static let notification = Notification.Name("iMac.selectSettingsTab") }
-    @StateObject private var highlightCoordinator = SettingsHighlightCoordinator()
-    @Default(.enableMinimalisticUI) var enableMinimalisticUI
-
-    let updaterController: SPUStandardUpdaterController?
-
-    /// iMac 层嵌入模式：作为"灵动岛"模块详情嵌入统一设置窗口。
-    /// 过滤 .imac（避免自套）与 .about（由 iMac 关于与更新页替代），
-    /// 隐藏工具栏退出按钮与登录自启（由 iMac 通用页替代）。
-    var embedded: Bool = false
-    /// 嵌入时用顶部切换条布局（同 Thaw 设置页风格），替代自带侧栏
-    var tabbedEmbedding: Bool = false
-
-    init(updaterController: SPUStandardUpdaterController? = nil, embedded: Bool = false, tabbedEmbedding: Bool = false) {
-        self.updaterController = updaterController
-        self.embedded = embedded
-        self.tabbedEmbedding = tabbedEmbedding
-    }
-
-    var body: some View {
-        if tabbedEmbedding {
-            tabbedEmbeddingLayout
-        } else {
-            navigationSplitViewBody
-        }
-    }
-
-    /// iMac 嵌入专用：二级菜单双栏（左子页列表 · 右内容）
-    private var tabbedEmbeddingLayout: some View {
-        HStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(groupedFilteredTabs, id: \.group) { section in
-                        VStack(alignment: .leading, spacing: 3) {
-                            if let title = section.group.title {
-                                Text(title)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                            }
-                            ForEach(Array(section.tabs.enumerated()), id: \.element) { index, tab in
-                                subpageRow(tab, isSelected: resolvedSelection == tab) {
-                                    selectedTab = tab
-                                }
-                                // 二级菜单行分隔线（末行不加）
-                                if index != section.tabs.count - 1 {
-                                    Divider()
-                                        .padding(.leading, 38)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, 10)
-                .padding(.horizontal, 6)
-            }
-            .frame(width: 150)
-
-            // HStack 子级的 Divider 才渲染为竖线；放在 overlay 里会变成
-            // 横贯双栏、垂直居中的水平线（即内容中部那条杂线）
-            Divider()
-
-            // NavigationStack 容器：子页的 .navigationTitle 回到标准行内标题
-            // （无容器时 macOS 兜底渲染为大标题+底部横线，即用户看到的杂线）
-            NavigationStack {
-                detailView(for: resolvedSelection)
-                    .environmentObject(highlightCoordinator)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .toolbarBackground(.hidden, for: .automatic)
-        }
-        .background(Color(NSColor.windowBackgroundColor))
-        .formStyle(.grouped)
-        // 嵌入模式同样响应外部选页请求（iMac.selectSettingsTab，object = SettingsTab 的
-        // 原始值）——原来只有自带侧栏的那个布局接了这条通知
-        .onReceive(NotificationCenter.default.publisher(for: ExternalTabRequest.notification)) { note in
-            if let raw = note.object as? String, let tab = SettingsTab(rawValue: raw) {
-                selectedTab = tab
-            }
-        }
-    }
-
-    private func subpageRow(_ tab: SettingsTab, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: tab.systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5.5)
-                            .fill(
-                                LinearGradient(
-                                    colors: [tab.tint.opacity(0.9), tab.tint.opacity(0.65)],
-                                    startPoint: .top, endPoint: .bottom
-                                )
-                            )
-                    )
-                Text(tab.title)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var navigationSplitViewBody: some View {
-        NavigationSplitView {
-            VStack(spacing: 12) {
-                SettingsSidebarSearchBar(
-                    text: $searchText,
-                    suggestions: searchSuggestions,
-                    onSuggestionSelected: handleSearchSuggestionSelection
-                )
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
-
-                Divider()
-                    .padding(.horizontal, 12)
-
-                List(selection: selectionBinding) {
-                    ForEach(groupedFilteredTabs, id: \.group) { section in
-                        Section {
-                            ForEach(section.tabs) { tab in
-                                NavigationLink(value: tab) {
-                                    sidebarRow(for: tab)
-                                }
-                            }
-                        } header: {
-                            if let title = section.group.title {
-                                Text(title)
-                            }
-                        }
-                    }
-                }
-                .listStyle(SidebarListStyle())
-                .frame(minWidth: 200)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .toolbar(removing: .sidebarToggle)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 240)
-                .environment(\.defaultMinListRowHeight, 44)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } detail: {
-            detailView(for: resolvedSelection)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
-        .toolbar { toolbarSpacingShim }
-        .environmentObject(highlightCoordinator)
-        .formStyle(.grouped)
-        .frame(width: 700)
-        .onChange(of: searchText) { _, newValue in
-            let matches = tabsMatchingSearch(newValue)
-            guard let firstMatch = matches.first else { return }
-            if !matches.contains(resolvedSelection) {
-                selectedTab = firstMatch
-            }
-        }
-        .background {
-            Group {
-                if #available(macOS 26.0, *) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .glassEffect(
-                            .clear
-                                .tint(Color.white.opacity(0.1))
-                                .interactive(),
-                            in: .rect(cornerRadius: 18)
-                        )
-                } else {
-                    ZStack {
-                        Color(NSColor.windowBackgroundColor)
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                    }
-                }
-            }
-            .ignoresSafeArea()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ExternalTabRequest.notification)) { note in
-            if let raw = note.object as? String, let tab = SettingsTab(rawValue: raw) {
-                selectedTab = tab
-            }
-        }
-    }
-    private var resolvedSelection: SettingsTab {
-        availableTabs.contains(selectedTab) ? selectedTab : (availableTabs.first ?? .general)
-    }
-
-    @ToolbarContentBuilder
-    private var toolbarSpacingShim: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .primaryAction) {
-                toolbarSpacerView
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .primaryAction) {
-                toolbarSpacerView
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var toolbarSpacerView: some View {
-        Color.clear
-            .frame(width: 96, height: 32)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    private var filteredTabs: [SettingsTab] {
-        tabsMatchingSearch(searchText)
-    }
-
-    private var selectionBinding: Binding<SettingsTab> {
-        Binding(
-            get: { resolvedSelection },
-            set: { newValue in
-                selectedTab = newValue
-            }
-        )
-    }
-
-    @ViewBuilder
-    private func sidebarIcon(for tab: SettingsTab) -> some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        tab.tint.opacity(1),
-                        tab.tint.opacity(0.7)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .frame(width: 26, height: 26)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7)
-                    .blendMode(.plusLighter)
-            }
-            .shadow(color: tab.tint.opacity(0.35), radius: 2, x: 0, y: 1)
-            .overlay {
-                Image(systemName: tab.systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white)
-            }
-    }
-
-    @ViewBuilder
-    private func sidebarRow(for tab: SettingsTab) -> some View {
-        HStack(spacing: 10) {
-            sidebarIcon(for: tab)
-            Text(LocalizedStringKey(tab.title))
-            if tab == .downloads {
-                Spacer()
-                Text("BETA")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color.blue)
-                    )
-            } else if tab == .extensions {
-                Spacer()
-                Text("BETA")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color.blue)
-                    )
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var availableTabs: [SettingsTab] {
-        // Ordered to match group layout: core → media & display → system →
-        // productivity → utilities → developer → integrations → info.
-        let ordered: [SettingsTab] = [
-            // Core（iMac 应用设置置顶）
-            .imac,
-            .general,
-            .appearance,
-            // Media & Display
-            .media,
-            .liveActivities,
-            .lockScreen,
-            .devices,
-            // System
-            .hudAndOSD,
-            .battery,
-            // Productivity
-            .timer,
-            .calendar,
-            .notes,
-            .reminders,
-            // Utilities
-            .screenAssistant,
-            .shelf,
-            .downloads,
-            .shortcuts,
-            // Integrations
-            .extensions,
-            // Info
-            .about
-        ]
-
-        var tabs = ordered.filter { isTabVisible($0) }
-        if embedded {
-            tabs.removeAll { $0 == .imac || $0 == .about }
-        }
-        return tabs
-    }
-
-    /// Groups the filtered tabs into sidebar sections, preserving both
-    /// the group order and the per-group tab order from `availableTabs`.
-    private var groupedFilteredTabs: [(group: SettingsTabGroup, tabs: [SettingsTab])] {
-        let visible = filteredTabs
-        var result: [(group: SettingsTabGroup, tabs: [SettingsTab])] = []
-
-        for group in SettingsTabGroup.allCases {
-            let tabs = visible.filter { $0.group == group }
-            if !tabs.isEmpty {
-                result.append((group: group, tabs: tabs))
-            }
-        }
-
-        return result
-    }
-
-    private func tabsMatchingSearch(_ query: String) -> [SettingsTab] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return availableTabs }
-
-        let entryMatches = searchEntries(matching: trimmed)
-        let matchingTabs = Set(entryMatches.map(\.tab))
-
-        return availableTabs.filter { tab in
-            tab.title.localizedCaseInsensitiveContains(trimmed) || matchingTabs.contains(tab)
-        }
-    }
-
-    private var searchSuggestions: [SettingsSearchEntry] {
-        Array(searchEntries(matching: searchText).filter { $0.tab != .downloads }.prefix(8))
-    }
-
-    private func handleSearchSuggestionSelection(_ suggestion: SettingsSearchEntry) {
-        guard suggestion.tab != .downloads else { return }
-        highlightCoordinator.focus(on: suggestion)
-        selectedTab = suggestion.tab
-    }
-
-    private struct SettingsSidebarSearchBar: View {
-        @Binding var text: String
-        let suggestions: [SettingsSearchEntry]
-        let onSuggestionSelected: (SettingsSearchEntry) -> Void
-
-        @FocusState private var isFocused: Bool
-        @State private var hoveredSuggestionID: SettingsSearchEntry.ID?
-
-        var body: some View {
-            VStack(spacing: 6) {
-                searchField
-                if showSuggestions {
-                    suggestionList
-                }
-            }
-            .animation(.easeInOut(duration: 0.15), value: showSuggestions)
-        }
-
-        private var showSuggestions: Bool {
-            isFocused && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !suggestions.isEmpty
-        }
-
-        private var searchField: some View {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Color.secondary)
-
-                TextField("Search Settings", text: $text)
-                    .textFieldStyle(.plain)
-                    .focused($isFocused)
-                    .onSubmit(triggerFirstSuggestion)
-
-                if !text.isEmpty {
-                    Button {
-                        text = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(0.08))
-            )
-        }
-
-        private var suggestionList: some View {
-            VStack(spacing: 0) {
-                ForEach(suggestions) { suggestion in
-                    Button {
-                        selectSuggestion(suggestion)
-                    } label: {
-                        HStack(spacing: 10) {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(suggestion.tab.tint)
-                                .frame(width: 28, height: 28)
-                                .overlay {
-                                    Image(systemName: suggestion.tab.systemImage)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color.white)
-                                }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(LocalizedStringKey(suggestion.title))
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Color.primary)
-                                Text(LocalizedStringKey(suggestion.tab.title))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color.secondary)
-                            }
-
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .contentShape(Rectangle())
-                        .background(rowBackground(for: suggestion))
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        hoveredSuggestionID = hovering ? suggestion.id : (hoveredSuggestionID == suggestion.id ? nil : hoveredSuggestionID)
-                    }
-
-                    if suggestion.id != suggestions.last?.id {
-                        Divider()
-                            .padding(.leading, 48)
-                    }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(0.08))
-            )
-            .shadow(color: Color.black.opacity(0.2), radius: 8, y: 4)
-            .transition(.opacity.combined(with: .move(edge: .top)))
-        }
-
-        private func rowBackground(for suggestion: SettingsSearchEntry) -> some View {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hoveredSuggestionID == suggestion.id ? Color.white.opacity(0.08) : Color.clear)
-        }
-
-        private func selectSuggestion(_ suggestion: SettingsSearchEntry) {
-            onSuggestionSelected(suggestion)
-            isFocused = false
-        }
-
-        private func triggerFirstSuggestion() {
-            guard let first = suggestions.first else { return }
-            selectSuggestion(first)
-        }
-    }
-
-    private func searchEntries(matching query: String) -> [SettingsSearchEntry] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        return settingsSearchIndex
-            .filter { availableTabs.contains($0.tab) }
-            .filter { entry in
-                entry.title.localizedCaseInsensitiveContains(trimmed) ||
-                entry.localizedTitle.localizedCaseInsensitiveContains(trimmed) ||
-                entry.keywords.contains { $0.localizedCaseInsensitiveContains(trimmed) }
-            }
-    }
-
-    private var settingsSearchIndex: [SettingsSearchEntry] {
-        [
-            // General
-            SettingsSearchEntry(tab: .general, title: "Enable Minimalistic UI", keywords: ["minimalistic", "ui mode", "general"], highlightID: SettingsTab.general.highlightID(for: "Enable Minimalistic UI")),
-            SettingsSearchEntry(tab: .general, title: "Show battery indicator", keywords: ["battery", "indicator"], highlightID: SettingsTab.general.highlightID(for: "Show battery indicator in Minimalistic UI")),
-            SettingsSearchEntry(tab: .general, title: "Show battery percentage inside icon", keywords: ["battery", "percentage", "inside", "icon"], highlightID: SettingsTab.general.highlightID(for: "Show battery percentage inside icon")),
-            SettingsSearchEntry(tab: .general, title: "Keep the Mac awake (caffeine)", keywords: ["awake", "caffeine"], highlightID: SettingsTab.general.highlightID(for: "Keep the Mac awake (caffeine)")),
-            SettingsSearchEntry(tab: .general, title: "Keep the display awake as well", keywords: ["display", "awake"], highlightID: SettingsTab.general.highlightID(for: "Keep the display awake as well")),
-            SettingsSearchEntry(tab: .general, title: "Show quick toggle in island header", keywords: ["quick", "toggle", "island", "header"], highlightID: SettingsTab.general.highlightID(for: "Show quick toggle in island header")),
-            SettingsSearchEntry(tab: .general, title: "Media change with horizontal gestures", keywords: ["media", "change", "horizontal", "gestures"], highlightID: SettingsTab.general.highlightID(for: "Horizontal media gestures")),
-            SettingsSearchEntry(tab: .general, title: "Gesture skip behavior", keywords: ["gesture", "skip", "behavior"], highlightID: SettingsTab.general.highlightID(for: "Gesture skip behavior")),
-            SettingsSearchEntry(tab: .general, title: "Menubar icon", keywords: ["menu bar", "status bar", "icon"], highlightID: SettingsTab.general.highlightID(for: "Menubar icon")),
-            SettingsSearchEntry(tab: .general, title: "Launch at login", keywords: ["autostart", "startup"], highlightID: SettingsTab.general.highlightID(for: "Launch at login")),
-            SettingsSearchEntry(tab: .general, title: "Show on all displays", keywords: ["multi-display", "external monitor"], highlightID: SettingsTab.general.highlightID(for: "Show on all displays")),
-            SettingsSearchEntry(tab: .general, title: "Show on a specific display", keywords: ["preferred screen", "display picker"], highlightID: SettingsTab.general.highlightID(for: "Show on a specific display")),
-            SettingsSearchEntry(tab: .general, title: "Automatically switch displays", keywords: ["auto switch", "displays"], highlightID: SettingsTab.general.highlightID(for: "Automatically switch displays")),
-            SettingsSearchEntry(tab: .general, title: "Hide Dynamic Island during screenshots & recordings", keywords: ["privacy", "screenshot", "recording"], highlightID: SettingsTab.general.highlightID(for: "Hide Dynamic Island during screenshots & recordings")),
-            SettingsSearchEntry(tab: .general, title: "Show network status in the notch", keywords: ["network", "wifi", "wi-fi", "hotspot", "internet", "offline", "网络", "断网", "热点"], highlightID: SettingsTab.general.highlightID(for: "Show network status in the notch")),
-            SettingsSearchEntry(tab: .general, title: "Enable gestures", keywords: ["gestures", "trackpad"], highlightID: SettingsTab.general.highlightID(for: "Enable gestures")),
-            SettingsSearchEntry(tab: .general, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.general.highlightID(for: "Close gesture")),
-            SettingsSearchEntry(tab: .general, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.general.highlightID(for: "Reverse swipe gestures")),
-            SettingsSearchEntry(tab: .general, title: "Reverse scroll gestures", keywords: ["reverse", "scroll", "open", "close"], highlightID: SettingsTab.general.highlightID(for: "Reverse scroll gestures")),
-            SettingsSearchEntry(tab: .general, title: "Swipe between tabs", keywords: ["swipe", "tabs", "trackpad", "gesture", "滑动", "页签切换"], highlightID: SettingsTab.general.highlightID(for: "Swipe between tabs")),
-            SettingsSearchEntry(tab: .general, title: "Arrow key seek", keywords: ["arrow", "keyboard", "key", "seek", "scrub", "rewind", "方向键", "快进"], highlightID: SettingsTab.general.highlightID(for: "Arrow key seek")),
-            SettingsSearchEntry(tab: .general, title: "Notch animation speed", keywords: ["animation", "speed", "notch", "动画", "速度"], highlightID: SettingsTab.general.highlightID(for: "Notch animation speed")),
-            SettingsSearchEntry(tab: .general, title: "Island top margin", keywords: ["dynamic island", "pill", "gap", "offset", "menu bar", "external display", "顶边距", "外接屏"], highlightID: SettingsTab.general.highlightID(for: "Island top margin")),
-            SettingsSearchEntry(tab: .general, title: "Open the full notch when hovered", keywords: ["hide", "hover", "external", "non-notch", "open directly", "expand", "悬停", "直接展开"], highlightID: SettingsTab.general.highlightID(for: "Open the full notch when hovered")),
-            SettingsSearchEntry(tab: .general, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.general.highlightID(for: "Extend hover area")),
-            SettingsSearchEntry(tab: .general, title: "Enable haptics", keywords: ["haptic", "feedback"], highlightID: SettingsTab.general.highlightID(for: "Enable haptics")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Focus as brief toast", keywords: ["focus", "brief", "toast"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus as brief toast")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Caps Lock Indicator", keywords: ["caps", "lock", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Caps Lock Indicator")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Caps Lock label", keywords: ["caps", "lock", "label"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Caps Lock label")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Caps Lock color", keywords: ["caps", "lock", "color"], highlightID: SettingsTab.liveActivities.highlightID(for: "Caps Lock color")),
-            SettingsSearchEntry(tab: .general, title: "Open notch on hover", keywords: ["hover to open", "auto open"], highlightID: SettingsTab.general.highlightID(for: "Open notch on hover")),
-            SettingsSearchEntry(tab: .general, title: "External display style", keywords: ["dynamic island", "pill", "external display", "non-notch", "floating", "capsule"], highlightID: SettingsTab.general.highlightID(for: "External display style")),
-            SettingsSearchEntry(tab: .general, title: "Hide until hovered", keywords: ["hide", "hover", "external", "non-notch", "auto hide", "slide"], highlightID: SettingsTab.general.highlightID(for: "Hide until hovered")),
-            SettingsSearchEntry(tab: .general, title: "Notch display height", keywords: ["display height", "menu bar size"], highlightID: SettingsTab.general.highlightID(for: "Notch display height")),
-
-            // Live Activities
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Screen Recording Detection", keywords: ["screen recording", "indicator", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Recording Indicator", keywords: ["recording indicator", "red dot", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Recording Controls", keywords: ["screen recording", "stop button", "indicator", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Controls")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Recording Hover Style", keywords: ["screen recording", "hover", "inline", "stop", "录屏"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Hover Style")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus Detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Camera Detection", keywords: ["camera", "privacy indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Camera Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Microphone Detection", keywords: ["microphone", "privacy"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Microphone Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable music live activity", keywords: ["music", "now playing"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable music live activity")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable reminder live activity")),
-
-            // Battery (Charge)
-            SettingsSearchEntry(tab: .battery, title: "Show battery indicator", keywords: ["battery hud", "charge"], highlightID: SettingsTab.battery.highlightID(for: "Show battery indicator")),
-            SettingsSearchEntry(tab: .battery, title: "Show battery percentage", keywords: ["battery percent"], highlightID: SettingsTab.battery.highlightID(for: "Show battery percentage")),
-            SettingsSearchEntry(tab: .battery, title: "Show power status notifications", keywords: ["notifications", "power"], highlightID: SettingsTab.battery.highlightID(for: "Show power status notifications")),
-            SettingsSearchEntry(tab: .battery, title: "Show power status icons", keywords: ["power icons", "charging icon"], highlightID: SettingsTab.battery.highlightID(for: "Show power status icons")),
-            SettingsSearchEntry(tab: .battery, title: "Play low battery alert sound", keywords: ["low battery", "alert", "sound"], highlightID: SettingsTab.battery.highlightID(for: "Play low battery alert sound")),
-            SettingsSearchEntry(tab: .battery, title: "Charging HUD", keywords: ["battery", "charging", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Charging HUD")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery HUD", keywords: ["battery", "low", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Low battery HUD")),
-            SettingsSearchEntry(tab: .battery, title: "Fully charged HUD", keywords: ["battery", "full", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Fully charged HUD")),
-            SettingsSearchEntry(tab: .battery, title: "Charging duration", keywords: ["charging", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Charging duration")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery duration", keywords: ["low battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Low battery duration")),
-            SettingsSearchEntry(tab: .battery, title: "Full battery duration", keywords: ["full battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Full battery duration")),
-            SettingsSearchEntry(tab: .battery, title: "Test charging HUD", keywords: ["battery", "test", "charging", "preview"], highlightID: nil),
-            SettingsSearchEntry(tab: .battery, title: "Test low battery HUD", keywords: ["battery", "test", "low", "preview"], highlightID: nil),
-            SettingsSearchEntry(tab: .battery, title: "Test full battery HUD", keywords: ["battery", "test", "full", "preview"], highlightID: nil),
-            SettingsSearchEntry(tab: .devices, title: "Show AirPods listening mode changes", keywords: ["airpods", "listening", "mode", "changes"], highlightID: SettingsTab.devices.highlightID(for: "Show AirPods listening mode changes")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Low battery style")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery threshold", keywords: ["battery", "threshold", "percent"], highlightID: SettingsTab.battery.highlightID(for: "Low battery threshold")),
-            SettingsSearchEntry(tab: .battery, title: "Full battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Full battery style")),
-            SettingsSearchEntry(tab: .battery, title: "Full charge threshold", keywords: ["battery", "threshold", "full"], highlightID: SettingsTab.battery.highlightID(for: "Full charge threshold")),
-
-            // HUDs
-            SettingsSearchEntry(tab: .devices, title: "Show Bluetooth device connections", keywords: ["bluetooth", "hud"], highlightID: SettingsTab.devices.highlightID(for: "Show Bluetooth device connections")),
-            SettingsSearchEntry(tab: .devices, title: "Use circular battery indicator", keywords: ["battery", "circular"], highlightID: SettingsTab.devices.highlightID(for: "Use circular battery indicator")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Play feedback when volume is changed", keywords: ["play", "feedback", "volume", "changed"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Play feedback when volume is changed")),
-            SettingsSearchEntry(tab: .devices, title: "Show battery percentage text in HUD", keywords: ["battery text"], highlightID: SettingsTab.devices.highlightID(for: "Show battery percentage text in HUD")),
-            SettingsSearchEntry(tab: .devices, title: "Scroll device name in HUD", keywords: ["marquee", "device name"], highlightID: SettingsTab.devices.highlightID(for: "Scroll device name in HUD")),
-            SettingsSearchEntry(tab: .devices, title: "Use 3D Bluetooth HUD icon", keywords: ["bluetooth", "3d", "animation", "mov"], highlightID: SettingsTab.devices.highlightID(for: "Use 3D Bluetooth HUD icon")),
-            SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
-            SettingsSearchEntry(tab: .devices, title: "Show app volume icon in the notch", keywords: ["per app volume", "icon", "notch", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Show app volume icon in the notch")),
-            SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
-            SettingsSearchEntry(tab: .devices, title: "Color-coded battery display", keywords: ["color", "battery"], highlightID: SettingsTab.devices.highlightID(for: "Color-coded battery display")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Color-coded volume display", keywords: ["volume", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Color-coded volume display")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Smooth color transitions", keywords: ["gradient", "smooth"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Smooth color transitions")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Show percentages beside progress bars", keywords: ["percentages", "progress"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Show percentages beside progress bars")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "HUD style", keywords: ["inline", "compact"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "HUD style")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Progressbar style", keywords: ["progress", "style"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Progressbar style")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Enable glowing effect", keywords: ["glow", "indicator"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable glowing effect")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Use accent color", keywords: ["accent", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Use accent color")),
-
-            // Custom OSD
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Enable Custom OSD", keywords: ["osd", "on-screen display", "custom osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable Custom OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Volume OSD", keywords: ["volume", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness OSD", keywords: ["brightness", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Keyboard Backlight OSD", keywords: ["keyboard", "backlight", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Keyboard Backlight OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Material", keywords: ["material", "frosted", "liquid", "glass", "solid", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Material")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Icon & Progress Color", keywords: ["color", "icon", "white", "black", "gray", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Icon & Progress Color")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Volume step", keywords: ["volume", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume step")),
-            SettingsSearchEntry(tab: .media, title: "Show media controls in Dynamic Island", keywords: ["media", "controls", "dynamic", "island"], highlightID: SettingsTab.media.highlightID(for: "Show media controls in Dynamic Island")),
-            SettingsSearchEntry(tab: .media, title: "Always show volume control", keywords: ["volume", "control"], highlightID: SettingsTab.media.highlightID(for: "Always show volume control")),
-            SettingsSearchEntry(tab: .media, title: "Show song title and artist on non-notch displays", keywords: ["song", "title", "artist", "notch", "displays"], highlightID: SettingsTab.media.highlightID(for: "Show song title and artist in closed notch")),
-            SettingsSearchEntry(tab: .media, title: "Enable real-time waveform", keywords: ["real", "time", "waveform"], highlightID: SettingsTab.media.highlightID(for: "Enable real-time waveform")),
-            SettingsSearchEntry(tab: .media, title: "Show merged AirPlay and output devices", keywords: ["merged", "airplay", "output", "devices"], highlightID: SettingsTab.media.highlightID(for: "Show merged AirPlay and output devices")),
-            SettingsSearchEntry(tab: .media, title: "Enable media panel blur", keywords: ["media", "panel", "blur"], highlightID: SettingsTab.media.highlightID(for: "Enable media panel blur")),
-            SettingsSearchEntry(tab: .media, title: "Fullscreen artwork on right-click", keywords: ["fullscreen", "artwork", "right", "click"], highlightID: SettingsTab.media.highlightID(for: "Fullscreen artwork on right-click")),
-            SettingsSearchEntry(tab: .media, title: "Use album art layout over fullscreen canvas", keywords: ["album", "layout", "fullscreen", "canvas"], highlightID: SettingsTab.media.highlightID(for: "Use album art layout over fullscreen canvas")),
-            SettingsSearchEntry(tab: .media, title: "Keep album art visible during fullscreen artwork", keywords: ["album", "visible", "fullscreen", "artwork"], highlightID: SettingsTab.media.highlightID(for: "Keep album art visible during fullscreen artwork")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Volume fine step", keywords: ["volume", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume fine step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness step", keywords: ["brightness", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness fine step", keywords: ["brightness", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness fine step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC app integration", keywords: ["ddc", "third party", "external", "display", "betterdisplay", "lunar"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC app integration")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC provider", keywords: ["provider", "betterdisplay", "lunar", "integration", "refresh detection"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC provider")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Enable external volume control listener", keywords: ["external volume", "ddc volume", "betterdisplay volume", "lunar volume", "disable native volume"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable external volume control listener")),
-
-            SettingsSearchEntry(tab: .calendar, title: "Enable third-party calendar app launch", keywords: ["third", "party", "calendar", "launch"], highlightID: SettingsTab.calendar.highlightID(for: "Enable third-party calendar app launch")),
-            SettingsSearchEntry(tab: .calendar, title: "Calendar App", keywords: ["calendar"], highlightID: SettingsTab.calendar.highlightID(for: "Calendar App")),
-            SettingsSearchEntry(tab: .calendar, title: "Fantastical Default View", keywords: ["fantastical", "default", "view"], highlightID: SettingsTab.calendar.highlightID(for: "Fantastical Default View")),
-            // Media
-            SettingsSearchEntry(tab: .media, title: "Music Source", keywords: ["media source", "controller"], highlightID: SettingsTab.media.highlightID(for: "Music Source")),
-            SettingsSearchEntry(tab: .media, title: "Skip buttons", keywords: ["skip", "controls", "±10"], highlightID: SettingsTab.media.highlightID(for: "Skip buttons")),
-            SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
-            SettingsSearchEntry(tab: .media, title: "Show lyrics", keywords: ["lyrics", "song text", "side panel", "calendar", "inline"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
-            SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Lyric highlight")),
-            SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing", "逐字", "歌词"], highlightID: SettingsTab.media.highlightID(for: "Word-by-word timing")),
-            SettingsSearchEntry(tab: .media, title: "Lyrics cache", keywords: ["lyrics", "cache", "disk", "storage", "offline", "clear", "歌词", "缓存"], highlightID: SettingsTab.media.highlightID(for: "Lyrics cache")),
-            SettingsSearchEntry(tab: .media, title: "Keep lyrics under the closed notch", keywords: ["lyrics", "pin", "pinned", "closed notch", "always show"], highlightID: SettingsTab.media.highlightID(for: "Keep lyrics under the closed notch")),
-            SettingsSearchEntry(tab: .media, title: "Pinned lyric context", keywords: ["pinned lyrics", "lyric context", "lyrics lines", "closed notch", "lyrics height"], highlightID: SettingsTab.media.highlightID(for: "Pinned lyric context")),
-            SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
-            SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
-            SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
-            SettingsSearchEntry(tab: .media, title: "Auto-hide inactive notch media player", keywords: ["auto hide", "inactive", "placeholder", "notch media"], highlightID: SettingsTab.media.highlightID(for: "Auto-hide inactive notch media player")),
-            SettingsSearchEntry(tab: .media, title: "Show Change Media Output control", keywords: ["airplay", "route picker", "media output"], highlightID: SettingsTab.media.highlightID(for: "Show Change Media Output control")),
-            SettingsSearchEntry(tab: .media, title: "Enable album art parallax", keywords: ["parallax", "lock screen", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax")),
-            SettingsSearchEntry(tab: .media, title: "Enable album art parallax effect", keywords: ["parallax", "parallax effect", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax effect")),
-
-            // Calendar
-            SettingsSearchEntry(tab: .calendar, title: "Show calendar", keywords: ["calendar", "events"], highlightID: SettingsTab.calendar.highlightID(for: "Show calendar")),
-            SettingsSearchEntry(tab: .calendar, title: "Show beside music player", keywords: ["calendar", "music", "hide", "home", "日历", "播放器"], highlightID: SettingsTab.calendar.highlightID(for: "Show beside music player")),
-            SettingsSearchEntry(tab: .calendar, title: "Show date picker", keywords: ["calendar", "minimal", "month", "week", "日期选择", "月", "周"], highlightID: SettingsTab.calendar.highlightID(for: "Show date picker")),
-            SettingsSearchEntry(tab: .calendar, title: "Calendar view", keywords: ["calendar", "view", "3-day", "week", "month", "日历", "视图", "三天", "周视图", "月视图"], highlightID: SettingsTab.calendar.highlightID(for: "Calendar view")),
-            SettingsSearchEntry(tab: .calendar, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.calendar.highlightID(for: "Enable reminder live activity")),
-            SettingsSearchEntry(tab: .calendar, title: "Countdown style", keywords: ["reminder countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Countdown style")),
-            SettingsSearchEntry(tab: .calendar, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.calendar.highlightID(for: "Show lock screen reminder")),
-            SettingsSearchEntry(tab: .appearance, title: "Lock screen material", keywords: ["lock", "screen", "material"], highlightID: SettingsTab.appearance.highlightID(for: "Lock screen material")),
-            SettingsSearchEntry(tab: .appearance, title: "Lock screen glass mode", keywords: ["lock", "screen", "glass", "mode"], highlightID: SettingsTab.appearance.highlightID(for: "Lock screen glass mode")),
-            SettingsSearchEntry(tab: .appearance, title: "Music panel variant", keywords: ["music", "panel", "variant"], highlightID: SettingsTab.appearance.highlightID(for: "Music panel variant (appearance)")),
-            SettingsSearchEntry(tab: .appearance, title: "Timer widget variant", keywords: ["timer", "widget", "variant"], highlightID: SettingsTab.appearance.highlightID(for: "Timer widget variant (appearance)")),
-            SettingsSearchEntry(tab: .appearance, title: "Mirror Camera", keywords: ["mirror", "camera"], highlightID: SettingsTab.appearance.highlightID(for: "Mirror Camera")),
-            SettingsSearchEntry(tab: .appearance, title: "Customize physical notch width", keywords: ["customize", "physical", "notch", "width"], highlightID: SettingsTab.appearance.highlightID(for: "Customize physical notch width")),
-            SettingsSearchEntry(tab: .appearance, title: "Closed notch / pill width", keywords: ["closed", "notch", "pill", "width"], highlightID: SettingsTab.appearance.highlightID(for: "Closed notch / pill width")),
-            SettingsSearchEntry(tab: .calendar, title: "Show next calendar event", keywords: ["calendar widget", "lock screen", "next event"], highlightID: SettingsTab.calendar.highlightID(for: "Show next calendar event")),
-            SettingsSearchEntry(tab: .calendar, title: "Show events within the next", keywords: ["calendar widget", "lookahead"], highlightID: SettingsTab.calendar.highlightID(for: "Show events within the next")),
-            SettingsSearchEntry(tab: .calendar, title: "Show events from all calendars", keywords: ["calendar widget", "selection"], highlightID: SettingsTab.calendar.highlightID(for: "Show events from all calendars")),
-            SettingsSearchEntry(tab: .calendar, title: "Show countdown", keywords: ["calendar widget", "countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Show countdown")),
-            SettingsSearchEntry(tab: .calendar, title: "Show event for entire duration", keywords: ["calendar widget", "duration"], highlightID: SettingsTab.calendar.highlightID(for: "Show event for entire duration")),
-            SettingsSearchEntry(tab: .calendar, title: "Hide active event and show next upcoming event", keywords: ["calendar widget", "after start"], highlightID: SettingsTab.calendar.highlightID(for: "Hide active event and show next upcoming event")),
-            SettingsSearchEntry(tab: .calendar, title: "Show time remaining", keywords: ["calendar widget", "remaining"], highlightID: SettingsTab.calendar.highlightID(for: "Show time remaining")),
-            SettingsSearchEntry(tab: .calendar, title: "Show start time after event begins", keywords: ["calendar widget", "start time"], highlightID: SettingsTab.calendar.highlightID(for: "Show start time after event begins")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Glass mode", keywords: ["glass", "mode"], highlightID: SettingsTab.lockScreen.highlightID(for: "Glass mode")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show merged AirPlay and output devices", keywords: ["merged", "airplay", "output", "devices"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show merged AirPlay and output devices")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use enhanced liquid border", keywords: ["enhanced", "liquid", "border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use enhanced liquid border")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Music panel variant", keywords: ["music", "panel", "variant"], highlightID: SettingsTab.lockScreen.highlightID(for: "Music panel variant")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Fullscreen artwork on right-click", keywords: ["fullscreen", "artwork", "right", "click"], highlightID: SettingsTab.lockScreen.highlightID(for: "Fullscreen artwork on right-click")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use album art layout over fullscreen canvas", keywords: ["album", "layout", "fullscreen", "canvas"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use album art layout over fullscreen canvas")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Keep album art visible during fullscreen artwork", keywords: ["album", "visible", "fullscreen", "artwork"], highlightID: SettingsTab.lockScreen.highlightID(for: "Keep album art visible during fullscreen artwork")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show sunrise time", keywords: ["sunrise", "time"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show sunrise time")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show focus widget", keywords: ["focus", "widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show focus widget")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show next calendar event", keywords: ["next", "calendar", "event"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show next calendar event")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show events within the next", keywords: ["events", "next"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show events within the next")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show events from all calendars", keywords: ["events", "calendars"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show events from all calendars")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show countdown", keywords: ["countdown"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show countdown")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show event for entire duration", keywords: ["event", "entire", "duration"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show event for entire duration")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Hide active event and show next upcoming event", keywords: ["active", "event", "next", "upcoming"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide active event and show next upcoming event")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show time remaining", keywords: ["time", "remaining"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show time remaining")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show start time after event begins", keywords: ["start", "time", "event", "begins"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show start time after event begins")),
-            SettingsSearchEntry(tab: .calendar, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.calendar.highlightID(for: "Chip color")),
-            SettingsSearchEntry(tab: .calendar, title: "Hide all-day events", keywords: ["calendar", "all-day"], highlightID: SettingsTab.calendar.highlightID(for: "Hide all-day events")),
-            SettingsSearchEntry(tab: .calendar, title: "Hide completed reminders", keywords: ["reminder", "completed"], highlightID: SettingsTab.calendar.highlightID(for: "Hide completed reminders")),
-            SettingsSearchEntry(tab: .calendar, title: "Show full event titles", keywords: ["calendar", "titles"], highlightID: SettingsTab.calendar.highlightID(for: "Show full event titles")),
-            SettingsSearchEntry(tab: .calendar, title: "Auto-scroll to next event", keywords: ["calendar", "scroll"], highlightID: SettingsTab.calendar.highlightID(for: "Auto-scroll to next event")),
-
-            // Shelf
-            SettingsSearchEntry(tab: .shelf, title: "Enable shelf", keywords: ["shelf", "dock"], highlightID: SettingsTab.shelf.highlightID(for: "Enable shelf")),
-            SettingsSearchEntry(tab: .shelf, title: "Open shelf tab by default if items added", keywords: ["auto open", "shelf tab"], highlightID: SettingsTab.shelf.highlightID(for: "Open shelf tab by default if items added")),
-            SettingsSearchEntry(tab: .shelf, title: "Expanded drag detection area", keywords: ["shelf", "drag"], highlightID: SettingsTab.shelf.highlightID(for: "Expanded drag detection area")),
-            SettingsSearchEntry(tab: .shelf, title: "Copy items on drag", keywords: ["shelf", "drag", "copy"], highlightID: SettingsTab.shelf.highlightID(for: "Copy items on drag")),
-            SettingsSearchEntry(tab: .shelf, title: "Allow moving files when dragging out", keywords: ["shelf", "drag", "move", "files", "拖出", "移动"], highlightID: SettingsTab.shelf.highlightID(for: "Allow moving files when dragging out")),
-            SettingsSearchEntry(tab: .shelf, title: "Enable File Conversion", keywords: ["shelf", "convert", "format", "image", "video", "audio", "转换", "格式"], highlightID: SettingsTab.shelf.highlightID(for: "Enable File Conversion")),
-            SettingsSearchEntry(tab: .shelf, title: "Replace the Original Item", keywords: ["shelf", "convert", "replace", "original", "替换", "原文件"], highlightID: SettingsTab.shelf.highlightID(for: "Replace the Original Item")),
-            SettingsSearchEntry(tab: .shelf, title: "Remove from shelf after dragging", keywords: ["shelf", "drag", "remove"], highlightID: SettingsTab.shelf.highlightID(for: "Remove from shelf after dragging")),
-            SettingsSearchEntry(tab: .shelf, title: "Quick Share Service", keywords: ["shelf", "share", "airdrop", "localsend"], highlightID: SettingsTab.shelf.highlightID(for: "Quick Share Service")),
-            SettingsSearchEntry(tab: .shelf, title: "LocalSend Device Picker Style", keywords: ["localsend", "glass", "picker", "material"], highlightID: SettingsTab.shelf.highlightID(for: "Device Picker Style")),
-
-            // Appearance
-            SettingsSearchEntry(tab: .appearance, title: "Main screen style", keywords: ["dynamic island", "pill", "non-notch", "display style", "notch style"], highlightID: SettingsTab.appearance.highlightID(for: "Main screen style")),
-            SettingsSearchEntry(tab: .appearance, title: "Settings icon in notch", keywords: ["settings button", "toolbar"], highlightID: SettingsTab.appearance.highlightID(for: "Settings icon in notch")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable window shadow", keywords: ["shadow", "appearance"], highlightID: SettingsTab.appearance.highlightID(for: "Enable window shadow")),
-            SettingsSearchEntry(tab: .appearance, title: "Corner radius scaling", keywords: ["corner radius", "shape"], highlightID: SettingsTab.appearance.highlightID(for: "Corner radius scaling")),
-            SettingsSearchEntry(tab: .appearance, title: "Tab bar position", keywords: ["tabs", "tab bar", "rail", "left", "leading", "sidebar", "标签栏", "左侧"], highlightID: SettingsTab.appearance.highlightID(for: "Tab bar position")),
-            SettingsSearchEntry(tab: .appearance, title: "Switch tabs on hover", keywords: ["tabs", "hover", "switch", "悬停", "切换"], highlightID: SettingsTab.appearance.highlightID(for: "Switch tabs on hover")),
-            SettingsSearchEntry(tab: .appearance, title: "Use simpler close animation", keywords: ["close animation", "notch"], highlightID: SettingsTab.appearance.highlightID(for: "Use simpler close animation")),
-            SettingsSearchEntry(tab: .appearance, title: "Notch Width", keywords: ["expanded notch", "width", "resize"], highlightID: SettingsTab.appearance.highlightID(for: "Expanded notch width")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable colored spectrograms", keywords: ["spectrogram", "audio"], highlightID: SettingsTab.appearance.highlightID(for: "Enable colored spectrograms")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable blur effect behind album art", keywords: ["blur", "album art"], highlightID: SettingsTab.appearance.highlightID(for: "Enable blur effect behind album art")),
-            SettingsSearchEntry(tab: .appearance, title: "Slider color", keywords: ["slider", "accent"], highlightID: SettingsTab.appearance.highlightID(for: "Slider color")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable Dynamic mirror", keywords: ["mirror", "reflection"], highlightID: SettingsTab.appearance.highlightID(for: "Enable Dynamic mirror")),
-            SettingsSearchEntry(tab: .appearance, title: "Mirror shape", keywords: ["mirror shape", "circle", "rectangle"], highlightID: SettingsTab.appearance.highlightID(for: "Mirror shape")),
-            SettingsSearchEntry(tab: .appearance, title: "Idle Animation", keywords: ["face animation", "idle", "cool face"], highlightID: SettingsTab.appearance.highlightID(for: "Idle Animation")),
-            SettingsSearchEntry(tab: .appearance, title: "App icon", keywords: ["app icon", "custom icon"], highlightID: SettingsTab.appearance.highlightID(for: "App icon")),
-            SettingsSearchEntry(tab: .timer, title: "Timer controls appear as", keywords: ["timer", "controls", "appear"], highlightID: SettingsTab.timer.highlightID(for: "Timer controls appear as")),
-            SettingsSearchEntry(tab: .timer, title: "Custom timer style", keywords: ["custom", "timer", "style"], highlightID: SettingsTab.timer.highlightID(for: "Custom timer style")),
-            SettingsSearchEntry(tab: .timer, title: "Show preset list in timer tab", keywords: ["preset", "list", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Show preset list in timer tab")),
-
-            // Lock Screen
-            SettingsSearchEntry(tab: .lockScreen, title: "Preview lock screen widgets", keywords: ["preview", "lock screen", "widgets"], highlightID: SettingsTab.lockScreen.highlightID(for: "Preview lock screen widgets")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Enable lock screen live activity", keywords: ["lock screen", "live activity"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable lock screen live activity")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Play lock/unlock sounds", keywords: ["chime", "sound"], highlightID: SettingsTab.lockScreen.highlightID(for: "Play lock/unlock sounds")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Live activity icon", keywords: ["lock", "fingerprint", "touch id", "unlock", "biometric", "icon style"], highlightID: SettingsTab.lockScreen.highlightID(for: "Live activity icon")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Siri detection speed", keywords: ["siri", "detection speed", "widgets", "hide"], highlightID: SettingsTab.lockScreen.highlightID(for: "Siri detection speed")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Material", keywords: ["glass", "frosted", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Material")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen media panel", keywords: ["media panel", "lock screen media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen media panel")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show media app icon", keywords: ["app icon", "media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show media app icon")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Always show volume control", keywords: ["volume", "slider", "lock screen", "media output", "accessibility"], highlightID: SettingsTab.lockScreen.highlightID(for: "Always show volume control")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Widget appearance", keywords: ["appearance", "theme", "dark", "light", "contrast", "wallpaper"], highlightID: SettingsTab.lockScreen.highlightID(for: "Widget appearance")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer glass material")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer liquid mode")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer widget variant")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen weather", keywords: ["weather widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen weather")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Layout", keywords: ["inline", "circular", "weather layout"], highlightID: SettingsTab.lockScreen.highlightID(for: "Layout")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Weather data provider", keywords: ["wttr", "open meteo"], highlightID: SettingsTab.lockScreen.highlightID(for: "Weather data provider")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Temperature unit", keywords: ["celsius", "fahrenheit"], highlightID: SettingsTab.lockScreen.highlightID(for: "Temperature unit")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Hide widgets during screen saver", keywords: ["screensaver", "screen saver", "immersive", "屏保", "屏幕保护"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide widgets during screen saver")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Open player with large album art", keywords: ["expanded", "large album art", "artwork", "播放器", "大封面"], highlightID: SettingsTab.lockScreen.highlightID(for: "Open player with large album art")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use a custom location", keywords: ["city", "location", "weather", "自定义", "城市", "天气"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use a custom location")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show location label", keywords: ["location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show location label")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show charging status", keywords: ["charging", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging status")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show charging percentage", keywords: ["charging percentage"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging percentage")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show battery indicator", keywords: ["battery gauge", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show battery indicator")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use MacBook icon when on battery", keywords: ["laptop icon", "battery"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use MacBook icon when on battery")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show Bluetooth battery", keywords: ["bluetooth", "gauge"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show Bluetooth battery")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show AQI widget", keywords: ["air quality", "aqi"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show AQI widget")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Air quality scale", keywords: ["aqi", "scale"], highlightID: SettingsTab.lockScreen.highlightID(for: "Air quality scale")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use colored gauges", keywords: ["gauge tint", "monochrome"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use colored gauges")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen reminder")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.lockScreen.highlightID(for: "Chip color")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Reminder alignment", keywords: ["reminder", "alignment", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder alignment")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Reminder vertical offset", keywords: ["reminder", "offset", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder vertical offset")),
-
-            // Extensions
-            SettingsSearchEntry(tab: .extensions, title: "Enable third-party extensions", keywords: ["extensions", "authorization", "third party"], highlightID: SettingsTab.extensions.highlightID(for: "Enable third-party extensions")),
-            SettingsSearchEntry(tab: .extensions, title: "Allow extension live activities", keywords: ["extensions", "live activities", "permissions"], highlightID: SettingsTab.extensions.highlightID(for: "Allow extension live activities")),
-            SettingsSearchEntry(tab: .extensions, title: "Allow extension lock screen widgets", keywords: ["extensions", "lock screen", "widgets"], highlightID: SettingsTab.extensions.highlightID(for: "Allow extension lock screen widgets")),
-            SettingsSearchEntry(tab: .extensions, title: "Enable extension diagnostics logging", keywords: ["extensions", "diagnostics", "logging"], highlightID: SettingsTab.extensions.highlightID(for: "Enable extension diagnostics logging")),
-            SettingsSearchEntry(tab: .extensions, title: "Manage app permissions", keywords: ["extensions", "permissions", "apps"], highlightID: SettingsTab.extensions.highlightID(for: "App permissions list")),
-
-            // Shortcuts
-            SettingsSearchEntry(tab: .shortcuts, title: "Enable global keyboard shortcuts", keywords: ["keyboard", "shortcut"], highlightID: SettingsTab.shortcuts.highlightID(for: "Enable global keyboard shortcuts")),
-
-            // Timer
-            SettingsSearchEntry(tab: .timer, title: "Enable timer feature", keywords: ["timer", "enable"], highlightID: SettingsTab.timer.highlightID(for: "Enable timer feature")),
-            SettingsSearchEntry(tab: .timer, title: "Mirror macOS Clock timers", keywords: ["system timer", "clock app"], highlightID: SettingsTab.timer.highlightID(for: "Mirror macOS Clock timers")),
-            SettingsSearchEntry(tab: .timer, title: "Show lock screen timer widget", keywords: ["lock screen", "timer widget"], highlightID: SettingsTab.timer.highlightID(for: "Show lock screen timer widget")),
-            SettingsSearchEntry(tab: .timer, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.timer.highlightID(for: "Timer surface")),
-            SettingsSearchEntry(tab: .timer, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.timer.highlightID(for: "Timer glass material")),
-            SettingsSearchEntry(tab: .timer, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Timer liquid mode")),
-            SettingsSearchEntry(tab: .timer, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.timer.highlightID(for: "Timer widget variant")),
-            SettingsSearchEntry(tab: .timer, title: "Timer tint", keywords: ["timer colour", "preset"], highlightID: SettingsTab.timer.highlightID(for: "Timer tint")),
-            SettingsSearchEntry(tab: .timer, title: "Solid colour", keywords: ["timer colour", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Solid colour")),
-            SettingsSearchEntry(tab: .timer, title: "Progress style", keywords: ["progress", "bar", "ring"], highlightID: SettingsTab.timer.highlightID(for: "Progress style")),
-            SettingsSearchEntry(tab: .timer, title: "Ring duration", keywords: ["timer", "alert", "ring", "duration", "sound", "计时", "响铃", "时长"], highlightID: SettingsTab.timer.highlightID(for: "Timer alerts")),
-            SettingsSearchEntry(tab: .timer, title: "Remind again after", keywords: ["timer", "alert", "repeat", "interval", "remind", "计时", "重复", "提醒间隔"], highlightID: SettingsTab.timer.highlightID(for: "Timer alerts")),
-            SettingsSearchEntry(tab: .timer, title: "Accent colour", keywords: ["accent", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Accent colour")),
-            SettingsSearchEntry(tab: .timer, title: "Show pause/stop controls in the notch", keywords: ["timer", "pause", "stop", "controls", "inline"], highlightID: SettingsTab.timer.highlightID(for: "Show pause/stop controls in the notch")),
-
-
-            // Screen Assistant
-            SettingsSearchEntry(tab: .screenAssistant, title: "Enable Screen Assistant", keywords: ["screen assistant", "ai"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Enable Screen Assistant")),
-            SettingsSearchEntry(tab: .screenAssistant, title: "Display Mode", keywords: ["screen assistant", "mode"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Display Mode")),
-
-            // Downloads
-            SettingsSearchEntry(tab: .downloads, title: "Enable download detection", keywords: ["download", "detection", "browser"], highlightID: SettingsTab.downloads.highlightID(for: "Enable download detection")),
-            SettingsSearchEntry(tab: .downloads, title: "Download indicator style", keywords: ["download", "indicator", "style"], highlightID: SettingsTab.downloads.highlightID(for: "Download indicator style")),
-
-            // Notes
-            SettingsSearchEntry(tab: .notes, title: "Sync with Apple Notes", keywords: ["notes", "sync", "apple"], highlightID: SettingsTab.notes.highlightID(for: "Sync with Apple Notes")),
-            SettingsSearchEntry(tab: .notes, title: "Sync Now", keywords: ["notes", "sync"], highlightID: SettingsTab.notes.highlightID(for: "Sync Now")),
-
-            // iMac：收起态的翅膀（页面是 iMac 自己的，标题直接是中文）
-            SettingsSearchEntry(tab: .appearance, title: "左侧常驻图标", keywords: ["wing", "resident", "icon", "closed", "常驻", "图标", "翅膀", "收起", "网速", "电量", "时钟"], highlightID: SettingsTab.appearance.highlightID(for: "左侧常驻图标")),
-            SettingsSearchEntry(tab: .appearance, title: "右侧常驻图标", keywords: ["wing", "resident", "icon", "closed", "常驻", "图标", "翅膀", "收起", "网速", "电量", "天气"], highlightID: SettingsTab.appearance.highlightID(for: "右侧常驻图标")),
-            SettingsSearchEntry(tab: .appearance, title: "播放时显示当前歌词", keywords: ["lyrics", "wing", "closed", "歌词", "翅膀", "收起"], highlightID: SettingsTab.appearance.highlightID(for: "播放时显示当前歌词")),
-
-            // iMac：提醒与通知（页面是 iMac 自己的，标题直接是中文）
-            SettingsSearchEntry(tab: .reminders, title: "在灵动岛上显示通知", keywords: ["notification", "通知", "提醒", "岛"], highlightID: SettingsTab.reminders.highlightID(for: "在灵动岛上显示通知")),
-            SettingsSearchEntry(tab: .reminders, title: "呈现方式", keywords: ["notification", "capsule", "card", "通知", "胶囊", "卡片"], highlightID: SettingsTab.reminders.highlightID(for: "呈现方式")),
-            SettingsSearchEntry(tab: .reminders, title: "提示音", keywords: ["sound", "volume", "提示音", "音量", "声音"], highlightID: SettingsTab.reminders.highlightID(for: "提示音")),
-            SettingsSearchEntry(tab: .reminders, title: "免打扰", keywords: ["dnd", "do not disturb", "免打扰", "静音", "勿扰"], highlightID: SettingsTab.reminders.highlightID(for: "现在开启")),
-            SettingsSearchEntry(tab: .reminders, title: "每日定时", keywords: ["schedule", "dnd", "定时", "免打扰"], highlightID: SettingsTab.reminders.highlightID(for: "每日定时")),
-            SettingsSearchEntry(tab: .reminders, title: "喝水提醒", keywords: ["water", "drink", "care", "喝水", "关怀", "提醒"], highlightID: SettingsTab.reminders.highlightID(for: "喝水提醒")),
-            SettingsSearchEntry(tab: .reminders, title: "久坐提醒", keywords: ["sedentary", "sit", "stand", "久坐", "活动", "关怀"], highlightID: SettingsTab.reminders.highlightID(for: "久坐提醒")),
-            SettingsSearchEntry(tab: .reminders, title: "入睡提醒", keywords: ["sleep", "bed", "night", "入睡", "睡觉", "睡眠"], highlightID: SettingsTab.reminders.highlightID(for: "入睡提醒")),
-            SettingsSearchEntry(tab: .reminders, title: "下班提醒", keywords: ["off work", "leave", "下班", "下班倒计时"], highlightID: SettingsTab.reminders.highlightID(for: "下班提醒")),
-        ]
-    }
-
-    private func isTabVisible(_ tab: SettingsTab) -> Bool {
-        switch tab {
-        case .timer, .screenAssistant, .shelf, .notes:
-            return !enableMinimalisticUI
-        default:
-            return true
-        }
-    }
-
-    @ViewBuilder
-    private func detailView(for tab: SettingsTab) -> some View {
-        switch tab {
-        case .imac:
-            // iMac 工作台：自有模块总开关与专属设置（iMac 层代码，非 Atoll 原生）
-            iMacSettingsHubView()
-        case .general:
-            SettingsForm(tab: .general) {
-                AtollGeneralSettings(embedded: embedded)
-            }
-        case .liveActivities:
-            SettingsForm(tab: .liveActivities) {
-                LiveActivitiesSettings()
-            }
-        case .appearance:
-            SettingsForm(tab: .appearance) {
-                Appearance()
-            }
-        case .lockScreen:
-            SettingsForm(tab: .lockScreen) {
-                LockScreenSettings()
-            }
-        case .media:
-            SettingsForm(tab: .media) {
-                Media()
-            }
-        case .devices:
-            SettingsForm(tab: .devices) {
-                DevicesSettingsView()
-            }
-        case .extensions:
-            SettingsForm(tab: .extensions) {
-                ExtensionsSettingsView()
-            }
-        case .timer:
-            SettingsForm(tab: .timer) {
-                TimerSettings()
-            }
-        case .calendar:
-            SettingsForm(tab: .calendar) {
-                CalendarSettings()
-            }
-        case .hudAndOSD:
-            SettingsForm(tab: .hudAndOSD) {
-                HUDAndOSDSettingsView()
-            }
-        case .battery:
-            SettingsForm(tab: .battery) {
-                Charge()
-            }
-        case .screenAssistant:
-            SettingsForm(tab: .screenAssistant) {
-                ScreenAssistantSettings()
-            }
-        case .downloads:
-            SettingsForm(tab: .downloads) {
-                Downloads()
-            }
-        case .shelf:
-            SettingsForm(tab: .shelf) {
-                Shelf()
-            }
-        case .shortcuts:
-            SettingsForm(tab: .shortcuts) {
-                Shortcuts()
-            }
-        case .notes:
-            SettingsForm(tab: .notes) {
-                NotesSettingsView()
-            }
-        case .reminders:
-            SettingsForm(tab: .reminders) {
-                IslandRemindersSettingsView()
-            }
-        case .about:
-            if let controller = updaterController {
-                SettingsForm(tab: .about) {
-                    About(updaterController: controller)
-                }
-            } else {
-                SettingsForm(tab: .about) {
-                    About(updaterController: SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil))
-                }
-            }
-        }
-    }
-}
-
 struct AtollGeneralSettings: View {
     /// iMac 嵌入模式：登录自启与退出由大 App 统一提供
     var embedded = false
+    /// iMac：`NotchBehaviour()` / `gestureControls()` 两节搬到了别的外壳页里显示，
+    /// 它们的行高亮标识要跟所在页的页签一致，所以这里能指定
+    var highlightTab = SettingsTab.general
     @State private var screens: [String] = NSScreen.screens.compactMap { $0.localizedName }
     @EnvironmentObject var vm: DynamicIslandViewModel
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
@@ -1274,7 +626,7 @@ struct AtollGeneralSettings: View {
     @Default(.keepAwakeAlsoDisplay) var keepAwakeAlsoDisplay
 
     private func highlightID(_ title: String) -> String {
-        SettingsTab.general.highlightID(for: title)
+        highlightTab.highlightID(for: title)
     }
 
     /// 防休眠开关反馈：灵动岛弹出咖啡杯 HUD（已开启/已关闭）
@@ -1465,10 +817,8 @@ struct AtollGeneralSettings: View {
             } header: {
                 Text("Notch Height")
             }
-
-            NotchBehaviour()
-
-            gestureControls()
+            // iMac：「刘海上的一行开关」（NotchBehaviour）和手势（gestureControls）两节挪到了
+            // 设置外壳的「外观 › 展开与行为」「快捷键 › 手势」里，见 IslandSettingsPageContent
         }
         .toolbar {
             // iMac 嵌入模式：退出由设置窗口右上角电源按钮统一提供，页内不再重复
@@ -2146,7 +1496,7 @@ extension View {
     }
 }
 
-private struct HUDAndOSDSettingsView: View {
+struct HUDAndOSDSettingsView: View {
     @State private var selectedTab: Tab = {
         if Defaults[.enableSystemHUD] { return .hud }
         if Defaults[.enableCustomOSD] { return .osd }
@@ -2911,7 +2261,7 @@ private struct HUDSelectionCard<Preview: View>: View {
     }
 }
 
-private struct DevicesSettingsView: View {
+struct DevicesSettingsView: View {
     @Default(.enablePerAppVolume) private var enablePerAppVolume
     @Default(.progressBarStyle) var progressBarStyle
     @Default(.useBluetoothHUD3DIcon) private var useBluetoothHUD3DIcon
@@ -4247,154 +3597,6 @@ struct CalendarSettings: View {
         case .notDetermined: return .secondary
         @unknown default: return .secondary
         }
-    }
-}
-
-struct About: View {
-    @State private var showBuildNumber: Bool = false
-    @Default(.updateChannel) var updateChannel
-    let updaterController: SPUStandardUpdaterController
-    @Environment(\.openWindow) var openWindow
-    var body: some View {
-        VStack {
-            Form {
-                Section {
-                    HStack {
-                        Text("Release name")
-                        Spacer()
-                        Text(Defaults[.releaseName])
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("Version")
-                        Spacer()
-
-                        // Channel badge
-                        Text(UpdateChannel.buildChannel.displayName)
-                            .font(.caption2)
-                            .fontWeight(.semibold)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(UpdateChannel.buildChannel.badgeColor).opacity(0.2))
-                            .foregroundStyle(Color(UpdateChannel.buildChannel.badgeColor))
-                            .clipShape(Capsule())
-
-                        if showBuildNumber {
-                            Text("(\(Bundle.main.buildVersionNumber ?? ""))")
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(Bundle.main.releaseVersionNumber ?? "unkown")
-                            .foregroundStyle(.secondary)
-                    }
-                    .onTapGesture {
-                        withAnimation {
-                            showBuildNumber.toggle()
-                        }
-                    }
-                } header: {
-                    Text("Version info")
-                }
-
-                UpdaterSettingsView(updater: updaterController.updater)
-
-                HStack(spacing: 30) {
-                    Spacer(minLength: 0)
-                    Button {
-                        NSWorkspace.shared.open(sponsorPage)
-                    } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: "cup.and.saucer.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-                            Text("Donate")
-                                .foregroundStyle(.primary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    Spacer(minLength: 0)
-                    Button {
-                        NSWorkspace.shared.open(productPage)
-                    } label: {
-                        VStack(spacing: 5) {
-                            Image("Github")
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 18)
-                                .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-                            Text("GitHub")
-                                .foregroundStyle(.primary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    Spacer(minLength: 0)
-                }
-                .buttonStyle(PlainButtonStyle())
-                
-                Text("Your support funds software development learning for students in 9th–12th grade.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 5)
-
-                Section {
-                    ForEach(UpdateChannel.availableChannels) { channel in
-                        Button {
-                            updateChannel = channel
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: channel.badgeIcon)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Color(channel.badgeColor))
-                                    .frame(width: 20, alignment: .center)
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(channel.displayName)
-                                        .foregroundStyle(.primary)
-                                    Text(channel.description)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Spacer()
-
-                                if updateChannel == channel {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(Color(channel.badgeColor))
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Text("Current build: \(UpdateChannel.buildChannel.displayName)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("Update channel")
-                }
-                VStack(spacing: 0) {
-                    Divider()
-                        .padding(.bottom, 5)
-                    Text("Made with ❤️ by Ebullioscopic")
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 7)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 10)
-                }
-                .frame(maxWidth: .infinity, alignment: .center)
-            }
-        }
-        .toolbar {
-            //            Button("Welcome window") {
-            //                openWindow(id: "onboarding")
-            //            }
-            //            .controlSize(.extraLarge)
-            CheckForUpdatesView(updater: updaterController.updater)
-        }
-        .navigationTitle("About")
     }
 }
 
@@ -5788,10 +4990,7 @@ struct Appearance: View {
                 customBadge(text: "Beta")
             }
         }
-
-            // iMac：收起态的翅膀（常驻图标 / 当前歌词），页面是 iMac 自己的
-            IslandClosedStateSettingsSection()
-        }
+    }
 
     private func enforceLockScreenGlassConsistency() {
         if lockScreenGlassStyle == .frosted && lockScreenGlassCustomizationMode != .standard {

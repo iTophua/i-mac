@@ -30,6 +30,10 @@ import Defaults
 ///   settings.grow                                                        把设置窗口拉到整屏高（截靠下的设置行用）
 ///   settings.scroll + name=<0…1>                                         把设置子页滚到该比例处
 ///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮
+///   settings.preview + name=closed|open / screen=builtin|external|<屏幕名>          外观概览里岛预览的状态和屏幕
+///   notch.snapshot + file=<png 前缀>                                         把每块屏的刘海窗口内容离屏画成图（锁屏时也能截）
+///   settings.snapshot + file=<png>                                          把设置窗口内容离屏画成图（锁屏时也能截）
+///   settings.search + name=<关键字> / settings.searchpick                   灵动岛设置的搜索框填字 / 选第一条结果
 ///   app.quit                                                             退出这个 Debug 实例
 @MainActor
 final class DebugCommandBridge {
@@ -144,7 +148,7 @@ final class DebugCommandBridge {
                 ] as [String: Any]
             }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: URL(fileURLWithPath: path))
+                Self.writeDebugOutput(data, to: path)
             }
         default:
             var leading = wings.debugLeadingIcon
@@ -166,6 +170,21 @@ final class DebugCommandBridge {
                 rooms = parts.count == 2 ? side(parts[0]).flatMap { l in side(parts[1]).map { (l, $0) } } : nil
             }
             wings.debugOverride(leading: leading, trailing: trailing, lyric: lyric, lyricsEnabled: lyricsEnabled, rooms: rooms)
+        }
+    }
+
+    /// 自测往外写文件的出口：只许写到 /tmp 下面（命令文件是谁都能往里塞的），写不进去打一行日志，
+    /// 别让自测脚本以为写成了
+    private static func writeDebugOutput(_ data: Data, to path: String) {
+        let standardized = (path as NSString).standardizingPath
+        guard standardized.hasPrefix("/tmp/") || standardized.hasPrefix("/private/tmp/") else {
+            NSLog("[iMac][debugcmd] 自测只往 /tmp 下写文件，拒绝：%@", standardized)
+            return
+        }
+        do {
+            try data.write(to: URL(fileURLWithPath: standardized))
+        } catch {
+            NSLog("[iMac][debugcmd] 自测文件没写成（%@）：%@", standardized, String(describing: error))
         }
     }
 
@@ -304,6 +323,56 @@ final class DebugCommandBridge {
                     NotificationCenter.default.post(name: SettingsHighlightCoordinator.highlightRequestNotification, object: target)
                 }
             }
+        case "notch.snapshot":
+            // file=<png 前缀>：把每块屏的刘海窗口内容各离屏画成 <前缀>-<序号>.png（锁屏时 screencapture 出不来图）
+            if let prefix = object["file"], let delegate = AppDelegate.shared {
+                let windows = delegate.windows.sorted { $0.key.frame.minX < $1.key.frame.minX }.map(\.value) + [delegate.window].compactMap { $0 }
+                for (index, window) in windows.enumerated() {
+                    guard let content = window.contentView else { continue }
+                    content.layoutSubtreeIfNeeded()
+                    if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                        content.cacheDisplay(in: content.bounds, to: rep)
+                        if let data = rep.representation(using: .png, properties: [:]) {
+                            Self.writeDebugOutput(data, to: "\(prefix)-\(index).png")
+                        }
+                    }
+                }
+            }
+        case "settings.snapshot":
+            // file=<png 路径>：把设置窗口的内容离屏画成图。锁屏 / 显示器睡着时 screencapture 报
+            // 「could not create image from window」，这个不经过屏幕合成，照样能截来核对
+            if let path = object["file"], let window = SettingsWindowController.shared.window, let content = window.contentView {
+                content.layoutSubtreeIfNeeded()
+                if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                    content.cacheDisplay(in: content.bounds, to: rep)
+                    if let data = rep.representation(using: .png, properties: [:]) {
+                        Self.writeDebugOutput(data, to: path)
+                    }
+                }
+            }
+        case "settings.search":
+            // name=<关键字>：往灵动岛设置的搜索框里填字并聚焦（截搜索结果用）
+            if let query = object["name"] {
+                NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandSettingsSearch"), object: query)
+            }
+        case "settings.searchpick":
+            // 选搜索结果的第一条（截「跳到那一行并高亮」用）
+            NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandSettingsSearchPick"), object: nil)
+        case "settings.preview":
+            // name=closed|open  screen=builtin|external|<屏幕名>：切外观概览里岛预览的状态和屏幕（截图核对用）
+            var info: [String: String] = [:]
+            if let state = object["name"] { info["state"] = state }
+            if let which = object["screen"] {
+                let screens = NSScreen.screens
+                let picked: NSScreen?
+                switch which {
+                case "builtin": picked = screens.first { $0.safeAreaInsets.top > 0 }
+                case "external": picked = screens.first { $0.safeAreaInsets.top == 0 }
+                default: picked = screens.first { $0.localizedName == which }
+                }
+                if let picked { info["screen"] = picked.localizedName }
+            }
+            NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandPreview"), object: nil, userInfo: info)
         case "settings.scroll":
             // name=<0…1 的比例>：把设置窗口里内容区最高的那个滚动视图滚到该处（截靠下的设置行用）。
             // 窗口里有两层滚动（iMac 的详情栏、灵动岛设置的子页），取内容区最高的那个

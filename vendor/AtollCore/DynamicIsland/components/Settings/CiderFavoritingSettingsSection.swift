@@ -29,8 +29,8 @@ struct CiderFavoritingSettingsSection: View {
 
     var body: some View {
         Section {
-            // No `settingsHighlight` here: `SettingsTab` is private to
-            // SettingsView, and the sibling Spotify sections do without it too.
+            // No `settingsHighlight` here: this row has no search entry,
+            // and the sibling Spotify sections do without it too.
             SecureField(String(localized: "API token"), text: $token)
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: token) { _, value in

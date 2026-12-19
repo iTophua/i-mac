@@ -8,8 +8,33 @@ extension Defaults.Keys {
     static let islandResidentIconLeading = Key<String>("island.residentIcon.leading", default: "")
     /// 刘海右侧常驻显示哪一枚
     static let islandResidentIconTrailing = Key<String>("island.residentIcon.trailing", default: "")
-    /// 放歌时右侧翅膀显示当前一句歌词（没有逐字歌词的歌不显示）
+    /// 放歌时翅膀显示当前一句歌词（没有逐字歌词的歌不显示）
     static let islandWingLyrics = Key<Bool>("island.wing.lyrics", default: true)
+    /// 常驻图标总开关：关掉后两侧选了图标也不长（选了什么照旧留着）
+    static let islandResidentIconsEnabled = Key<Bool>("island.residentIcons.enabled", default: true)
+    /// 歌词翅膀长在哪一侧（IslandWingLyricSide 的 rawValue）
+    static let islandWingLyricSide = Key<String>("island.wing.lyric.side", default: IslandWingLyricSide.auto.rawValue)
+    /// 收起时点一下刘海就展开。和「悬停展开」是两个独立的开关（对标 NookX 的展开模式）；
+    /// 都关掉的话只能靠手势或快捷键展开
+    static let islandClickToExpand = Key<Bool>("island.clickToExpand", default: true)
+}
+
+/// 歌词翅膀长在哪一侧
+enum IslandWingLyricSide: String, CaseIterable, Identifiable {
+    /// 右侧优先；右侧选了图标而左侧空着时改到左侧；两侧都有图标时顶掉右侧
+    case auto
+    case leading
+    case trailing
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "自动"
+        case .leading: return "左侧"
+        case .trailing: return "右侧"
+        }
+    }
 }
 
 /// 收起态挂在刘海两侧的常驻图标。平时一枚图标加一两个数，鼠标停上去换成一行详情
@@ -24,6 +49,13 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
     case cpu
     case memory
     case disk
+    case cpuMemory
+    case temperature
+    case fan
+    case dayProgress
+    case weekProgress
+    case monthProgress
+    case yearProgress
 
     var id: String { rawValue }
 
@@ -39,15 +71,22 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
         case .cpu: return "CPU"
         case .memory: return "内存"
         case .disk: return "磁盘剩余"
+        case .cpuMemory: return "处理器与内存"
+        case .temperature: return "处理器温度"
+        case .fan: return "风扇"
+        case .dayProgress: return "今日进度"
+        case .weekProgress: return "本周进度"
+        case .monthProgress: return "本月进度"
+        case .yearProgress: return "今年进度"
         }
     }
 
-    /// 右键菜单和设置里图标格用的
+    /// 图标格和翅膀上用的
     var symbolName: String {
         switch self {
-        case .networkSpeed: return "arrow.down.arrow.up"
+        case .networkSpeed: return "arrow.up.arrow.down"
         case .battery: return "battery.75"
-        case .bluetooth: return "bluetooth"
+        case .bluetooth: return "dot.radiowaves.left.and.right"
         case .clock: return "clock"
         case .weather: return "cloud.sun"
         case .calendar: return "calendar"
@@ -55,14 +94,21 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
         case .cpu: return "cpu"
         case .memory: return "memorychip"
         case .disk: return "internaldrive"
+        case .cpuMemory: return "circle.hexagongrid"
+        case .temperature: return "thermometer.medium"
+        case .fan: return "fan.fill"
+        case .dayProgress: return "sun.max"
+        case .weekProgress: return "calendar.day.timeline.leading"
+        case .monthProgress: return "calendar.badge.clock"
+        case .yearProgress: return "globe"
         }
     }
 
     /// 靠系统指标采样（2 秒一拍）出数的
     var needsMetrics: Bool {
         switch self {
-        case .networkSpeed, .battery, .bluetooth, .cpu, .memory, .disk: return true
-        case .clock, .weather, .calendar, .offWork: return false
+        case .networkSpeed, .battery, .bluetooth, .cpu, .memory, .disk, .cpuMemory, .temperature, .fan: return true
+        case .clock, .weather, .calendar, .offWork, .dayProgress, .weekProgress, .monthProgress, .yearProgress: return false
         }
     }
 
@@ -71,7 +117,7 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
     /// 跟着分钟走的
     var needsMinuteTick: Bool {
         switch self {
-        case .clock, .calendar, .offWork: return true
+        case .clock, .calendar, .offWork, .dayProgress, .weekProgress, .monthProgress, .yearProgress: return true
         default: return false
         }
     }
@@ -79,6 +125,93 @@ enum IslandResidentIcon: String, CaseIterable, Identifiable {
     /// 偏好里的名字对应的图标；没设或设了个不认识的都算不显示
     static func named(_ rawValue: String) -> IslandResidentIcon? {
         rawValue.isEmpty ? nil : IslandResidentIcon(rawValue: rawValue)
+    }
+
+    /// 设置页的岛预览用：拿一份像样的示例内容（和平时排版一样，数字是编的）
+    func sampleContent(now: Date = Date()) -> IslandWingContent {
+        let white = Color.white.opacity(0.88)
+        switch self {
+        case .networkSpeed:
+            return IslandWingContent(kind: .resident(self), symbolName: "arrow.down", text: "12.4M", detail: "↓ 12.4M/s   ↑ 1.2M/s", tint: white, reserveText: "888.8M")
+        case .battery:
+            return IslandWingContent(kind: .resident(self), symbolName: "battery.75", text: "86%", detail: "还能用 5 小时 12 分 · 86%", tint: white, reserveText: "100%")
+        case .bluetooth:
+            return IslandWingContent(kind: .resident(self), symbolName: "headphones", text: "72%", detail: "AirPods Pro · 72%", tint: Color(red: 0.40, green: 0.72, blue: 1.0), reserveText: "100%")
+        case .clock:
+            return IslandWingContent(kind: .resident(self), symbolName: "clock", text: IslandWingFormat.clock(now), detail: IslandWingFormat.date(now), tint: white, reserveText: "00:00")
+        case .weather:
+            return IslandWingContent(kind: .resident(self), symbolName: "cloud.sun", text: "18°", detail: "多云 · 最高 21° 最低 12°", tint: Color(red: 1.0, green: 0.76, blue: 0.30), reserveText: "−88°")
+        case .calendar:
+            return IslandWingContent(kind: .resident(self), symbolName: "calendar", text: "\(Calendar.current.component(.day, from: now))", detail: IslandWingFormat.date(now), tint: Color(red: 1.0, green: 0.42, blue: 0.42), reserveText: "88")
+        case .offWork:
+            return IslandWingContent(kind: .resident(self), symbolName: "briefcase", text: "1:23", detail: "18:30 下班 · 还有 1 小时 23 分", tint: Color(red: 1.0, green: 0.64, blue: 0.30), reserveText: "88:88")
+        case .cpu:
+            return IslandWingContent(kind: .resident(self), symbolName: "cpu", text: "23%", detail: "用户 15% · 系统 8%", tint: white, reserveText: "100%")
+        case .memory:
+            return IslandWingContent(kind: .resident(self), symbolName: "memorychip", text: "18G", detail: "已用 18.2 GB · 共 51.5 GB", tint: white, reserveText: "888.8G")
+        case .disk:
+            return IslandWingContent(kind: .resident(self), symbolName: "internaldrive", text: "412G", detail: "剩余 412 GB · 共 994 GB", tint: white, reserveText: "888.8G")
+        case .cpuMemory:
+            return IslandWingContent(kind: .resident(self), symbolName: "circle.hexagongrid", text: "23%·18G", detail: "处理器 23% · 内存 18.2 GB / 51.5 GB", tint: white, reserveText: "100%·888G")
+        case .temperature:
+            return IslandWingContent(kind: .resident(self), symbolName: "thermometer.medium", text: "45°", detail: "处理器 45°", tint: white, reserveText: "188°")
+        case .fan:
+            return IslandWingContent(kind: .resident(self), symbolName: "fan.fill", text: "1720", detail: "风扇 1720 转/分", tint: white, reserveText: "8888")
+        case .dayProgress, .weekProgress, .monthProgress, .yearProgress:
+            let percent = Self.periodProgress(of: self, now: now)
+            return IslandWingContent(
+                kind: .resident(self), symbolName: symbolName,
+                text: "\(percent)%",
+                detail: "\(periodTitle)已过 \(percent)% · \(IslandWingFormat.remaining(minutes: Int(Self.periodRemaining(of: self, now: now) / 60)))",
+                tint: white, reserveText: "100%"
+            )
+        }
+    }
+
+    /// 今日 / 本周 / 本月 / 今年过了百分之几（取整）
+    static func periodProgress(of icon: IslandResidentIcon, now: Date = Date(), calendar: Calendar = .current) -> Int {
+        let total = periodLength(of: icon, now: now, calendar: calendar)
+        guard total > 0 else { return 100 }
+        let start = periodStart(of: icon, now: now, calendar: calendar)
+        let elapsed = now.timeIntervalSince(start)
+        return max(0, min(100, Int((elapsed / total * 100).rounded())))
+    }
+
+    /// 这一程还剩多少秒
+    static func periodRemaining(of icon: IslandResidentIcon, now: Date = Date(), calendar: Calendar = .current) -> TimeInterval {
+        max(0, periodLength(of: icon, now: now, calendar: calendar) - now.timeIntervalSince(periodStart(of: icon, now: now, calendar: calendar)))
+    }
+
+    /// 「今天 / 本周 / 本月 / 今年」，详情行用
+    var periodTitle: String {
+        switch self {
+        case .dayProgress: return "今天"
+        case .weekProgress: return "本周"
+        case .monthProgress: return "本月"
+        default: return "今年"
+        }
+    }
+
+    private static func periodStart(of icon: IslandResidentIcon, now: Date, calendar: Calendar) -> Date {
+        switch icon {
+        case .dayProgress: return calendar.startOfDay(for: now)
+        case .weekProgress: return calendar.date(from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)) ?? now
+        case .monthProgress: return calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+        default: return calendar.date(from: calendar.dateComponents([.year], from: now)) ?? now
+        }
+    }
+
+    private static func periodLength(of icon: IslandResidentIcon, now: Date, calendar: Calendar) -> TimeInterval {
+        let start = periodStart(of: icon, now: now, calendar: calendar)
+        let component: Calendar.Component
+        switch icon {
+        case .dayProgress: component = .day
+        case .weekProgress: component = .weekOfYear
+        case .monthProgress: component = .month
+        default: component = .year
+        }
+        guard let end = calendar.date(byAdding: component, value: 1, to: start) else { return 0 }
+        return end.timeIntervalSince(start)
     }
 }
 
@@ -155,8 +288,13 @@ enum IslandWingFormat {
         return "\(components.month ?? 0)月\(components.day ?? 0)日 \(weekday)"
     }
 
-    /// 还有多久：1 小时 23 分 / 23 分 / 不到 1 分钟
+    /// 还有多久：2 天 3 小时 / 1 小时 23 分 / 23 分 / 不到 1 分钟
     static func remaining(minutes: Int) -> String {
+        if minutes >= 24 * 60 {
+            let days = minutes / (24 * 60)
+            let hours = (minutes % (24 * 60)) / 60
+            return hours == 0 ? "\(days) 天" : "\(days) 天 \(hours) 小时"
+        }
         if minutes >= 60 {
             let hours = minutes / 60
             let rest = minutes % 60

@@ -15,11 +15,11 @@ struct IslandQuickMenu: View {
 
         Divider()
 
-        Picker("展开方式", selection: opensOnHover) {
+        Picker("展开方式", selection: IslandSettingBindings.expandsOnHoverOrClick) {
             Text("鼠标悬停时展开").tag(true)
             Text("点按后展开").tag(false)
         }
-        Toggle("Show on all displays", isOn: showsOnAllDisplays)
+        Toggle("Show on all displays", isOn: IslandSettingBindings.showsOnAllDisplays)
         Picker("External display style", selection: externalDisplayStyle) {
             ForEach(ExternalDisplayStyle.allCases, id: \.self) { style in
                 Text(style.localizedName).tag(style)
@@ -36,7 +36,7 @@ struct IslandQuickMenu: View {
                 set: { Defaults[.cornerRadiusScaling] = $0 }
             ))
         }
-        Toggle("全屏 app 下隐藏", isOn: hidesInFullscreen)
+        Toggle("全屏 app 下隐藏", isOn: IslandSettingBindings.hidesInFullscreen)
         Toggle("勿扰（通知不弹出）", isOn: doNotDisturb)
         Menu("关怀提醒") {
             Toggle("喝水提醒", isOn: careSetting(.careWaterEnabled))
@@ -84,31 +84,8 @@ struct IslandQuickMenu: View {
             .keyboardShortcut("q")
     }
 
-    /// 与设置页「悬停时展开刘海」同一个开关，连带动作也一样：关掉悬停后手势要开着，
-    /// 否则没法用滑动展开
-    private var opensOnHover: Binding<Bool> {
-        Binding(
-            get: { Defaults[.openNotchOnHover] },
-            set: { value in
-                Defaults[.openNotchOnHover] = value
-                if !value { Defaults[.enableGestures] = true }
-            }
-        )
-    }
-
-    /// 与设置页同一个开关：改了要通知窗口层按新的显示器数量建 / 拆刘海。
-    /// 通知里会关掉承载这个菜单的窗口，不能在菜单动作的调用栈里同步发——排到下一轮
-    private var showsOnAllDisplays: Binding<Bool> {
-        Binding(
-            get: { Defaults[.showOnAllDisplays] },
-            set: { value in
-                Defaults[.showOnAllDisplays] = value
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
-                }
-            }
-        )
-    }
+    // 展开方式 / 多屏显示 / 全屏时隐藏：和设置页「外观 › 概览」的开关带共用同一组绑定（IslandSettingBindings），
+    // 连带动作写在那里
 
     /// 关怀提醒的四个开关（和设置 → 提醒里是同一组；间隔、时段在那里调）
     private func careSetting<Value>(_ key: Defaults.Keys.Key<Value>) -> Binding<Value> {
@@ -126,23 +103,11 @@ struct IslandQuickMenu: View {
         )
     }
 
-    /// 一侧的常驻图标（和设置 → 外观 → 收起态里是同一组；空字符串 = 不显示）
+    /// 一侧的常驻图标（和设置 → 外观 › 概览里是同一组；空字符串 = 不显示）
     private func residentIcon(_ key: Defaults.Keys.Key<String>) -> Binding<String> {
         Binding(
             get: { Defaults[key] },
             set: { Defaults[key] = $0 }
-        )
-    }
-
-    /// 设置页是个三档选择器（总是 / 仅当前播放的全屏 / 永不），两处都读它来决定隐藏与否。
-    /// 菜单里只放得下一档：开 = 总是隐藏，关 = 永不隐藏；第三档去设置里选
-    private var hidesInFullscreen: Binding<Bool> {
-        Binding(
-            get: { Defaults[.hideNotchOption] != .never },
-            set: { value in
-                Defaults[.hideNotchOption] = value ? .always : .never
-                Defaults[.enableFullscreenMediaDetection] = value
-            }
         )
     }
 

@@ -257,9 +257,6 @@ struct IslandWingView: View {
     /// 连最窄的样子都放不下就不长——比挤出半截强
     let maxWidth: CGFloat?
 
-    /// 歌词最窄的样子按这两个字估：连「图标 + 两个字」都放不下就不值得长
-    private static let lyricPlaceholder = "歌词"
-
     @ObservedObject private var wings = IslandWings.shared
     @State private var isHovering = false
     /// 量尺量出来的两把尺子（见 `ruler`）
@@ -349,21 +346,65 @@ struct IslandWingView: View {
     }
 
     private func wing(_ content: IslandWingContent) -> some View {
-        chrome(content) {
-            if isHovering {
-                // 详情行可能比平时长：放不下就截短（外面有限宽），不能撑到菜单上
+        IslandWingFace(content: content, showsDetail: isHovering)
+            .frame(height: height)
+    }
+
+    @ViewBuilder
+    private func idleLabel(_ content: IslandWingContent) -> some View {
+        IslandWingFace.idleLabel(content)
+    }
+
+    /// 最窄的样子那一行：会变的数字按占位字算，歌词按两个字算
+    private func minimumLabel(_ content: IslandWingContent) -> some View {
+        Text(content.reserveText ?? IslandWingFace.lyricPlaceholder)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    /// 量尺：和翅膀同样的排版，不限宽、看不见、不占地方。宽一变就报给 `measure`
+    private func ruler<Label: View>(
+        _ content: IslandWingContent,
+        @ViewBuilder label: () -> Label,
+        measure: @escaping (CGFloat) -> Void
+    ) -> some View {
+        IslandWingFace.chrome(content, label: label)
+            .fixedSize()
+            .hidden()
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { measure(geometry.size.width) }
+                        .onChange(of: geometry.size.width) { _, width in measure(width) }
+                }
+            }
+    }
+}
+
+/// 一只翅膀长什么样：图标 + 一行字 + 左右内边距。岛上的翅膀（`IslandWingView`）、设置页的岛预览
+/// 共用这一份，量尺也拿它排版，量出来的宽才准
+struct IslandWingFace: View {
+    /// 歌词最窄的样子按这两个字估：连「图标 + 两个字」都放不下就不值得长
+    static let lyricPlaceholder = "歌词"
+
+    let content: IslandWingContent
+    /// 悬停时换成详情行
+    var showsDetail = false
+
+    var body: some View {
+        Self.chrome(content) {
+            if showsDetail {
                 Text(content.detail)
                     .lineLimit(1)
                     .truncationMode(.tail)
             } else {
-                idleLabel(content)
+                Self.idleLabel(content)
             }
         }
-        .frame(height: height)
     }
 
-    /// 翅膀的骨架：图标 + 一行字 + 左右内边距（量尺也用它排版，量出来才准）
-    private func chrome<Label: View>(_ content: IslandWingContent, @ViewBuilder label: () -> Label) -> some View {
+    /// 翅膀的骨架：图标 + 一行字 + 左右内边距
+    static func chrome<Label: View>(_ content: IslandWingContent, @ViewBuilder label: () -> Label) -> some View {
         HStack(spacing: 5) {
             Image(systemName: content.symbolName)
                 .font(.system(size: 11, weight: .semibold))
@@ -374,7 +415,7 @@ struct IslandWingView: View {
     }
 
     @ViewBuilder
-    private func idleLabel(_ content: IslandWingContent) -> some View {
+    static func idleLabel(_ content: IslandWingContent) -> some View {
         if let reserve = content.reserveText {
             // 会变的数字：底下垫一行最宽的占位字，数字变了宽度不变，翅膀不抖
             ZStack(alignment: .leading) {
@@ -390,30 +431,5 @@ struct IslandWingView: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: IslandWings.maxLyricWidth)
         }
-    }
-
-    /// 最窄的样子那一行：会变的数字按占位字算，歌词按两个字算
-    private func minimumLabel(_ content: IslandWingContent) -> some View {
-        Text(content.reserveText ?? Self.lyricPlaceholder)
-            .lineLimit(1)
-            .fixedSize()
-    }
-
-    /// 量尺：和翅膀同样的排版，不限宽、看不见、不占地方。宽一变就报给 `measure`
-    private func ruler<Label: View>(
-        _ content: IslandWingContent,
-        @ViewBuilder label: () -> Label,
-        measure: @escaping (CGFloat) -> Void
-    ) -> some View {
-        chrome(content, label: label)
-            .fixedSize()
-            .hidden()
-            .background {
-                GeometryReader { geometry in
-                    Color.clear
-                        .onAppear { measure(geometry.size.width) }
-                        .onChange(of: geometry.size.width) { _, width in measure(width) }
-                }
-            }
     }
 }

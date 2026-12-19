@@ -79,10 +79,10 @@ final class NotchModule: AppModule {
     }
 
     var settingsView: AnyView? {
-        // 原生灵动岛设置整体嵌入（侧栏子页导航 + 搜索），过滤被 iMac 全局
-        // 设置替代的项（登录自启/退出按钮/关于更新页）
+        // iMac 自己的设置外壳（窄图标竖栏 + 搜索），页内内容大多是上游的设置页，
+        // 按 NookX 的分组重新归了页；登录自启 / 关于更新由 iMac 的通用页承担
         AnyView(
-            SettingsView(updaterController: nil, embedded: true, tabbedEmbedding: true)
+            IslandSettingsView()
                 .onAppear {
                     UserDefaults.standard.set(true, forKey: "iMac.settings.embedded")
                 }

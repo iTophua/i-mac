@@ -6,8 +6,9 @@ import SwiftUI
 /// 收起态的翅膀：刘海两侧长出来的那两块，放常驻图标和当前一句歌词。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：歌词 > 常驻图标——
-/// 歌词默认长在右侧，右侧选了图标而左侧空着时改长在左侧，两边都有东西时歌词顶掉右侧的
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：歌词 > 常驻图标。歌词长在哪一侧看
+/// 「歌词位置」（自动 / 左侧 / 右侧）：自动是右侧优先，右侧选了图标而左侧空着时改长在左侧，
+/// 两边都有东西时歌词顶掉右侧的
 @MainActor
 final class IslandWings: ObservableObject {
     static let shared = IslandWings()
@@ -46,16 +47,25 @@ final class IslandWings: ObservableObject {
 
     // MARK: 选择
 
+    /// 两侧各选了哪枚常驻图标。总开关关着时都不长（选了什么照旧留着）；自测的临时覆盖不算在总开关里
     var leadingIcon: IslandResidentIcon? {
-        debugLeadingIcon ?? IslandResidentIcon.named(Defaults[.islandResidentIconLeading])
+        if let debugLeadingIcon { return debugLeadingIcon }
+        guard Defaults[.islandResidentIconsEnabled] else { return nil }
+        return IslandResidentIcon.named(Defaults[.islandResidentIconLeading])
     }
 
     var trailingIcon: IslandResidentIcon? {
-        debugTrailingIcon ?? IslandResidentIcon.named(Defaults[.islandResidentIconTrailing])
+        if let debugTrailingIcon { return debugTrailingIcon }
+        guard Defaults[.islandResidentIconsEnabled] else { return nil }
+        return IslandResidentIcon.named(Defaults[.islandResidentIconTrailing])
     }
 
     private var lyricsEnabled: Bool {
         debugLyricsEnabled ?? Defaults[.islandWingLyrics]
+    }
+
+    private var lyricSide: IslandWingLyricSide {
+        IslandWingLyricSide(rawValue: Defaults[.islandWingLyricSide]) ?? .auto
     }
 
     /// 有没有哪种翅膀可能长出来。收起态的窗口宽度按它留（见 `windowWidthFloor`）
@@ -82,7 +92,9 @@ final class IslandWings: ObservableObject {
         Publishers.MergeMany(
             Defaults.publisher(.islandResidentIconLeading, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandResidentIconTrailing, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandResidentIconsEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandWingLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandWingLyricSide, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.careOffWorkTime, options: []).map { _ in () }.eraseToAnyPublisher(),
             music.$currentLyrics.map { _ in () }.eraseToAnyPublisher(),
@@ -161,12 +173,21 @@ final class IslandWings: ObservableObject {
         var left = leadingIcon.flatMap(residentContent)
         var right = trailingIcon.flatMap(residentContent)
         if let lyric = lyricContent() {
-            if right == nil {
-                right = lyric
-            } else if left == nil {
+            switch lyricSide {
+            case .leading:
+                // 歌词钉在左侧：左侧选了图标时顶掉它
                 left = lyric
-            } else {
+            case .trailing:
                 right = lyric
+            case .auto:
+                // 右侧优先；右侧选了图标而左侧空着时改到左侧；两侧都有图标时顶掉右侧
+                if right == nil {
+                    right = lyric
+                } else if left == nil {
+                    left = lyric
+                } else {
+                    right = lyric
+                }
             }
         }
         publish(leading: left, trailing: right)
@@ -238,6 +259,8 @@ final class IslandWings: ObservableObject {
             guard percent >= 0 else { return nil }
             let charging = metrics?.batteryCharging ?? false
             let level = percent >= 95 ? "100" : percent >= 70 ? "75" : percent >= 40 ? "50" : percent >= 15 ? "25" : "0"
+            // 带闪电的电池符号只有 battery.100percent.bolt 一个（其余档位在这台系统的字库里没有），
+            // 没充满时用不带闪电的档位符号，充没电看悬停出来的详情
             let remaining = metrics?.batteryTimeRemainingMinutes ?? -1
             let detail: String
             if charging {
@@ -249,7 +272,7 @@ final class IslandWings: ObservableObject {
             }
             return IslandWingContent(
                 kind: .resident(icon),
-                symbolName: "battery.\(level)percent" + (charging ? ".bolt" : ""),
+                symbolName: charging && level == "100" ? "battery.100percent.bolt" : "battery.\(level)percent",
                 text: "\(Int(percent))%",
                 detail: detail,
                 tint: percent < 20 && !charging ? Color(red: 1.0, green: 0.56, blue: 0.46) : white,
@@ -262,7 +285,7 @@ final class IslandWings: ObservableObject {
             else { return nil }
             return IslandWingContent(
                 kind: .resident(icon),
-                symbolName: "bluetooth",
+                symbolName: Self.bluetoothSymbol(for: device.key),
                 text: "\(device.value)%",
                 detail: "\(device.key) · \(device.value)%",
                 tint: Color(red: 0.40, green: 0.72, blue: 1.0),
@@ -369,7 +392,65 @@ final class IslandWings: ObservableObject {
                 tint: freeRatio < 0.1 ? Color(red: 1.0, green: 0.56, blue: 0.46) : white,
                 reserveText: "888.8G"
             )
+
+        case .cpuMemory:
+            guard hasRateSample else { return nil }
+            let snapshot = metrics ?? MetricsSnapshot()
+            guard snapshot.memoryTotal > 0 else { return nil }
+            return IslandWingContent(
+                kind: .resident(icon),
+                symbolName: "circle.hexagongrid",
+                text: "\(Int((snapshot.cpuUsage * 100).rounded()))%·\(IslandWingFormat.bytes(snapshot.memoryUsed))",
+                detail: "处理器 \(Int((snapshot.cpuUsage * 100).rounded()))% · 内存 \(IslandWingFormat.bytesLong(snapshot.memoryUsed)) / \(IslandWingFormat.bytesLong(snapshot.memoryTotal))",
+                tint: white,
+                reserveText: "100%·888G"
+            )
+
+        case .temperature:
+            guard let temperature = metrics?.cpuTemperature, temperature > 0 else { return nil }
+            return IslandWingContent(
+                kind: .resident(icon),
+                symbolName: "thermometer.medium",
+                text: "\(Int(temperature.rounded()))°",
+                detail: "处理器 \(Int(temperature.rounded()))°",
+                tint: temperature >= 90 ? Color(red: 1.0, green: 0.56, blue: 0.46) : white,
+                reserveText: "188°"
+            )
+
+        case .fan:
+            guard let rpm = metrics?.fanSpeeds.first, rpm > 0 else { return nil }
+            return IslandWingContent(
+                kind: .resident(icon),
+                symbolName: "fan.fill",
+                text: "\(rpm)",
+                detail: (metrics?.fanSpeeds.count ?? 1) > 1 ? "风扇 \((metrics?.fanSpeeds ?? []).map(String.init).joined(separator: " / ")) 转/分" : "风扇 \(rpm) 转/分",
+                tint: white,
+                reserveText: "8888"
+            )
+
+        case .dayProgress, .weekProgress, .monthProgress, .yearProgress:
+            let percent = IslandResidentIcon.periodProgress(of: icon, now: now)
+            let remainingSeconds = IslandResidentIcon.periodRemaining(of: icon, now: now)
+            let remainingMinutes = Int(remainingSeconds / 60)
+            return IslandWingContent(
+                kind: .resident(icon),
+                symbolName: icon.symbolName,
+                text: "\(percent)%",
+                detail: "\(icon.periodTitle)已过 \(percent)% · \(IslandWingFormat.remaining(minutes: remainingMinutes))",
+                tint: white,
+                reserveText: "100%"
+            )
         }
+    }
+
+    /// 蓝牙设备的图标：从名字里认耳机 / 鼠标 / 键盘，认不出用无线的波点
+    /// （SF Symbols 7 里没有「bluetooth」这个符号名了，写它出来是空的）
+    static func bluetoothSymbol(for name: String) -> String {
+        let lower = name.lowercased()
+        if lower.contains("airpods") || lower.contains("耳机") || lower.contains("buds") || lower.contains("pods") { return "headphones" }
+        if lower.contains("mouse") || lower.contains("鼠标") { return "computermouse" }
+        if lower.contains("keyboard") || lower.contains("键盘") { return "keyboard" }
+        return "dot.radiowaves.left.and.right"
     }
 
     // MARK: 系统指标采样

@@ -745,6 +745,9 @@ struct ContentView: View {
                         if handleClosedMusicWaveformTapIfNeeded() {
                             return
                         }
+                        // iMac：「点击展开」是和悬停展开并列的开关（都关了只能靠手势 / 快捷键）；
+                        // 关掉它不影响点封面频谱上的播放 / 暂停
+                        guard Defaults[.islandClickToExpand] else { return }
                         if vm.notchState == .closed && Defaults[.enableHaptics] {
                             triggerHapticIfAllowed()
                         }
