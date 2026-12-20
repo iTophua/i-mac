@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - 重置
 
-/// 一组设置里的一个可重置项：多半是一个偏好键，也可以是一段自定义状态（比如小组件的顺序表）。
+/// 一组设置里的一个可重置项：多半是一个偏好键，也可以是一段自定义状态（比如主页「展开态组件」的顺序和开关）。
 /// 「改过没有」由 `isDefault` 现算，不另存快照
 struct IslandResetKey: Equatable {
     let name: String
@@ -105,7 +105,7 @@ struct IslandResetButton: View {
             }
         }
         .help(modified ? "恢复成默认设置" : "都是默认值")
-        // 每次重绘都对一遍：自定义状态（小组件的顺序表）没有键可订阅，只能这样跟着变
+        // 每次重绘都对一遍：自定义状态（展开态组件的顺序和开关）没有键可订阅，只能这样跟着变
         .onChange(of: reset.isModified, initial: true) { _, isModified in
             modified = isModified
         }
@@ -116,7 +116,7 @@ struct IslandResetButton: View {
                 modified = reset.isModified
             }
         }
-        // 自定义状态的键（小组件顺序、协调器上的 @AppStorage）没有可订阅的：盯着 UserDefaults 的变更通知
+        // 自定义状态的键（展开态组件的顺序、协调器上的 @AppStorage）没有可订阅的：盯着 UserDefaults 的变更通知
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if reset.keys.contains(where: { $0.observed == nil }) {
                 modified = reset.isModified
@@ -395,18 +395,35 @@ struct IslandCard<Content: View>: View {
     }
 }
 
-/// 一个设置段落：灰字小标题（带小图标）+ 右侧「↺ 重置」，下面一张卡片
+/// 一个设置段落：灰字小标题（带小图标）+ 右侧「↺ 重置」，下面一张卡片。
+///
+/// 两处可选的改动（都是给主页「展开态组件」那一段开的口子，别处用不到）：
+/// - `accessory`：接在标题后面、占满到「重置」之前的一段（那一段的小页签和提示）；
+/// - `unwrapped`：内容自己带卡片底色（并排的两张卡）时外面不再套卡片，只保留每边宽出去的 4
 struct IslandSection<Content: View>: View {
     var icon: String?
     let title: String
     var reset: IslandReset?
+    /// 标题后面、占满到「重置」之前的那一段。存成 AnyView：段落到处在用，类型上不再多套一层泛型
+    var accessory: (() -> AnyView)?
+    var unwrapped = false
     @ViewBuilder let content: () -> Content
 
-    init(_ title: String, icon: String? = nil, reset: IslandReset? = nil, @ViewBuilder content: @escaping () -> Content) {
+    init(_ title: String, icon: String? = nil, reset: IslandReset? = nil, unwrapped: Bool = false, @ViewBuilder content: @escaping () -> Content) {
         self.icon = icon
         self.title = title
         self.reset = reset
+        self.unwrapped = unwrapped
         self.content = content
+    }
+
+    /// 带挂件的：`accessory` 用 ViewBuilder 写，调用处不用自己包 AnyView
+    init<Accessory: View>(
+        _ title: String, icon: String? = nil, reset: IslandReset? = nil, unwrapped: Bool = false,
+        @ViewBuilder accessory: @escaping () -> Accessory, @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(title, icon: icon, reset: reset, unwrapped: unwrapped, content: content)
+        self.accessory = { AnyView(accessory()) }
     }
 
     var body: some View {
@@ -422,6 +439,11 @@ struct IslandSection<Content: View>: View {
                     .font(IslandTheme.Typography.sectionTitle)
                     .foregroundStyle(IslandTheme.Palette.sectionTitle)
                     .lineLimit(1)
+                if let accessory {
+                    // 占满剩下的一行：挂件里的 Spacer 和外面的「重置」才靠得住右边
+                    accessory()
+                        .frame(maxWidth: .infinity)
+                }
                 Spacer(minLength: 8)
                 if let reset {
                     IslandResetButton(reset: reset)
@@ -430,7 +452,13 @@ struct IslandSection<Content: View>: View {
             }
             .frame(height: IslandTheme.Metric.labelHeight)
             .padding(.leading, icon == nil ? 10 : 0)
-            IslandCard(content: content)
+            if unwrapped {
+                content()
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, -IslandTheme.Metric.cardBleed)
+            } else {
+                IslandCard(content: content)
+            }
         }
         .preference(key: IslandSectionKeysKey.self, value: reset?.keys ?? [])
     }

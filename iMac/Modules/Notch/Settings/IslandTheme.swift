@@ -18,6 +18,8 @@ enum IslandTheme {
         static let popup = Color(islandHex: 0x515151)
         /// 卡片里的灰按钮
         static let button = Color(islandHex: 0x4C4C4C)
+        /// 「展开态组件」两张卡里药丸的底：比卡片略亮
+        static let pill = Color(islandHex: 0x484848)
         /// 头部的导航胶囊和文字按钮
         static let chrome = Color(islandHex: 0x505052)
         /// 搜索框
@@ -60,6 +62,8 @@ enum IslandTheme {
         /// 卡片比内容列每边宽出去一点
         static let cardBleed: CGFloat = 4
         static let cardRadius: CGFloat = 12
+        /// 并排的两张卡（主页「展开态组件」）的圆角：NookX 这两张比别的卡更圆一点
+        static let pairedCardRadius: CGFloat = 16
         /// 卡片里左右内边距
         static let cardPadding: CGFloat = 16
         /// 行的上留白；开关行的下留白也是它

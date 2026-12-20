@@ -905,7 +905,7 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, title: "移出后保持展开", keywords: ["保持展开", "小锁", "固定", "expand"]),
         .init(owner: .dashboard, title: "展开 / 收起快捷键", keywords: ["快捷键", "展开", "收起", "hotkey"]),
         .init(owner: .dashboard, title: "显示固定展开按钮", keywords: ["小锁", "固定展开", "锁", "lock"]),
-        .init(owner: .dashboard, title: "展开 / 收缩速度", keywords: ["速度", "动画", "快", "慢", "animation"]),
+        .init(owner: .dashboard, title: "展开 / 收缩速度", keywords: ["速度", "动画", "适中", "快", "慢", "animation"]),
         .init(owner: .dashboard, title: "触控板震动反馈", keywords: ["震动", "触控板", "反馈", "haptic"]),
         .init(owner: .dashboard, title: "常驻图标显示", keywords: ["常驻图标", "翅膀", "图标", "网速", "电量", "resident"]),
         .init(owner: .dashboard, title: "前台应用联动", keywords: ["前台应用", "应用名", "frontmost", "联动"]),
@@ -944,5 +944,8 @@ enum IslandPageSearchEntries {
         .init(owner: .general, title: "截图与录屏时隐藏", keywords: ["截图", "录屏", "隐藏", "隐私"]),
         .init(owner: .general, title: "岛跟着主屏走", keywords: ["多屏", "主屏", "换屏", "鼠标"]),
         .init(owner: .general, title: "极简界面", keywords: ["极简", "界面", "minimalistic"]),
-    ]
+    ] + IslandWidgetEntry.searchEntries
+    // 上面拼上去的几条是主页「展开态组件」的：先是这一段自己的条目（落在左卡的标题行「岛内」上，
+    // 搜「小组件」「组件」靠它），再是各个组件的行（流光声域 / 日历天气 / …）。
+    // 名字和行上的字都出自 IslandWidgetEntry，那边改了这边跟着改
 }

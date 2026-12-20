@@ -252,9 +252,11 @@ enum IslandRoute: Hashable {
 extension Defaults.Keys {
     static let islandSettingsRoute = Key<String>("island.settings.route", default: IslandPage.dashboard.rawValue)
     static let islandSettingsSidebarCollapsed = Key<Bool>("island.settings.sidebarCollapsed", default: false)
+    /// 主页的岛预览停在「紧凑态」还是「展开态」
+    static let islandSettingsPreviewExpanded = Key<Bool>("island.settings.previewExpanded", default: false)
 }
 
-/// 灵动岛设置的路由：现在在哪一页、后退 / 前进各有哪些、左栏收没收起
+/// 灵动岛设置的路由：现在在哪一页、后退 / 前进各有哪些、左栏收没收起、主页的预览停在紧凑态还是展开态
 @MainActor
 final class IslandSettingsRouter: ObservableObject {
     static let shared = IslandSettingsRouter()
@@ -264,6 +266,12 @@ final class IslandSettingsRouter: ObservableObject {
     @Published private(set) var forwardStack: [IslandRoute] = []
     @Published var sidebarCollapsed: Bool {
         didSet { Defaults[.islandSettingsSidebarCollapsed] = sidebarCollapsed }
+    }
+    /// 主页顶上的岛预览停在「紧凑态」还是「展开态」（主页下面的一半跟着它换）。放在路由上而不放在主页里：
+    /// 离开主页再回来、重开 app 都还在原来那一态（NookX 也是记住的）。
+    /// 自测命令 settings.preview 改的也是它（主页收到通知后写进来）
+    @Published var previewExpanded: Bool {
+        didSet { Defaults[.islandSettingsPreviewExpanded] = previewExpanded }
     }
     @Published var searchText = "" {
         // 左栏收着的时候没法打字；有字进来（自测、粘贴）就先展开
@@ -288,6 +296,7 @@ final class IslandSettingsRouter: ObservableObject {
             route = .page(.dashboard)
         }
         sidebarCollapsed = Defaults[.islandSettingsSidebarCollapsed]
+        previewExpanded = Defaults[.islandSettingsPreviewExpanded]
     }
 
     var canGoBack: Bool { !backStack.isEmpty }
