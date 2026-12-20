@@ -87,7 +87,7 @@ private struct ReminderCareSection: View {
             ) {
                 ReminderTimePicker("下班时间", minutes: $offWorkTime)
             }
-            ReminderFootnote(text: "都从灵动岛的下边缘掉出来，走下面的通知设置，也受免打扰约束")
+            ReminderFootnote(text: "都走下面的通知设置（胶囊、卡片或贴在刘海两侧），也受免打扰约束")
         }
     }
 
@@ -297,7 +297,9 @@ private struct ReminderNotificationSection: View {
         ])) {
             IslandToggleRow(title: "在灵动岛上显示通知", info: "关掉后岛上一个通知都不出", isOn: $enabled)
             IslandPopupRow(
-                title: "呈现方式", selection: $presentation, options: presentationOptions,
+                title: "呈现方式",
+                info: "胶囊、卡片从岛的下边缘掉出来；刘海两侧：收起时贴在刘海两侧，展开时不显示，两侧都放不下时改用胶囊",
+                selection: $presentation, options: IslandNotification.Presentation.allCases,
                 titles: { $0.title }, enabled: enabled
             )
             IslandPopupRow(title: "停留时长", selection: $duration, options: durationOptions, titles: { "\(Int($0)) 秒" }, enabled: enabled)
@@ -331,16 +333,14 @@ private struct ReminderNotificationSection: View {
         return doNotDisturb.isActive
     }
 
-    /// 上游这一节的页脚；免打扰开着时多一句，说明试发为什么灰着
+    /// 上游这一节的页脚，按呈现方式换一句；免打扰开着时多一句，说明试发为什么灰着
     private var footnote: String {
-        "日程、提醒事项、关怀提醒、设备、下载与计时都从这里出来：从岛的下边缘掉出来，停留一会儿再收回。"
+        "日程、提醒事项、关怀提醒、设备、下载与计时都从这里出来："
+            + (presentation == .wings
+                ? "收起时贴在刘海两侧，一次一条，图标加一句标题；岛展开时先收起，收起后还没到点再出来。"
+                : "从岛的下边缘掉出来，停留一会儿再收回。")
             + "鼠标停在通知上时，自动收起先停一停；点一下执行它的主动作，没有动作就收起"
             + (doNotDisturbActive ? "。免打扰开着，试发也不会弹出" : "")
-    }
-
-    /// 上游只给胶囊、卡片两档；「刘海两侧」还没做（现在按胶囊出），只有它已经是现值时才列出来
-    private var presentationOptions: [IslandNotification.Presentation] {
-        presentation == .wings ? [.capsule, .card, .wings] : [.capsule, .card]
     }
 
     private var durationOptions: [Double] {
@@ -361,7 +361,9 @@ private struct ReminderNotificationSection: View {
         IslandNotification(
             category: .system,
             title: "这是一条测试通知",
-            body: "从岛的下边缘掉出来，停 \(Int(duration)) 秒后收回",
+            body: presentation == .wings
+                ? "贴在刘海两侧，停 \(Int(duration)) 秒后收回；鼠标停上去看这一行"
+                : "从岛的下边缘掉出来，停 \(Int(duration)) 秒后收回",
             presentation: presentation,
             duration: duration
         )
@@ -442,7 +444,7 @@ extension IslandRealtimeSections {
         (title: "下班提醒", keywords: ["下班", "关怀", "提醒", "下班时间", "off work"]),
         // 通知与声音
         (title: "在灵动岛上显示通知", keywords: ["通知", "总开关", "灵动岛", "实时活动", "notification"]),
-        (title: "呈现方式", keywords: ["通知", "胶囊", "卡片", "呈现", "样式"]),
+        (title: "呈现方式", keywords: ["通知", "胶囊", "卡片", "刘海两侧", "翅膀", "呈现", "样式"]),
         (title: "停留时长", keywords: ["通知", "停留", "时长", "秒", "自动收起"]),
         (title: "提示音", keywords: ["通知", "提示音", "声音", "不出声", "sound"]),
         (title: "音量", keywords: ["通知", "提示音", "音量", "声音", "volume"]),

@@ -1,3 +1,4 @@
+import Defaults
 import SwiftUI
 
 /// 一只翅膀的三把尺子。落位和限宽只看前两把（不受「此刻画了多宽」影响，否则会来回抖），
@@ -245,7 +246,8 @@ struct IslandClosedWingLayout: Layout {
     }
 }
 
-/// 一只翅膀：图标 + 一行字。鼠标停上去换成详情行（翅膀跟着变宽，最宽到这一侧的剩余地方）
+/// 一只翅膀：图标 + 一行字。鼠标停上去换成详情行（翅膀跟着变宽，最宽到这一侧的剩余地方）。
+/// 承载翅膀通知时还管三件事：点了交给通知中心、鼠标停上去计时暂停、把「画没画出来」报给 `IslandWings`
 struct IslandWingView: View {
     /// 左侧那只还是右侧那只
     let isLeading: Bool
@@ -259,11 +261,17 @@ struct IslandWingView: View {
 
     @ObservedObject private var wings = IslandWings.shared
     @State private var isHovering = false
+    /// 鼠标正停在「这一只」承载的通知上。悬停暂停只跟着它走：旁边另一只翅膀换内容、换数字都不能把停着的解除
+    @State private var isHoveringNotification = false
     /// 量尺量出来的两把尺子（见 `ruler`）
     @State private var naturalWidth: CGFloat = 0
     @State private var minimumWidth: CGFloat = 0
     /// 最窄宽度量的是哪一块内容：换了内容（换了一枚图标）就得重新量，旧读数不能用
     @State private var measuredKey: String?
+    /// 极简界面把翅膀关了：承载通知时要靠它分清「先等等」和「画不了」（见 `notificationReport`）
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    /// 向 `IslandWings` 回报翅膀通知的处境时认的身份（每块屏左右各一只）
+    @State private var presenceID = UUID()
 
     private var model: IslandWingContent? {
         isLeading ? wings.leading : wings.trailing
@@ -292,15 +300,29 @@ struct IslandWingView: View {
         return maxWidth < minimumWidth ? 0 : max(maxWidth, minimumWidth)
     }
 
+    /// 翅膀通知在这只翅膀上的处境，报给 `IslandWings`（这只翅膀没承载通知时是 nil）。
+    /// 画不了 = 极简界面把翅膀关了，或者这会儿本来能长、自己也量过最窄多宽，这一侧的余量却连它都放不下
+    ///（ContentView 落位时另一侧也放不下才会这样）。被挤到 0 宽的翅膀视图还在，只是什么都看不见，
+    /// 所以先判放不放得下、再算画着。其余都是「先等等」——岛展开着、锁屏、速览占着、菜单还没量完，
+    /// 之后还会出来
+    private var notificationReport: IslandWingPresenceReport? {
+        guard let model, case .notification(let id) = model.kind else { return nil }
+        let noRoom = isVisible && isMeasured && widthCap == 0
+        if enableMinimalisticUI || noRoom {
+            return IslandWingPresenceReport(notificationID: id, presence: .blocked)
+        }
+        return IslandWingPresenceReport(
+            notificationID: id, presence: content != nil ? .presented : .pending
+        )
+    }
+
     var body: some View {
         Group {
             if let content {
                 // 悬停区按限宽之后的框算：被菜单挤到 0 宽时，看不见的翅膀不能还在菜单上接悬停
                 capped(wing(content))
                     .contentShape(Rectangle())
-                    .onHover { hovering in
-                        withAnimation(.smooth(duration: 0.22)) { isHovering = hovering }
-                    }
+                    .onHover(perform: hoverChanged)
             } else {
                 Color.clear.frame(width: 0, height: 0)
             }
@@ -329,10 +351,40 @@ struct IslandWingView: View {
         }
         .onChange(of: content) { _, newContent in
             if newContent == nil, isHovering { isHovering = false }
+            // 这只翅膀不再承载通知了（收走、换成了别的内容）：它自己上面的悬停暂停一并解除。
+            // 翅膀在指针底下变掉时 onHover(false) 不一定送得到。只看自己——别的翅膀换内容不关它的事
+            if isHoveringNotification, newContent?.isNotification != true {
+                isHoveringNotification = false
+                wings.setNotificationHovered(false, from: presenceID)
+            }
+        }
+        .onChange(of: notificationReport, initial: true) {
+            _, report in wings.reportNotificationPresence(from: presenceID, report)
+        }
+        // 这只翅膀跟着窗口拆了：它报过的处境作废，停在它上面的悬停也解除
+        .onDisappear {
+            wings.reportNotificationPresence(from: presenceID, nil)
+            if isHoveringNotification {
+                isHoveringNotification = false
+                wings.setNotificationHovered(false, from: presenceID)
+            }
         }
         // 速览 / 展开态把翅膀收掉、再放出来，和菜单挤过来时长宽：都带着动画，别闪一下
         .animation(.smooth(duration: 0.22), value: isVisible)
         .animation(.smooth(duration: 0.25), value: widthCap)
+    }
+
+    private func hoverChanged(_ hovering: Bool) {
+        withAnimation(.smooth(duration: 0.22)) { isHovering = hovering }
+        // 鼠标停在翅膀通知上：它的停留计时先停一停。只管自己承载着通知的时候——
+        // 旁边另一只翅膀（常驻图标）上的悬停不该让它停下来；离开时也只解除自己记下的那一份
+        if hovering, content?.isNotification == true {
+            isHoveringNotification = true
+            wings.setNotificationHovered(true, from: presenceID)
+        } else if isHoveringNotification, !hovering {
+            isHoveringNotification = false
+            wings.setNotificationHovered(false, from: presenceID)
+        }
     }
 
     /// 给菜单让位：这一侧放不下就截短，悬停出来的详情也一样。截下来的部分裁掉，不从另一头冒出来
@@ -348,6 +400,11 @@ struct IslandWingView: View {
     private func wing(_ content: IslandWingContent) -> some View {
         IslandWingFace(content: content, showsDetail: isHovering)
             .frame(height: height)
+            .overlay {
+                IslandWingTapLayer(isActive: content.isNotification) {
+                    wings.activateNotification()
+                }
+            }
     }
 
     @ViewBuilder
@@ -355,9 +412,9 @@ struct IslandWingView: View {
         IslandWingFace.idleLabel(content)
     }
 
-    /// 最窄的样子那一行：会变的数字按占位字算，歌词按两个字算
+    /// 最窄的样子那一行：会变的数字按占位字算，歌词按两个字算，通知按四个字算
     private func minimumLabel(_ content: IslandWingContent) -> some View {
-        Text(content.reserveText ?? IslandWingFace.lyricPlaceholder)
+        Text(IslandWingFace.minimumPlaceholder(for: content))
             .lineLimit(1)
             .fixedSize()
     }
@@ -381,15 +438,42 @@ struct IslandWingView: View {
     }
 }
 
+/// 翅膀通知的点击面：点了 = 主动作（没有就收起）。盖在翅膀上的一层一直都在，只在承载通知时才接得到点击；
+/// 别的时候它对点击是透明的，点常驻图标 / 歌词的翅膀照旧落到 ContentView 的「点击展开」上。
+/// 不写成「有通知才挂一层」：那样内容在通知和别的东西之间换时，这只翅膀就成了两只，
+/// 旧的淡出、新的淡入，宽度还会跳一下
+private struct IslandWingTapLayer: View {
+    let isActive: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+            .allowsHitTesting(isActive)
+    }
+}
+
 /// 一只翅膀长什么样：图标 + 一行字 + 左右内边距。岛上的翅膀（`IslandWingView`）、设置页的岛预览
 /// 共用这一份，量尺也拿它排版，量出来的宽才准
 struct IslandWingFace: View {
     /// 歌词最窄的样子按这两个字估：连「图标 + 两个字」都放不下就不值得长
     static let lyricPlaceholder = "歌词"
+    /// 翅膀通知最窄的样子按这四个字估：再窄就只剩图标、看不出是什么通知了，不如退回胶囊
+    static let notificationPlaceholder = "通知标题"
 
     let content: IslandWingContent
     /// 悬停时换成详情行
     var showsDetail = false
+
+    /// 最窄的样子那一行按什么量（`IslandWingView` 的量尺用）：常驻图标垫自己的占位字
+    ///（前台应用的名字没有占位字，按歌词那样两个字估），歌词、通知各按自己的占位字
+    static func minimumPlaceholder(for content: IslandWingContent) -> String {
+        switch content.kind {
+        case .resident, .lyric: return content.reserveText ?? lyricPlaceholder
+        case .notification: return notificationPlaceholder
+        }
+    }
 
     var body: some View {
         Self.chrome(content) {
@@ -432,7 +516,7 @@ struct IslandWingFace: View {
             .lineLimit(1)
             .fixedSize()
         } else {
-            // 歌词 / 前台应用的名字按内容宽，太长截断
+            // 歌词 / 通知 / 前台应用的名字按内容宽，太长截断
             Text(content.text)
                 .lineLimit(1)
                 .truncationMode(.tail)

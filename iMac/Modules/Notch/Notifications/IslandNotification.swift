@@ -66,8 +66,8 @@ struct IslandNotification: Identifiable {
         }
     }
 
-    /// 怎么呈现：胶囊（图标 + 一句话）、卡片（带正文和动作按钮）、翅膀（收起态两侧，随收起态增强再做，
-    /// 现在按胶囊出）
+    /// 怎么呈现：胶囊（图标 + 一句话）、卡片（带正文和动作按钮）、翅膀（收起时贴在刘海两侧的一条，
+    /// 见 `IslandWings`；一次一条，两侧都放不下时按胶囊出，见 `IslandNotificationCenter`）
     enum Presentation: String, CaseIterable, Defaults.Serializable {
         case capsule
         case card

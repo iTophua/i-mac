@@ -233,6 +233,9 @@ struct IslandWingContent: Equatable {
     enum Kind: Equatable {
         case resident(IslandResidentIcon)
         case lyric
+        /// 翅膀通知。带的是通知的 id：同一时刻最多一条（见 `IslandWings.notification`），
+        /// 翅膀视图回报「画没画出来」时按它认，别的通知的旧回报不算数
+        case notification(id: String)
     }
 
     let kind: Kind
@@ -242,10 +245,19 @@ struct IslandWingContent: Equatable {
     let detail: String
     let tint: Color
     /// 会变的数字（网速、CPU…）平时按这个占位字符串的宽度排版，数字变了翅膀不抖；
-    /// 它同时也是这只翅膀「最窄的样子」的那一行（`IslandWingView` 拿它量）。歌词和前台应用的名字按内容宽，nil
+    /// 它同时也是这只翅膀「最窄的样子」的那一行（`IslandWingView` 拿它量）。歌词、通知和前台应用的
+    /// 名字按内容宽，nil（它们的最窄样子的量法见 `IslandWingFace.minimumPlaceholder`）
     let reserveText: String?
     /// 图标位上画的不是 SF Symbol 而是一张图（前台应用的图标）时给它
     var appIcon: NSImage? = nil
+}
+
+extension IslandWingContent {
+    /// 这一块是不是翅膀通知（统一通知里呈现方式选了「刘海两侧」的那一条）
+    var isNotification: Bool {
+        if case .notification = kind { return true }
+        return false
+    }
 }
 
 extension Optional where Wrapped == IslandWingContent {
@@ -256,6 +268,8 @@ extension Optional where Wrapped == IslandWingContent {
         case (nil, nil): return true
         case (.resident(let a), .resident(let b)): return a == b
         case (.lyric, .lyric): return true
+        // 前一条通知收走、排着的下一条顶上：位子没换，翅膀不收回去重长
+        case (.notification, .notification): return true
         default: return false
         }
     }

@@ -3,10 +3,12 @@ import Combine
 import Defaults
 import SwiftUI
 
-/// 收起态的翅膀：刘海两侧长出来的那两块，放常驻图标和当前一句歌词。
+/// 收起态的翅膀：刘海两侧长出来的那两块，放常驻图标、当前一句歌词，和呈现方式是「刘海两侧」的那条通知。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：歌词 > 常驻图标。歌词长在哪一侧看
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 歌词 > 常驻图标。
+/// 通知一次只放一条，默认长在左侧；它只管画，计时、重复提醒、收走都在通知中心
+///（见 `IslandNotificationCenter`）。歌词长在哪一侧看
 /// 「歌词位置」（自动 / 左侧 / 右侧）：自动是右侧优先，右侧选了图标而左侧空着时改长在左侧，
 /// 两边都有东西时歌词顶掉右侧的
 @MainActor
@@ -15,6 +17,13 @@ final class IslandWings: ObservableObject {
 
     @Published private(set) var leading: IslandWingContent?
     @Published private(set) var trailing: IslandWingContent?
+
+    /// 此刻占着翅膀的那条通知（通知中心交过来的，见 `showNotification`）
+    private(set) var notification: IslandNotification?
+    /// 翅膀通知此刻在岛上的处境：各块屏的翅膀各报一份（见 `IslandWingView`），这里汇总。
+    /// 通知中心拿它决定停留计时走不走、要不要退回胶囊。没承载通知时是 nil
+    @Published private(set) var notificationPresence: IslandWingPresence?
+    private var presenceReports: [UUID: IslandWingPresenceReport] = [:]
 
     /// 歌词翅膀最长到哪，再长的句子截断（常驻图标自己就短，不受它限）
     static let maxLyricWidth: CGFloat = 220
@@ -33,6 +42,10 @@ final class IslandWings: ObservableObject {
     private var isRunning = false
     /// 上次窗口按它留宽度时的状态；变了要让窗口重量一次
     private var windowSizedForEnabled: Bool?
+    /// 翅膀刚不用留宽度时，推迟缩窗口的那一下（见 `syncWindowWidth`）
+    private var windowShrinkTask: Task<Void, Never>?
+    /// 窗口刚长开时，推迟换两侧内容的那一下（见 `refresh`）
+    private var windowSettleTask: Task<Void, Never>?
 
     /// 自测用的临时覆盖（不写偏好，进程退出即失效）
     private(set) var debugLeadingIcon: IslandResidentIcon?
@@ -86,10 +99,17 @@ final class IslandWings: ObservableObject {
         return residentContent(.frontmostApp)
     }
 
+    /// 此刻要不要给翅膀留窗口宽度：设置上可能长的（见 `isEnabled`），设置里的默认呈现方式是「刘海两侧」
+    ///（通知随时会来，宽度常留着，来的时候不用现长窗口），加上这会儿正占着翅膀的通知——
+    /// 是发通知的一方自己指定要翅膀、窗口本来不宽的话，通知长出来才要地方，收走了再缩回去
+    private var wantsWindowRoom: Bool {
+        isEnabled || notification != nil || Defaults[.islandNotificationPresentation] == .wings
+    }
+
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
     /// 极简界面下不长翅膀，也就不留
     func windowWidthFloor(notchWidth: CGFloat) -> CGFloat {
-        guard isEnabled, !Defaults[.enableMinimalisticUI] else { return 0 }
+        guard wantsWindowRoom, !Defaults[.enableMinimalisticUI] else { return 0 }
         // 180 = 上游自己那对翅膀最长的时候（封面 32、计时倒计时约 100）+ 悬停长出来的 8 + 余量；
         // 28 是窗口给阴影留的边（addShadowPadding），算在窗口宽里
         let sideAllowance = Self.maxLyricWidth + 180
@@ -112,6 +132,7 @@ final class IslandWings: ObservableObject {
             Defaults.publisher(.enableMinimalisticUI, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.careOffWorkTime, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandNotificationPresentation, options: []).map { _ in () }.eraseToAnyPublisher(),
             music.$currentLyrics.map { _ in () }.eraseToAnyPublisher(),
             music.$lyricsAvailability.map { _ in () }.eraseToAnyPublisher(),
             music.$isPlaying.map { _ in () }.eraseToAnyPublisher(),
@@ -145,7 +166,14 @@ final class IslandWings: ObservableObject {
         stopMetricsSampling()
         stopMinuteTick()
         stopWeatherRefresh()
+        windowShrinkTask?.cancel()
+        windowShrinkTask = nil
+        windowSettleTask?.cancel()
+        windowSettleTask = nil
         metrics = nil
+        // 翅膀视图随窗口一起拆了，它们的回报一并作废（拆窗口时 onDisappear 不一定送得到）
+        presenceReports.removeAll()
+        setNotificationPresence(nil)
         publish(leading: nil, trailing: nil)
     }
 
@@ -182,12 +210,43 @@ final class IslandWings: ObservableObject {
         syncMetricsSampling()
         syncMinuteTick()
         syncWeatherRefresh()
-        // 翅膀开了或关了，窗口留的宽度不一样
-        if windowSizedForEnabled != isEnabled {
-            windowSizedForEnabled = isEnabled
+        // 翅膀开了或关了、翅膀通知来了或收走了，窗口留的宽度不一样
+        if windowSizedForEnabled != wantsWindowRoom {
+            windowSizedForEnabled = wantsWindowRoom
+            if syncWindowWidth() {
+                // 窗口这会儿刚长开：等 SwiftUI 把「内容在新窗口里重新居中」那一帧画完，再换两侧的内容。
+                // 挤在同一轮里的话，重新居中会被长翅膀的动画带着走，屏幕上就是刘海往一边滑一下再回来
+                windowSettleTask?.cancel()
+                windowSettleTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled, let self, self.isRunning else { return }
+                    self.windowSettleTask = nil
+                    self.refreshContents()
+                }
+            }
+        }
+        // 窗口刚长开的那一轮里别抢跑：内容等上面排的那一下到了再换
+        if windowSettleTask == nil {
+            refreshContents()
+        }
+    }
+
+    /// 窗口按翅膀要不要留宽度重量一次。要留：立刻长开，返回 true。
+    /// 不留：等翅膀收回的动画走完再缩（不然收回到一半会被窗口边切掉一截），返回 false；
+    /// 这中间又要留了，开头先把那一下取消
+    private func syncWindowWidth() -> Bool {
+        windowShrinkTask?.cancel()
+        windowShrinkTask = nil
+        if windowSizedForEnabled == true {
+            AppDelegate.shared?.refreshWindowSize()
+            return true
+        }
+        windowShrinkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self, self.isRunning, self.windowSizedForEnabled == false else { return }
             AppDelegate.shared?.refreshWindowSize()
         }
-        refreshContents()
+        return false
     }
 
     private func refreshContents() {
@@ -215,15 +274,26 @@ final class IslandWings: ObservableObject {
                 }
             }
         }
+        // 翅膀通知：通知 > 歌词 > 常驻图标。默认长在左侧（歌词默认在右侧）；左侧有东西而右侧空着时
+        // 改到右侧，谁的位子都不用让。两侧都有东西时还是左侧——它顶掉左侧的，和歌词顶掉右侧的对称。
+        // 放不放得下是 ContentView 落位的事；通知收走后这一侧原来的内容回来
+        if let notice = notificationContent() {
+            if left != nil, right == nil {
+                right = notice
+            } else {
+                left = notice
+            }
+        }
         publish(leading: left, trailing: right)
     }
 
     private func publish(leading newLeading: IslandWingContent?, trailing newTrailing: IslandWingContent?) {
         guard newLeading != leading || newTrailing != trailing else { return }
-        // 哪一侧长了东西 / 换了东西、歌词换了句子：带着动画；只是数字变了就直接换
+        // 哪一侧长了东西 / 换了东西：带着动画；只是数字变了就直接换。歌词换了句子、通知换成下一条
+        //（字变了、宽度跟着变）也带着动画
         let animated = !newLeading.isSameSlot(as: leading)
             || !newTrailing.isSameSlot(as: trailing)
-            || newLeading?.kind == .lyric || newTrailing?.kind == .lyric
+            || Self.animatesTextChange(newLeading) || Self.animatesTextChange(newTrailing)
         let apply = {
             self.leading = newLeading
             self.trailing = newTrailing
@@ -233,6 +303,107 @@ final class IslandWings: ObservableObject {
         } else {
             apply()
         }
+    }
+
+    /// 文字会换、宽度跟着变的那几种（歌词换句、通知换成另一条）：换了也带着动画
+    private static func animatesTextChange(_ content: IslandWingContent?) -> Bool {
+        switch content?.kind {
+        case .lyric, .notification: return true
+        default: return false
+        }
+    }
+
+    // MARK: 翅膀通知
+
+    /// 此刻那条翅膀通知画出来了没有（通知中心的计时看着它）
+    var isNotificationPresented: Bool {
+        notificationPresence?.presence == .presented
+    }
+
+    /// 通知中心把一条「刘海两侧」的通知放进翅膀
+    func showNotification(_ notification: IslandNotification) {
+        self.notification = notification
+        // 换了一条：旧那条的回报作废，等翅膀重新报
+        presenceReports.removeAll()
+        setNotificationPresence(nil)
+        refresh()
+    }
+
+    /// 把翅膀里的通知收走（到点、被点了、清场）：那一侧原来的内容回来
+    func clearNotification() {
+        guard notification != nil else { return }
+        notification = nil
+        presenceReports.removeAll()
+        setNotificationPresence(nil)
+        refresh()
+    }
+
+    /// 一只翅膀报上来：翅膀通知在它那儿画出来了 / 还在等 / 画不了；没承载通知的翅膀报 nil。
+    /// 每块屏的翅膀各报一份：有一只画着就算画着；都还在等就等；都画不了才算画不了
+    func reportNotificationPresence(from viewID: UUID, _ report: IslandWingPresenceReport?) {
+        presenceReports[viewID] = report
+        refreshNotificationPresence()
+    }
+
+    /// 翅膀通知被点了（见 `IslandWingView`）：交给通知中心，有主动作就执行，没有就收起
+    func activateNotification() {
+        IslandNotificationCenter.shared.activateWingNotification()
+    }
+
+    /// 正停在翅膀通知上的那几只翅膀（多屏时每块屏各一只；同一时刻指针只在一块屏上，但旧屏的「离开」不一定送得到）
+    private var notificationHoverers: Set<UUID> = []
+
+    /// 鼠标是不是正停在某一侧的翅膀通知上。ContentView 的「悬停展开」和「点击展开」看到它要让路：
+    /// 停在通知上是在看正文、让计时停一停，点一下是通知自己的主动作——不然悬停满一下岛就自己展开、
+    /// 翅膀跟着没了，点下去也只会展开岛
+    var isNotificationHovered: Bool {
+        !notificationHoverers.isEmpty
+    }
+
+    /// 某一只翅膀报「鼠标停到了翅膀通知上 / 离开了」：停着的时候通知的停留计时先不走
+    func setNotificationHovered(_ hovering: Bool, from viewID: UUID) {
+        if hovering {
+            notificationHoverers.insert(viewID)
+        } else {
+            notificationHoverers.remove(viewID)
+        }
+        IslandNotificationCenter.shared.setWingPausedByHover(isNotificationHovered)
+    }
+
+    private func refreshNotificationPresence() {
+        guard let id = notification?.id else {
+            setNotificationPresence(nil)
+            return
+        }
+        let mine = presenceReports.values.filter { $0.notificationID == id }
+        let presence: IslandWingNotificationPresence
+        if mine.contains(where: { $0.presence == .presented }) {
+            presence = .presented
+        } else if mine.isEmpty || mine.contains(where: { $0.presence == .pending }) {
+            // 还没有一只报过、或者还有在等的：先别当画不了（岛展开着、菜单还没量完都只是等）
+            presence = .pending
+        } else {
+            presence = .blocked
+        }
+        setNotificationPresence(IslandWingPresence(notificationID: id, presence: presence))
+    }
+
+    private func setNotificationPresence(_ presence: IslandWingPresence?) {
+        guard presence != notificationPresence else { return }
+        notificationPresence = presence
+    }
+
+    private func notificationContent() -> IslandWingContent? {
+        guard let notification else { return nil }
+        return IslandWingContent(
+            kind: .notification(id: notification.id),
+            symbolName: notification.symbolName,
+            text: notification.title,
+            // 悬停出来的那一行：有正文给正文，没有就把标题再放一遍（看不出换了字）
+            detail: notification.body.isEmpty ? notification.title : notification.body,
+            tint: notification.category.tint,
+            reserveText: nil
+        )
     }
 
     // MARK: 各块内容
@@ -619,6 +790,30 @@ final class IslandWings: ObservableObject {
         minuteTimer?.invalidate()
         minuteTimer = nil
     }
+}
+
+/// 翅膀通知此刻在岛上的处境。每块屏的翅膀各报一份（见 `IslandWingView`），`IslandWings` 汇总后
+/// 交给通知中心：画着计时才走，画不了就退回胶囊
+enum IslandWingNotificationPresence: Equatable {
+    /// 还没画出来，但不是画不了：岛展开着、锁屏、菜单还没量完、速览占着刘海……等着就是
+    case pending
+    /// 画出来了
+    case presented
+    /// 画不了：这一侧连最窄的样子都放不下（ContentView 落位时另一侧也放不下），或者极简界面把翅膀关了
+    case blocked
+}
+
+/// 一只翅膀报上来的处境。带通知的 id：换了通知，旧回报就不算数了
+struct IslandWingPresenceReport: Equatable {
+    let notificationID: String
+    let presence: IslandWingNotificationPresence
+}
+
+/// `IslandWings` 汇总后的处境，连同它是为哪一条通知汇总的：通知中心隔一轮才收到，
+/// 那会儿翅膀里兴许已经换了下一条，得认得出这份回报说的是谁
+struct IslandWingPresence: Equatable {
+    let notificationID: String
+    let presence: IslandWingNotificationPresence
 }
 
 #if DEBUG

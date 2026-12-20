@@ -27,6 +27,7 @@ import Defaults
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
+///     ↳ 翅膀呈现（E2）：name=wings[act][drop][<秒>][r] 发一条「刘海两侧」的样例（不出声；秒数默认 8，0 = 留到被点，r = 重复提醒）；name=wingtap 当作点了翅膀上那条；name=winghover 切换「鼠标停在翅膀通知上」。notch.wings name=dump 的输出里带 notification（id / title / presence / remaining / paused / queued）
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.dnd                                                             切换通知免打扰的手动开关
 ///   notch.wings + name=off|dump / left=<图标> / right=<图标> / lyric=<一句词> / lyrics=0 / rooms=<左>,<右> / file=<文件>   收起态的翅膀（常驻图标 / 歌词；rooms 顶替真实菜单的两侧余量，inf = 没菜单，空 = 量真实菜单）
@@ -80,6 +81,8 @@ final class DebugCommandBridge {
         switch kind {
         case "clear":
             center.clearAll()
+            // 翅膀主动作的凭证文件一并清掉，免得下一轮误判成「执行过」
+            try? FileManager.default.removeItem(atPath: "/tmp/imac_debug_wingaction.txt")
         case "card":
             center.post(IslandNotification(
                 category: .schedule, title: "10:30 产品评审",
@@ -106,6 +109,40 @@ final class DebugCommandBridge {
                 category: .timer, title: "专注 25:00 结束了", body: "休息一下吧",
                 duration: 0, breaksThroughDoNotDisturb: true,
                 actions: [IslandNotification.Action(id: "ok", title: "知道了") { NSLog("[iMac][debugcmd] 样例通知：知道了") }]
+            ))
+        case "wingtap":
+            // 当作点了翅膀上那条通知：走的是翅膀视图点击的同一条路（真点击要真鼠标，自测里做不了）
+            center.activateWingNotification()
+        case "winghover":
+            // 切换「鼠标停在翅膀通知上」：停着时它的停留计时不走（核对暂停逻辑用）
+            center.setWingPausedByHover(!center.isWingPausedByHover)
+        case _ where kind.hasPrefix("wings"):
+            // 「刘海两侧」的样例：wings 铃铛图标；+act 带一个主动作；+drop 水滴图标；
+            // +数字 = 停留秒数（默认 8，0 = 留到被点）；结尾 r = 到点没理会时隔 4 秒再来、重复 2 次。不出声
+            var name = String(kind.dropFirst("wings".count))
+            let hasAction = name.hasPrefix("act")
+            if hasAction { name.removeFirst(3) }
+            let isDrop = name.hasPrefix("drop")
+            if isDrop { name.removeFirst(4) }
+            let repeats = name.hasSuffix("r")
+            if repeats { name.removeLast() }
+            center.post(IslandNotification(
+                category: isDrop ? .care : .system,
+                title: isDrop ? "该喝水了，今天是第 3 杯" : "这是一条翅膀通知",
+                body: "贴在刘海两侧，停一会儿收回；鼠标停上去看这一行，点一下收走",
+                symbolName: isDrop ? "drop" : nil,
+                presentation: .wings,
+                duration: Double(name) ?? 8,
+                sound: IslandNotification.Sound.none,
+                repeatInterval: repeats ? 4 : nil,
+                repeatCount: repeats ? 2 : 0,
+                actions: hasAction
+                    ? [IslandNotification.Action(id: "ok", title: "知道了") {
+                        // 主动作执行过的凭证写进这个文件（自测脚本删掉旧的后发、再看它出没出来）
+                        Self.writeDebugOutput(Data("ran\n".utf8), to: "/tmp/imac_debug_wingaction.txt")
+                        NSLog("[iMac][debugcmd] 翅膀通知：主动作执行了")
+                    }]
+                    : []
             ))
         default:
             center.post(IslandNotification(
@@ -154,6 +191,19 @@ final class DebugCommandBridge {
                     "charging": metrics.batteryCharging,
                     "bluetooth": metrics.bluetoothBatteries,
                 ] as [String: Any]
+            }
+            // 翅膀上此刻承载着通知时带上：id、标题、在岛上的处境、还剩几秒、悬停暂停、翅膀里排着几条
+            if let notification = wings.notification {
+                let state = IslandNotificationCenter.shared.debugWingState
+                var info: [String: Any] = [
+                    "id": notification.id, "title": notification.title,
+                    "presence": "\(wings.notificationPresence?.presence ?? .pending)",
+                    "paused": IslandNotificationCenter.shared.isWingPausedByHover,
+                    "queued": state.queued,
+                    "panel": "\(IslandNotificationCenter.shared.debugPanelState.visible)/\(IslandNotificationCenter.shared.debugPanelState.queued)",
+                ]
+                if let remaining = state.remaining { info["remaining"] = String(format: "%.2f", remaining) }
+                report["notification"] = info
             }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 Self.writeDebugOutput(data, to: path)
@@ -566,6 +616,7 @@ final class DebugCommandBridge {
             settingsFrameBeforeGrow = nil
             SettingsWindowController.shared.window?.close()
         case "app.quit":
+            try? FileManager.default.removeItem(atPath: "/tmp/imac_debug_wingaction.txt")
             NSApp.terminate(nil)
         default:
             break

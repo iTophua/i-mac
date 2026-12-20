@@ -2832,6 +2832,8 @@ struct ContentView: View {
                 guard !self.coordinator.isHoverOpenSuppressed else { return }
                 guard self.isHovering else { return }
                 guard !self.handleClosedMusicWaveformTapIfNeeded() else { return }
+                // iMac：这一下点在翅膀里的通知上——那是通知自己的主动作，不是「展开岛」
+                guard !IslandWings.shared.isNotificationHovered else { return }
                 if Defaults[.enableHaptics] {
                     self.triggerHapticIfAllowed()
                 }
@@ -2914,6 +2916,12 @@ struct ContentView: View {
 
             hoverTask = Task {
                 try? await Task.sleep(for: .seconds(Defaults[.minimumHoverDuration]))
+                guard !Task.isCancelled else { return }
+                // iMac：指针正停在翅膀里的通知上时不展开（悬停是在看正文、让通知的计时停一停），
+                // 挪开之后再往下走
+                while IslandWings.shared.isNotificationHovered, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
