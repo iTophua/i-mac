@@ -244,6 +244,26 @@ if (defined shift @ARGV) {
   fail "Too many arguments";
 }
 
+# iMac：守着启动自己的那个进程。只有 stream 是常驻的；app 退出、崩溃或被强退时不会有人来收这个脚本，
+# 框架里的流函数又一直阻塞着，没有歌在放时它连断掉的管道都不写、也就不会收到 SIGPIPE——
+# 实测在一台机器上攒下过一百七十多个孤儿进程、占 2.8 GB 内存。这里 fork 出一个看门狗（换成一个很小的
+# sh，不留第二份 perl 解释器）：每 5 秒看一眼脚本自己和 app 还在不在，app 没了就把脚本收掉。
+# 不用线程里的 getppid：带线程的 perl 会把它缓存成启动时的值，变了也不知道。
+# 已知的死角：app 退出后它的进程号刚好被别的进程顶掉时，看门狗会当成 app 还活着
+if ($function_name eq "stream") {
+  my $launcher = getppid();
+  my $me = $$;
+  my $watchdog = fork();
+  if (defined $watchdog) {
+    unless ($watchdog) {
+      exec '/bin/sh', '-c',
+        'while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep 5; done; kill -0 "$1" 2>/dev/null && kill -TERM "$1"',
+        'mediaremote-adapter-watchdog', $me, $launcher;
+      exit 1;
+    }
+  }
+}
+
 my $symbol = DynaLoader::dl_find_symbol($handle, "$symbol_name")
   or fail "Symbol '$symbol_name' not found in $framework";
 DynaLoader::dl_install_xsub("main::$function_name", $symbol);
