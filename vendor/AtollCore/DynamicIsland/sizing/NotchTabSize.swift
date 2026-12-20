@@ -90,7 +90,16 @@ func notchTabContentSize(
         // The usage tab was given its own height once and had it taken back
         // again upstream (5d4233f, "keep the usage tab at the normal tab
         // height"); it takes the standard height like these do.
-        break
+        // iMac：暂存页签在投放大厅显示着的时候按大厅要的高宽来（对标 NookX 的矮面板，比标准的 200 高一截）。
+        // 宽度只在现在这个宽度放不下大厅那四块时才要加宽，做法同主页小组件板；放得下就和暂存页签平时一样宽
+        if view == .shelf, IslandDropLobby.shared.isActive {
+            size.height = IslandLobbyStyle.notchHeight(headerHeight: closedNotchHeight)
+            let showsQuickActions = IslandDropLobby.shared.showsQuickActions
+            let requiredWidth = IslandLobbyStyle.requiredNotchWidth(showsQuickActions: showsQuickActions)
+            if requiredWidth > size.width {
+                size.width = min(requiredWidth, maxAllowedNotchWidth())
+            }
+        }
     }
 
     // The rail takes its width out of the content. The tab-count minimum in

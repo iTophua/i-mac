@@ -336,7 +336,10 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             Defaults.publisher(.enableTimerFeature, options: []).map { _ in () }.eraseToAnyPublisher(),
             // iMac：主页小组件板的卡片增减、排序、编辑与放大都会改主页要的宽高
             IslandWidgetRegistry.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            IslandBoardState.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
+            IslandBoardState.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            // iMac：投放大厅出没时暂存页签要的高度宽度跟着变（只看「在不在显示」，指针停在
+            // 哪一块那些不动尺寸的不管，免得拖着文件挪一下就重量一次）
+            IslandDropLobby.shared.$isActive.dropFirst().map { _ in () }.eraseToAnyPublisher()
         )
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in

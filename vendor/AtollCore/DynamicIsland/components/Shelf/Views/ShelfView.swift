@@ -60,14 +60,31 @@ struct ShelfView: View {
     private let spacing: CGFloat = 8
 
     var body: some View {
-        HStack(spacing: 12) {
-            FileShareView()
-                .aspectRatio(1, contentMode: .fit)
-                .environmentObject(vm)
-            panel
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-                    handleDrop(providers: providers)
+        // iMac：空的时候换成 NookX 那样的居中三件（`IslandShelfEmptyState`），上游并排的两个虚线框
+        //（左边「快捷共享」的投递区、右边「Drop files here」）不再出现。整块仍是拖放目标，
+        // 松手的处理（`handleDrop`）和绑定给描边的那个旗标都没变；有文件时照旧
+        Group {
+            if tvm.isEmpty {
+                IslandShelfEmptyState(isTargeted: vm.dragDetectorTargeting)
+                    .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+                        handleDrop(providers: providers)
+                    }
+            } else {
+                HStack(spacing: 12) {
+                    FileShareView()
+                        .aspectRatio(1, contentMode: .fit)
+                        .environmentObject(vm)
+                    panel
+                        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+                            handleDrop(providers: providers)
+                        }
                 }
+            }
+        }
+        // 上游「清一遍失效的项」原本挂在 content 外面，空的和不空的都跑（不空的时候才是真要用它：
+        // 文件被删了、盘没了的项得从暂存区里去掉）。上面把空态挪出了 content，这里挂回两种情况共用的这一层
+        .onAppear {
+            ShelfStateViewModel.shared.cleanupInvalidItems()
         }
         // Bind Quick Look to shelf selection. Skipped mid-marquee so a sweep
         // doesn't spawn a resolve Task per intermediate selection.
@@ -147,70 +164,52 @@ struct ShelfView: View {
     }
 
     var content: some View {
-        Group {
-            if tvm.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "tray.and.arrow.down")
-                        .symbolVariant(.fill)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.white, .gray)
-                        .imageScale(.large)
-                    
-                    Text("Drop files here")
-                        .foregroundStyle(.gray)
-                        .font(.system(.title3, design: .rounded))
-                        .fontWeight(.medium)
-                }
-            } else {
-                ScrollView(.horizontal) {
-                    // The shelf can retain many items. An eager HStack creates
-                    // every cell at once, which starts bookmark resolution,
-                    // icon/thumbnail loading and drag-preview work for items
-                    // that are still off-screen. Keep that work scoped to the
-                    // visible cells as the user scrolls.
-                    LazyHStack(spacing: spacing) {
-                        ForEach(tvm.items) { item in
-                            ShelfItemView(item: item)
-                                .environmentObject(quickLookService)
-                        }
-                    }
-                    // Stretch the content to at least the viewport so the
-                    // marquee overlay also covers the gap right of the last item
-                    // — that gap is where a rubber-band selection usually starts.
-                    .frame(
-                        minWidth: viewportSize.width,
-                        minHeight: viewportSize.height,
-                        alignment: .leading
-                    )
-                    .overlay {
-                        ShelfMarqueeSelectionView(
-                            onBackgroundClick: {
-                                guard !selection.isDragging else { return }
-                                selection.clear()
-                            },
-                            onActiveChange: { active in
-                                vm.setAutoCloseSuppression(active, token: autoCloseToken)
-                            }
-                        )
-                    }
-                }
-                .padding(-spacing)
-                .scrollIndicators(.never)
-                // Measures the ScrollView itself (the viewport), not its
-                // content, so this only fires when the panel resizes.
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: ShelfViewportSizeKey.self, value: proxy.size)
-                    }
-                )
-                .onPreferenceChange(ShelfViewportSizeKey.self) { viewportSize = $0 }
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-                    handleDrop(providers: providers)
+        // iMac：空态（上游是图标加「Drop files here」）挪到 body 里换成了 IslandShelfEmptyState，
+        // 这里只剩有文件时的内容
+        ScrollView(.horizontal) {
+            // The shelf can retain many items. An eager HStack creates
+            // every cell at once, which starts bookmark resolution,
+            // icon/thumbnail loading and drag-preview work for items
+            // that are still off-screen. Keep that work scoped to the
+            // visible cells as the user scrolls.
+            LazyHStack(spacing: spacing) {
+                ForEach(tvm.items) { item in
+                    ShelfItemView(item: item)
+                        .environmentObject(quickLookService)
                 }
             }
+            // Stretch the content to at least the viewport so the
+            // marquee overlay also covers the gap right of the last item
+            // — that gap is where a rubber-band selection usually starts.
+            .frame(
+                minWidth: viewportSize.width,
+                minHeight: viewportSize.height,
+                alignment: .leading
+            )
+            .overlay {
+                ShelfMarqueeSelectionView(
+                    onBackgroundClick: {
+                        guard !selection.isDragging else { return }
+                        selection.clear()
+                    },
+                    onActiveChange: { active in
+                        vm.setAutoCloseSuppression(active, token: autoCloseToken)
+                    }
+                )
+            }
         }
-        .onAppear {
-            ShelfStateViewModel.shared.cleanupInvalidItems()
+        .padding(-spacing)
+        .scrollIndicators(.never)
+        // Measures the ScrollView itself (the viewport), not its
+        // content, so this only fires when the panel resizes.
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: ShelfViewportSizeKey.self, value: proxy.size)
+            }
+        )
+        .onPreferenceChange(ShelfViewportSizeKey.self) { viewportSize = $0 }
+        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+            handleDrop(providers: providers)
         }
     }
 }

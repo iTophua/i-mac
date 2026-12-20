@@ -212,7 +212,7 @@ struct IslandShelfShareSections: View {
 }
 
 /// 共享服务。iMac 多出来的上游段，排在 NookX 有的三段和「转换格式」后面
-private struct IslandShelfShareProviderSection: View {
+struct IslandShelfShareProviderSection: View {
     @Default(.quickShareProvider) private var quickShareProvider
     @ObservedObject private var quickShareService = QuickShareService.shared
 
@@ -245,8 +245,8 @@ private struct IslandShelfShareProviderSection: View {
         .task { QuickShareService.shared.ensureDiscovered() }
     }
 
-    /// 常见的几个给中文名，别的照系统给的名字原样显示
-    private static func title(of id: String) -> String {
+    /// 常见的几个给中文名，别的照系统给的名字原样显示。文件暂存页签空态里那颗「选文件发送」的按钮也用它
+    static func title(of id: String) -> String {
         switch id {
         case "AirDrop": "隔空投送"
         case "Mail": "邮件"
@@ -291,7 +291,6 @@ private struct IslandShelfPermissionsSection: View {
 
 /// 文件暂存页。段和行对着 NookX 的文件暂存页：灵动岛 → 拖入 → 整理，每一段里 NookX 有的行在前，iMac 多出来的
 /// 上游行跟在它后面；整段都是上游的（转换格式、共享服务）排在最后。NookX 有、这里没有的不做假开关：
-/// 「拖入」段的「拖入文件时展开」（拖着文件靠近就展开）和「拖入时显示快捷动作」（都是投放大厅那批的功能）、
 /// 整段「暂存井」（晃动唤出）、「整理」里的「自动清理」。
 /// 没有权限时的「权限」段照旧放最前面（它是用得了暂存的前提）。每一段是一个独立的 struct
 struct IslandShelfPage: View {
@@ -332,17 +331,36 @@ private struct IslandShelfIslandSection: View {
     }
 }
 
-/// 「拖入」：段名照 NookX，里面是上游的两行。NookX 这一段的两行（「拖入文件时展开」拖着文件靠近就展开、
-/// 「拖入时显示快捷动作」）都是投放大厅那批的功能，还没做；上游的「拖入文件后打开暂存页」管的是展开之后默认
-/// 停在暂存页，不管拖近时展不展开，所以不借 NookX 那一行的叫法
+/// 「拖入」：段名照 NookX。前两行是 NookX 有的、管投放大厅（拖着文件靠近灵动岛时展开的那一屏：
+/// 「拖入文件时展开」拖着文件靠近就展开，「拖入时显示快捷动作」管大厅右边隔空投送 / 压缩 / 转换格式
+/// 三块显示不显示）；后面两行是上游的。「拖入文件后打开暂存页」管的是展开之后默认停在暂存页，
+/// 不管拖近时展不展开，所以不借 NookX 那一行的叫法
 private struct IslandShelfDropSection: View {
+    @Default(.islandShelfDropExpands) private var dropExpands
+    @Default(.islandShelfDropQuickActions) private var dropQuickActions
     @Default(.openShelfByDefault) private var openOnDrop
     @Default(.expandedDragDetection) private var expandedDetection
 
     var body: some View {
         IslandSection("拖入", icon: "arrow.down.to.line", reset: IslandReset([
+            .init(.islandShelfDropExpands), .init(.islandShelfDropQuickActions),
             .init(.openShelfByDefault), .init(.expandedDragDetection),
         ])) {
+            IslandIconRow(
+                tile: IslandTile("rectangle.topthird.inset.filled", tint: .indigo, size: 26, radius: 7),
+                title: "拖入文件时展开",
+                subtitle: "拖着文件靠近灵动岛时展开成投放大厅；关掉后要把文件放到灵动岛上才进暂存"
+            ) {
+                IslandToggle(isOn: $dropExpands, label: "拖入文件时展开")
+            }
+            IslandIconRow(
+                tile: IslandTile("square.grid.2x2", tint: .teal, size: 26, radius: 7),
+                title: "拖入时显示快捷动作",
+                subtitle: "投放大厅右边显示隔空投送、压缩、转换格式三块；关掉后只剩「放进暂存」",
+                enabled: dropExpands
+            ) {
+                IslandToggle(isOn: $dropQuickActions, label: "拖入时显示快捷动作")
+            }
             IslandIconRow(
                 tile: IslandTile("tray.full.fill", tint: .blue, size: 26, radius: 7),
                 title: "拖入文件后打开暂存页",
@@ -397,7 +415,8 @@ private struct IslandShelfOrganizeSection: View {
     }
 }
 
-/// 「转换格式」：暂存区里右键能转格式。NookX 没有这一段（它的「拖入时显示快捷动作」里带一个「转换格式」，那个交互还没做）
+/// 「转换格式」：暂存区里右键能转格式。NookX 没有单独的这一段（它的「转换格式」是投放大厅里的一块快捷动作；
+/// iMac 大厅里那一块走的也是这里管的这个右键菜单）
 private struct IslandShelfConversionSection: View {
     @Default(.enableShelfConversion) private var conversion
     @Default(.shelfConversionReplacesOriginalItem) private var replaceOriginal
@@ -1082,6 +1101,8 @@ enum IslandPageSearchEntries {
         .init(owner: .fileShelf, title: "需要「文稿」和「下载」文件夹的访问权限", keywords: ["文件暂存", "暂存", "权限", "文件夹", "文稿", "下载"]),
         .init(owner: .fileShelf, title: "「完全磁盘访问」用于全局模式", keywords: ["文件暂存", "暂存", "权限", "完全磁盘访问"]),
         .init(owner: .fileShelf, title: "在灵动岛显示", keywords: ["文件暂存", "暂存", "shelf", "拖文件"]),
+        .init(owner: .fileShelf, title: "拖入文件时展开", keywords: ["文件暂存", "暂存", "拖入", "大厅", "投放大厅", "拖文件", "展开", "shelf", "lobby"]),
+        .init(owner: .fileShelf, title: "拖入时显示快捷动作", keywords: ["文件暂存", "暂存", "拖入", "大厅", "投放大厅", "快捷动作", "隔空投送", "压缩", "转换格式", "AirDrop"]),
         .init(owner: .fileShelf, title: "拖入文件后打开暂存页", keywords: ["暂存", "拖入", "展开", "打开暂存页", "默认页签"]),
         .init(owner: .fileShelf, title: "扩大拖入的感应区", keywords: ["暂存", "感应", "拖入", "感应区"]),
         .init(owner: .fileShelf, title: "拖出后移除", keywords: ["暂存", "拖出", "移除", "从暂存区移除", "整理"]),

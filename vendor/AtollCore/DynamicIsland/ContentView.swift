@@ -80,6 +80,8 @@ struct ContentView: View {
     @ObservedObject var localSendService = LocalSendService.shared
     @State private var downloadManager = DownloadManager.shared
     @ObservedObject var shelfState = ShelfStateViewModel.shared
+    /// iMac：投放大厅（拖着文件进来时暂存页签换成的样子）。出没会改暂存页签要的高宽，body 得跟着重算
+    @ObservedObject private var islandDropLobby = IslandDropLobby.shared
     
     @Default(.tabBarPosition) var tabBarPosition
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
@@ -909,6 +911,15 @@ struct ContentView: View {
         .animation(nil, value: vm.notchState)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environmentObject(privacyManager)
+        // iMac：投放大厅的拖放面。大厅开着的时候盖在岛的前面，范围和下面那个探测器一样宽（不比它更贪），
+        // 只认文件拖动：悬停在哪一块、松手落在哪一块都由它报给 IslandDropLobby。大厅一收它就没了，
+        // 平时不占任何事件
+        .overlay {
+            if islandDropLobby.isActive {
+                IslandDropLobbySurface()
+                    .frame(maxWidth: dynamicNotchSize.width + (vm.notchState == .open ? 24 : 0))
+            }
+        }
         .background(dragDetector)
         .environmentObject(vm)
         .environmentObject(webcamManager)
@@ -2633,8 +2644,21 @@ struct ContentView: View {
             Color.clear
                 .frame(maxWidth: dynamicNotchSize.width + 24, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .onDrop(of: [.data], isTargeted: $vm.dragDetectorTargeting) { _ in true }
+                .onDrop(of: [.data], isTargeted: $vm.dragDetectorTargeting) { providers in
+                    // iMac：投放大厅开着、可大厅的拖放面没接管这一次拖动（拖的不是文件）时，松手落在
+                    // 这里：交给大厅按默认目标处理，走的还是「拖到刘海上松手就进暂存」那条路
+                    if islandDropLobby.isActive {
+                        islandDropLobby.detectorReceivedDrop(providers, on: vm)
+                    }
+                    return true
+                }
                 .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
+                    // iMac：投放大厅。拖着东西进来时它先接手（岛照旧由下面那句展开到暂存页，内容换成大厅）；
+                    // 它开着的那段时间里探测器报的「离开」是它把手里的拖动交给了大厅的拖放面，不算结束——
+                    // 收岛、还原都由大厅在拖动真正结束时自己做
+                    if islandDropLobby.handleDetectorTargeting(isTargeted, on: vm) {
+                        return
+                    }
                     if isTargeted, vm.notchState == .closed {
                         openNotch(target: .shelf)
                     } else if !isTargeted {

@@ -124,7 +124,8 @@ struct FileShareView: View {
                         .animation(.spring(response: 0.36, dampingFraction: 0.7), value: vm.dropZoneTargeting)
                 }
 
-                Text(selectedProvider.id)
+                // iMac：id 是本地化的服务名或英文字面量，给人看的名字统一过一道
+                Text(IslandQuickShareLookup.displayName(for: selectedProvider.id))
                     .font(.system(.headline, design: .rounded))
                     .foregroundColor(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
@@ -177,7 +178,7 @@ struct FileShareView: View {
                                         }
                                         .foregroundColor(.accentColor)
 
-                                        Text(provider.id)
+                                        Text(IslandQuickShareLookup.displayName(for: provider.id))
                                             .lineLimit(1)
                                             .truncationMode(.tail)
                                             .layoutPriority(1)

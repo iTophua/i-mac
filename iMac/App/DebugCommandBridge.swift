@@ -13,6 +13,8 @@ import Defaults
 ///
 /// 支持的命令：
 ///   notch.tab + name=home|shelf|timer|notes|llmUsage                  展开并切页签
+///   notch.shelf + name=lobby|lobby:shelf|lobby:airdrop|lobby:compress|lobby:convert|lobby:quiet|lobby:off   投放大厅的自测预览（强制摆出来 / 当成指针停在某一块 / 关掉快捷动作 / 收回）
+///   notch.shelf + name=lobbytest|<目录>|<文件>                         拿目录里的东西把大厅松手后的四个入口各写一遍报告（不放进暂存、不发送、不弹菜单），带上不用真拖的坐标换算和会话收场自测，写进文件
 ///   notch.close                                                          收起
 ///   notch.audio + name=<文件>                                             把 16 个频带的能量追加写进文件
 ///   notch.widgets + name=+<id>,-<id>                                   打开 / 关闭主页小组件（写偏好，测完要恢复）
@@ -149,6 +151,68 @@ final class DebugCommandBridge {
                 category: .system, title: "这是一条测试通知", body: "从岛的下边缘掉出来，停 8 秒后收回", duration: 8
             ))
         }
+    }
+
+    /// 自测投放大厅：强制摆出来（并当成指针停在某一块上），或者拿一个目录里的东西把松手后的四个入口各写一遍报告。
+    /// 后一种只走到「要调上游入口」的前一步：不放暂存、不发送、不弹菜单，什么用户数据都不碰
+    ///（压缩是真的压，核对这些包确实在临时目录里之后当场删掉）
+    private func debugShelfLobby(_ name: String) {
+        let lobby = IslandDropLobby.shared
+        switch name {
+        case "lobby":
+            lobby.debugPreview(tile: nil, quickActions: true)
+        case "lobby:shelf":
+            lobby.debugPreview(tile: .shelf, quickActions: true)
+        case "lobby:airdrop":
+            lobby.debugPreview(tile: .airDrop, quickActions: true)
+        case "lobby:compress":
+            lobby.debugPreview(tile: .compress, quickActions: true)
+        case "lobby:convert":
+            lobby.debugPreview(tile: .convert, quickActions: true)
+        case "lobby:quiet":
+            lobby.debugPreview(tile: nil, quickActions: false)
+        case "lobby:off":
+            lobby.debugEndPreview()
+        case let value where value.hasPrefix("lobbytest|"):
+            let parts = value.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3 else {
+                NSLog("[iMac][debugcmd] lobbytest 要写成 lobbytest|<目录>|<文件>")
+                break
+            }
+            let directory = URL(fileURLWithPath: parts[1])
+            let output = parts[2]
+            Task { @MainActor in
+                let lines = await Self.debugRunLobbyActions(in: directory)
+                Self.writeDebugOutput(Data((lines.joined(separator: "\n") + "\n").utf8), to: output)
+            }
+        default:
+            break
+        }
+    }
+
+    /// `lobbytest`：目录里的每一样（按名字排）当成拖进来的东西，让四个入口各写一遍「松手会做什么」，
+    /// 再带上不用真拖的两段自测：坐标换算（窗口坐标 → SwiftUI 全局坐标 → 落在哪一块）和会话收场
+    ///（自己拖自己不开大厅、拖放面被拆 / 拖动离开之后收干净）。后两段要大厅摆出来才量得到，所以先把岛开到
+    /// 暂存页、把大厅摆出来，排好了再量，量完收回。岛得一直是展开的（脚本先用 notch.board name=lock 锁上）
+    @MainActor
+    private static func debugRunLobbyActions(in directory: URL) async -> [String] {
+        var urls: [URL]
+        if let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            urls = items.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        } else {
+            urls = []
+        }
+        guard !urls.isEmpty else { return ["lobbytest：\(directory.path) 里没有东西"] }
+        let lobby = IslandDropLobby.shared
+        NotchModule.shared.debugOpenTab(named: "shelf")
+        lobby.debugPreview(tile: nil, quickActions: true)
+        // 等大厅摆出来、各块把自己的位置报上来
+        try? await Task.sleep(for: .milliseconds(700))
+        var lines = await IslandLobbyActionRunner.dryRunReport(for: urls, lobby: lobby)
+        lobby.debugEndPreview()
+        try? await Task.sleep(for: .milliseconds(300))
+        lines += await lobby.debugSessionReport(fileURLs: urls)
+        return lines
     }
 
     /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
@@ -312,6 +376,14 @@ final class DebugCommandBridge {
         switch command {
         case "notch.tab":
             if let name = object["name"] { NotchModule.shared.debugOpenTab(named: name) }
+        case "notch.shelf":
+            // name=lobby | lobby:shelf | lobby:airdrop | lobby:compress | lobby:convert：投放大厅的自测预览。
+            // 真拖动在自测里做不了（不许注入鼠标事件），这里把大厅强制摆出来——拖着文件进岛时暂存页签
+            // 换成的那一屏——并当成指针停在某一块上（lobby 和 lobby:shelf 是默认目标高亮）。
+            // 先 notch.board name=lock 再 notch.tab name=shelf，最后发它。lobby:quiet 关掉快捷动作只剩一块，
+            // lobby:off 收回。name=lobbytest|<目录>|<文件>：把松手后的四个入口各写一遍报告，外加不用真拖的
+            // 坐标换算和会话收场两段自测，见 debugShelfLobby
+            debugShelfLobby(object["name"] ?? "")
         case "notch.close":
             NotchModule.shared.debugClose()
         case "notch.audio":

@@ -112,7 +112,11 @@ class QuickShareService: ObservableObject {
                     }()
 
                     let supportsRawText = svc.canPerform(withItems: ["Test Text"])
-                    let prov = QuickShareProvider(id: title, imageData: imgData, supportsRawText: supportsRawText)
+                    // iMac：隔空投送用固定的 id "AirDrop"，别拿本地化的标题当 id——设置里存的默认值、下面的
+                    //「挪到最前」、`defaultProvider`、FileShareView 都是按字面量 "AirDrop" 找的；中文系统上标题是
+                    //「隔空投送」，按标题当 id 这几处全都对不上，暂存区左边那一格就退回成「System Share Menu」
+                    let providerID = title == NSSharingService(named: .sendViaAirDrop)?.title ? "AirDrop" : title
+                    let prov = QuickShareProvider(id: providerID, imageData: imgData, supportsRawText: supportsRawText)
                     let isNew = !providers.contains(prov)
                     return (prov, isNew)
                 }

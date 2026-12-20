@@ -260,7 +260,9 @@ final class ShelfItemViewModel: ObservableObject {
 
     /// Best-effort content type for the conversion matrix, falling back to the
     /// path extension when the file has no recorded type.
-    static func contentType(of url: URL) -> UTType {
+    // iMac：标成 nonisolated——它只读文件自己的资源值，不碰这个类里任何主线程上的状态；投放大厅判
+    //「拖进来的东西能不能转格式」时在后台线程上调它（文件在网络卷上时问类型会卡，不能放在拖放回调里）
+    nonisolated static func contentType(of url: URL) -> UTType {
         if let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType {
             return type
         }
@@ -611,6 +613,49 @@ final class ShelfItemViewModel: ObservableObject {
         menu.retainActionTarget(actionTarget)
         
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    /// iMac：投放大厅的「转换格式」用——只弹右键菜单里那个「转换为」子菜单。给不给、给哪些格式
+    /// 和 `presentContextMenu` 里那一格是同一套判断（`enableShelfConversion`、单个文件、`ShelfConversionMatrix`）。
+    /// 选了之后的转换也走同一个动作目标。返回 false 表示没有可转的格式，什么都没弹。
+    /// 松手不是一次点击，没有现成的事件：菜单从此刻指针所在的位置弹出
+    @discardableResult
+    func presentConvertToMenu(in view: NSView) -> Bool {
+        guard Defaults[.enableShelfConversion],
+              case .file = item.kind,
+              let sourceURL = item.fileURL,
+              let window = view.window else { return false }
+        let targets = ShelfConversionMatrix.targets(for: Self.contentType(of: sourceURL))
+        guard !targets.isEmpty else { return false }
+        ensureContextMenuSelection()
+
+        let actionTarget = MenuActionTarget(item: item, view: view, viewModel: self)
+        let menu = NSMenu()
+        for target in targets {
+            let entry = NSMenuItem(title: target.title, action: #selector(MenuActionTarget.handle(_:)), keyEquivalent: "")
+            entry.target = actionTarget
+            entry.representedObject = ShelfConversionRequest(sourceURL: sourceURL, target: target)
+            menu.addItem(entry)
+        }
+        menu.retainActionTarget(actionTarget)
+
+        let location = window.mouseLocationOutsideOfEventStream
+        if let event = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: location,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ) {
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+        } else {
+            menu.popUp(positioning: nil, at: view.convert(location, from: nil), in: view)
+        }
+        return true
     }
 
     private func isDirectory(_ url: URL) -> Bool {
