@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 灵动岛主窗口的视觉令牌。数值和配色是对着 NookX 的主窗口逐项量的：
+/// 灵动岛设置的视觉令牌。数值和配色是对着 NookX 的设置窗口逐项量的：
 /// 窗口 800×665、左栏 155（收起 70）、右侧圆角面板上右下各留边 10、卡片圆角 12、
 /// 开关行高 44、分段 36 高、恒深色。以后调样式只动这里
 enum IslandTheme {
@@ -38,14 +38,16 @@ enum IslandTheme {
     }
 
     enum Metric {
-        static let windowWidth: CGFloat = 800
-        static let windowHeight: CGFloat = 665
-        static let minWindowWidth: CGFloat = 680
-        static let minWindowHeight: CGFloat = 520
+        /// 装进设置窗口时这一块想要多大：NookX 的设置窗口就是这个尺寸，
+        /// 模块页分到的地方不够时设置窗口会长到放得下
+        static let preferredWidth: CGFloat = 800
+        static let preferredHeight: CGFloat = 665
+        /// 左栏顶上留的空
+        static let sidebarTop: CGFloat = 14
         /// 左栏宽；收起后只剩图标
         static let sidebarWidth: CGFloat = 155
         static let sidebarRailWidth: CGFloat = 70
-        /// 内容面板离窗口上 / 右 / 下边的距离
+        /// 内容面板离这一块上 / 右 / 下边的距离
         static let panelInset: CGFloat = 10
         static let panelRadius: CGFloat = 12
         /// 面板里的头部（导航胶囊那一行）高；内容从它下面滚过

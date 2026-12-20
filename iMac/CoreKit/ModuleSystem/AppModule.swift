@@ -23,6 +23,9 @@ protocol AppModule: AnyObject {
     func deactivate()
     /// 模块专属设置页（nil 则设置窗口不显示该模块的分页）
     var settingsView: AnyView? { get }
+    /// 设置页想要多大的正文（自带一整套布局、不跟着伸缩的页才声明）：
+    /// 设置窗口切到这一页时地方不够会长到放得下
+    var settingsDetailSize: CGSize? { get }
 }
 
 extension AppModule {
@@ -32,4 +35,5 @@ extension AppModule {
     func activate() {}
     func deactivate() {}
     var settingsView: AnyView? { nil }
+    var settingsDetailSize: CGSize? { nil }
 }

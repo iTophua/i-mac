@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 「设备提示的样式」子页：从「声音与设备 › 更多」点进来。上游 `DevicesSettingsView` 的后两节换成新式的行；
 /// 「应用音量」那一节不在这里（声音与设备页上已经有同样的两行）。
-/// 里面不是 `Form`，自己不会滚，由主窗口的内容面板带着滚
+/// 里面不是 `Form`，自己不会滚，由设置的内容面板带着滚
 struct IslandDeviceHUDSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {

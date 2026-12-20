@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - 页面
 
-/// 灵动岛主窗口左栏的一页。入口的名字、顺序、分组、图标、磁贴颜色都对着 NookX 的侧栏；
+/// 灵动岛设置的左栏里的一页。入口的名字、顺序、分组、图标、磁贴颜色都对着 NookX 的侧栏；
 /// NookX 的「剪贴板」我们不收（iMac 有专门的剪贴板模块），「快捷键与手势」是 iMac 自己多出来的
 enum IslandPage: String, CaseIterable, Identifiable {
     case dashboard
@@ -180,7 +180,7 @@ struct IslandDetailPage: Hashable {
     ]
 }
 
-/// 主窗口此刻显示什么：左栏的一页，或从某页点进来的一个新样式子页
+/// 灵动岛设置此刻显示什么：左栏的一页，或从某页点进来的一个新样式子页
 enum IslandRoute: Hashable {
     case page(IslandPage)
     case detail(IslandDetailPage)
@@ -254,7 +254,7 @@ extension Defaults.Keys {
     static let islandSettingsSidebarCollapsed = Key<Bool>("island.settings.sidebarCollapsed", default: false)
 }
 
-/// 主窗口的路由：现在在哪一页、后退 / 前进各有哪些、左栏收没收起
+/// 灵动岛设置的路由：现在在哪一页、后退 / 前进各有哪些、左栏收没收起
 @MainActor
 final class IslandSettingsRouter: ObservableObject {
     static let shared = IslandSettingsRouter()
@@ -275,6 +275,12 @@ final class IslandSettingsRouter: ObservableObject {
     }
 
     private init() {
+        // 灵动岛的设置以前是独立的窗口，留过几个只有它用的键：没有别的读者了，见一次清一次
+        for key in ["NSWindow Frame IslandSettingsWindow", "island.settings.windowOpaque", "island.settings.windowFog"] {
+            if UserDefaults.standard.object(forKey: key) != nil {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
         let saved = Defaults[.islandSettingsRoute]
         if let restored = Self.route(fromSavedName: saved) {
             route = restored
@@ -398,7 +404,7 @@ extension View {
     }
 }
 
-/// 主窗口搜索的一条：写在哪个页（或哪个子页）、叫什么、还能按什么词搜到
+/// 设置搜索的一条：写在哪个页（或哪个子页）、叫什么、还能按什么词搜到
 struct IslandSearchEntry: Identifiable {
     let owner: IslandPage
     /// 行在子页里时这是那一个子页；左栏页上的行这里是 nil
@@ -448,14 +454,12 @@ enum IslandSearchIndex {
     }
 }
 
-// MARK: - 窗口根
+// MARK: - 根
 
-/// 灵动岛主窗口：左边栏（搜索 + 分组的入口 + 页脚），右边圆角面板（头部 + 滚动的内容）。
-/// 恒深色，尺寸和布局对着 NookX 的主窗口
-struct IslandSettingsWindowView: View {
+/// 灵动岛的设置：左边栏（搜索 + 分组的入口 + 页脚），右边圆角面板（头部 + 滚动的内容）。
+/// 恒深色，布局对着 NookX 的设置窗口；整块装在 iMac 设置中心的「灵动岛」模块页里
+struct IslandSettingsView: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
-    @Default(.islandSettingsWindowOpaque) private var windowOpaque
-    @Default(.islandSettingsWindowFog) private var windowFog
 
     var body: some View {
         HStack(spacing: 0) {
@@ -463,17 +467,45 @@ struct IslandSettingsWindowView: View {
             IslandPanel()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: .top)
-        // 「不透明背景」开着是纯色；关着是窗口底下的雾层材质，上面盖一层黑：
-        // 雾层 0 时留一点底色免得什么都看不清，雾层 1 时和纯色一样实
-        .background(
-            windowOpaque
-                ? IslandTheme.Palette.window
-                : Color(islandHex: 0x161616).opacity(0.68 + 0.32 * min(max(windowFog, 0), 1))
-        )
-        .preferredColorScheme(.dark)
+        .background(IslandTheme.Palette.window)
         .tint(IslandTheme.Palette.accent)
         .animation(.smooth(duration: 0.24), value: router.sidebarCollapsed)
+    }
+}
+
+/// 设置窗口的模块页里的那块深色圆角卡片：离四周各留 10，和里面内容面板的留边、圆角一致
+struct IslandSettingsCard: View {
+    var body: some View {
+        IslandSettingsEmbed()
+            .clipShape(RoundedRectangle(cornerRadius: IslandTheme.Metric.panelRadius, style: .continuous))
+            .padding(IslandTheme.Metric.panelInset)
+    }
+}
+
+/// 把灵动岛的设置装进 iMac 的设置窗口。它恒深色（NookX 的设置只有深色，iMac 的设置窗口跟着系统走），
+/// 所以自己带一个深色外观的宿主视图：SwiftUI 画的和系统的控件（输入框、日期选择器那些）在浅色窗口里也按深色画
+struct IslandSettingsEmbed: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSHostingView<AnyView> {
+        var root: AnyView = AnyView(IslandSettingsView().environment(\.colorScheme, .dark))
+        // 上游的 HUD / 计时器 / 笔记等页声明了 @EnvironmentObject var vm，缺了会崩
+        if let vm = (NSApp.delegate as? AppDelegate)?.vm {
+            root = AnyView(root.environmentObject(vm))
+        }
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        // 不让宿主视图自带的最小 / 理想尺寸约束反过来顶模块页的布局
+        hosting.sizingOptions = []
+        return hosting
+    }
+
+    func updateNSView(_ nsView: NSHostingView<AnyView>, context: Context) {}
+
+    /// 给多大占多大（宿主视图自己量的是「内容想要多大」，套在模块页里要的是跟着模块页走）
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<AnyView>, context: Context) -> CGSize? {
+        // 没给尺寸、或者给了无穷大（外层自己还没定下来）：不替它拿主意
+        guard let width = proposal.width, let height = proposal.height,
+              width.isFinite, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
     }
 }
 
@@ -500,7 +532,7 @@ private struct IslandSidebar: View {
         .clipped()
     }
 
-    // 搜索：红绿灯下面那一格。收起时只剩一个放大镜，点了展开并聚焦
+    // 搜索在最上面一格。收起时只剩一个放大镜，点了展开并聚焦
     private var top: some View {
         Group {
             if collapsed {
@@ -518,7 +550,7 @@ private struct IslandSidebar: View {
                 .frame(maxWidth: .infinity)
                 .help("搜索")
                 .accessibilityLabel("搜索")
-                .padding(.top, 44)
+                .padding(.top, IslandTheme.Metric.sidebarTop)
             } else {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -549,7 +581,7 @@ private struct IslandSidebar: View {
                 .frame(height: 29)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(IslandTheme.Palette.field))
                 .padding(.horizontal, 10)
-                .padding(.top, 44)
+                .padding(.top, IslandTheme.Metric.sidebarTop)
                 .accessibilityIdentifier("island.settings.search")
             }
         }
@@ -797,7 +829,7 @@ private struct IslandPanel: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 14)
-        // 22 是从窗口顶边量的；面板自己离窗口顶 10，所以这里只留 12
+        // 22 是从这一块的顶边量的；面板自己离它 10，所以这里只留 12
         .padding(.top, 12)
         .frame(height: IslandTheme.Metric.headerHeight, alignment: .top)
         // 头部这一条的空白处把点击吃掉：不然会点穿到渐隐掉的那些行上
@@ -842,105 +874,6 @@ private struct IslandPanel: View {
             .frame(width: 12, height: 1)
             .rotationEffect(.degrees(90))
             .frame(width: 1, height: 12)
-    }
-}
-
-// MARK: - 窗口
-
-/// 灵动岛主窗口的宿主。岛上的齿轮、右键菜单、设置中心里的模块页、⌘, 都开它
-@MainActor
-final class IslandSettingsWindowController: NSWindowController, NSWindowDelegate {
-    static let shared = IslandSettingsWindowController()
-
-    static let windowIdentifier = "imac.island.settings"
-    private var dockPolicyPushed = false
-
-    private init() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: IslandTheme.Metric.windowWidth, height: IslandTheme.Metric.windowHeight),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        super.init(window: window)
-        window.title = "灵动岛设置"
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        // 不让「拖空白处」挪窗口：卡片行上的拖动排序要 mouseDown 落在行上（上游的设置窗口同理）。
-        // 想挪窗口拖顶上红绿灯那一条
-        window.isMovableByWindowBackground = false
-        window.tabbingMode = .disallowed
-        window.isReleasedWhenClosed = false
-        window.collectionBehavior = [.managed, .participatesInCycle]
-        window.minSize = NSSize(width: IslandTheme.Metric.minWindowWidth, height: IslandTheme.Metric.minWindowHeight)
-        window.identifier = NSUserInterfaceItemIdentifier(Self.windowIdentifier)
-
-        // 上游的通用 / HUD / 笔记等页声明了 @EnvironmentObject var vm，原版窗口也是这么注入的，缺了会崩
-        let base = IslandSettingsWindowView()
-        let root: AnyView
-        if let delegate = NSApp.delegate as? AppDelegate {
-            root = AnyView(base.environmentObject(delegate.vm))
-        } else {
-            root = AnyView(base)
-        }
-        let hosting = NSHostingView(rootView: root)
-        hosting.translatesAutoresizingMaskIntoConstraints = true
-        hosting.autoresizingMask = [.width, .height]
-        // 雾层：系统材质垫在最底下，SwiftUI 的根视图在上面只盖一层半透明的黑
-        let effect = NSVisualEffectView()
-        effect.material = .hudWindow
-        effect.state = .followsWindowActiveState
-        effect.blendingMode = .behindWindow
-        effect.wantsLayer = true
-        effect.translatesAutoresizingMaskIntoConstraints = true
-        effect.autoresizingMask = [.width, .height]
-        effect.addSubview(hosting)
-        window.contentView = effect
-        hosting.frame = effect.bounds
-        window.backgroundColor = .clear
-        window.delegate = self
-        // 窗口里按 ⌘, 还是开这个窗口（不然会开 iMac 的设置中心）；开「截图录屏时隐藏」时它也不该被截进去
-        ModuleSettingsShortcut.install(for: window, moduleID: "notch")
-        ScreenCaptureVisibilityManager.shared.register(window, scope: .panelsOnly)
-        if !window.setFrameUsingName("IslandSettingsWindow") {
-            window.center()
-        }
-        window.setFrameAutosaveName("IslandSettingsWindow")
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    /// 打开主窗口。给了页就先切过去
-    func show(page: IslandPage? = nil) {
-        if let page {
-            IslandSettingsRouter.shared.go(to: .page(page))
-        }
-        guard let window else { return }
-        // 设置窗口在的时候按常规 app 待遇：不然失焦后再点窗口会不响应。只压一次，关窗口时弹出来
-        if !dockPolicyPushed {
-            DockPolicyManager.shared.push()
-            dockPolicyPushed = true
-            if window.screen == nil { window.center() }
-        }
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.orderFrontRegardless()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        // 别一打开就把光标搁进左栏的搜索框
-        window.makeFirstResponder(window.contentView)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        window?.saveFrame(usingName: "IslandSettingsWindow")
-        // 搜索词留着的话，下次开着左栏收起的状态打开，会在图标栏里挤出结果行
-        IslandSettingsRouter.shared.searchText = ""
-        if dockPolicyPushed {
-            DockPolicyManager.shared.pop()
-            dockPolicyPushed = false
-        }
     }
 }
 

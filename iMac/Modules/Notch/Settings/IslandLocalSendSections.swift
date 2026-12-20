@@ -5,7 +5,7 @@ import SwiftUI
 
 /// LocalSend 设备选择器的外观，接在「文件暂存」页的末尾（上游 `LocalSendSettingsSection`）。
 /// 和上游一样：共享服务选了 LocalSend 才显示这一段。
-/// 里面不是 `Form`，自己不会滚，由主窗口的内容面板带着滚
+/// 里面不是 `Form`，自己不会滚，由设置的内容面板带着滚
 struct IslandLocalSendSections: View {
     @Default(.quickShareProvider) private var quickShareProvider
 

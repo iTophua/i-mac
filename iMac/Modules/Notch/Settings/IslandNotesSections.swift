@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - 笔记
 
 /// 「笔记」页：从「功能增强 › 笔记」点进来。上游 `NotesSettingsView` 的两节换成新式的行；
-/// 笔记关着时只剩第一节（和上游一致）。里面不是 `Form`，自己不会滚，由主窗口的内容面板带着滚
+/// 笔记关着时只剩第一节（和上游一致）。里面不是 `Form`，自己不会滚，由设置的内容面板带着滚
 struct IslandNotesSections: View {
     @Default(.enableNotes) private var enableNotes
 

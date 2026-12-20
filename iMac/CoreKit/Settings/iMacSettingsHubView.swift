@@ -4,7 +4,7 @@ import SwiftUI
 
 /// iMac 设置中心：设置窗口根视图（系统设置式双栏）。
 /// 侧栏 = 品牌头 + 通用设置（通用/权限/关于）+ 功能模块（8 个，状态点）。
-/// 详情 = 选中项内容；灵动岛/菜单栏管理详情内嵌其原生设置（含自身子页导航）。
+/// 详情 = 选中项内容；灵动岛的设置整块嵌在它的模块页里（含自己的左栏和子页导航）。
 struct iMacSettingsHubView: View {
     @ObservedObject private var registry = ModuleRegistry.shared
     @ObservedObject private var router = iMacSettingsRouter.shared
@@ -40,6 +40,14 @@ struct iMacSettingsHubView: View {
             if let id = note.object as? String {
                 router.selectedID = id
             }
+        }
+        // 自带布局的页（灵动岛）要在设置窗口里占多大：切过去时撑窗口，切走时还回去
+        .onChange(of: router.selectedID, initial: true) { _, id in
+            SettingsWindowController.shared.moduleSelectionChanged(id)
+        }
+        // 侧栏收起 / 展开会改模块页分到的宽度：重新量一次
+        .onChange(of: router.sidebarCollapsed) { _, _ in
+            SettingsWindowController.shared.moduleSelectionChanged(router.selectedID)
         }
     }
 
@@ -414,12 +422,22 @@ private struct ModuleDetailPage: View {
                 // 有身份色的模块：头部吃一层模块色晕，底部一条模块色渐变线——
                 // 切到哪个模块，页面换一种温度；表单本体保持中性
                 moduleHeader(module)
-                // 专属设置（灵动岛/菜单栏管理 = 原生设置整体嵌入）。
+                // 专属设置（灵动岛 = 它那套设置整体嵌入）。
                 // 不包 ScrollView：内嵌页自带滚动/表格布局，外包会塌陷高度并被吸顶条遮挡。
                 // 有身份色的模块：页内开关 / 滑杆 / 选择器的着色点都走模块色，
                 // 与头部磁贴、总开关一致
                 if let view = module.settingsView {
-                    if let identity {
+                    if module.settingsDetailSize != nil {
+                        // 自带一整套布局的页：量它分到多大的地方，不够就把设置窗口撑到放得下
+                        view.background {
+                            GeometryReader { proxy in
+                                Color.clear
+                                    .onChange(of: proxy.size, initial: true) { _, size in
+                                        SettingsWindowController.shared.fitDetail(moduleID: module.id, available: size)
+                                    }
+                            }
+                        }
+                    } else if let identity {
                         view.moduleTint(identity)
                     } else {
                         view
@@ -707,12 +725,8 @@ enum ModuleSettingsShortcut {
         }
     }
 
-    /// 路由到模块设置页并前置设置窗口。灵动岛的设置在它自己的主窗口里（对标 NookX 的主窗口）
+    /// 路由到模块设置页并前置设置窗口
     static func open(moduleID: String) {
-        if moduleID == "notch" {
-            IslandSettingsWindowController.shared.show()
-            return
-        }
         iMacSettingsRouter.shared.selectedID = moduleID
         SettingsWindowController.shared.showWindow()
     }

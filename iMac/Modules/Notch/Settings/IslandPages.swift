@@ -624,10 +624,8 @@ struct IslandKeysGesturesPage: View {
 // MARK: - 通用设置
 
 struct IslandGeneralPage: View {
-    @Default(.islandSettingsWindowOpaque) private var windowOpaque
     // 「岛跟着主屏走」绑的是带连带动作的 Binding，视图自己也要观察这个键，重置后开关才跟着复位
     @Default(.automaticallySwitchDisplay) private var followsMainDisplay
-    @Default(.islandSettingsWindowFog) private var windowFog
     @Default(.hideDynamicIslandFromScreenCapture) private var hideFromCapture
     @Default(.showOnAllDisplays) private var showOnAllDisplays
     @Default(.showNetworkStatusHUD) private var networkStatus
@@ -635,25 +633,8 @@ struct IslandGeneralPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            IslandLabeledSection("macwindow", "窗口外观") {
-                IslandCard {
-                    // 磁贴行下面再跟一条通栏的滑杆（NookX 的「窗口雾层」行就是这个样子）
-                    VStack(alignment: .leading, spacing: 0) {
-                        IslandIconRow(tile: IslandTile("drop.fill", tint: .aqua, size: 26, radius: 7), title: "窗口雾层", subtitle: "越高越实，越低越透") {
-                            Text("\(Int(windowFog * 100))%")
-                                .font(IslandTheme.Typography.rowStrong)
-                                .foregroundStyle(IslandTheme.Palette.text)
-                                .padding(.trailing, 4)
-                        }
-                        IslandSlider(value: $windowFog, range: 0...1, step: 0.05, label: "窗口雾层", accessibilityText: "窗口雾层 \(Int(windowFog * 100))%")
-                            .padding(.horizontal, 1)
-                            .padding(.bottom, IslandTheme.Metric.rowPadding)
-                            .allowsHitTesting(!windowOpaque)
-                            .opacity(windowOpaque ? 0.4 : 1)
-                    }
-                    IslandToggleRow(title: "不透明背景", info: "主窗口用纯色背景，不要雾层", isOn: $windowOpaque)
-                }
-            }
+            // NookX 这一页开头的「窗口外观」（雾层 / 不透明背景）管的是它自己的设置窗口，
+            // 灵动岛的设置在 iMac 的设置窗口里，外观跟着 iMac 走，这两行不搬
             IslandSection("灵动岛", icon: "laptopcomputer", reset: IslandReset([
                 .init(.hideDynamicIslandFromScreenCapture),
                 .init(.automaticallySwitchDisplay) {
@@ -679,12 +660,6 @@ struct IslandGeneralPage: View {
     }
 }
 
-extension Defaults.Keys {
-    /// 灵动岛主窗口用纯色背景（关掉就是雾层）
-    static let islandSettingsWindowOpaque = Key<Bool>("island.settings.windowOpaque", default: false)
-    /// 雾层有多实：0 全透，1 全实
-    static let islandSettingsWindowFog = Key<Double>("island.settings.windowFog", default: 0.35)
-}
 
 // MARK: - 帮助与排查
 
@@ -966,8 +941,6 @@ enum IslandPageSearchEntries {
         .init(owner: .keysGestures, title: "启用手势", keywords: ["手势", "触控板", "滑动", "gesture"]),
         .init(owner: .keysGestures, title: "在刘海上左右滑动切歌", keywords: ["手势", "切歌", "滑动"]),
         // 通用
-        .init(owner: .general, title: "窗口雾层", keywords: ["窗口", "雾层", "透明", "背景"]),
-        .init(owner: .general, title: "不透明背景", keywords: ["窗口", "背景", "不透明"]),
         .init(owner: .general, title: "截图与录屏时隐藏", keywords: ["截图", "录屏", "隐藏", "隐私"]),
         .init(owner: .general, title: "岛跟着主屏走", keywords: ["多屏", "主屏", "换屏", "鼠标"]),
         .init(owner: .general, title: "极简界面", keywords: ["极简", "界面", "minimalistic"]),

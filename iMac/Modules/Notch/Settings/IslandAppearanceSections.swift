@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // MARK: - 外形与尺寸
 
 /// 「外形与尺寸」页（主题 › 打开外形与尺寸、主页 › 更多外形设置点进来的那页）：
-/// 上游 Appearance 页签的各段，一行一行换成主窗口的卡片式行。
+/// 上游 Appearance 页签的各段，一行一行换成灵动岛设置的卡片式行。
 /// 上游的「主屏幕样式」一节没搬——它就是主页「外形」段里的「灵动岛形态」
 struct IslandAppearanceSections: View {
     var body: some View {
@@ -929,7 +929,7 @@ private struct IslandAppearanceAppIconSection: View {
         NSImage(contentsOf: icon.fileURL)
     }
 
-    /// 上游的图标卡，原样搬过来（只把语义色换成了主窗口的调色板）
+    /// 上游的图标卡，原样搬过来（只把语义色换成了灵动岛设置的调色板）
     private func appIconCard(title: String, image: NSImage?, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {

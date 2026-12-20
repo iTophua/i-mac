@@ -191,17 +191,18 @@ final class iMacAppDelegate: AppDelegate {
             }
             #endif
             // 深链参数：imac://settings-open?module=<id> 打开设置并直达模块详情页。
-            // 可选 &page=<子页>（菜单栏管理专用，直达其二级页，如 layout/advanced）。
+            // 可选 &page=<子页>：灵动岛用（左栏页的 id 或 detail:子页 id，直接落到那一页）。
             // 先写路由再开窗（窗口首次创建时 Hub 尚未订阅通知，post 会丢）
             if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 let items = comps.queryItems ?? []
                 if let moduleID = items.first(where: { $0.name == "module" })?.value {
-                    // 灵动岛的设置在它自己的主窗口里，不走设置中心
-                    if moduleID == "notch" {
-                        IslandSettingsWindowController.shared.show()
-                        continue
-                    }
                     iMacSettingsRouter.shared.selectedID = moduleID
+                    // &page=<左栏页的 id | detail:子页 id>：灵动岛的设置直接落到某一页（从岛上跳过去时用）
+                    if moduleID == "notch",
+                       let page = items.first(where: { $0.name == "page" })?.value,
+                       let route = IslandSettingsRouter.shared.route(named: page) {
+                        IslandSettingsRouter.shared.go(to: route)
+                    }
                 }
             }
             CommandRegistry.shared.perform(id: commandID)

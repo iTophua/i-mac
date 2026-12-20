@@ -24,17 +24,18 @@ import Defaults
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.dnd                                                             切换通知免打扰的手动开关
 ///   notch.wings + name=off|dump / left=<图标> / right=<图标> / lyric=<一句词> / lyrics=0 / rooms=<左>,<右> / file=<文件>   收起态的翅膀（常驻图标 / 歌词；rooms 顶替真实菜单的两侧余量，inf = 没菜单，空 = 量真实菜单）
-///   settings.open + module=notch|all                                    开灵动岛主窗口（默认）/ iMac 设置中心
-///   settings.page + name=<左栏页 id> 或 detail:<子页 id>                切到主窗口的那一页（legacy:<上游页签> 是换装前的叫法，落到它现在的页）
+///   settings.open + module=notch|all + page=<页>                         设置中心开到灵动岛的模块页（默认，可直接落到某一页）/ 通用页
+///   settings.page + name=<左栏页 id> 或 detail:<子页 id>                切到灵动岛设置的那一页（legacy:<上游页签> 是换装前的叫法，落到它现在的页）
 ///   settings.sidebar + name=collapse|expand                               收起 / 展开左栏
-///   settings.close                                                       关灵动岛主窗口
-///   settings.grow                                                        把主窗口拉到整屏高（截靠下的设置行用）
-///   settings.scroll + name=<0…1>                                         把窗口里最高的 NSScrollView 滚到该比例处（主窗口的内容区是 SwiftUI 的滚动视图，够不着；滚动用辅助功能按滚动条的翻页区）
+///   settings.close                                                       关设置窗口
+///   settings.grow                                                        把设置窗口拉到整屏高（截靠下的设置行用）
+///   settings.scroll + name=<0…1>                                         把窗口里最高的 NSScrollView 滚到该比例处（设置的内容区是 SwiftUI 的滚动视图，够不着；滚动用辅助功能按滚动条的翻页区）
+///   settings.wid + file=<文件>                                             把设置窗口的窗口号写进文件（截图用；灵动岛自己的窗口和它同名）
 ///   settings.highlight + name=<页 id>|<行标题>                            切页并把该行滚到中央高亮（页 id 也可以写 detail:<子页 id>；换装前的叫法 legacy:<上游页签> 落到它现在所在的页）
 ///   settings.preview + name=closed|open / side=leading|trailing           主页岛预览的状态、正在编辑哪一侧
 ///   notch.snapshot + file=<png 前缀>                                         把每块屏的刘海窗口内容离屏画成图（锁屏时也能截）
-///   settings.snapshot + file=<png>                                          把灵动岛主窗口内容离屏画成图（锁屏时也能截）
-///   settings.search + name=<关键字> / settings.searchpick                   主窗口左栏的搜索框填字 / 选第一条结果
+///   settings.snapshot + file=<png>                                          把设置窗口内容离屏画成图（锁屏时也能截）
+///   settings.search + name=<关键字> / settings.searchpick                   设置左栏的搜索框填字 / 选第一条结果
 ///   app.quit                                                             退出这个 Debug 实例
 @MainActor
 final class DebugCommandBridge {
@@ -296,11 +297,36 @@ final class DebugCommandBridge {
             // name=dump + file=<文件> 把此刻两侧的内容和采样读数写进文件
             debugWings(object)
         case "settings.open":
-            // module=notch（默认）开灵动岛主窗口；module=all 开 iMac 设置中心
+            // module=notch（默认）：设置中心开到灵动岛的模块页，page=<页 id | detail:子页 id> 可直接落到某一页；
+            // module=all 开到通用页
             if object["module"] == "all" {
                 ModuleSettingsShortcut.open(moduleID: "imac.general")
             } else {
-                IslandSettingsWindowController.shared.show()
+                if let name = object["page"], let route = IslandSettingsRouter.shared.route(named: name) {
+                    IslandSettingsRouter.shared.go(to: route)
+                }
+                ModuleSettingsShortcut.open(moduleID: "notch")
+            }
+        case "settings.wid":
+            // 自测截图用：把设置窗口的窗口号写进 file=<文件>（灵动岛自己的窗口也叫「灵动岛」，按名字找会混）
+            if let path = object["file"], let window = SettingsWindowController.shared.window {
+                Self.writeDebugOutput(Data("\(window.windowNumber)".utf8), to: path)
+            }
+        case "settings.frame":
+            // name=<宽,高>：自测用，把设置窗口的正文设成这个尺寸（顶边不动，宽度居中），看小窗口下页面的排布
+            if let name = object["name"], let window = SettingsWindowController.shared.window {
+                let parts = name.split(separator: ",").compactMap { Double($0) }
+                if parts.count == 2 {
+                    var frame = window.frame
+                    let content = window.contentRect(forFrameRect: frame)
+                    frame.size = CGSize(
+                        width: max(parts[0], window.minSize.width) + frame.width - content.width,
+                        height: max(parts[1], window.minSize.height) + frame.height - content.height
+                    )
+                    frame.origin.y = window.frame.maxY - frame.height
+                    frame.origin.x = window.frame.midX - frame.width / 2
+                    window.setFrame(frame, display: true)
+                }
             }
         case "settings.page":
             // name=<左栏页的 id>（dashboard / theme / fileShelf …）或 detail:<子页 id>（换装前的叫法 legacy:<上游页签> 也认）：切到那一页
@@ -313,8 +339,8 @@ final class DebugCommandBridge {
                 IslandSettingsRouter.shared.sidebarCollapsed = name == "collapse"
             }
         case "settings.grow":
-            // 自测：把灵动岛主窗口拉到所在屏幕可见区域那么高，一屏就能截到靠下的设置行
-            if let window = IslandSettingsWindowController.shared.window, let screen = window.screen ?? NSScreen.main {
+            // 自测：把设置窗口拉到所在屏幕可见区域那么高，一屏就能截到靠下的设置行
+            if let window = SettingsWindowController.shared.window, let screen = window.screen ?? NSScreen.main {
                 if settingsFrameBeforeGrow == nil { settingsFrameBeforeGrow = window.frame }
                 let visible = screen.visibleFrame
                 var frame = window.frame
@@ -357,9 +383,9 @@ final class DebugCommandBridge {
                 }
             }
         case "settings.snapshot":
-            // file=<png 路径>：把灵动岛主窗口的内容离屏画成图。锁屏 / 显示器睡着时 screencapture 报
+            // file=<png 路径>：把设置窗口的内容离屏画成图。锁屏 / 显示器睡着时 screencapture 报
             // 「could not create image from window」，这个不经过屏幕合成，照样能截来核对
-            if let path = object["file"], let window = IslandSettingsWindowController.shared.window, let content = window.contentView {
+            if let path = object["file"], let window = SettingsWindowController.shared.window, let content = window.contentView {
                 content.layoutSubtreeIfNeeded()
                 if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
                     content.cacheDisplay(in: content.bounds, to: rep)
@@ -376,7 +402,7 @@ final class DebugCommandBridge {
         case "settings.searchpick":
             // 选搜索结果的第一条（截「跳到那一行并高亮」用）
             if let first = IslandSettingsRouter.shared.searchResults.first {
-                IslandSettingsWindowController.shared.show()
+                ModuleSettingsShortcut.open(moduleID: "notch")
                 IslandSettingsRouter.shared.open(entry: first)
             }
         case "settings.preview":
@@ -386,12 +412,16 @@ final class DebugCommandBridge {
             if let side = object["side"] { info["side"] = side }
             NotificationCenter.default.post(name: Notification.Name("iMac.debug.islandPreview"), object: nil, userInfo: info)
         case "settings.scroll":
-            // name=<0…1 的比例>：把灵动岛主窗口里内容区最高的那个滚动视图滚到该处（截靠下的设置行用）
-            if let fraction = Double(object["name"] ?? ""), let content = IslandSettingsWindowController.shared.window?.contentView {
+            // name=<0…1 的比例>：把设置窗口里内容区最高的那个滚动视图滚到该处（截靠下的设置行用）
+            if let fraction = Double(object["name"] ?? ""), let content = SettingsWindowController.shared.window?.contentView {
                 func scrollViews(in view: NSView) -> [NSScrollView] {
                     (view as? NSScrollView).map { [$0] } ?? [] + view.subviews.flatMap { scrollViews(in: $0) }
                 }
-                if let scroll = scrollViews(in: content).max(by: { $0.contentSize.height < $1.contentSize.height }) {
+                // 只看内容区那种宽的、确实有得滚的滚动视图（设置中心自己的侧栏列表不算）
+                let candidates = scrollViews(in: content).filter {
+                    $0.contentSize.width >= 200 && ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height + 1
+                }
+                if let scroll = candidates.max(by: { $0.contentSize.height < $1.contentSize.height }) {
                     let maxY = max(0, scroll.contentView.bounds.height - scroll.contentSize.height)
                     scroll.contentView.scroll(to: NSPoint(x: 0, y: maxY * min(max(fraction, 0), 1)))
                     scroll.reflectScrolledClipView(scroll.contentView)
@@ -403,7 +433,7 @@ final class DebugCommandBridge {
                 window.setFrame(frame, display: false)
             }
             settingsFrameBeforeGrow = nil
-            IslandSettingsWindowController.shared.window?.close()
+            SettingsWindowController.shared.window?.close()
         case "app.quit":
             NSApp.terminate(nil)
         default:

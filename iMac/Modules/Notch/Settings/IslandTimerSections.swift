@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// 「计时器与闹钟」页：从「功能增强 › 计时器与闹钟」和「番茄钟 › 查看计时器与闹钟」点进来。
 /// 上游 `TimerSettings` 的七节换成新式的行，顺序照旧；计时器功能关着时只剩第一节（和上游一致）。
-/// 里面不是 `Form`，自己不会滚，由主窗口的内容面板带着滚
+/// 里面不是 `Form`，自己不会滚，由设置的内容面板带着滚
 struct IslandTimerSections: View {
     @Default(.enableTimerFeature) private var enableTimerFeature
 

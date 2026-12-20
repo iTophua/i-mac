@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 「展开方式的更多设置」子页：从「主页 › 展开与动画」点进来。上游 `AtollGeneralSettings.NotchBehaviour()` 那一节换成新式的行；
 /// 其中主页上已经有的（外接显示器样式、触觉、悬停展开、悬停时长、动画速度）不在这里重复。
-/// 里面不是 `Form`，自己不会滚，由主窗口的内容面板带着滚
+/// 里面不是 `Form`，自己不会滚，由设置的内容面板带着滚
 struct IslandBehaviourSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
