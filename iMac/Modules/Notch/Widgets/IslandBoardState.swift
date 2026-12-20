@@ -59,6 +59,9 @@ final class IslandBoardState: ObservableObject {
     /// 自测用：启动参数 `-imac.legacyHome` 让主页退回上游原来的固定一行，
     /// 用来和小组件板做对照
     var debugForceLegacy = false
+    /// 自测用（`notch.board` name=date:<yyyy-MM-dd>，name=date 清掉）：日历天气卡片把这一天当成「今天」——
+    /// 日期行和月历格按它画，时钟还是真实时间——用来截别的月份，四行的、六行的
+    var debugCalendarDate: Date?
     #endif
 
     private init() {}

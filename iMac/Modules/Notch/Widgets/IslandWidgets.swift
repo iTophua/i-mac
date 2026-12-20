@@ -3,8 +3,8 @@ import SwiftUI
 
 /// 内置的主页小组件清单（注册顺序即默认顺序）
 ///
-/// 「可用」与「打开」是两回事：`isAvailable` 回答此刻有没有内容可显示（没在播曲目的
-/// 播放器、没摄像头的镜子），`featureKey` 是用户的功能开关。两者都为真卡片才出现
+/// 「可用」与「打开」是两回事：`isAvailable` 回答此刻有没有内容可显示（没有摄像头的镜子），
+/// `featureKey` 是用户的功能开关。两者都为真卡片才出现
 enum IslandWidgets {
     @MainActor static var builtIn: [IslandWidgetDescriptor] {
         [
@@ -17,11 +17,20 @@ enum IslandWidgets {
         ]
     }
 
-    /// 此刻播放器有没有内容可显示（与上游主页的 shouldShowMusicPlayer 同一条规则）
+    /// 流光声域此刻在不在板上：只看用户有没有关「在灵动岛中显示媒体控制」。
+    /// 没在播的时候它有的是内容——「或许一首歌会刚刚好」那两句和已装的播放器图标（NookX 的做法），
+    /// 所以「自动隐藏闲置的播放器」不再让整张卡消失：闲置时播放器收成那几句提示。
+    /// 只读一个 Defaults 键，不碰 `MusicManager`（每次布局都要问，要便宜）
     @MainActor
-    static var isMusicShown: Bool {
+    static var isMusicWidgetShown: Bool {
         Defaults[.showStandardMediaControls]
-            && (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
+    }
+
+    /// 播放器此刻是不是真的在播（开着媒体控制，并且有活动会话；暂停着的曲目也算）。
+    /// 「有播放器在板上」才成立的事看它：日历要不要让位、上游的歌词侧栏布局用不用得上
+    @MainActor
+    static var isPlayerActive: Bool {
+        isMusicWidgetShown && MusicManager.shared.hasActiveSession
     }
 
     /// 放大后的播放器会不会多一行歌词（上游播放器自己的条件：歌词开着，并且日历「显示在播放器旁边」）
@@ -30,19 +39,20 @@ enum IslandWidgets {
         Defaults[.enableLyrics] && Defaults[.showCalendar] && Defaults[.showCalendarBesideMusicPlayer]
     }
 
-    /// 流光声域（音乐）：紧凑版是 NookX 那种小卡（封面、歌名歌手、三个圆钮、进度条），
-    /// 吃掉一排里剩下的宽度。上游的主页本来就有播放器，所以它默认打开。
-    /// 宽度下限按「音乐 + 日历天气」两张卡时刘海宽 694 定（224 + 10 + 392 + 内边距 68，对标 NookX 的 694）
+    /// 流光声域（音乐）：在播是 NookX 那种小卡（封面、歌名歌手、三个圆钮、进度条），没在播是
+    /// 「唤醒」提示加已装的播放器图标；吃掉一排里剩下的宽度。上游的主页本来就有播放器，所以它默认打开。
+    /// 宽度下限按「流光声域 + 日历天气」两张卡时刘海宽 694 定（376 + 10 + 240 + 内边距 68，对标 NookX 的 694）；
+    /// 两张卡时它把日历天气让开后剩下的都吃掉，实测 400
     @MainActor static let music = IslandWidgetDescriptor(
         id: "music",
         title: "流光声域",
         symbolName: "music.note",
-        width: 392,
+        width: 376,
         fillsRemainingWidth: true,
         enabledByDefault: true,
         featureKey: nil,
-        isAvailable: { isMusicShown },
-        unavailableHint: "没有在播的曲目时播放器不显示",
+        isAvailable: { isMusicWidgetShown },
+        unavailableHint: "设置里「在灵动岛中显示媒体控制」是关的，流光声域不显示",
         makeView: { _ in
             AnyView(IslandMusicCard())
         },
@@ -58,21 +68,22 @@ enum IslandWidgets {
         settingsRoute: .page(.flowSound)
     )
 
-    /// 日历天气：常驻时钟、日期和当月的日程格，有下一个日程时在底部出一行。
-    /// 日期下面那行天气不是默认有的——只有别处已经把天气打开（锁屏天气开着、天气卡片开着、常驻图标选了天气）
+    /// 日历天气：时钟、日期和当月的格子，有下一个日程时出一行。
+    /// 顶上那行天况、底下那行气温不是默认有的——只有别处已经把天气打开（锁屏天气开着、天气卡片开着、常驻图标选了天气）
     /// 才显示、才取，见 `IslandCalendarWeatherCard`。
     /// 开关就是设置里的「显示日历」；「显示在播放器旁边」关着时播放中不出现这张卡片
-    ///（和上游一致）。它是主页上唯一的卡片时、或者点名字放大后，整行是完整的日历（周 / 月视图），
-    /// 和上游「主页没有播放器就把整行留给日历」一致；紧凑的时候就是一张 224 宽的卡片，不去抢剩余宽度
+    ///（和上游一致；没在播的流光声域只是几句提示，不算播放器）。它是主页上唯一的卡片时、或者点名字放大后，
+    /// 整行是完整的日历（周 / 月视图），和上游「主页没有播放器就把整行留给日历」一致；
+    /// 紧凑的时候就是一张 240 宽的卡片，不去抢剩余宽度——左边一栏要放得下下一个日程的标题
     @MainActor static let calendar = IslandWidgetDescriptor(
         id: "calendar",
         title: "日历天气",
         symbolName: "calendar",
-        width: 224,
+        width: 240,
         prefersFullWidth: true,
         featureKey: .showCalendar,
         isAvailable: {
-            Defaults[.showCalendarBesideMusicPlayer] || !isMusicShown
+            Defaults[.showCalendarBesideMusicPlayer] || !isPlayerActive
         },
         unavailableHint: "设置里「显示在播放器旁边」是关的，播放时不显示日历",
         makeView: { _ in

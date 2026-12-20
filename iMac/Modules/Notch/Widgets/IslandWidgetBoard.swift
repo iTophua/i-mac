@@ -16,7 +16,6 @@ struct IslandWidgetBoard: View {
     @ObservedObject private var musicManager = MusicManager.shared
     @ObservedObject private var webcamManager = WebcamManager.shared
     @Default(.showStandardMediaControls) private var showStandardMediaControls
-    @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
     @Default(.showCalendar) private var showCalendar
     @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
     @Default(.enableNotes) private var enableNotes
@@ -87,7 +86,8 @@ struct IslandWidgetBoard: View {
     private static let verticalRebalance: CGFloat = 4
 
     /// 此刻主页是不是小组件板。条件：非极简；板上有卡片（或正在编辑）；并且不是
-    /// 「板上只剩播放器、上游在这种设置下本来用歌词侧栏」——那种情况沿用上游的布局
+    /// 「板上只剩播放器、上游在这种设置下本来用歌词侧栏」——那种情况沿用上游的布局。
+    /// 没在播的流光声域只是几句提示，没有歌词可摆，不算「只剩播放器」
     @MainActor
     static var isActive: Bool {
         #if DEBUG
@@ -101,9 +101,9 @@ struct IslandWidgetBoard: View {
         return !(onlyPlayer && usesSideLyricsLayout)
     }
 
-    /// 上游的另一种主页布局：播放器在左、歌词侧栏在右（歌词开着且日历不并排时）
+    /// 上游的另一种主页布局：播放器在左、歌词侧栏在右（真在播、歌词开着且日历不并排时）
     private static var usesSideLyricsLayout: Bool {
-        IslandWidgets.isMusicShown && Defaults[.enableLyrics]
+        IslandWidgets.isPlayerActive && Defaults[.enableLyrics]
             && !(Defaults[.showCalendar] && Defaults[.showCalendarBesideMusicPlayer])
     }
 
@@ -126,7 +126,8 @@ struct IslandWidgetBoard: View {
 
     /// 一排里吃掉剩余宽度的是哪张（编辑模式下谁都不撑，见 `requiredNotchWidth` 旁边）：先轮到播放器
     /// 这种自己会抢的；再轮到正在显示放大态内容、而且内容能跟着变宽的（整行的完整日历）。
-    /// 紧凑的日历天气不抢宽度，卡片保持自己的尺寸——没有人撑满时整排居中，不给卡片里留一大块空
+    /// 紧凑的日历天气不抢宽度，卡片保持自己的尺寸，右边空着就空着——整排从面板左内边距起靠左排
+    ///（对标 NookX 真机实拍），平时、放大态、编辑模式都一样
     @MainActor
     static var expandingCardID: String? {
         if IslandBoardState.shared.isEditing { return nil }
@@ -266,9 +267,10 @@ struct IslandWidgetBoard: View {
                     emptyState
                 }
             }
-            // 卡片的高度是板子自己定的，不让容器来分：卡片填满这一行，谁都不撑满时整排居中
+            // 卡片的高度是板子自己定的，不让容器来分：卡片填满这一行，整排从左边起靠左排
+            //（平时、放大态、编辑模式都一样；撑满的那张自己会占掉整行）
             .frame(height: rowHeight)
-            .frame(maxWidth: .infinity, alignment: (isEditing || expandingCardID != nil) ? .leading : .center)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .coordinateSpace(name: Self.rowSpaceName)
             .background {
                 IslandCardFrameReader { frame in
@@ -677,6 +679,8 @@ private struct IslandWidgetCard: View {
     /// 被放大的那张总有「收起」。板上只有它一张时它本来就占满一行，没什么可切
     private var togglesExpansion: Bool {
         guard descriptor.makeExpandedView != nil else { return false }
+        // 流光声域没在播时不给放大：放大后是上游的完整播放器，这会儿没有曲目，画出来是占位内容
+        if descriptor.id == IslandWidgets.music.id, !IslandWidgets.isPlayerActive { return false }
         return count > 1 || board.expandedID == descriptor.id
     }
 

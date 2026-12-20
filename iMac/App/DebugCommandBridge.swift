@@ -19,6 +19,7 @@ import Defaults
 ///   notch.music + name=on|off|paused                                      假的「正在播放」曲目（核对播放器卡片排版）
 ///   notch.board + name=edit|lock|expand|collapse                         编辑模式 / 小锁 / 日历卡片放大
 ///   notch.board + name=hover:<组件>|hover 清空                            让哪张卡片当成「鼠标正停在它上面」（截悬停才出的放大钮）
+///   notch.board + name=date:<yyyy-MM-dd>|date                            日历天气卡片把这一天当成「今天」（截四行 / 六行的月份）
 ///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
 ///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
@@ -360,6 +361,16 @@ final class DebugCommandBridge {
                 IslandBoardState.shared.objectWillChange.send()
             case .some(let name) where name.hasPrefix("hover:"):
                 IslandBoardState.shared.debugHoverID = String(name.dropFirst("hover:".count))
+                IslandBoardState.shared.objectWillChange.send()
+            case "date":
+                IslandBoardState.shared.debugCalendarDate = nil
+                IslandBoardState.shared.objectWillChange.send()
+            case .some(let name) where name.hasPrefix("date:"):
+                // name=date:<yyyy-MM-dd>：日历天气卡片把这一天当成「今天」（截四行 / 六行的月份）
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyy-MM-dd"
+                IslandBoardState.shared.debugCalendarDate = formatter.date(from: String(name.dropFirst("date:".count)))
                 IslandBoardState.shared.objectWillChange.send()
             case .some(let name) where name.hasPrefix("dragtest|"):
                 // name=dragtest|<文件>：跑一遍拖动排序的落点 / 让位算法，结果追加写进文件

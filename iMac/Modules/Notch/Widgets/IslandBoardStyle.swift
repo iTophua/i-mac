@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 灵动岛主页和页眉的外观（对标 NookX 真机实拍的取色）：
 /// 编辑模式下的卡片 `#1C1C1C`、圆钮和选中的页签底 `#3A3A3A`、名字药丸和候选药丸 `#2A2A2A`、
-/// 页签图标 `#B4B4B4`、提示字 `#8E8E8E`
+/// 页签图标 `#B4B4B4`、提示字 `#8E8E8E`；日历天气卡片的时钟、天气、气温和月历格另有自己的一组
 enum IslandBoardStyle {
     private static func gray(_ value: Int) -> Color {
         Color(white: CGFloat(value) / 255)
@@ -22,6 +22,25 @@ enum IslandBoardStyle {
 
     /// 页眉图标位（页签、功能按钮）的点击区；图标本身 16pt
     static let headerIconSize: CGFloat = 24
+
+    // MARK: 日历天气卡片（对标 NookX 真机实拍的取色）
+
+    private static func rgb(_ red: Int, _ green: Int, _ blue: Int) -> Color {
+        Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
+    }
+
+    /// 时钟的分钟、星期里周日那个字：橙（实拍 `#FF8D29`）
+    static let calendarAccent = rgb(0xFF, 0x8D, 0x29)
+    /// 天气行的图标和天况：粉（实拍 `#E095AD`）
+    static let calendarWeatherTint = rgb(0xE0, 0x95, 0xAD)
+    /// 气温行：最低温（向下的三角 + 数字）浅蓝、最高温浅粉
+    static let calendarLowTemperatureTint = rgb(0xA4, 0xDD, 0xED)
+    static let calendarHighTemperatureTint = rgb(0xFF, 0xBF, 0xD4)
+    /// 月历格：已经过去的日子绿、今天一圈浅绿的环、往后的日子深灰。
+    /// 未来那格实拍是半透明地压在壁纸上（`#3D3F43`…`#4A4E5A`），面板是纯黑的，取偏亮的那头
+    static let calendarDayPast = rgb(0x41, 0xC4, 0x64)
+    static let calendarDayToday = rgb(0x9B, 0xE9, 0xA8)
+    static let calendarDayFuture = rgb(0x4B, 0x4E, 0x59)
 }
 
 // MARK: - 页眉

@@ -94,12 +94,11 @@ struct IslandExpandedWidgetsSection: View {
     @Default(.showCalendar) private var showCalendar
     @Default(.showMirror) private var showMirror
     // 「此刻有没有内容可显示」会读到的对象和开关（和岛上的组件板 IslandWidgetBoard 看的是同一份）：
-    // 曲目来了走了、摄像头插拔、设置里改了这几个开关，「流光声域」「镜子」的置灰要跟着变。
-    // 这些都不归注册表管，得自己看着
+    // 摄像头插拔、设置里改了这几个开关，「流光声域」「镜子」的置灰要跟着变；曲目来了走了只影响
+    //「日历天气」的置灰（流光声域没在播时也显示提示，算可显示）。这些都不归注册表管，得自己看着
     @ObservedObject private var musicManager = MusicManager.shared
     @ObservedObject private var webcamManager = WebcamManager.shared
     @Default(.showStandardMediaControls) private var showStandardMediaControls
-    @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
     @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
     @Default(.enableNotes) private var enableNotes
     @Default(.enableTimerFeature) private var enableTimerFeature

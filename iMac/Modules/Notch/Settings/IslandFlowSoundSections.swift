@@ -670,7 +670,7 @@ private struct IslandFlowSoundPlayerSection: View {
             return "灵动岛里的媒体控制现在是隐藏的，打开上面第一个开关就回来"
         }
         if !autoHideInactive {
-            return "关着的时候，就算没在播放，播放器也一直留着（显示占位内容）"
+            return "关着的时候，就算没在播放，播放器也一直留着（显示占位内容）；平时的组件板里流光声域闲置时固定收成提示，这句只管极简界面和退回上游排法的时候"
         }
         return nil
     }
@@ -687,7 +687,7 @@ private struct IslandFlowSoundPlayerSection: View {
             )
             IslandToggleRow(
                 title: "自动隐藏闲置的播放器",
-                info: "停下来以后播放器自己收起来；关掉就一直留着",
+                info: "停下来以后播放器收不收。平时的组件板里，闲置的流光声域固定收成「要不要唤醒音符」那几句提示，不受它影响；只有板上只剩它一张、主页退回「播放器 + 歌词」那种排法时才管用",
                 isOn: $autoHideInactive,
                 enabled: !enableMinimalisticUI && showStandardMediaControls
             )

@@ -34,8 +34,8 @@ struct IslandWidgetDescriptor: Identifiable {
     let expandedContentHeight: @MainActor () -> CGFloat?
     /// 编辑模式里卡片名字旁边那颗「设置」跳到灵动岛设置的哪一页
     let settingsRoute: IslandRoute
-    /// 功能开关之外，此刻有没有内容可显示：没有摄像头的镜子、没在播曲目的播放器、
-    /// 按设置让位给别的东西的日历……都算不可用。不带自己的 `featureKey`——那个由
+    /// 功能开关之外，此刻有没有内容可显示：没有摄像头的镜子、按设置让位给播放器的日历、
+    /// 被别的开关整个关掉的流光声域……都算不可用。不带自己的 `featureKey`——那个由
     /// `isEnabled` 管，否则关掉的组件在「添加组件」里永远加不回来。每次布局都会问，要便宜
     let isAvailable: @MainActor () -> Bool
     /// 不可用时「添加组件」里悬停的说明
