@@ -36,3 +36,5 @@ dist/
 # 本地工具的索引与记忆，不入库
 .codegraph/
 .workbuddy/
+# 工作树 / 门禁里另起的 DerivedData（-derivedDataPath dd）
+/dd/

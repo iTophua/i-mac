@@ -308,12 +308,10 @@ func inlineLyricsAdjustedNotchSize(
         return baseSize
     }
 
-    // iMac：主页是小组件板而播放器卡片不在板上时（被移走了，或日历放大占满一行），
-    // 不用给它留这一行
-    let boardHidesPlayer = MainActor.assumeIsolated {
-        IslandWidgetBoard.isActive && !IslandWidgetBoard.cards.contains { $0.id == IslandWidgets.music.id }
-    }
-    guard !boardHidesPlayer else { return baseSize }
+    // iMac：主页是小组件板时不用给它留这一行——紧凑的播放器卡片不画歌词
+    //（放大后的播放器自己按内容排，见 `IslandWidgetBoard.rowHeight`）
+    let boardActive = MainActor.assumeIsolated { IslandWidgetBoard.isActive }
+    guard !boardActive else { return baseSize }
 
     var adjustedSize = baseSize
     adjustedSize.height += inlineLyricsLineHeight

@@ -26,9 +26,14 @@ struct IslandWidgetDescriptor: Identifiable {
     let featureKey: Defaults.Keys.Key<Bool>?
     /// 这个组件开着时主页页签一定存在（即使播放器、日历、镜子都关了）
     let keepsHomeTab: Bool
-    /// 卡片内容的高度。组件板按一排里最高的那张卡片定主页高度，
-    /// 播放器是按上游主页的整个内容区排的，其余组件都收在日历的 120pt 里
+    /// 紧凑态卡片内容的高度（不含卡片自己的内边距）。组件板按一排里最高的那张卡片定主页高度
     let contentHeight: CGFloat
+    /// 放大态内容的高度（点卡片下沿那颗放大钮之后换成 `makeExpandedView`，整行只留这一张）；
+    /// 每次布局都会问。nil 表示没有放大态，或者放大的高度另算
+    ///（日历放大后是整行的完整日历，见 `IslandWidgetBoard`）
+    let expandedContentHeight: @MainActor () -> CGFloat?
+    /// 编辑模式里卡片名字旁边那颗「设置」跳到灵动岛设置的哪一页
+    let settingsRoute: IslandRoute
     /// 功能开关之外，此刻有没有内容可显示：没有摄像头的镜子、没在播曲目的播放器、
     /// 按设置让位给别的东西的日历……都算不可用。不带自己的 `featureKey`——那个由
     /// `isEnabled` 管，否则关掉的组件在「添加组件」里永远加不回来。每次布局都会问，要便宜
@@ -36,8 +41,8 @@ struct IslandWidgetDescriptor: Identifiable {
     /// 不可用时「添加组件」里悬停的说明
     let unavailableHint: String
     let makeView: (IslandWidgetContext) -> AnyView
-    /// 放大态：和别的卡片同排时显示 `makeView` 的紧凑版，点卡片名字后整行只显示这一张、
-    /// 换成这里的完整版（日历的周 / 月视图）。nil 表示没有放大态
+    /// 放大态：和别的卡片同排时显示 `makeView` 的紧凑版，点卡片下沿的放大钮后整行只显示这一张、
+    /// 换成这里的完整版。nil 表示没有放大态
     let makeExpandedView: ((IslandWidgetContext) -> AnyView)?
 
     init(
@@ -50,11 +55,13 @@ struct IslandWidgetDescriptor: Identifiable {
         enabledByDefault: Bool = false,
         featureKey: Defaults.Keys.Key<Bool>?,
         keepsHomeTab: Bool = false,
-        contentHeight: CGFloat = 120,
+        contentHeight: CGFloat = IslandWidgetBoard.compactContentHeight,
         isAvailable: @escaping @MainActor () -> Bool,
         unavailableHint: String = "",
         makeView: @escaping (IslandWidgetContext) -> AnyView,
-        makeExpandedView: ((IslandWidgetContext) -> AnyView)? = nil
+        makeExpandedView: ((IslandWidgetContext) -> AnyView)? = nil,
+        expandedContentHeight: @escaping @MainActor () -> CGFloat? = { nil },
+        settingsRoute: IslandRoute = .page(.dashboard)
     ) {
         self.id = id
         self.title = title
@@ -66,6 +73,8 @@ struct IslandWidgetDescriptor: Identifiable {
         self.featureKey = featureKey
         self.keepsHomeTab = keepsHomeTab
         self.contentHeight = contentHeight
+        self.expandedContentHeight = expandedContentHeight
+        self.settingsRoute = settingsRoute
         self.isAvailable = isAvailable
         self.unavailableHint = unavailableHint
         self.makeView = makeView

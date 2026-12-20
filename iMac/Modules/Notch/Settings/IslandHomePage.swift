@@ -212,7 +212,7 @@ struct IslandHomePage: View {
                 .onChange(of: hoverDelay) { _, _ in
                     NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
                 }
-            IslandToggleRow(title: "移出后保持展开", info: "展开后鼠标移走也不收，要收起点页眉的小锁", isOn: IslandSettingBindings.keepsExpanded, enabled: !enableMinimalisticUI)
+            IslandToggleRow(title: "移出后保持展开", info: "展开后鼠标移走也不收，要收起点面板右下角的小锁", isOn: IslandSettingBindings.keepsExpanded, enabled: !enableMinimalisticUI)
             IslandInlineRow(title: "展开 / 收起快捷键", info: "在任何 app 里按它都能展开或收起灵动岛；在「快捷键与手势」里改") {
                 IslandPillButton(title: Self.shortcutText(.toggleNotchOpen), style: .gray) {
                     router.go(to: .page(.keysGestures))
@@ -221,7 +221,7 @@ struct IslandHomePage: View {
                     }
                 }
             }
-            IslandToggleRow(title: "显示固定展开按钮", info: "展开后的页眉右侧有一颗小锁；保持展开开着时它一定显示", isOn: $showsLockButton, enabled: !enableMinimalisticUI)
+            IslandToggleRow(title: "显示固定展开按钮", info: "展开后面板右下角的外沿有一颗小锁；保持展开开着时它一定显示", isOn: $showsLockButton, enabled: !enableMinimalisticUI)
             IslandNavRow(tile: IslandTile("cursorarrow.click", tint: .blue, size: 26, radius: 7), title: "展开方式的更多设置", subtitle: "悬停区外扩、记住上一个页签、悬浮胶囊的顶边距、没有刘海的屏幕上藏到悬停") {
                 router.go(to: .detail(.behaviourDetails))
             }

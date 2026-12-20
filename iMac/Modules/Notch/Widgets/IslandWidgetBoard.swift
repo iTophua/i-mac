@@ -1,8 +1,9 @@
 import Defaults
 import SwiftUI
 
-/// 灵动岛主页的小组件板（对标 NookX）：一排卡片，每张卡片底部有名字药丸；
-/// 编辑模式下卡片可拖动排序、可移除，底部出现「添加组件」栏。改动即时保存
+/// 灵动岛主页的小组件板（对标 NookX 真机实拍）：一排卡片直接画在面板上，平时没有卡片底、不出名字；
+/// 进了编辑模式面板加宽加高，每张卡才显出底色，下沿出「‹ 名字 › ⊖」的药丸（可以拖动、点箭头换位，
+/// ⊖ 移出），卡片下面一条分隔线、「添加组件」和候选药丸那一行。改动即时保存
 ///
 /// 主页的高度、刘海的宽度都从这里的静态属性算（`notchHeight`、`requiredNotchWidth`），
 /// SwiftUI 的内容框、NSWindow 和视图模型三处共用同一套数
@@ -26,14 +27,36 @@ struct IslandWidgetBoard: View {
 
     // MARK: 尺寸
 
-    /// 卡片外壳比裸内容多占的高度：上内边距 8 + 底部名字一条 24
-    static let extraHeight: CGFloat = 32
-    /// 编辑模式底部「添加组件」栏连间距的高度
-    static let editBarHeight: CGFloat = 28
+    /// 卡片自己的内边距
+    static let cardPadding: CGFloat = 12
+    /// 紧凑卡片内容区的高度（音乐卡片：封面 68 + 间距 6 + 进度条一行 12）
+    static let compactContentHeight: CGFloat = 86
+    /// 紧凑卡片的外框高度
+    static var cardHeight: CGFloat { compactContentHeight + cardPadding * 2 }
     /// 卡片之间的间距
     static let spacing: CGFloat = 10
     /// 卡片位置所在的坐标系（每块屏的组件板各有一个同名坐标系，互不相干）
     static let rowSpaceName = "IslandWidgetBoard.row"
+
+    // 编辑模式（尺寸对着 NookX 真机实拍）
+    /// 编辑模式下名字药丸的高；圆心落在卡片下沿上，上半截压进卡片 13pt
+    static let editPillHeight: CGFloat = 26
+    /// 编辑模式下卡片内容底部多留的：药丸压进来的 13 + 3 的空，所以卡片比平时高这么多
+    static let editContentBottomExtra: CGFloat = 16
+    /// 编辑模式下候选药丸的高
+    static let editCandidateHeight: CGFloat = 38
+    /// 编辑模式卡片下沿往下那一块的高度：药丸露出来的下半截 13 + 7 → 分隔线 1 → 10 →
+    /// 「添加组件」一行 28 → 2 → 候选药丸一行 38 → 4
+    static let editBarHeight: CGFloat = 20 + 1 + 10 + 28 + 2 + editCandidateHeight + 4
+
+    /// 编辑模式面板可见的宽度（平时两张卡时 700 左右，编辑时要给药丸和候选条留位置）
+    static let editVisibleWidth: CGFloat = 960
+
+    /// 编辑模式要的刘海宽度：可见面板 = 根视图框（宽 + 24）减去刘海形状两侧各往里缩的一个顶部圆角
+    static var editNotchWidth: CGFloat {
+        let topRadius = Defaults[.cornerRadiusScaling] ? cornerRadiusInsets.opened.top : cornerRadiusInsets.closed.top
+        return editVisibleWidth + topRadius * 2 - 24
+    }
 
     /// 刘海宽度里不归卡片的那部分：两侧各 12 的外边距、圆角内缩（跟「圆角缩放」开关走，
     /// 和 ContentView 的 notchHorizontalPadding 同一个式子）和 8 的主页内边距。
@@ -46,10 +69,22 @@ struct IslandWidgetBoard: View {
         return 24 + cornerInset * 2 + 16
     }
 
-    /// 页眉加上主页上下内边距。上游 200pt 的主页减去它就是内容区
-    private static let homeChromeHeight: CGFloat = 48
-    /// 上游主页的内容区高度（200 − 页眉 32 − 内边距 16）：播放器和整行的日历都是按它排的
-    static let standardContentHeight: CGFloat = 152
+    /// 主页高度里不归卡片的那一截（按实测）：
+    /// - 12：上游的根视图框比 NSWindow 多要了底部 12pt 的内边距（`rootBodyView` 的 maxHeight 是
+    ///   刘海高 + 34，窗口只有 + 22）。内容放得下时 SwiftUI 实际拿到的高度因此比 `notchHeight` 少 12；
+    ///   卡片是定高的，放不下时整块布局会按内容的最小高度撑开——所以预算要给足，别让它撑
+    /// - 32：页眉的基准高度（`openNotchHeaderBaselineHeight`。更高的页眉由 `headerAdjustedNotchSize` 另补）；
+    /// - 4：上游把页眉和内容放在一个不带间距参数的 VStack 里，地方紧时它给的行距是 4–6（宽裕时是 8）。
+    ///   预算按最小的算，多出来的那一两 pt 落在底部那截透明的留白里，看不出来；
+    /// - 16：主页内容区上下各 8 的内边距
+    ///
+    /// 量出来的样子（主页 174 时）：顶部 4pt 出血、页眉 32、上留白 18、卡片 110、下留白 16，
+    /// 可见的黑色面板 180pt 高。对标 NookX 的 28 / 18 / 103 / 12：高的这 15pt 是物理刘海要的页眉（+4）、
+    /// 封面和进度条要的卡片（+7）、上游固定的底部留白（+4）
+    private static let verticalChrome: CGFloat = 12 + openNotchHeaderBaselineHeight + 4 + 16
+
+    /// 板子把上游主页的内边距匀一匀：卡片整体往下挪 4（上面的留白多一截，和 NookX 一样上宽下窄）
+    private static let verticalRebalance: CGFloat = 4
 
     /// 此刻主页是不是小组件板。条件：非极简；板上有卡片（或正在编辑）；并且不是
     /// 「板上只剩播放器、上游在这种设置下本来用歌词侧栏」——那种情况沿用上游的布局
@@ -89,15 +124,21 @@ struct IslandWidgetBoard: View {
         cards.count == 1 && cards.first?.id == IslandWidgets.calendar.id
     }
 
-    /// 一排里吃掉剩余宽度的是哪张：先轮到播放器这种自己会抢的；都没有时轮到第一张
-    /// 内容能跟着变宽的（日历）；再没有就谁也不撑满，整排居中
+    /// 一排里吃掉剩余宽度的是哪张（编辑模式下谁都不撑，见 `requiredNotchWidth` 旁边）：先轮到播放器
+    /// 这种自己会抢的；再轮到正在显示放大态内容、而且内容能跟着变宽的（整行的完整日历）。
+    /// 紧凑的日历天气不抢宽度，卡片保持自己的尺寸——没有人撑满时整排居中，不给卡片里留一大块空
     @MainActor
     static var expandingCardID: String? {
-        cards.first(where: \.fillsRemainingWidth)?.id
-            ?? cards.first(where: \.prefersFullWidth)?.id
+        if IslandBoardState.shared.isEditing { return nil }
+        if let filler = cards.first(where: \.fillsRemainingWidth) {
+            return filler.id
+        }
+        return cards.first {
+            $0.prefersFullWidth && showsExpandedContent($0, among: cards)
+        }?.id
     }
 
-    /// 这张卡片此刻显示的是不是放大态的完整内容：用户点名字放大的，或者板上只有它
+    /// 这张卡片此刻显示的是不是放大态的完整内容：用户点卡片下沿那颗放大钮放大的，或者板上只有它
     /// 一张（整行本来就是它的，和上游「主页没有播放器就把整行留给日历」一致）
     @MainActor
     static func showsExpandedContent(_ descriptor: IslandWidgetDescriptor,
@@ -107,35 +148,70 @@ struct IslandWidgetBoard: View {
             || (cards.count == 1 && cards.first?.id == descriptor.id)
     }
 
-    /// 卡片的内容高度：一排里最高的那张。整行铺满的日历显示的是完整版，按主页的
-    /// 整个内容区排（紧凑版才是 120）
+    /// 一排里最高的那张卡片的紧凑高度
     @MainActor
-    static var contentHeight: CGFloat {
-        let heights = cards.map { $0.id == IslandWidgets.calendar.id && calendarIsFullWidth ? standardContentHeight : $0.contentHeight }
-        return heights.max() ?? 120
+    private static var tallestCompactCard: CGFloat {
+        cards.map { $0.contentHeight + cardPadding * 2 }.max() ?? cardHeight
+    }
+
+    /// 此刻一排卡片的外框高度（不含编辑模式多出来的那一截）：整行的日历按完整日历算，
+    /// 放大的卡片按它的放大内容算，其余按一排里最高的那张紧凑卡片。编辑模式下每张再高 `editContentBottomExtra`
+    @MainActor
+    static func rowHeight(allowsFullMonth: Bool) -> CGFloat {
+        var height: CGFloat
+        if calendarIsFullWidth {
+            height = fullCalendarCardHeight(allowsFullMonth: allowsFullMonth)
+        } else if let expandedID = IslandBoardState.shared.expandedID,
+                  let expanded = cards.first(where: { $0.id == expandedID }),
+                  let contentHeight = expanded.expandedContentHeight() {
+            height = contentHeight + cardPadding * 2
+        } else {
+            height = tallestCompactCard
+        }
+        if IslandBoardState.shared.isEditing {
+            height += editContentBottomExtra
+        }
+        return height
+    }
+
+    /// 整行的日历：内容区和上游「主页只有日历」时一样大（周视图 200、月视图 340，各减去
+    /// 页眉和内边距那一截），外面再包一圈卡片内边距。月视图多出来的高度只在展开态算
+    @MainActor
+    static func fullCalendarCardHeight(allowsFullMonth: Bool) -> CGFloat {
+        var upstream = openNotchSize.height
+        if allowsFullMonth, Defaults[.showCalendarDatePicker] {
+            upstream = max(upstream, Defaults[.calendarViewMode].notchHeight)
+        }
+        return upstream - verticalChrome + cardPadding * 2
     }
 
     /// 展开的主页需要的高度。`allowsFullMonth` 为 false（收起态的内容框）时不算
     /// 月视图的高度——收起态没有东西需要那么高，同上游 #956
     @MainActor
     static func notchHeight(allowsFullMonth: Bool) -> CGFloat {
-        var height = homeChromeHeight + extraHeight + contentHeight
-        if allowsFullMonth, calendarIsFullWidth, Defaults[.showCalendarDatePicker] {
-            // 整行的日历在月视图下要显示六周（上游的数），卡片外壳照加
-            height = max(height, Defaults[.calendarViewMode].notchHeight + extraHeight)
-        }
+        var height = verticalChrome + rowHeight(allowsFullMonth: allowsFullMonth)
         if IslandBoardState.shared.isEditing {
             height += editBarHeight
         }
         return height
     }
 
-    /// 刘海至少要多宽才放得下这一排卡片；0 表示不用加宽
+    /// 这几张卡片连间距一共多宽（没人撑满时按各自的宽度算）
+    @MainActor
+    private static var cardsWidth: CGFloat {
+        cards.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(cards.count - 1, 0))
+    }
+
+    /// 刘海至少要多宽才放得下这一排卡片；0 表示不用加宽。
+    /// 编辑模式固定加宽到可见 960（放不下的照实加宽）
     @MainActor
     static var requiredNotchWidth: CGFloat {
-        guard isActive, !calendarIsFullWidth, !cards.isEmpty else { return 0 }
-        let width = cards.reduce(0) { $0 + $1.width }
-        return width + spacing * CGFloat(cards.count - 1) + horizontalInsets
+        guard isActive else { return 0 }
+        if IslandBoardState.shared.isEditing {
+            return max(editNotchWidth, cardsWidth + horizontalInsets)
+        }
+        guard !calendarIsFullWidth, !cards.isEmpty else { return 0 }
+        return cardsWidth + horizontalInsets
     }
 
     #if DEBUG
@@ -144,7 +220,6 @@ struct IslandWidgetBoard: View {
     @MainActor
     static var debugDescription: String {
         let ids = cards.map(\.id).joined(separator: ",")
-        let cardsWidth = cards.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(cards.count - 1, 0))
         let widths = IslandBoardState.shared.debugBoardWidths
             .sorted { $0.key < $1.key }
             .map { "\($0.key)=\(Int($0.value))" }
@@ -153,9 +228,12 @@ struct IslandWidgetBoard: View {
             .filter { $0.isVisible && $0.frame.width > 300 }
             .map { "\(type(of: $0)) \(Int($0.frame.width))x\(Int($0.frame.height)) @\(Int($0.frame.minX)),\(Int($0.frame.minY))" }
             .joined(separator: " | ")
+        let frame = IslandBoardState.shared.debugBoardFrame
         return "cards=[\(ids)] cardsWidth=\(cardsWidth) requiredNotchWidth=\(requiredNotchWidth) "
-            + "notchHeight=\(notchHeight(allowsFullMonth: true)) openNotchSize=\(openNotchSize) "
-            + "fullCalendar=\(calendarIsFullWidth) measured{\(widths)} windows{\(windows)}"
+            + "notchHeight(closedPath)=\(notchHeight(allowsFullMonth: false)) notchHeight(openPath)=\(notchHeight(allowsFullMonth: true)) "
+            + "openNotchSize=\(openNotchSize) fullCalendar=\(calendarIsFullWidth) editing=\(IslandBoardState.shared.isEditing) "
+            + "rowHeight=\(rowHeight(allowsFullMonth: true)) measured{\(widths)} "
+            + "boardFrame{\(Int(frame.minY)),\(Int(frame.minX)) \(Int(frame.width))x\(Int(frame.height))} windows{\(windows)}"
     }
     #endif
 
@@ -165,16 +243,20 @@ struct IslandWidgetBoard: View {
         let cards = Self.cards
         let expandingCardID = Self.expandingCardID
         let visibleIDs = cards.map(\.id)
-        VStack(spacing: 8) {
+        let rowHeight = Self.rowHeight(allowsFullMonth: vm.notchState == .open)
+        let isEditing = board.isEditing
+        VStack(spacing: 0) {
             HStack(alignment: .top, spacing: Self.spacing) {
                 ForEach(Array(cards.enumerated()), id: \.element.id) { index, descriptor in
                     IslandWidgetCard(
                         context: context,
                         descriptor: descriptor,
+                        height: cardHeight(for: descriptor, rowHeight: rowHeight),
                         count: cards.count,
                         previousID: index > 0 ? cards[index - 1].id : nil,
                         nextID: index + 1 < cards.count ? cards[index + 1].id : nil,
-                        expands: descriptor.id == expandingCardID,
+                        // 编辑模式面板加宽了，卡片各归各的宽度、靠左排，谁也不撑
+                        expands: !isEditing && descriptor.id == expandingCardID,
                         showsExpandedContent: Self.showsExpandedContent(descriptor, among: cards),
                         visibleIDs: visibleIDs,
                         drag: drag
@@ -184,28 +266,29 @@ struct IslandWidgetBoard: View {
                     emptyState
                 }
             }
-            // 谁都不撑满时整排居中，两边不留出一大块空
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: expandingCardID == nil ? .center : .top)
+            // 卡片的高度是板子自己定的，不让容器来分：卡片填满这一行，谁都不撑满时整排居中
+            .frame(height: rowHeight)
+            .frame(maxWidth: .infinity, alignment: (isEditing || expandingCardID != nil) ? .leading : .center)
             .coordinateSpace(name: Self.rowSpaceName)
             .background {
-                GeometryReader { geometry in
-                    Color.clear
-                        .onChange(of: geometry.frame(in: .named(Self.rowSpaceName)), initial: true) { _, frame in
-                            drag.rowFrame = frame
-                        }
-                        .onAppear { recordWidth(geometry.size.width) }
-                        .onChange(of: geometry.size.width) { _, width in recordWidth(width) }
+                IslandCardFrameReader { frame in
+                    drag.rowFrame = frame
+                    recordLayout(frame)
                 }
             }
 
-            if board.isEditing {
-                addBar
+            if isEditing {
+                editBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .padding(.top, Self.verticalRebalance)
+        .padding(.bottom, -Self.verticalRebalance)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.snappy(duration: 0.25), value: registry.order)
         .animation(.snappy(duration: 0.25), value: board.expandedID)
-        .animation(.easeOut(duration: 0.15), value: board.isEditing)
+        // 进出编辑跟面板轮廓用同一条曲线（ContentView 那边是 .smooth）：卡片收得比轮廓快的话，中途会画到轮廓外面
+        .animation(.smooth, value: board.isEditing)
         .onAppear {
             let token = UUID()
             presentedToken = token
@@ -232,9 +315,24 @@ struct IslandWidgetBoard: View {
         }
     }
 
-    private func recordWidth(_ width: CGFloat) {
+    /// 这张卡片此刻的外框高度：显示放大态内容的占满一行，其余是自己的紧凑高度
+    @MainActor
+    private func cardHeight(for descriptor: IslandWidgetDescriptor, rowHeight: CGFloat) -> CGFloat {
+        let showsExpanded = Self.showsExpandedContent(descriptor, among: Self.cards)
+            && (Self.calendarIsFullWidth || descriptor.expandedContentHeight() != nil)
+        return showsExpanded ? rowHeight : descriptor.contentHeight + Self.cardPadding * 2 + Self.rowExtra
+    }
+
+    /// 编辑模式下每张卡片比平时高的那一截
+    @MainActor
+    private static var rowExtra: CGFloat {
+        IslandBoardState.shared.isEditing ? editContentBottomExtra : 0
+    }
+
+    private func recordLayout(_ frame: CGRect) {
         #if DEBUG
-        IslandBoardState.shared.debugBoardWidths[vm.screen ?? "main"] = width
+        IslandBoardState.shared.debugBoardWidths[vm.screen ?? "main"] = frame.width
+        IslandBoardState.shared.debugBoardFrame = frame
         #endif
     }
 
@@ -250,43 +348,110 @@ struct IslandWidgetBoard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 编辑模式底部的一栏：还没加进来的组件，点一下添加。此刻没有内容可显示的
-    /// 那些置灰，悬停说明原因——不然点了没反应
-    private var addBar: some View {
-        HStack(spacing: 6) {
-            Text("添加组件")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
-            let candidates = registry.descriptors.filter { !$0.isEnabled(in: registry) }
-            if candidates.isEmpty {
-                Text("能加的都加了")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.35))
-            }
-            ForEach(candidates) { descriptor in
-                let available = descriptor.isAvailable()
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        registry.setEnabled(id: descriptor.id, true)
-                    }
-                } label: {
-                    Label(descriptor.title, systemImage: descriptor.symbolName)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(available ? 0.75 : 0.3))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(available ? 0.10 : 0.04), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!available)
-                .help(available ? "添加「\(descriptor.title)」" : descriptor.unavailableHint)
-            }
-            Spacer(minLength: 0)
-            Text("拖动卡片或点箭头调整顺序 · 自动保存")
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.35))
+    // MARK: 编辑模式底部
+
+    /// 编辑模式卡片下面的那一块（对标 NookX 真机实拍）：一条细分隔线；线下一行——左边「⊕ 添加组件」灰字，
+    /// 右边一句更灰的提示；再一行候选药丸。此刻没有内容可显示的候选整颗置灰、点不了
+    private var editBar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
+            editBarCaption
+                .padding(.top, 10)
+            editCandidates
+                .padding(.top, 2)
         }
-        .frame(height: 20)
+        .padding(.top, 20)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var editBarCaption: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Label("添加组件", systemImage: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(IslandBoardStyle.iconTint)
+                .fixedSize()
+            Spacer(minLength: 12)
+            Text("拖动或点击箭头调整位置 · 自动保存")
+                .font(.system(size: 10))
+                .foregroundStyle(IslandBoardStyle.hintTint.opacity(0.8))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .frame(height: 28)
+    }
+
+    @ViewBuilder
+    private var editCandidates: some View {
+        let candidates = registry.descriptors.filter { !$0.isEnabled(in: registry) }
+        if candidates.isEmpty {
+            Text("能加的都加了")
+                .font(.system(size: 11))
+                .foregroundStyle(IslandBoardStyle.hintTint)
+                .frame(height: Self.editCandidateHeight, alignment: .leading)
+        } else {
+            HStack(spacing: 8) {
+                ForEach(candidates) { descriptor in
+                    let available = descriptor.isAvailable()
+                    IslandAddCandidateButton(descriptor: descriptor, available: available) {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            registry.setEnabled(id: descriptor.id, true)
+                        }
+                    }
+                }
+            }
+            .frame(height: Self.editCandidateHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// 「添加组件」后面的候选药丸：组件图标 + 名字 + ⊕，高 38、圆角 12、底 #2A2A2A。
+/// 此刻没有内容可显示的整颗置灰、点不了（悬停说明原因）
+private struct IslandAddCandidateButton: View {
+    let descriptor: IslandWidgetDescriptor
+    let available: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: descriptor.symbolName)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 14)
+                Text(descriptor.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+                Image(systemName: "plus")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(available ? 0.5 : 0.2))
+                    .padding(.leading, 2)
+            }
+            .foregroundStyle(.white.opacity(available ? 0.9 : 0.3))
+            .padding(.horizontal, 12)
+            .frame(height: IslandWidgetBoard.editCandidateHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(IslandBoardStyle.pillFill.opacity(available ? 1 : 0.55))
+            )
+            .overlay {
+                if isHovering && available {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(PlainButtonStyle())
+        .disabled(!available)
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: isHovering)
+        .help(available ? "添加「\(descriptor.title)」" : descriptor.unavailableHint)
     }
 }
 
@@ -444,11 +609,30 @@ final class IslandCardDragState: ObservableObject {
     }
 }
 
-/// 一张小组件卡片：内容 + 底部一条名字药丸。
-/// 平时拖名字药丸即可换位；编辑模式下整张卡片可拖，左上角出现移除按钮
+/// 量自己在那一行卡片坐标系里的位置（拖动排序的落点、自测的尺寸数据都靠它）
+private struct IslandCardFrameReader: View {
+    let onChange: (CGRect) -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .onChange(of: geometry.frame(in: .named(IslandWidgetBoard.rowSpaceName)), initial: true) { _, frame in
+                    onChange(frame)
+                }
+                .onAppear {
+                    onChange(geometry.frame(in: .named(IslandWidgetBoard.rowSpaceName)))
+                }
+        }
+    }
+}
+
+/// 一张小组件卡片。平时没有卡片底——内容直接画在面板上，也不出名字（对标 NookX 真机实拍：鼠标停在
+/// 卡片上什么都不出）。编辑模式下整张卡片可拖，显出圆角 16 的底色，下沿出名字药丸
 private struct IslandWidgetCard: View {
     let context: IslandWidgetContext
     let descriptor: IslandWidgetDescriptor
+    /// 此刻的外框高度（紧凑卡片、放大态、整行日历各不相同；编辑模式含多出来的那一截）
+    let height: CGFloat
     let count: Int
     /// 板上左右相邻的卡片（顺序表里还夹着没显示的组件，箭头要在看得见的卡片之间走）
     let previousID: String?
@@ -463,15 +647,17 @@ private struct IslandWidgetCard: View {
     @ObservedObject private var registry = IslandWidgetRegistry.shared
     @ObservedObject private var board = IslandBoardState.shared
     @EnvironmentObject private var vm: DynamicIslandViewModel
-    /// 鼠标正停在卡片上
+    /// 鼠标正停在卡片上。平时只有能放大的卡片用得上它：下沿出那颗放大钮
     @State private var isHovering = false
+    /// 鼠标正停在放大钮上。钮有一半骑在卡片下沿外面，那一半不在卡片的悬停形状里——
+    /// 只看卡片自己的悬停，指针从卡片挪到钮的下半截时钮会当场消失、点不到。两个都记，取并集
+    @State private var isExpandButtonHovered = false
+
     /// 最近一次量到的卡片位置（拖动结束后要拿它补记，见 shell 末尾）
     @State private var latestFrame: CGRect = .zero
 
-    private static let cornerRadius: CGFloat = 14
-
     private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: IslandBoardStyle.cardCornerRadius, style: .continuous)
     }
 
     private var isEditing: Bool {
@@ -482,7 +668,12 @@ private struct IslandWidgetCard: View {
         drag.draggingID == descriptor.id
     }
 
-    /// 别的卡片同排时，带放大态的组件点名字可以在「紧凑 / 整行」之间切换；
+    /// 编辑模式下内容底部多留的那一截（给药丸压进来的一半留地方）
+    private var bottomInset: CGFloat {
+        IslandWidgetBoard.cardPadding + (isEditing ? IslandWidgetBoard.editContentBottomExtra : 0)
+    }
+
+    /// 别的卡片同排时，带放大态的组件可以放大成「紧凑 / 整行」；
     /// 被放大的那张总有「收起」。板上只有它一张时它本来就占满一行，没什么可切
     private var togglesExpansion: Bool {
         guard descriptor.makeExpandedView != nil else { return false }
@@ -502,83 +693,70 @@ private struct IslandWidgetCard: View {
 
     // MARK: 外壳
 
+    /// 卡片本体 + 叠在下面的东西。修饰符串得太长类型检查器会放弃（报一个对不上的错），
+    /// 所以卡片本体单独放在 `cardSurface` 里，量位置的、挂药丸的各自成一个视图
     private var shell: some View {
-        VStack(spacing: 0) {
-            // 内容按卡片量出来的可用尺寸排，而不是让内容的最小宽度反过来撑开卡片：
-            // 播放器自己排下来有三百多点放不下的最小宽度，撑开卡片会挤到旁边的卡片。
-            // 各卡片声明的宽度已经留够了（`IslandWidgets.music.width`），这里只是兜底
-            GeometryReader { geometry in
-                content
-                    .padding(.horizontal, 8)
-                    .padding(.top, 8)
-                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-                    // 整行日历的高度默认按刘海高度自己算（那是按直接铺在主页上算的），这里告诉它卡片里实际有多少
-                    .environment(\.standaloneCalendarHeightOverride, geometry.size.height - 8)
-                    // 编辑模式下内容不响应点击，整张卡片都是拖动的抓手
-                    .allowsHitTesting(!isEditing)
-                    .opacity(isEditing ? 0.55 : 1)
+        cardSurface
+            .overlay(cardShape.stroke(edgeStroke, lineWidth: 1))
+            .overlay(alignment: .bottom) {
+                pillRow
             }
-            nameLabel
-        }
-        .frame(minWidth: descriptor.width, maxWidth: expands ? .infinity : descriptor.width)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(cardShape.fill(Color.white.opacity(isEditing ? 0.035 : 0.055)))
-        .overlay(cardShape.stroke(Color.white.opacity(isDragging ? 0.28 : 0.07), lineWidth: 1))
-        .overlay(alignment: .topLeading) {
-            if isEditing {
-                removeBadge
+            .overlay(alignment: .bottom) {
+                expandButton
             }
-        }
-        .overlay(alignment: .bottomLeading) {
-            // 能放大 / 收起的卡片，悬停时名字左端出现展开按钮（和右端的「移除」对称）
-            if !isEditing, isHovering, togglesExpansion {
-                circleButton(
-                    showsExpandedContent ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                    help: showsExpandedContent ? "收起，回到组件板" : "展开占满一行"
-                ) {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        board.expandedID = showsExpandedContent ? nil : descriptor.id
-                    }
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            // 编辑模式下整张卡片是拖动的抓手；平时卡片上没有手势（换位、放大之外的事都在编辑模式里做）
+            .contentShape(cardShape)
+            .simultaneousGesture(reorderDrag, including: isEditing ? .all : .subviews)
+            .onHover { hovering in
+                isHovering = hovering
+            }
+            .background {
+                IslandCardFrameReader { frame in
+                    recordLayout(frame)
                 }
-                .padding(.leading, 4)
-                .padding(.bottom, 3)
-                .transition(.opacity.combined(with: .scale(scale: 0.6)))
             }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            // 平时鼠标停在卡片上，名字那一条的右端出现「移除」（对标 NookX 的悬停小圆按钮）。
-            // 贴着卡片右缘放，不挤动名字药丸
-            if !isEditing, isHovering {
-                circleButton("xmark", help: "从主页移除") {
-                    removeCard()
-                }
-                .padding(.trailing, 4)
-                .padding(.bottom, 3)
-                .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            .onChange(of: drag.draggingID) { _, dragging in
+                settleAfterDrag(dragging)
             }
-        }
-        .animation(.easeOut(duration: 0.12), value: isHovering)
-        .contentShape(cardShape)
-        // 编辑模式下整张卡片是拖动的抓手；平时只让子视图自己的手势生效（名字那一条能拖）
-        .simultaneousGesture(reorderDrag, including: isEditing ? .all : .subviews)
-        .onHover { isHovering = $0 }
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onChange(of: geometry.frame(in: .named(IslandWidgetBoard.rowSpaceName)), initial: true) { _, frame in
-                        latestFrame = frame
-                        drag.recordFrame(frame, of: descriptor.id)
-                        recordWidth(frame.width)
-                    }
-            }
-        }
-        .onChange(of: drag.draggingID) { _, dragging in
-            // 拖动中布局可能已经变了，而各卡片量到的位置都带着位移，不能记；
-            // 结束后拿此刻量到的补记一次，不然停在原位的卡片会留着拖动前的旧位置
-            if dragging == nil, latestFrame != .zero {
-                drag.recordFrame(latestFrame, of: descriptor.id)
-            }
-        }
+    }
+
+    /// 描边：平时没有（卡片连底色都没有）；编辑模式下亮一档，拖动中最亮
+    private var edgeStroke: Color {
+        Color.white.opacity(isDragging ? 0.3 : (isEditing ? 0.10 : 0))
+    }
+
+    /// 量到自己在那一行里的位置就记下：拖动排序的落点和自测的尺寸数据都靠它
+    private func recordLayout(_ frame: CGRect) {
+        latestFrame = frame
+        drag.recordFrame(frame, of: descriptor.id)
+        recordWidth(frame.width)
+    }
+
+    /// 拖动中布局可能已经变了，而各卡片量到的位置都带着位移，不能记；
+    /// 结束后拿此刻量到的补记一次，不然停在原位的卡片会留着拖动前的旧位置
+    private func settleAfterDrag(_ dragging: String?) {
+        guard dragging == nil, latestFrame != .zero else { return }
+        drag.recordFrame(latestFrame, of: descriptor.id)
+    }
+
+    /// 卡片本体：内容收在内边距里。平时没有底色（内容直接画在面板上），编辑模式才是圆角 16 的 #1C1C1C
+    private var cardSurface: some View {
+        content
+            .padding(.top, IslandWidgetBoard.cardPadding)
+            .padding(.horizontal, IslandWidgetBoard.cardPadding)
+            .padding(.bottom, bottomInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // 整行日历的高度默认按刘海高度自己算（那是按直接铺在主页上算的），这里告诉它卡片里实际有多少
+            .environment(\.standaloneCalendarHeightOverride, height - IslandWidgetBoard.cardPadding - bottomInset)
+            // 编辑模式下内容不响应点击，整张卡片都是拖动的抓手（卡片里的滚动区、滑杆会和拖动排序抢手势）；
+            // 但不压暗——NookX 的编辑模式里卡片是原样亮的，压暗会让它看起来像不能用了
+            .allowsHitTesting(!isEditing)
+            .frame(minWidth: descriptor.width, maxWidth: expands ? .infinity : descriptor.width)
+            .frame(height: height)
+            .background(cardShape.fill(IslandBoardStyle.cardFill.opacity(isEditing ? 1 : 0)))
+            // 内容收到卡片里；名字药丸是之后叠上去的，不受这一刀
+            .clipShape(cardShape)
     }
 
     private func recordWidth(_ width: CGFloat) {
@@ -597,115 +775,103 @@ private struct IslandWidgetCard: View {
         }
     }
 
-    /// 底部一条 24pt：名字药丸居中，编辑模式下两侧出现「左移 / 右移」
-    private var nameLabel: some View {
-        HStack(spacing: 4) {
-            if isEditing {
-                circleButton("chevron.left", help: "左移", disabled: previousID == nil) {
-                    if let previousID {
-                        withAnimation(.snappy(duration: 0.25)) {
-                            registry.move(id: descriptor.id, beside: previousID, side: .before)
-                        }
-                    }
-                }
+    // MARK: 放大
+
+    /// 平时鼠标停在能放大的卡片上，下沿正中出一颗小圆钮（放大 / 收起），圆心骑在卡片的下沿上。
+    /// NookX 没有这个东西（它的组件不能放大）；iMac 原来靠名字条上的按钮放大，名字条现在只在编辑模式出，
+    /// 入口挪到这儿——不出名字药丸，只有这一颗 18pt 的钮。卡片平时没有底色，钮得自己描一圈才看得见；
+    /// 放在下沿上（而不是角上）是因为角上压着内容：日历的星期表头、音乐的三柱图标都在右上角
+    @ViewBuilder
+    private var expandButton: some View {
+        #if DEBUG
+        let hovering = isHovering || isExpandButtonHovered || IslandBoardState.shared.debugHoverID == descriptor.id
+        #else
+        let hovering = isHovering || isExpandButtonHovered
+        #endif
+        if !isEditing, hovering, togglesExpansion {
+            IslandCircleButton(
+                symbol: showsExpandedContent
+                    ? "arrow.down.right.and.arrow.up.left"
+                    : "arrow.up.left.and.arrow.down.right",
+                diameter: 18,
+                pointSize: 8,
+                fill: Color.black.opacity(0.7),
+                help: showsExpandedContent ? "收起，回到组件板" : "展开占满一行"
+            ) {
+                toggleExpansion()
             }
-            namePill
-            if isEditing {
-                circleButton("chevron.right", help: "右移", disabled: nextID == nil) {
-                    if let nextID {
-                        withAnimation(.snappy(duration: 0.25)) {
-                            registry.move(id: descriptor.id, beside: nextID, side: .after)
-                        }
-                    }
-                }
-            }
+            .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 1))
+            .onHover { isExpandButtonHovered = $0 }
+            // 往下挪半个钮：圆心落在卡片下沿上，上面一半只压到卡片底部的内边距
+            .padding(.bottom, -9)
+            .transition(.opacity.combined(with: .scale(scale: 0.6)))
         }
-        .frame(height: 24)
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        // 平时就是靠拖这条名字换位
-        .simultaneousGesture(reorderDrag)
     }
 
-    /// 名字药丸：图标 + 名字。能放大 / 收起的卡片名字后面带一个小箭头示意；
-    /// 整条都是拖动的抓手，所以药丸本身不做按钮（按钮按下会抢走拖动手势）
-    private var namePill: some View {
-        HStack(spacing: 4) {
-            Image(systemName: descriptor.symbolName)
-                .font(.system(size: 9, weight: .semibold))
-            Text(descriptor.title)
-                .font(.system(size: 10, weight: .medium))
-                .lineLimit(1)
-                .fixedSize()
-            if togglesExpansion {
-                Image(systemName: showsExpandedContent ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.45))
-            }
+    private func toggleExpansion() {
+        withAnimation(.snappy(duration: 0.25)) {
+            board.expandedID = showsExpandedContent ? nil : descriptor.id
         }
-        .foregroundStyle(.white.opacity(isEditing ? 0.8 : 0.55))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Color.white.opacity(isEditing ? 0.14 : 0.10), in: Capsule())
     }
 
-    /// 从板上移除这张卡片。刘海的宽度是卡片撑出来的，移除后可能变窄，指针就落在岛外了：
-    /// 先短暂拦住自动收起，等窗口收完再复查悬停（编辑模式下本来就不自动收起）
+    // MARK: 名字药丸
+
+    @ViewBuilder
+    private var pillRow: some View {
+        if isEditing {
+            IslandCardPillOverlay(onDragChanged: handleDragChanged, onDragEnded: commitReorder) {
+                IslandCardPillRow(
+                    descriptor: descriptor,
+                    hasPrevious: previousID != nil,
+                    hasNext: nextID != nil,
+                    cardWidth: latestFrame.width,
+                    onMovePrevious: { move(beside: previousID, side: .before) },
+                    onMoveNext: { move(beside: nextID, side: .after) },
+                    onRemove: removeCard,
+                    onSettings: openSettings
+                )
+            }
+        }
+    }
+
+    /// 和相邻的卡片换位。顺序表里可能夹着没显示出来的组件，按标识挪、不按下标
+    private func move(beside targetID: String?, side: IslandWidgetRegistry.DropSide) {
+        guard let targetID else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            registry.move(id: descriptor.id, beside: targetID, side: side)
+        }
+    }
+
+    /// 从板上移除这张卡片。编辑模式下本来就不自动收起，移除后板子多宽都不碍事
     private func removeCard() {
         withAnimation(.snappy(duration: 0.25)) {
             registry.setEnabled(id: descriptor.id, false)
         }
-        guard !isEditing else { return }
-        IslandBoardState.shared.suppressAutoClose(for: 0.8)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
-            vm.shouldRecheckHover.toggle()
-        }
     }
 
-    /// 编辑模式：卡片左上角的移除按钮，压在角上
-    private var removeBadge: some View {
-        Button {
-            removeCard()
-        } label: {
-            Image(systemName: "minus")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(Color.black.opacity(0.8)))
-                .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .offset(x: -6, y: -6)
-        .help("移除")
-    }
-
-    private func circleButton(_ symbol: String, help: String, disabled: Bool = false,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(.white.opacity(disabled ? 0.25 : 0.8))
-                .frame(width: 18, height: 18)
-                .background(Color.white.opacity(disabled ? 0.05 : 0.14), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(help)
+    /// 名字旁边的「设置」：跳到灵动岛设置里这个组件对应的那一页
+    private func openSettings() {
+        IslandSettingsRouter.shared.go(to: descriptor.settingsRoute)
+        ModuleSettingsShortcut.open(moduleID: "notch")
     }
 
     // MARK: 拖动排序
+
+    private func handleDragChanged(_ value: DragGesture.Value) {
+        if drag.draggingID == nil {
+            drag.begin(id: descriptor.id, orderedIDs: visibleIDs)
+        }
+        if drag.draggingID == descriptor.id {
+            drag.update(translation: value.translation.width)
+        }
+    }
 
     /// 必须是 simultaneousGesture：根视图的滑动手势从 0 点位移就开始，普通 gesture 会被
     /// 它压过去，卡片永远收不到拖动
     private var reorderDrag: some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
-                if drag.draggingID == nil {
-                    drag.begin(id: descriptor.id, orderedIDs: visibleIDs)
-                }
-                if drag.draggingID == descriptor.id {
-                    drag.update(translation: value.translation.width)
-                }
+                handleDragChanged(value)
             }
             .onEnded { _ in commitReorder() }
     }
@@ -725,5 +891,138 @@ private struct IslandWidgetCard: View {
                 registry.move(id: descriptor.id, beside: last, side: .after)
             }
         }
+    }
+}
+
+private extension IslandCardPillOverlay {
+    /// 这一行往下挪半个身高，圆心正好落在卡片下沿上
+    static var cardEdgeDrop: CGFloat { -IslandCardPillRow.height / 2 }
+}
+
+/// 把名字药丸那一行挂到卡片下沿（只在编辑模式出现）：平时就是拖这一条换位。
+/// 这一行圆心落在卡片的下沿上（对标 NookX）：上面一半压在卡片里，下面一半露在卡片外面
+private struct IslandCardPillOverlay<Content: View>: View {
+    /// 拖动排序：手指挪了 / 松手了。手势在这里现搭——把手势当属性存起来再交给 `simultaneousGesture`，
+    /// 这一版工具链的类型检查过不去
+    let onDragChanged: (DragGesture.Value) -> Void
+    let onDragEnded: () -> Void
+    private let makeContent: () -> Content
+
+    init(onDragChanged: @escaping (DragGesture.Value) -> Void, onDragEnded: @escaping () -> Void,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.onDragChanged = onDragChanged
+        self.onDragEnded = onDragEnded
+        makeContent = content
+    }
+
+    var body: some View {
+        makeContent()
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { onDragChanged($0) }
+                    .onEnded { _ in onDragEnded() }
+            )
+            .contentShape(Rectangle())
+            .padding(.bottom, Self.cardEdgeDrop)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+}
+
+/// 卡片下沿的一行：‹ 名字药丸 › ⊖（对标 NookX 真机实拍），最左边的卡片的 ‹ 是置灰的。
+/// iMac 自己多一颗「设置」（≡），排在 ⊖ 后面。药丸高 26、底 #2A2A2A。
+/// 整行不许比卡片宽：放不下时先省掉药丸里的字（只留图标），再收紧间距，最后把圆钮缩到 14
+private struct IslandCardPillRow: View {
+    let descriptor: IslandWidgetDescriptor
+    let hasPrevious: Bool
+    let hasNext: Bool
+    /// 卡片此刻有多宽（没量到之前是 0，按放得下算）
+    let cardWidth: CGFloat
+    let onMovePrevious: () -> Void
+    let onMoveNext: () -> Void
+    let onRemove: () -> Void
+    let onSettings: () -> Void
+
+    /// 这一行的高（就是药丸的高）；里头的图标占 11 宽，左右内边距各 8，图标和字之间 4
+    static let height: CGFloat = IslandWidgetBoard.editPillHeight
+    private static let pillIconWidth: CGFloat = 11
+    private static let pillTextGap: CGFloat = 4
+
+    /// 这一行怎么排
+    private struct Metrics {
+        /// 小圆钮的直径
+        var button: CGFloat
+        /// 圆钮和药丸之间的间距
+        var gap: CGFloat
+        /// 药丸里带不带字
+        var showsTitle: Bool
+    }
+
+    /// 圆钮一共几颗：‹ › ⊖ ≡
+    private static let buttonCount = 4
+
+    private var metrics: Metrics {
+        let titleWidth = (descriptor.title as NSString)
+            .size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)])
+            .width.rounded(.up)
+        let pillWithTitle = 8 + Self.pillIconWidth + Self.pillTextGap + titleWidth + 8
+        let pillIconOnly = 8 + Self.pillIconWidth + 8
+        func fits(button: CGFloat, gap: CGFloat, pill: CGFloat) -> Bool {
+            button * CGFloat(Self.buttonCount) + gap * CGFloat(Self.buttonCount - 1) + pill <= cardWidth
+        }
+        guard cardWidth > 0 else { return Metrics(button: 16, gap: 6, showsTitle: true) }
+        if fits(button: 16, gap: 6, pill: pillWithTitle) { return Metrics(button: 16, gap: 6, showsTitle: true) }
+        if fits(button: 16, gap: 6, pill: pillIconOnly) { return Metrics(button: 16, gap: 6, showsTitle: false) }
+        if fits(button: 16, gap: 3, pill: pillIconOnly) { return Metrics(button: 16, gap: 3, showsTitle: false) }
+        if fits(button: 14, gap: 3, pill: pillIconOnly) { return Metrics(button: 14, gap: 3, showsTitle: false) }
+        if fits(button: 12, gap: 2, pill: pillIconOnly) { return Metrics(button: 12, gap: 2, showsTitle: false) }
+        // 到这一步只有比镜子（110）还窄的卡片才会来；再窄就只好伸出去了
+        return Metrics(button: 12, gap: 2, showsTitle: false)
+    }
+
+    var body: some View {
+        let metrics = metrics
+        HStack(spacing: metrics.gap) {
+            circleButton("chevron.left", size: metrics.button, disabled: !hasPrevious, help: "和前一张换位") {
+                onMovePrevious()
+            }
+            namePill(showsTitle: metrics.showsTitle)
+            circleButton("chevron.right", size: metrics.button, disabled: !hasNext, help: "和后一张换位") {
+                onMoveNext()
+            }
+            circleButton("minus", size: metrics.button, help: "从主页移除") {
+                onRemove()
+            }
+            circleButton("line.3.horizontal", size: metrics.button, help: "「\(descriptor.title)」的设置") {
+                onSettings()
+            }
+        }
+    }
+
+    private func circleButton(_ symbol: String, size: CGFloat, disabled: Bool = false,
+                              help: String, action: @escaping () -> Void) -> some View {
+        IslandCircleButton(symbol: symbol, diameter: size, pointSize: size < 16 ? 7 : 8,
+                           disabled: disabled, help: help, action: action)
+    }
+
+    /// 名字药丸：组件图标 + 名字，高 26、圆角 13、底色 #2A2A2A；窄卡片上只留图标。
+    /// 整条都是拖动的抓手，所以药丸本身不做按钮（按钮按下会抢走拖动手势）
+    private func namePill(showsTitle: Bool) -> some View {
+        HStack(spacing: Self.pillTextGap) {
+            Image(systemName: descriptor.symbolName)
+                .font(.system(size: 9, weight: .semibold))
+                .frame(width: Self.pillIconWidth)
+            if showsTitle {
+                Text(descriptor.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .frame(height: Self.height)
+        .background(Capsule().fill(IslandBoardStyle.pillFill))
+        .contentShape(Capsule())
+        .help(descriptor.title)
     }
 }

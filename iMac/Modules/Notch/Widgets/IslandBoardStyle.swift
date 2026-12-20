@@ -1,0 +1,286 @@
+import Defaults
+import SwiftUI
+
+/// 灵动岛主页和页眉的外观（对标 NookX 真机实拍的取色）：
+/// 编辑模式下的卡片 `#1C1C1C`、圆钮和选中的页签底 `#3A3A3A`、名字药丸和候选药丸 `#2A2A2A`、
+/// 页签图标 `#B4B4B4`、提示字 `#8E8E8E`
+enum IslandBoardStyle {
+    private static func gray(_ value: Int) -> Color {
+        Color(white: CGFloat(value) / 255)
+    }
+
+    static let cardFill = gray(0x1C)
+    static let chromeFill = gray(0x3A)
+    /// 圆钮悬停时亮一档（`#4A4A4A`）
+    static let chromeFillHover = gray(0x4A)
+    static let pillFill = gray(0x2A)
+    static let iconTint = gray(0xB4)
+    static let hintTint = gray(0x8E)
+
+    /// 卡片的圆角（实拍约 16）
+    static let cardCornerRadius: CGFloat = 16
+
+    /// 页眉图标位（页签、功能按钮）的点击区；图标本身 16pt
+    static let headerIconSize: CGFloat = 24
+}
+
+// MARK: - 页眉
+
+/// 页眉图标位的样式：24pt 的点击区、图标平时没有底、颜色是 `#B4B4B4`；
+/// 悬停出 24pt 的圆底（`#3A3A3A`）并且图标变白，激活（选中的页签、开着的开关）时常驻圆底
+struct IslandHeaderIconLabel: View {
+    let symbol: String
+    var pointSize: CGFloat = 16
+    var isActive: Bool = false
+    /// 没激活时的图标颜色（第三方扩展页签用它自己的强调色）
+    var tint: Color = IslandBoardStyle.iconTint
+    /// 激活时的图标颜色
+    var activeTint: Color = .white
+
+    @State private var isHovering = false
+
+    var body: some View {
+        let showsCircle = isActive || isHovering
+        Image(systemName: symbol)
+            .font(.system(size: pointSize, weight: .medium))
+            .foregroundStyle(isActive ? activeTint : (isHovering ? .white : tint))
+            .frame(width: IslandBoardStyle.headerIconSize, height: IslandBoardStyle.headerIconSize)
+            .background {
+                Circle()
+                    .fill(IslandBoardStyle.chromeFill)
+                    .opacity(showsCircle ? 1 : 0)
+            }
+            .contentShape(Circle())
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .onHover { isHovering = $0 }
+    }
+}
+
+/// 带动作的页眉图标位（页签、编辑、设置）
+struct IslandHeaderIcon: View {
+    let symbol: String
+    var pointSize: CGFloat = 16
+    var isActive: Bool = false
+    var tint: Color = IslandBoardStyle.iconTint
+    var activeTint: Color = .white
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            IslandHeaderIconLabel(symbol: symbol, pointSize: pointSize, isActive: isActive,
+                                  tint: tint, activeTint: activeTint)
+        }
+        .buttonStyle(PlainButtonStyle())
+        .help(help)
+    }
+}
+
+/// 页眉左上角的品牌徽标「iMac」，点它回主页。对标 NookX 的「Nook X」（真机实拍）：
+/// 在主页上时是圆角 8、底色 `#3A3A3A` 的一块；切到别的页签后变成没有底的纯文字；
+/// 鼠标悬停时换成一颗圆底（和页签的悬停反馈一样），字比圆宽就让它伸出去
+struct IslandBrandBadge: View {
+    /// 此刻在不在主页上
+    var isOnHome = true
+
+    @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+    @State private var isHovering = false
+
+    private static let height: CGFloat = 22
+
+    var body: some View {
+        Button {
+            coordinator.currentView = .home
+        } label: {
+            Text("iMac")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: Self.height)
+                .background {
+                    if isHovering {
+                        Circle()
+                            .fill(IslandBoardStyle.chromeFillHover)
+                            .frame(width: Self.height, height: Self.height)
+                    } else if isOnHome {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(IslandBoardStyle.chromeFill)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .help("回到主页")
+        .accessibilityLabel("iMac，回到主页")
+    }
+}
+
+// MARK: - 小锁
+
+/// 贴在展开面板右下角外侧的圆钮（对标 NookX 真机实拍）：平时是小锁——锁着 `lock.fill`、没锁 `lock.open`，
+/// 点了切换「保持展开」；进了编辑模式换成「⌨」，点它打开灵动岛设置的「快捷键与手势」
+///（NookX 编辑模式下这个位置也是一颗 ⌨；它点了干什么没法看，iMac 这边让它去快捷键那一页）。
+///
+/// 挂在 ContentView 的裁剪之外（面板形状会把它裁掉），圆心落在面板的底边上、离可见的右边 14pt，
+/// 一半露在面板外面。它画在哪，ContentView 的悬停判定形状（`IslandNotchHitShape`）就在哪多出一颗圆——
+/// 指针停在上面岛不收、按钮点得到
+struct IslandLockOverlay: View {
+    /// 量到自己在窗口里的位置（SwiftUI 的全局坐标）就报上来；ContentView 换到屏幕坐标，判「鼠标在不在岛上」时用。
+    /// 不显示的时候报 `.zero`
+    let onFrameChange: (CGRect) -> Void
+
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var board = IslandBoardState.shared
+    @Default(.islandShowsLockButton) private var showsLockButton
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+
+    nonisolated static let diameter: CGFloat = 24
+
+    /// 此刻该不该显示。编辑模式下一定有（是那颗 ⌨）。小锁：锁着的时候一定有（不然没处解锁）；
+    /// 没锁着时看设置里的「显示固定展开按钮」，极简界面下不出——那一套的自动收起本来就不算小锁的。
+    /// ContentView 问它来决定悬停判定形状里要不要并上这颗圆
+    @MainActor
+    static func isVisible(notchOpen: Bool) -> Bool {
+        guard notchOpen, !Defaults[.enableMinimalisticUI] else { return false }
+        return IslandBoardState.shared.isEditing || lockIsVisible()
+    }
+
+    /// 小锁此刻该不该显示（不看编辑模式）
+    @MainActor
+    private static func lockIsVisible() -> Bool {
+        IslandBoardState.shared.keepExpanded || Defaults[.islandShowsLockButton]
+    }
+
+    /// 这颗圆在挂着它的那一层里的位置：右缘离那一层的右缘 `trailingInset`，底缘离底缘 `bottomInset`
+    ///（可以是负数，就是挂到底下去）。overlay 的定位和悬停判定形状都按这两个数算，
+    /// 所以圆画在哪、就能在哪点到。纯几何，不碰任何状态：悬停判定形状（`IslandNotchHitShape`）在
+    /// 非隔离的 `path(in:)` 里也要算它，所以标成 nonisolated
+    nonisolated static func circleRect(in container: CGRect, trailingInset: CGFloat, bottomInset: CGFloat) -> CGRect {
+        CGRect(
+            x: container.maxX - trailingInset - diameter,
+            y: container.maxY - bottomInset - diameter,
+            width: diameter,
+            height: diameter
+        )
+    }
+
+    private var isEditing: Bool {
+        board.isEditing
+    }
+
+    var body: some View {
+        Group {
+            if Self.isVisible(notchOpen: vm.notchState == .open) {
+                cornerButton
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear
+                                .onChange(of: geometry.frame(in: .global), initial: true) { _, frame in
+                                    onFrameChange(frame)
+                                }
+                        }
+                    }
+                    .onDisappear {
+                        onFrameChange(.zero)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: board.keepExpanded)
+        .animation(.easeOut(duration: 0.15), value: showsLockButton)
+        .animation(.easeOut(duration: 0.15), value: isEditing)
+        // 解锁后让岛复查一次悬停：在设置里关掉「保持展开」时指针不在岛上，不复查它就一直开着。
+        // 挂在整个覆盖层上（不随小锁按钮一起出没）
+        .onChange(of: board.keepExpanded) { _, locked in
+            if !locked { vm.shouldRecheckHover.toggle() }
+        }
+    }
+
+    /// 此刻显示哪一颗：编辑模式是 ⌨；否则小锁（设置里关着「显示固定展开按钮」又没锁着时不出）
+    @ViewBuilder
+    private var cornerButton: some View {
+        if isEditing {
+            IslandCornerButton(symbol: "keyboard",
+                               help: "快捷键与手势（编辑模式下鼠标移开也不收起，用不到小锁）") {
+                IslandSettingsRouter.shared.go(to: .page(.keysGestures))
+                ModuleSettingsShortcut.open(moduleID: "notch")
+            }
+        } else if Self.lockIsVisible() {
+            IslandCornerButton(symbol: board.keepExpanded ? "lock.fill" : "lock.open",
+                               help: board.keepExpanded
+                                    ? "保持展开：已开启（点按取消）"
+                                    : "保持展开：点按后鼠标移走也不收起") {
+                board.keepExpanded.toggle()
+            }
+        }
+    }
+}
+
+/// 右下角那颗 24pt 的圆钮本体（小锁 / ⌨ 共用）
+private struct IslandCornerButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: IslandLockOverlay.diameter, height: IslandLockOverlay.diameter)
+                .background(
+                    Circle()
+                        .fill(isHovering ? IslandBoardStyle.chromeFillHover : IslandBoardStyle.chromeFill)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        // 露在面板外面的那一半落在壁纸上，描一圈暗边再压一道影子，浅色壁纸上也分得清
+        .overlay(Circle().stroke(Color.black.opacity(0.28), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+// MARK: - 卡片上的小圆钮
+
+/// 卡片名字药丸两侧的小圆钮（‹ ›、移出、设置、放大）：默认 16pt，悬停亮一档
+struct IslandCircleButton: View {
+    let symbol: String
+    var diameter: CGFloat = 16
+    var pointSize: CGFloat = 8
+    var fill: Color = IslandBoardStyle.pillFill
+    var tint: Color = .white.opacity(0.8)
+    var disabled: Bool = false
+    var help: String = ""
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: pointSize, weight: .bold))
+                .foregroundStyle(tint.opacity(disabled ? 0.3 : 1))
+                .frame(width: diameter, height: diameter)
+                .background(
+                    Circle()
+                        .fill(isHovering && !disabled ? Color.white.opacity(0.3) : fill)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .disabled(disabled)
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: isHovering)
+        .help(help)
+    }
+}

@@ -16,8 +16,13 @@ import Defaults
 ///   notch.close                                                          收起
 ///   notch.audio + name=<文件>                                             把 16 个频带的能量追加写进文件
 ///   notch.widgets + name=+<id>,-<id>                                   打开 / 关闭主页小组件（写偏好，测完要恢复）
-///   notch.music + name=on|off                                             假的「正在播放」曲目（核对播放器卡片排版）
-///   notch.board + name=edit|lock|expand|collapse                               编辑模式 / 小锁 / 日历卡片放大
+///   notch.music + name=on|off|paused                                      假的「正在播放」曲目（核对播放器卡片排版）
+///   notch.board + name=edit|lock|expand|collapse                         编辑模式 / 小锁 / 日历卡片放大
+///   notch.board + name=hover:<组件>|hover 清空                            让哪张卡片当成「鼠标正停在它上面」（截悬停才出的放大钮）
+///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
+///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
+///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
+///   notch.weather                                                       天气管理器的请求 / 蓝牙刷新计数
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
@@ -175,6 +180,58 @@ final class DebugCommandBridge {
         }
     }
 
+    /// 自测：小锁圆钮露在面板外面的那一半也算「在岛上」吗。圆的上缘、圆心、下缘三个屏幕坐标逐个代进
+    /// 悬停判定用的同一套逻辑——ContentView 每回重算 body 时留下来的调用入口：矩形复查（复查悬停和
+    /// 每 100ms 的轮询用的都是它）和悬停判定形状（onHover 和点击按它）。三个点、两项都判「在里面」才算过。
+    /// 岛展开着、小锁正显示的时候问才有意义
+    @MainActor
+    private static func debugLockCheck() -> String {
+        let state = IslandBoardState.shared
+        let screens = state.debugLockFrames.keys.sorted()
+        guard !screens.isEmpty else {
+            return "lockcheck：没量到小锁（岛没展开，或者小锁此刻不显示）——不通过"
+        }
+        var lines: [String] = []
+        var allInside = true
+        for screen in screens {
+            guard let frame = state.debugLockFrames[screen], frame != .zero else { continue }
+            let hoverProbe = state.debugHoverProbes[screen]
+            let shapeProbe = state.debugHitShapeProbes[screen]
+            // 对照点：圆的下缘再往下 6pt，已经在圆外面了，应该判「不在里面」——不然这项自检就是恒真的
+            let points: [(name: String, point: NSPoint)] = [
+                ("上缘", NSPoint(x: frame.midX, y: frame.maxY)),
+                ("圆心", NSPoint(x: frame.midX, y: frame.midY)),
+                ("下缘", NSPoint(x: frame.midX, y: frame.minY)),
+                ("对照·圆外（下缘再往下 6pt）", NSPoint(x: frame.midX, y: frame.minY - 6)),
+            ]
+            lines.append("[\(screen)] 小锁圆钮在屏幕上 x \(Int(frame.minX))…\(Int(frame.maxX))、"
+                + "y \(Int(frame.minY))…\(Int(frame.maxY))（\(Int(frame.width))×\(Int(frame.height))pt）")
+            if let window = state.debugWindowFrames[screen] {
+                lines.append("  所在窗口 x \(Int(window.minX))…\(Int(window.maxX))、y \(Int(window.minY))…\(Int(window.maxY))："
+                    + "圆的下缘离窗口底边 \(Int(frame.minY - window.minY))pt，圆的右缘离窗口右边 \(Int(window.maxX - frame.maxX))pt")
+            }
+            for (name, point) in points {
+                let isControl = name.hasPrefix("对照")
+                let inHitArea = hoverProbe?(point) ?? false
+                let inShape = shapeProbe?(point) ?? false
+                let inside = inHitArea && inShape
+                if isControl {
+                    // 对照点在圆外面，但可能还落在上游那个矩形里（它比面板底边还低一点）——只要形状不收它就算对
+                    allInside = allInside && !inShape
+                } else {
+                    allInside = allInside && inside
+                }
+                lines.append("  \(name) (\(Int(point.x)), \(Int(point.y)))："
+                    + "矩形复查\(inHitArea ? "在里面" : "不在里面")、"
+                    + "悬停判定形状\(inShape ? "在里面" : "不在里面") → \(inside ? "在里面" : "不在里面")")
+            }
+        }
+        lines.append(allInside
+            ? "lockcheck：通过（圆的上缘、圆心、下缘在两项判定里都算在岛上，对照点不在悬停判定形状里）"
+            : "lockcheck：不通过")
+        return lines.joined(separator: "\n")
+    }
+
     /// 自测往外写文件的出口：只许写到 /tmp 下面（命令文件是谁都能往里塞的），写不进去打一行日志，
     /// 别让自测脚本以为写成了
     private static func writeDebugOutput(_ data: Data, to path: String) {
@@ -232,9 +289,17 @@ final class DebugCommandBridge {
             }
         case "notch.music":
             // name=on / off：往音乐管理器里塞一份假的「正在播放」曲目，用来核对播放器卡片
-            // 的排版（本机没法替用户放歌）。off 恢复占位值
+            // 的排版（本机没法替用户放歌）。off 恢复占位值。name=paused：同一首但处于暂停、
+            // 歌名很长——核对暂停态和截字
             let music = MusicManager.shared
-            if object["name"] == "on" {
+            if object["name"] == "paused" {
+                music.songTitle = "夜空中最亮的星（Live 不可命名专场 · 十周年纪念重制版）"
+                music.artistName = "逃跑计划"
+                music.album = "世界"
+                music.songDuration = 252
+                music.elapsedTime = 68
+                music.isPlaying = false
+            } else if object["name"] == "on" {
                 music.songTitle = "夜空中最亮的星"
                 music.artistName = "逃跑计划"
                 music.album = "世界"
@@ -252,13 +317,50 @@ final class DebugCommandBridge {
             }
         case "notch.board":
             // name=edit / lock / expand / collapse：切换小组件板的编辑模式、小锁、
-            // 日历卡片的放大态。name=<文件>：把板子的布局数据追加写进文件
-            //（卡片区宽度、要的宽高，核对尺寸计算用）
+            // 日历卡片的放大态（name=expand:<组件 id> 放大指定的那一张）。name=hover:<组件 id>：让这张卡片
+            // 当成鼠标正停在它上面（截悬停才出的那颗放大钮），name=hover 清掉。name=events：日历天气卡片里
+            // 放 / 拿掉几条示例日程（不依赖本机的日历授权和真实日程）。
+            // name=lockcheck|<文件>：小锁圆钮的上缘、圆心、下缘三个屏幕坐标逐个代进「鼠标在不在岛上」的
+            // 判定，结果追加写进文件（见 debugLockCheck）。name=menu：让页眉的 ⋯ 菜单弹出 / 收起
+            //（截它展开后的样子）。
+            // name=<文件>：把板子的布局数据追加写进文件（卡片区宽度、要的宽高，核对尺寸计算用）
             switch object["name"] {
             case "edit": IslandBoardState.shared.isEditing.toggle()
             case "lock": IslandBoardState.shared.keepExpanded.toggle()
             case "expand": IslandBoardState.shared.expandedID = IslandWidgets.calendar.id
             case "collapse": IslandBoardState.shared.expandedID = nil
+            case "menu":
+                IslandBoardState.shared.debugHeaderMenuPage = nil
+                IslandBoardState.shared.debugHeaderMenuOpen.toggle()
+                IslandBoardState.shared.objectWillChange.send()
+            case .some(let name) where name.hasPrefix("menu:"):
+                let page = String(name.dropFirst("menu:".count))
+                guard ["root", "volume", "timer"].contains(page) else { break }
+                IslandBoardState.shared.debugHeaderMenuPage = page == "root" ? nil : page
+                IslandBoardState.shared.debugHeaderMenuOpen = true
+                IslandBoardState.shared.objectWillChange.send()
+            case .some(let name) where name.hasPrefix("lockcheck|"):
+                if let path = name.split(separator: "|", maxSplits: 1).last.map(String.init) {
+                    let line = Self.debugLockCheck() + "\n"
+                    if let handle = FileHandle(forWritingAtPath: path) {
+                        _ = try? handle.seekToEnd()
+                        try? handle.write(contentsOf: Data(line.utf8))
+                        try? handle.close()
+                    } else {
+                        try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
+                    }
+                }
+            case .some(let name) where name.hasPrefix("expand:"):
+                IslandBoardState.shared.expandedID = String(name.dropFirst("expand:".count))
+            case "events":
+                IslandMonthEventStore.shared.debugSampleEnabled.toggle()
+                NotificationCenter.default.post(name: .iMacDebugCalendarSampleChanged, object: nil)
+            case "hover":
+                IslandBoardState.shared.debugHoverID = nil
+                IslandBoardState.shared.objectWillChange.send()
+            case .some(let name) where name.hasPrefix("hover:"):
+                IslandBoardState.shared.debugHoverID = String(name.dropFirst("hover:".count))
+                IslandBoardState.shared.objectWillChange.send()
             case .some(let name) where name.hasPrefix("dragtest|"):
                 // name=dragtest|<文件>：跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
                 let failures = IslandCardDragState.debugSelfTest()
@@ -280,6 +382,24 @@ final class DebugCommandBridge {
                 }
             default:
                 break
+            }
+        case "notch.weather":
+            // name=<文件>：把这一回运行里天气这条线的计数追加写进文件——管理器建了几次、刷新几次（其中日历卡片
+            // 要的几次）、真发了几次请求、刷了几次蓝牙耳机电量。日历天气卡片「闸门关着不发请求、要的刷新
+            // 不带锁屏的连带动作」靠它证（读的是静态计数，不会把管理器建出来）
+            if let path = object["name"] {
+                let counters = LockScreenWeatherManager.debugCounters
+                let line = "天气：别处要不要=\(LockScreenWeatherManager.isWantedElsewhere ? "要" : "不要")；"
+                    + "管理器建了 \(counters.instantiations) 次；刷新请求 \(counters.refreshRequests) 次"
+                    + "（其中日历卡片要的 \(counters.cardRefreshRequests) 次）；"
+                    + "真发了 \(counters.fetches) 次请求；刷蓝牙耳机电量 \(counters.bluetoothRefreshes) 次\n"
+                if let handle = FileHandle(forWritingAtPath: path) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: Data(line.utf8))
+                    try? handle.close()
+                } else {
+                    try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
+                }
             }
         case "notch.notify":
             // name=capsule|card|actions|repeat|timer|clear：往统一通知中心发一条样例（或清空），

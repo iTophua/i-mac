@@ -649,7 +649,12 @@ struct ContentView: View {
     }
 
     var body: some View {
-        installRootLifecycleHandlers(on: rootBodyView)
+        #if DEBUG
+        // iMac 自测：把「鼠标在不在展开的岛上」的两个判定各留一份调用入口给自测通道
+        //（`notch.board` name=lockcheck|<文件>）。闭包里拿的是这一回重算 body 时的状态，所以每次都重新挂
+        let _ = registerDebugProbes()
+        #endif
+        return installRootLifecycleHandlers(on: rootBodyView)
     }
 
     private var isNotchShadowVisible: Bool {
@@ -708,7 +713,30 @@ struct ContentView: View {
             .padding(.horizontal, isIslandMode ? dynamicIslandShadowInset : 0)
             .padding(.bottom, isIslandMode ? dynamicIslandShadowInset : 0)
             .padding(.top, pillTopOffset)
+            // iMac：小锁贴在展开面板的右下角外侧（对标 NookX）。挂在裁剪之外——面板形状会把它裁掉；
+            // 但留在悬停和点击的判定范围之内：下面的 `islandHitShape` 把这颗圆并了进去，
+            // 指针停在它上面根视图照样报「在岛上」，按钮也点得到
+            .overlay(alignment: .bottomTrailing) {
+                IslandLockOverlay { frame in
+                    islandLockScreenFrame = islandScreenFrame(forGlobal: frame)
+                }
+                .padding(.trailing, islandLockTrailingInset)
+                .padding(.bottom, islandLockBottomInset)
+            }
             .accessibilityIdentifier("AtollNotch")
+            .background {
+                #if DEBUG
+                // iMac 自测：量一下悬停判定形状所在的框（lockcheck 里验形状用）
+                GeometryReader { geometry in
+                    Color.clear
+                        .onChange(of: geometry.frame(in: .global), initial: true) { _, frame in
+                            IslandBoardState.shared.debugHitShapeFrames[currentScreenName] = frame
+                        }
+                }
+                #else
+                EmptyView()
+                #endif
+            }
     }
 
     private var configuredMainLayout: some View {
@@ -735,7 +763,7 @@ struct ContentView: View {
             }
             .conditionalModifier(interactionsEnabled) { view in
                 view
-                    .contentShape(resolvedClipShape)
+                    .contentShape(islandHitShape)
                     .onHover { hovering in
                         handleHover(hovering)
                     }
@@ -885,6 +913,113 @@ struct ContentView: View {
         .environmentObject(vm)
         .environmentObject(webcamManager)
     }
+
+    /// iMac：小锁这一颗圆在 `mainLayoutBase` 那一层里的位置（见那儿的 overlay）。
+    /// 离右缘：浮动岛形态的阴影留白 + 刘海形状的直边往里缩的一个顶部圆角（开着圆角缩放是 19）+ 2——
+    /// 也就是圆心落在面板可见的右边往里 14pt 处、圆的右缘留在面板里 2pt。
+    /// 离底缘：面板可见的底边就是这一层的底边（它含着底部那 12pt 黑的留白，阴影留白在外面），圆心要落在它上面，
+    /// 所以是「浮动岛形态的阴影留白 + 零高的屏多给的那点悬停余量 − 半个圆 12」——在刘海屏上是个负数，圆有一半挂在底下
+    private var islandLockTrailingInset: CGFloat {
+        let shadowInset = isIslandMode ? dynamicIslandShadowInset : 0
+        // 和 `currentNotchShape` 同一个式子（那个形状的圆角是私有的，取不到）
+        let shapeInset = isIslandMode ? 0
+            : (vm.notchState == .open && Defaults[.cornerRadiusScaling]
+               ? activeCornerRadiusInsets.opened.top
+               : activeCornerRadiusInsets.closed.top)
+        return shadowInset + shapeInset + 2
+    }
+
+    private var islandLockBottomInset: CGFloat {
+        (isIslandMode ? dynamicIslandShadowInset : 0) + bodyHoverAreaPadding - 12
+    }
+
+    /// 悬停和点击的判定形状：面板自己的形状，并上露在面板外面的小锁圆钮（小锁不显示时就是面板的形状）
+    private var islandHitShape: AnyShape {
+        guard IslandLockOverlay.isVisible(notchOpen: vm.notchState == .open) else {
+            return resolvedClipShape
+        }
+        return AnyShape(IslandNotchHitShape(
+            base: resolvedClipShape,
+            lockTrailingInset: islandLockTrailingInset,
+            lockBottomInset: islandLockBottomInset
+        ))
+    }
+
+    /// iMac：小锁圆钮在屏幕上的位置——它自己量出来报上来的
+    @State private var islandLockScreenFrame: CGRect = .zero
+
+    /// 「鼠标在不在岛上」的矩形复查里要把小锁算进去：这颗圆，往外放 2pt
+    private var islandLockHitCircle: CGRect {
+        guard IslandLockOverlay.isVisible(notchOpen: vm.notchState == .open), islandLockScreenFrame != .zero else {
+            return .zero
+        }
+        return islandLockScreenFrame.insetBy(dx: -2, dy: -2)
+    }
+
+    private func isInsideIslandLockCircle(_ location: CGPoint) -> Bool {
+        let circle = islandLockHitCircle
+        guard circle != .zero else { return false }
+        let dx = location.x - circle.midX
+        let dy = location.y - circle.midY
+        return dx * dx + dy * dy <= pow(circle.width / 2, 2)
+    }
+
+    /// SwiftUI 的全局坐标（这块窗口内容视图的左上角是原点，y 向下）换到屏幕坐标（y 向上）。
+    /// 刘海窗口是无边框的，内容视图铺满窗口
+    private func islandScreenFrame(forGlobal frame: CGRect) -> CGRect {
+        guard let window = islandWindow else { return .zero }
+        return CGRect(
+            x: window.frame.minX + frame.minX,
+            y: window.frame.maxY - frame.maxY,
+            width: frame.width,
+            height: frame.height
+        )
+    }
+
+    private var islandWindow: DynamicIslandWindow? {
+        NSApp.windows
+            .compactMap { $0 as? DynamicIslandWindow }
+            .first { $0.notchViewModel === vm }
+    }
+
+    #if DEBUG
+    /// iMac 自测：给 lockcheck 留的两个判定的调用入口——矩形复查（`isMouseOverOpenNotchHitArea`，
+    /// 复查悬停和每 100ms 的轮询用的都是它）和悬停判定形状（`islandHitShape` 的路径）
+    private func registerDebugProbes() {
+        let state = IslandBoardState.shared
+        let screenName = currentScreenName
+        state.debugHoverProbes[screenName] = { [self] point in
+            isMouseOverOpenNotchHitArea(point)
+        }
+        state.debugHitShapeProbes[screenName] = { [self] point in
+            islandHitShapeContainsScreenPoint(point)
+        }
+        if islandLockScreenFrame != .zero {
+            state.debugLockFrames[screenName] = islandLockScreenFrame
+        } else {
+            state.debugLockFrames[screenName] = nil
+        }
+        if let window = islandWindow {
+            state.debugWindowFrames[screenName] = window.frame
+        } else {
+            state.debugWindowFrames[screenName] = nil
+        }
+    }
+
+    /// 屏幕上的一个点换到判定形状自己的框里，问形状路径包不包含它
+    private func islandHitShapeContainsScreenPoint(_ point: NSPoint) -> Bool {
+        guard let window = islandWindow,
+              let frame = IslandBoardState.shared.debugHitShapeFrames[currentScreenName],
+              frame != .zero else { return false }
+        let local = CGPoint(
+            x: point.x - window.frame.minX - frame.minX,
+            y: window.frame.maxY - point.y - frame.minY
+        )
+        return islandHitShape
+            .path(in: CGRect(origin: .zero, size: frame.size))
+            .contains(local)
+    }
+    #endif
 
     private func installRootLifecycleHandlers<Content: View>(on view: Content) -> some View {
         installSecondaryRootLifecycleHandlers(
@@ -1122,6 +1257,74 @@ struct ContentView: View {
     /// leave it where it belongs.
     private var closedActivityPlacement: ClosedActivityPlacement {
         closedSurfacePlan?.placement ?? .centered
+    }
+
+    /// iMac：悬停和点击的判定形状。上游只用面板的形状；小锁有一半露在面板外面，这里把它的圆并进来
+    private struct IslandNotchHitShape: Shape {
+        let base: AnyShape
+        let lockTrailingInset: CGFloat
+        let lockBottomInset: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            var path = base.path(in: rect)
+            let circle = IslandLockOverlay.circleRect(
+                in: rect,
+                trailingInset: lockTrailingInset,
+                bottomInset: lockBottomInset
+            ).insetBy(dx: -2, dy: -2)
+            // 这颗圆必须和底下的形状同向绕。两条子路径一正一反的话，重叠的那一块（小锁压在面板里的上半截）
+            // 绕数互相抵消，按非零环绕规则就成了个洞——指针停在那儿反而被判成「不在岛上」。
+            // 上游的刘海形状在屏幕上是逆时针绕的（有向面积为负），`addEllipse` 是顺时针，所以不能直接加。
+            //
+            // 注意 SwiftUI 的 `addArc(clockwise:)` 是按数学坐标（y 向上）说的：传 true，画到屏幕上（y 向下）
+            // 是逆时针。所以「和底下的形状同向」要传 `!isClockwise`。拿上游的 NotchShape 实测过：
+            // 传 true，上缘 / 圆心 / 下缘三个点都在形状里；传 false 或用 `addEllipse`，上缘那个点就成了洞
+            path.addArc(
+                center: CGPoint(x: circle.midX, y: circle.midY),
+                radius: circle.width / 2,
+                startAngle: .degrees(0),
+                endAngle: .degrees(360),
+                clockwise: !Self.isClockwise(path)
+            )
+            return path
+        }
+
+        /// 这条路径在屏幕上（y 向下）是顺时针还是逆时针绕的：按有向面积算，曲线段拿终点当直线段
+        ///（只要环的主流方向不变，符号就是对的）
+        private static func isClockwise(_ path: Path) -> Bool {
+            var area: CGFloat = 0
+            var start: CGPoint?
+            var current: CGPoint?
+            path.cgPath.applyWithBlock { pointer in
+                let element = pointer.pointee
+                let points = UnsafeRawPointer(element.points).assumingMemoryBound(to: CGPoint.self)
+                func edge(_ from: CGPoint?, _ to: CGPoint) {
+                    guard let from else { return }
+                    area += from.x * to.y - to.x * from.y
+                }
+                switch element.type {
+                case .moveToPoint:
+                    start = points[0]
+                    current = points[0]
+                case .addLineToPoint:
+                    edge(current, points[0])
+                    current = points[0]
+                case .addQuadCurveToPoint:
+                    edge(current, points[1])
+                    current = points[1]
+                case .addCurveToPoint:
+                    edge(current, points[2])
+                    current = points[2]
+                case .closeSubpath:
+                    edge(current, start ?? .zero)
+                    current = start
+                @unknown default:
+                    break
+                }
+            }
+            // y 向下的坐标系里，屏幕上顺时针的环有向面积为正
+            return area > 0
+        }
     }
 
     /// iMac：收起态这一整块的落位，连同两侧还给翅膀剩多少地方（见 `IslandClosedWingLayout`）。
@@ -2878,6 +3081,11 @@ struct ContentView: View {
     /// never resizes under the content; testing against it kept the notch open
     /// for seconds after the pointer had visibly left it.
     private func isMouseOverOpenNotchHitArea(_ location: NSPoint = NSEvent.mouseLocation) -> Bool {
+        // iMac：露在面板右下角外面的小锁也算在岛上——整颗圆（含往外放的 2pt 余量）都算，
+        // 按圆算，和悬停判定形状（`IslandNotchHitShape`）里的那颗圆一个口径
+        if isInsideIslandLockCircle(location) {
+            return true
+        }
         guard let screen = currentScreen else { return isPointInsideNotchWindow(location) }
         let tolerance: CGFloat = 4
         // Same extents the open layout is framed with (see `rootBodyView`).

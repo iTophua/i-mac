@@ -33,12 +33,35 @@ final class LockScreenWeatherManager: ObservableObject {
     private var latestWeatherPayload: LockScreenWeatherSnapshot?
     private var cancellables = Set<AnyCancellable>()
 
+    #if DEBUG
+    /// iMac 自测：这一回运行里天气这条线各做过几次（`notch.weather` 命令写出去）。
+    /// 「闸门关着不发请求」「日历卡片要的刷新不带锁屏的连带动作」靠它证——
+    /// NSLog 在这台机器上进不了统一日志，只能自己数。它是静态的，读它不会把管理器建出来
+    struct DebugCounters {
+        /// 管理器被建出来几次
+        var instantiations = 0
+        /// `refresh` 被调了几次，其中日历卡片要的（不带锁屏连带动作）几次
+        var refreshRequests = 0
+        var cardRefreshRequests = 0
+        /// 真的发出去的网络请求几次
+        var fetches = 0
+        /// 刷了几次蓝牙耳机电量（锁屏那一套的连带动作）
+        var bluetoothRefreshes = 0
+    }
+    static var debugCounters = DebugCounters()
+    #endif
+
     private init() {
+        #if DEBUG
+        Self.debugCounters.instantiations += 1
+        #endif
         observeAccessoryChanges()
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.locationProvider.prepareAuthorization()
-            _ = await self.refresh(force: true)
+            // iMac：管理器第一次被建出来可能是因为主页的日历天气卡片或常驻图标（不只是锁屏天气），
+            // 锁屏那一套的连带动作只在锁屏天气自己开着时才带上
+            _ = await self.refresh(force: true, includesLockScreenAccessories: Defaults[.enableLockScreenWeatherWidget])
         }
     }
 
@@ -94,12 +117,28 @@ final class LockScreenWeatherManager: ObservableObject {
     }
 
     /// iMac：要不要天气数据。锁屏天气开着、主页的天气卡片开着，或者收起态的常驻图标选了天气
-    ///（卡片和图标都由用户主动选，选了即同意联网和定位）。锁屏天气关着不等于不要天气
+    ///（卡片和图标都由用户主动选，选了即同意联网和定位）。锁屏天气关着不等于不要天气。
+    /// 主页的日历天气卡片不在这个条件里：它默认就在主页上，不能替用户做联网的决定
     private var weatherWanted: Bool {
+        Self.isWantedElsewhere
+    }
+
+    /// 和上面同一个条件，但不碰 `shared`（一碰管理器就起来了、就可能联网）。
+    /// 主页的日历天气卡片靠它决定显不显示那一行天气：只有锁屏天气开着、天气卡片开着、常驻图标选了天气
+    ///——也就是用户已经在别处把天气打开了——才显示、才取；否则只显示日期和时钟，不发任何请求
+    static var isWantedElsewhere: Bool {
         Defaults[.enableLockScreenWeatherWidget]
             || IslandWidgets.weather.isEnabled(in: IslandWidgetRegistry.shared)
             || IslandWings.shared.leadingIcon == .weather
             || IslandWings.shared.trailingIcon == .weather
+    }
+
+    /// iMac：主页日历天气卡片要的一次刷新。只取天气、更新快照；锁屏天气那一套的连带动作不做
+    ///（不刷蓝牙耳机的电量、不往锁屏面板上投）。节流和正常的刷新一样。卡片是观察管理器的快照来画的，
+    /// 调用方用不上返回值
+    @discardableResult
+    func refreshForCard() async -> LockScreenWeatherSnapshot? {
+        await refresh(force: false, includesLockScreenAccessories: false)
     }
 
     func showWeatherWidget() {
@@ -152,15 +191,25 @@ final class LockScreenWeatherManager: ObservableObject {
     }
 
     @discardableResult
-    func refresh(force: Bool = false) async -> LockScreenWeatherSnapshot? {
-        NSLog("LockScreenWeatherManager: refresh requested (force=%@)", force ? "true" : "false")
+    /// `includesLockScreenAccessories` 为 false 时只取天气、更新快照：锁屏面板那一套的连带动作
+    ///（刷蓝牙耳机电量、把快照投到锁屏面板上）都不做——主页的日历天气卡片走这一条，别把它带起来
+    func refresh(force: Bool = false, includesLockScreenAccessories: Bool = true) async -> LockScreenWeatherSnapshot? {
+        NSLog("LockScreenWeatherManager: refresh requested (force=%@, lockScreenAccessories=%@)",
+              force ? "true" : "false", includesLockScreenAccessories ? "true" : "false")
+        #if DEBUG
+        Self.debugCounters.refreshRequests += 1
+        if !includesLockScreenAccessories {
+            Self.debugCounters.cardRefreshRequests += 1
+        }
+        #endif
+
         // iMac：主页的天气卡片开着时也要取——锁屏天气关着不等于不要天气
         //（卡片由用户主动添加，添加即同意联网和定位）
         guard weatherWanted else {
             // No location or network access while weather is off.
             let accessorySnapshot = makeSnapshotWithoutWeather()
             snapshot = accessorySnapshot
-            if let accessorySnapshot {
+            if let accessorySnapshot, includesLockScreenAccessories {
                 deliver(accessorySnapshot, forceShow: false)
             }
             return accessorySnapshot
@@ -172,15 +221,23 @@ final class LockScreenWeatherManager: ObservableObject {
             if let payload = latestWeatherPayload {
                 // iMac：主页的天气卡片也会走到这里，每次展开岛调一遍会去跑 system_profiler；
                 // 蓝牙电量只是锁屏组件的一部分，锁屏天气关着就不用刷
-                if Defaults[.enableLockScreenWeatherWidget], Defaults[.lockScreenBatteryShowsBluetooth] {
+                if includesLockScreenAccessories,
+                   Defaults[.enableLockScreenWeatherWidget], Defaults[.lockScreenBatteryShowsBluetooth] {
+                    #if DEBUG
+                    Self.debugCounters.bluetoothRefreshes += 1
+                    #endif
                     BluetoothAudioManager.shared.refreshConnectedDeviceBatteries()
                 }
                 let snapshot = makeSnapshot(from: payload)
                 self.snapshot = snapshot
-                deliver(snapshot, forceShow: false)
+                if includesLockScreenAccessories {
+                    deliver(snapshot, forceShow: false)
+                }
                 return snapshot
             } else if let snapshot = snapshot {
-                deliver(snapshot, forceShow: false)
+                if includesLockScreenAccessories {
+                    deliver(snapshot, forceShow: false)
+                }
                 return snapshot
             }
             return snapshot
@@ -194,17 +251,26 @@ final class LockScreenWeatherManager: ObservableObject {
                 provider.displayName,
                 location != nil ? "available" : "missing"
             )
+            #if DEBUG
+            Self.debugCounters.fetches += 1
+            #endif
             let payload = try await fetchWeatherPayload(location: location)
             latestWeatherPayload = payload
             // iMac：主页的天气卡片也会走到这里，每次展开岛调一遍会去跑 system_profiler；
-            // 蓝牙电量只是锁屏组件的一部分，锁屏天气关着就不用刷
-            if Defaults[.enableLockScreenWeatherWidget], Defaults[.lockScreenBatteryShowsBluetooth] {
+            // 蓝牙电量只是锁屏组件的一部分，锁屏天气关着就不用刷；日历天气卡片要的那一次干脆不带连带动作
+            if includesLockScreenAccessories,
+               Defaults[.enableLockScreenWeatherWidget], Defaults[.lockScreenBatteryShowsBluetooth] {
+                #if DEBUG
+                Self.debugCounters.bluetoothRefreshes += 1
+                #endif
                 BluetoothAudioManager.shared.refreshConnectedDeviceBatteries()
             }
             let snapshot = makeSnapshot(from: payload)
             self.snapshot = snapshot
             lastFetchDate = Date()
-            deliver(snapshot, forceShow: false)
+            if includesLockScreenAccessories {
+                deliver(snapshot, forceShow: false)
+            }
             NSLog("LockScreenWeatherManager: weather refresh succeeded")
             return snapshot
         } catch is CancellationError {
@@ -241,7 +307,9 @@ final class LockScreenWeatherManager: ObservableObject {
             )
 
             self.snapshot = fallback
-            deliver(fallback, forceShow: false)
+            if includesLockScreenAccessories {
+                deliver(fallback, forceShow: false)
+            }
             return fallback
         }
     }

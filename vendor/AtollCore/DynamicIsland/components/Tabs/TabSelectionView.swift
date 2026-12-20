@@ -44,6 +44,9 @@ struct TabModel: Identifiable {
 }
 
 struct TabSelectionView: View {
+    /// iMac：横着排在页眉里时图标之间的间距（页眉按物理刘海左边还剩多少地方收紧它）
+    var horizontalSpacing: CGFloat = 20
+
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @ObservedObject private var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
     @StateObject private var quickShareService = QuickShareService.shared
@@ -138,10 +141,8 @@ struct TabSelectionView: View {
         if tabBarPosition == .left {
             tabStack(vertical: true)
         } else {
-            // Clipping a column to a capsule would cut the first and last icon,
-            // so the shape stays with the row it was drawn for.
+            // iMac：页眉里只画图标（对标 NookX），圆底都在 24pt 的点击区里，不用再裁成胶囊
             tabStack(vertical: false)
-                .clipShape(Capsule())
         }
     }
 
@@ -150,38 +151,51 @@ struct TabSelectionView: View {
         // icons instead of tearing the view down and building it again.
         let layout = vertical
             ? AnyLayout(VStackLayout(spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 24))
+            : AnyLayout(HStackLayout(spacing: horizontalSpacing))
 
         let stack = layout {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, tab in
                 let isSelected = isSelected(tab)
                 let activeAccent = tab.accentColor ?? .white
 
-                // Render the tab button
-                TabButton(label: tab.label, icon: tab.icon, selected: isSelected) {
-                    select(tab)
-                }
-                .frame(width: vertical ? 30 : nil, height: 26)
-                .foregroundStyle(isSelected ? activeAccent : .gray)
-                .background {
-                    if isSelected {
-                        Capsule()
-                            .fill((tab.accentColor ?? Color(nsColor: .secondarySystemFill)).opacity(0.25))
-                            .shadow(color: (tab.accentColor ?? .clear).opacity(0.4), radius: 8)
-                            .matchedGeometryEffect(id: "capsule", in: animation)
-                    } else {
-                        Capsule()
-                            .fill(Color.clear)
-                            .matchedGeometryEffect(id: "capsule", in: animation)
-                            .hidden()
+                if vertical {
+                    // Render the tab button
+                    TabButton(label: tab.label, icon: tab.icon, selected: isSelected) {
+                        select(tab)
                     }
-                }
-                .onHover { inside in
-                    guard tabSwitchOnHover else { return }
-                    if inside {
-                        hoveredTabID = tab.id
-                    } else if hoveredTabID == tab.id {
-                        hoveredTabID = nil
+                    .frame(width: 30, height: 26)
+                    .foregroundStyle(isSelected ? activeAccent : .gray)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill((tab.accentColor ?? Color(nsColor: .secondarySystemFill)).opacity(0.25))
+                                .shadow(color: (tab.accentColor ?? .clear).opacity(0.4), radius: 8)
+                                .matchedGeometryEffect(id: "capsule", in: animation)
+                        } else {
+                            Capsule()
+                                .fill(Color.clear)
+                                .matchedGeometryEffect(id: "capsule", in: animation)
+                                .hidden()
+                        }
+                    }
+                    .onHover { inside in
+                        handleTabHover(inside, tab: tab)
+                    }
+                } else if tab.view != .home {
+                    // iMac：页眉里的页签只画图标——16pt、平时 #B4B4B4、悬停出圆底、选中的常驻圆底并且变白。
+                    // 主页不单独画小房子：页眉最左边那颗「iMac」徽标就是主页（NookX 的做法），在主页时它是圆角矩形底、
+                    // 切到别的页签后是没有底的纯文字。主页仍留在 tabs 里，滑动切换时还算它一位
+                    IslandHeaderIcon(
+                        symbol: tab.icon,
+                        isActive: isSelected,
+                        tint: IslandBoardStyle.iconTint,
+                        activeTint: activeAccent,
+                        help: tab.label
+                    ) {
+                        select(tab)
+                    }
+                    .onHover { inside in
+                        handleTabHover(inside, tab: tab)
                     }
                 }
             }
@@ -249,6 +263,16 @@ struct TabSelectionView: View {
         }
         .onDisappear {
             vm.isHoveringSwipeableTabBar = false
+        }
+    }
+
+    /// 鼠标停在哪个页签上（「悬停切换页签」开着时才记）
+    private func handleTabHover(_ inside: Bool, tab: TabModel) {
+        guard tabSwitchOnHover else { return }
+        if inside {
+            hoveredTabID = tab.id
+        } else if hoveredTabID == tab.id {
+            hoveredTabID = nil
         }
     }
 

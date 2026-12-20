@@ -7,7 +7,7 @@ import SwiftUI
 extension Defaults.Keys {
     /// 展开后鼠标移走也不收起（等于小锁默认开着；对标 NookX 的「移出后保持展开」）
     static let islandKeepExpanded = Key<Bool>("island.keepExpanded", default: false)
-    /// 展开后的页眉右侧要不要显示小锁按钮（锁着的时候总会显示，不然没处解锁；极简界面下页眉本身不出按钮）
+    /// 展开后面板右下角的外沿要不要显示小锁按钮（锁着的时候总会显示，不然没处解锁）
     static let islandShowsLockButton = Key<Bool>("island.showsLockButton", default: true)
 }
 
@@ -39,6 +39,23 @@ final class IslandBoardState: ObservableObject {
     #if DEBUG
     /// 自测用：小组件板的卡片区宽度，按所在的屏幕记（多屏时每块屏一份数，`notch.board` 命令读）
     var debugBoardWidths: [String: CGFloat] = [:]
+    /// 自测用：卡片那一行在窗口里的位置和尺寸（核对它落在页眉下面多远、实际多高）
+    var debugBoardFrame: CGRect = .zero
+    /// 自测用：让哪张卡片当成「鼠标正停在它上面」（`notch.board` name=hover:<组件>，name=hover 清掉）。
+    /// 真的鼠标自测里移不过去，悬停才出的那颗放大钮靠它截
+    var debugHoverID: String?
+    /// 自测用（`notch.board` name=lockcheck|<文件>）：小锁圆钮在屏幕上的位置、它所在窗口的位置、
+    /// 悬停判定形状所在的框，都按屏幕名记；每块屏的 ContentView 重算 body 时留一份
+    /// 「鼠标在不在展开的岛上」两个判定的调用入口（矩形复查、悬停判定形状）
+    var debugLockFrames: [String: CGRect] = [:]
+    var debugWindowFrames: [String: CGRect] = [:]
+    var debugHitShapeFrames: [String: CGRect] = [:]
+    var debugHoverProbes: [String: (NSPoint) -> Bool] = [:]
+    var debugHitShapeProbes: [String: (NSPoint) -> Bool] = [:]
+    /// 自测用：让页眉的 ⋯ 菜单弹出来（`notch.board` name=menu），截它展开后的样子；
+    /// name=menu:<页>（root / volume / timer）直接弹到那一页
+    var debugHeaderMenuOpen = false
+    var debugHeaderMenuPage: String?
     /// 自测用：启动参数 `-imac.legacyHome` 让主页退回上游原来的固定一行，
     /// 用来和小组件板做对照
     var debugForceLegacy = false
@@ -63,7 +80,7 @@ final class IslandBoardState: ObservableObject {
     /// 编辑模式是明牌的进 / 出：鼠标移开也不收，点「完成」才退——否则拖到边上、
     /// 或者移除卡片把刘海收窄之后，岛会自己关掉
     var preventsAutoClose: Bool {
-        // 极简界面下页眉不出小锁，锁上了没处解——那就干脆不算锁
+        // 极简界面下不出小锁，锁上了没处解——那就干脆不算锁
         (keepExpanded && !Defaults[.enableMinimalisticUI]) || isDraggingCard || isEditing || autoCloseSuppressedUntil > Date()
     }
 

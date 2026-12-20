@@ -403,6 +403,18 @@ class CalendarManager: ObservableObject {
         lastEventsFetchDate = Date()
     }
 
+    // MARK: - iMac：主页日历天气卡片的月视图
+
+    /// 按任意日期范围取事件（主页卡片要看整月的日程和下一个日程；`updateEvents` 只取选中的那一天）。
+    /// 走同一个事件库和取数限流，没有授权时什么都不取、也不会弹授权框
+    func eventsInRange(from start: Date, to end: Date) async -> [EventModel] {
+        let calendarIDs = selectedCalendars.map { $0.id }
+        let service = calendarService
+        return await eventFetchLimiter.run {
+            await service.events(from: start, to: end, calendars: calendarIDs)
+        }
+    }
+
     func setCalendarsSelected(_ calendars: [CalendarModel], isSelected: Bool) async {
         var selectionState = Defaults[.calendarSelectionState]
         let ids = Set(calendars.map { $0.id })

@@ -24,36 +24,51 @@ enum IslandWidgets {
             && (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
     }
 
-    /// 音乐播放器：沿用灵动岛原来的播放器，吃掉一排里剩下的宽度。
-    /// 上游的主页本来就有播放器，所以它默认打开。
-    /// 宽度下限是量出来的：这个播放器自己排下来至少要 360 出头才不溢出
-    ///（上游 640 宽的主页里它其实已经溢出二十多点，被日历的左内边距遮住了）
+    /// 放大后的播放器会不会多一行歌词（上游播放器自己的条件：歌词开着，并且日历「显示在播放器旁边」）
+    @MainActor
+    static var expandedMusicShowsLyrics: Bool {
+        Defaults[.enableLyrics] && Defaults[.showCalendar] && Defaults[.showCalendarBesideMusicPlayer]
+    }
+
+    /// 流光声域（音乐）：紧凑版是 NookX 那种小卡（封面、歌名歌手、三个圆钮、进度条），
+    /// 吃掉一排里剩下的宽度。上游的主页本来就有播放器，所以它默认打开。
+    /// 宽度下限按「音乐 + 日历天气」两张卡时刘海宽 694 定（224 + 10 + 392 + 内边距 68，对标 NookX 的 694）
     @MainActor static let music = IslandWidgetDescriptor(
         id: "music",
-        title: "音乐",
+        title: "流光声域",
         symbolName: "music.note",
-        width: 380,
+        width: 392,
         fillsRemainingWidth: true,
         enabledByDefault: true,
         featureKey: nil,
-        // 播放器在上游是按主页整个内容区排的（200 减页眉和内边距）
-        contentHeight: IslandWidgetBoard.standardContentHeight,
         isAvailable: { isMusicShown },
         unavailableHint: "没有在播的曲目时播放器不显示",
-        makeView: { context in
+        makeView: { _ in
+            AnyView(IslandMusicCard())
+        },
+        // 放大后是上游的完整播放器：随机 / 循环 / 输出设备那些自定义按钮都在它上面。
+        // 按上游主页的内容区高排（200 − 页眉 32 − 内边距 16），多出一行歌词时再加一行
+        makeExpandedView: { context in
             AnyView(MusicPlayerView(albumArtNamespace: context.albumArtNamespace))
-        }
+        },
+        expandedContentHeight: {
+            openNotchSize.height - openNotchHeaderBaselineHeight - 16
+                + (expandedMusicShowsLyrics ? inlineLyricsLineHeight : 0)
+        },
+        settingsRoute: .page(.flowSound)
     )
 
-    /// 日历：紧凑卡片沿用「播放器旁边」那个日程面板（215 宽、120 高，上游给它的尺寸）。
+    /// 日历天气：常驻时钟、日期和当月的日程格，有下一个日程时在底部出一行。
+    /// 日期下面那行天气不是默认有的——只有别处已经把天气打开（锁屏天气开着、天气卡片开着、常驻图标选了天气）
+    /// 才显示、才取，见 `IslandCalendarWeatherCard`。
     /// 开关就是设置里的「显示日历」；「显示在播放器旁边」关着时播放中不出现这张卡片
-    ///（和上游一致）。它是主页上唯一的卡片时整行留给完整的日历（周 / 月视图），
-    /// 和上游「主页没有播放器就把整行留给日历」一致
+    ///（和上游一致）。它是主页上唯一的卡片时、或者点名字放大后，整行是完整的日历（周 / 月视图），
+    /// 和上游「主页没有播放器就把整行留给日历」一致；紧凑的时候就是一张 224 宽的卡片，不去抢剩余宽度
     @MainActor static let calendar = IslandWidgetDescriptor(
         id: "calendar",
-        title: "日历",
+        title: "日历天气",
         symbolName: "calendar",
-        width: HomeWidgetsLayout.calendarWidth + 16,
+        width: 224,
         prefersFullWidth: true,
         featureKey: .showCalendar,
         isAvailable: {
@@ -65,7 +80,8 @@ enum IslandWidgets {
         },
         makeExpandedView: { _ in
             AnyView(CalendarWidgetView(showsExpandedContent: true))
-        }
+        },
+        settingsRoute: .detail(.calendarDetails)
     )
 
     /// 天气：当前温度与天况、最高最低、空气质量与日出日落。数据沿用锁屏天气那一套
@@ -81,13 +97,15 @@ enum IslandWidgets {
         isAvailable: { true },
         makeView: { _ in
             AnyView(WeatherWidgetView())
-        }
+        },
+        settingsRoute: .detail(.lockScreenDetails)
     )
 
-    /// 便签：最近三条，点一条进便签页。便签功能关着时没有内容
+    /// 便签：最近三条，点一条进便签页。便签功能关着时没有内容。
+    /// 卡片上的名字跟着 NookX 叫「临时笔记」（iMac 的页签和设置页仍叫便签 / 笔记）
     @MainActor static let notes = IslandWidgetDescriptor(
         id: "notes",
-        title: "便签",
+        title: "临时笔记",
         symbolName: "note.text",
         width: 124,
         enabledByDefault: false,
@@ -97,7 +115,8 @@ enum IslandWidgets {
         unavailableHint: "要先在设置里打开便签",
         makeView: { _ in
             AnyView(NotesWidgetView())
-        }
+        },
+        settingsRoute: .detail(.notesDetails)
     )
 
     /// 计时器：没在计时时常驻预设，一点就开；计时中显示倒计时与暂停 / 停止
@@ -105,7 +124,8 @@ enum IslandWidgets {
         id: "timer",
         title: "计时器",
         symbolName: "timer",
-        width: 136,
+        // 内容区 124：一行预设「● 深度工作 …… 45:00」不截字
+        width: 148,
         enabledByDefault: false,
         featureKey: nil,
         keepsHomeTab: true,
@@ -113,25 +133,27 @@ enum IslandWidgets {
         unavailableHint: "要先在设置里打开计时器",
         makeView: { _ in
             AnyView(TimerWidgetView())
-        }
+        },
+        settingsRoute: .detail(.timerDetails)
     )
 
-    /// 镜子：摄像头预览
+    /// 镜子：摄像头预览。宽度按正方形算：内容区多高，卡就多宽
     @MainActor static let mirror = IslandWidgetDescriptor(
         id: "mirror",
         title: "镜子",
         symbolName: "web.camera",
-        width: HomeWidgetsLayout.mirrorWidth,
+        width: IslandWidgetBoard.cardHeight,
         featureKey: .showMirror,
         isAvailable: { WebcamManager.shared.cameraAvailable },
         unavailableHint: "没有可用的摄像头",
         makeView: { _ in
             AnyView(CameraPreviewView(webcamManager: WebcamManager.shared).scaledToFit())
-        }
+        },
+        settingsRoute: .detail(.appearanceDetails)
     )
 }
 
-/// 日历卡片：紧凑版是播放器旁边那个日程面板，放大后（或独自占一行）是完整的日历
+/// 日历卡片：紧凑版是时钟 + 日期 + 月历格（天气行要别处开了天气才出），放大后（或独自占一行）是完整的日历
 struct CalendarWidgetView: View {
     let showsExpandedContent: Bool
 
@@ -142,7 +164,7 @@ struct CalendarWidgetView: View {
             if showsExpandedContent {
                 StandaloneCalendarView()
             } else {
-                CalendarView()
+                IslandCalendarWeatherCard()
             }
         }
         .environmentObject(vm)
@@ -171,9 +193,10 @@ struct TimerWidgetView: View {
         }
     }
 
-    /// 没在计时：预设列在上方，「更多」贴底——卡片比内容高，两头对齐才不显得空
+    /// 没在计时：预设列在上方，「更多」贴底——卡片比内容高，两头对齐才不显得空。
+    /// 三条预设连「更多」正好收满紧凑卡片的内容区（行高 21、间距 3）
     private var idleView: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(presets.prefix(3)) { preset in
                 Button {
                     timer.startTimer(duration: preset.duration, name: preset.name, preset: preset)
@@ -192,7 +215,7 @@ struct TimerWidgetView: View {
                     }
                     .font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 8)
-                    .frame(height: 22)
+                    .frame(height: 21)
                     .background(Color.white.opacity(0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)

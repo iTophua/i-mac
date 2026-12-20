@@ -73,10 +73,10 @@ func notchTabContentSize(
            let preferred = extensionMinimalisticPreferredHeight(baseSize: baseSize) {
             size.height = preferred
         } else if IslandWidgetBoard.isActive {
-            // iMac：主页是小组件板，高度由它定——卡片外壳加上一排里最高的那张，
-            // 整行的月视图日历、编辑模式底部那一栏各自再加。月视图那段只在
-            // 展开态算，和下面 #956 的理由一样
-            size.height = max(size.height, IslandWidgetBoard.notchHeight(allowsFullMonth: isNotchOpen))
+            // iMac：主页是小组件板，高度由它定（对标 NookX 的矮面板，可以比上游的 200 矮）——
+            // 一排卡片加上页眉和上下留白，整行的日历、编辑模式底部那一栏各自再加。
+            // 月视图那段只在展开态算，和下面 #956 的理由一样
+            size.height = IslandWidgetBoard.notchHeight(allowsFullMonth: isNotchOpen)
         } else if isNotchOpen, standaloneCalendarActive(), Defaults[.showCalendarDatePicker] {
             // Gated on the open state for the SwiftUI content frame: a closed
             // notch draws nothing that needs the month's height. The window

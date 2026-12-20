@@ -19,329 +19,474 @@
 import Defaults
 import SwiftUI
 
+/// 展开态的页眉。iMac：结构对标 NookX——左边是品牌徽标（点它回主页）、启动台和只画图标的页签，
+/// 中间给物理刘海留一段黑的占位，右边只留电池、⋯、编辑小组件、设置齿轮。
+/// 上游原先摆在页眉上的几个快捷入口（镜像、按应用音量、防休眠、计时器弹窗）收在 ⋯ 的弹出菜单里。
+/// 小锁不在页眉上了：它贴在展开面板的右下角（`IslandLockOverlay`，挂在 ContentView 里）
+///
+/// iMac：这个文件的页眉、⋯ 菜单、页眉左边那一行都是对着 NookX 重写的，和上游差别很大——
+/// 以后同步上游时不要整文件覆盖，按需摘
 struct DynamicIslandHeader: View {
     @EnvironmentObject var vm: DynamicIslandViewModel
     @EnvironmentObject var webcamManager: WebcamManager
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @ObservedObject var shelfState = ShelfStateViewModel.shared
-    @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var doNotDisturbManager = DoNotDisturbManager.shared
     @ObservedObject private var board = IslandBoardState.shared
-    @State private var showTimerPopover = false
-    @Default(.enableTimerFeature) var enableTimerFeature
-    @Default(.timerDisplayMode) var timerDisplayMode
     @Default(.showBatteryIndicator) var showBatteryIndicator
     @Default(.showBatteryPercentInside) var showBatteryPercentInside
     @Default(.showMinimalisticBatteryIndicator) var showMinimalisticBatteryIndicator
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
-    @Default(.showKeepAwakeHeaderToggle) var showKeepAwakeHeaderToggle
-    @Default(.keepAwakeEnabled) var keepAwakeEnabled
-    @State private var showPerAppVolumePopover = false
+    @Default(.showMirror) var showMirror
     @Default(.enablePerAppVolume) var enablePerAppVolume
     @Default(.showPerAppVolumeIcon) var showPerAppVolumeIcon
+    @Default(.showKeepAwakeHeaderToggle) var showKeepAwakeHeaderToggle
+    @Default(.enableTimerFeature) var enableTimerFeature
+    @Default(.timerDisplayMode) var timerDisplayMode
     @Default(.tabBarPosition) var tabBarPosition
-    
-    /// Point size per symbol, so the row reads as one size.
-    ///
-    /// Equal point size is equal *cap height*, which is not equal optical size.
-    /// Measured at 15pt medium: `gearshape` covers 289pt² of ink against
-    /// `web.camera`'s 208 — 39% more. These sizes were solved so every glyph
-    /// lands on the same ink height, which is what actually makes a mixed row
-    /// look even.
-    private static let headerGlyphSizes: [String: CGFloat] = [
-        "web.camera": 14.5,
-        "timer": 14.4,
-        "gearshape": 14.2,
-        // Not solved against measured ink the way the others were: the three
-        // sliders stand slightly taller than `timer`, so this trims to match.
-        "slider.vertical.3": 13.8,
-        "cup.and.saucer": 14.0,
-        "cup.and.saucer.fill": 14.0
-    ]
 
-    /// One glyph in the header row, on a common centre.
-    ///
-    /// The 20pt box clears the largest frame any of these symbols asks for,
-    /// so none of them is clipped — a smaller box silently cuts the tall ones.
-    private func headerGlyph(_ name: String, color: Color = .white) -> some View {
-        Image(systemName: name)
-            .foregroundColor(color)
-            .font(.system(size: Self.headerGlyphSizes[name] ?? 14.4, weight: .medium))
-            .frame(width: 20, height: 20)
-    }
-    
+    /// ⋯ 菜单弹出着没有；弹出的是第一页还是「按应用音量」「计时器」那一页
+    @State private var showHeaderMenu = false
+    @State private var headerMenuPage: IslandHeaderMenuPage = .root
+    /// 菜单是另一个窗口，指针一进去岛就报「移出」：开着期间拿它拦住自动收起（和右键菜单一样的做法）
+    @State private var headerMenuToken = UUID()
+
+    /// 右边图标的字号：比页签（16pt）小一号，和 30pt 宽的电池放一行不显得挤
+    private static let controlPointSize: CGFloat = 14
+    /// 右边图标之间的间距（上游的数：Apple 给这一档控件留的间隙）
+    private static let controlSpacing: CGFloat = 8
+
     var body: some View {
         HStack(spacing: 0) {
-            HStack {
-                // With the tab bar on the left it is drawn beside the content
-                // instead, so the header keeps only its trailing controls.
-                if !enableMinimalisticUI && tabBarPosition == .top {
-                    let shouldShowTabs = coordinator.alwaysShowTabs || vm.notchState == .open || !shelfState.items.isEmpty
-                    if shouldShowTabs {
-                        TabSelectionView()
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .opacity(vm.notchState == .closed ? 0 : 1)
-            .blur(radius: vm.notchState == .closed ? 20 : 0)
-            .animation(.smooth.delay(0.1), value: vm.notchState)
-            .zIndex(2)
-            .padding(8)
-
+            leading
             if vm.notchState == .open {
-                let spacerWidth = min(vm.closedNotchSize.width, 300)
-                Rectangle()
-                    .fill(enableMinimalisticUI ? .clear : (NSScreen.screen(named: coordinator.selectedScreen)?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear))
-                    .frame(width: spacerWidth)
-                    .mask {
-                        NotchShape()
-                    }
+                notchSpacer
             }
-
-            // 30pt targets sitting 4pt apart read as one run of buttons rather
-            // than as separate ones; 8 is the gap Apple leaves between controls
-            // of this size.
-            HStack(spacing: 8) {
-                if vm.notchState == .open && !enableMinimalisticUI {
-                    if Defaults[.showMirror] {
-                        Button(action: {
-                            vm.toggleCameraPreview()
-                        }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("web.camera")
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                    
-                    // Per-app 音量混音器（上游 #805）：按应用调音量/静音
-                    // （iMac：这里原有的剪贴板按钮已随灵动岛自带的剪贴板一起删除）
-                    if enablePerAppVolume && showPerAppVolumeIcon {
-                        Button(action: {
-                            withAnimation(.smooth) {
-                                showPerAppVolumePopover.toggle()
-                            }
-                        }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("slider.vertical.3")
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .popover(isPresented: $showPerAppVolumePopover, arrowEdge: .bottom) {
-                            PerAppVolumePopover()
-                            .notchPopoverStyle()
-                        }
-                        .onChange(of: showPerAppVolumePopover) { isActive in
-                            vm.isPerAppVolumePopoverActive = isActive
-
-                            if !isActive {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                    vm.shouldRecheckHover.toggle()
-                                }
-                            }
-                        }
-                    }
-
-                    // 快捷开关：防休眠（点亮 = 断言生效中）
-                    if showKeepAwakeHeaderToggle {
-                        Button {
-                            // 先落局部再写 Defaults：@Default 包装在赋值后同步翻新，
-                            // 闭包内再读 keepAwakeEnabled 拿到的已是新值，反馈会反向
-                            let enabling = !keepAwakeEnabled
-                            Defaults[.keepAwakeEnabled] = enabling
-                            CaffeineManager.shared.refresh()
-                            coordinator.toggleSneakPeek(
-                                status: true,
-                                type: .caffeine,
-                                duration: 2.0,
-                                value: enabling ? 1 : 0
-                            )
-                        } label: {
-                            Capsule()
-                                .fill(keepAwakeEnabled ? Color.green.opacity(0.28) : .black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("cup.and.saucer.fill", color: keepAwakeEnabled ? .green : .white)
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .help(keepAwakeEnabled ? "防休眠：已开启（点按关闭）" : "防休眠：已关闭（点按开启）")
-                    }
-
-                    if Defaults[.enableTimerFeature] && timerDisplayMode == .popover {
-                        Button(action: {
-                            withAnimation(.smooth) {
-                                showTimerPopover.toggle()
-                            }
-                        }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("timer")
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .popover(isPresented: $showTimerPopover, arrowEdge: .bottom) {
-                            TimerPopover()
-                            .notchPopoverStyle()
-                        }
-                        .onChange(of: showTimerPopover) { isActive in
-                            vm.isTimerPopoverActive = isActive
-                            if !isActive {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                    vm.shouldRecheckHover.toggle()
-                                }
-                            }
-                        }
-                    }
-                    
-                    // iMac：小组件板的两个按钮。小锁（点了保持展开，鼠标移走不收）在主页上出现，
-                    // 锁着期间切到别的页签也在——不然没处解锁；编辑（添加 / 移除 / 排序小组件）
-                    // 只在主页上，而且不绑「组件板正在显示」：进编辑本身就会把板子叫出来，
-                    // 绑上的话移除卡片退回上游布局后这个入口就没了，岛上再也加不回来
-                    let onHome = coordinator.currentView == .home && !enableMinimalisticUI
-                    // iMac：小锁可以在设置里藏掉，但锁着的时候一定得有——不然没处解锁。
-                    // 解锁后让岛复查一次悬停：在设置里关掉「保持展开」时指针不在岛上，不复查它就一直开着。
-                    // 挂在一个看不见的占位视图上（不随着小锁按钮一起出没）
-                    Color.clear
-                        .frame(width: 0, height: 0)
-                        .onChange(of: board.keepExpanded) { _, locked in
-                            if !locked { vm.shouldRecheckHover.toggle() }
-                        }
-                    if onHome || board.keepExpanded {
-                        let locked = board.keepExpanded
-                        if Defaults[.islandShowsLockButton] || board.keepExpanded {
-                            Button {
-                                board.keepExpanded.toggle()
-                            } label: {
-                                Capsule()
-                                    .fill(locked ? Color.white.opacity(0.22) : .black)
-                                    .frame(width: 30, height: 30)
-                                    .overlay {
-                                        headerGlyph(locked ? "lock.fill" : "lock.open")
-                                    }
-                            }
-                            .buttonStyle(PlainButtonStyle())
-                            .help(locked ? "保持展开：已开启（点按取消）" : "保持展开：点按后鼠标移走也不收起")
-                        }
-
-                        if onHome {
-                            Button {
-                                withAnimation(.easeOut(duration: 0.15)) {
-                                    board.isEditing.toggle()
-                                    // 进编辑前先退出放大：放大态下其余卡片都不在板上，没法排
-                                    if board.isEditing { board.expandedID = nil }
-                                }
-                            } label: {
-                                Capsule()
-                                    .fill(board.isEditing ? Color.white.opacity(0.22) : .black)
-                                    .frame(width: 30, height: 30)
-                                    .overlay {
-                                        headerGlyph(board.isEditing ? "checkmark" : "slider.horizontal.3")
-                                    }
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                .help(board.isEditing ? "完成编辑" : "编辑小组件")
-                        }
-                    }
-
-                    if Defaults[.settingsIconInNotch] {
-                        Button(action: {
-                            // iMac：岛内的设置入口直达「灵动岛」模块设置页（与其它模块面板一致），
-                            // 不只是打开设置中心
-                            ModuleSettingsShortcut.open(moduleID: "notch")
-                        }) {
-                            Capsule()
-                                .fill(.black)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    headerGlyph("gearshape")
-                                }
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                    
-                    // Screen Recording Indicator
-                    if Defaults[.enableScreenRecordingDetection] && Defaults[.showRecordingIndicator] {
-                        RecordingIndicator()
-                            .frame(width: 30, height: 30) // Same size as other header elements
-                    }
-
-                    if Defaults[.enableDoNotDisturbDetection]
-                        && Defaults[.showDoNotDisturbIndicator]
-                        && doNotDisturbManager.isDoNotDisturbActive {
-                        FocusIndicator()
-                            .frame(width: 30, height: 30)
-                            .transition(.opacity)
-                    }
-                }
-
-                if vm.notchState == .open && showBatteryIndicator {
-                    if enableMinimalisticUI {
-                        // In minimalistic notch mode, show the battery pill only when
-                        // showMinimalisticBatteryIndicator is enabled (and not DI mode).
-                        if !shouldUseDynamicIslandMode(for: vm.screen) && showMinimalisticBatteryIndicator {
-                            MinimalisticBatteryView(
-                                levelBattery: batteryModel.levelBattery,
-                                isPluggedIn: batteryModel.isPluggedIn,
-                                isCharging: batteryModel.isCharging,
-                                isInLowPowerMode: batteryModel.isInLowPowerMode,
-                                bodyWidth: 28,
-                                bodyHeight: 14,
-                                isForNotification: false,
-                                showPercentInside: showBatteryPercentInside
-                            )
-                            .padding(.trailing, 4)
-                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                        }
-                    } else {
-                        DynamicIslandBatteryView(
-                            batteryWidth: 30,
-                            isCharging: batteryModel.isCharging,
-                            isInLowPowerMode: batteryModel.isInLowPowerMode,
-                            isPluggedIn: batteryModel.isPluggedIn,
-                            levelBattery: batteryModel.levelBattery,
-                            maxCapacity: batteryModel.maxCapacity,
-                            timeToFullCharge: batteryModel.timeToFullCharge,
-                            isForNotification: false
-                        )
-                    }
-                }
-            }
-            .font(.system(.headline, design: .rounded))
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .opacity(vm.notchState == .closed ? 0 : 1)
-            .blur(radius: vm.notchState == .closed ? 20 : 0)
-            .animation(.smooth.delay(0.1), value: vm.notchState)
-            .zIndex(2)
+            trailing
         }
         .foregroundColor(.gray)
         .environmentObject(vm)
         .onChange(of: enablePerAppVolume) { _, newValue in
-            if !newValue {
-                showPerAppVolumePopover = false
-                vm.isPerAppVolumePopoverActive = false
-            }
+            if !newValue { leaveHeaderMenuPage(.volume) }
+        }
+        .onChange(of: showPerAppVolumeIcon) { _, newValue in
+            if !newValue { leaveHeaderMenuPage(.volume) }
         }
         .onChange(of: enableTimerFeature) { _, newValue in
-            if !newValue {
-                showTimerPopover = false
-                vm.isTimerPopoverActive = false
-            }
+            if !newValue { leaveHeaderMenuPage(.timer) }
         }
         .onChange(of: timerDisplayMode) { _, mode in
-            if mode == .tab {
-                showTimerPopover = false
-                vm.isTimerPopoverActive = false
+            if mode == .tab { leaveHeaderMenuPage(.timer) }
+        }
+        .onChange(of: hasHeaderMenuEntries) { _, hasEntries in
+            // 菜单里一项都不剩了（比如把这几个功能都关了）：弹窗收掉。收掉时挂在上面的令牌才会还回去
+            if !hasEntries { showHeaderMenu = false }
+        }
+    }
+
+    // MARK: 左边
+
+    /// 品牌徽标 + 启动台 + 页签。极简界面没有页眉；页签栏设在左侧时页签画在内容区旁边的
+    /// 竖排栏里（上游的做法），这里只留徽标和启动台
+    private var leading: some View {
+        Group {
+            if vm.notchState == .open, !enableMinimalisticUI {
+                let shouldShowTabs = coordinator.alwaysShowTabs || vm.notchState == .open || !shelfState.items.isEmpty
+                IslandHeaderLeading(showsTabs: tabBarPosition == .top && shouldShowTabs)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(vm.notchState == .closed ? 0 : 1)
+        .blur(radius: vm.notchState == .closed ? 20 : 0)
+        .animation(.smooth.delay(0.1), value: vm.notchState)
+        .zIndex(2)
+    }
+
+    /// 物理刘海的那一段：盖一块和刘海同形的黑，左右两组都不会画到摄像头底下
+    private var notchSpacer: some View {
+        let spacerWidth = min(vm.closedNotchSize.width, 300)
+        return Rectangle()
+            .fill(enableMinimalisticUI ? .clear : (NSScreen.screen(named: coordinator.selectedScreen)?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear))
+            .frame(width: spacerWidth)
+            .mask {
+                NotchShape()
+            }
+    }
+
+    // MARK: 右边
+
+    private var trailing: some View {
+        HStack(spacing: Self.controlSpacing) {
+            battery
+
+            if vm.notchState == .open && !enableMinimalisticUI {
+                headerMenuButton
+                editButton
+                settingsButton
+
+                // Screen Recording Indicator
+                if Defaults[.enableScreenRecordingDetection] && Defaults[.showRecordingIndicator] {
+                    RecordingIndicator()
+                        .frame(width: 30, height: 30) // Same size as other header elements
+                }
+
+                if Defaults[.enableDoNotDisturbDetection]
+                    && Defaults[.showDoNotDisturbIndicator]
+                    && doNotDisturbManager.isDoNotDisturbActive {
+                    FocusIndicator()
+                        .frame(width: 30, height: 30)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .padding(.trailing, enableMinimalisticUI ? 0 : 12)
+        .font(.system(.headline, design: .rounded))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .opacity(vm.notchState == .closed ? 0 : 1)
+        .blur(radius: vm.notchState == .closed ? 20 : 0)
+        .animation(.smooth.delay(0.1), value: vm.notchState)
+        .zIndex(2)
+    }
+
+    // MARK: ⋯ 菜单
+
+    /// 菜单里此刻有没有东西可列。一项都没有时 ⋯ 不占位
+    private var hasHeaderMenuEntries: Bool {
+        showMirror
+            || (enablePerAppVolume && showPerAppVolumeIcon)
+            || showKeepAwakeHeaderToggle
+            || (Defaults[.enableTimerFeature] && timerDisplayMode == .popover)
+    }
+
+    private var headerMenuButton: some View {
+        Button {
+            headerMenuPage = .root
+            showHeaderMenu = true
+        } label: {
+            if hasHeaderMenuEntries {
+                IslandHeaderIconLabel(symbol: "ellipsis", pointSize: Self.controlPointSize,
+                                      isActive: showHeaderMenu)
+            } else {
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+        .buttonStyle(PlainButtonStyle())
+        .disabled(!hasHeaderMenuEntries)
+        .help("更多")
+        .popover(isPresented: headerMenuPresented, arrowEdge: .bottom) {
+            IslandHeaderMenuContent(page: $headerMenuPage)
+                .notchPopoverStyle()
+        }
+        .onChange(of: showHeaderMenu) { _, _ in
+            syncHeaderMenuActivity()
+        }
+        .onChange(of: headerMenuPage) { _, _ in
+            syncHeaderMenuActivity()
+        }
+        #if DEBUG
+        // 自测：notch.board name=menu:<页> 直接弹到那一页（菜单开着的时候换页也认）
+        .onChange(of: board.debugHeaderMenuOpen) { _, _ in applyDebugHeaderMenuPage() }
+        .onChange(of: board.debugHeaderMenuPage) { _, _ in applyDebugHeaderMenuPage() }
+        #endif
+    }
+
+    #if DEBUG
+    private func applyDebugHeaderMenuPage() {
+        guard board.debugHeaderMenuOpen else { return }
+        switch board.debugHeaderMenuPage {
+        case "volume": headerMenuPage = .volume
+        case "timer": headerMenuPage = .timer
+        default: headerMenuPage = .root
+        }
+    }
+    #endif
+
+    private var headerMenuPresented: Binding<Bool> {
+        Binding(
+            get: {
+                #if DEBUG
+                // 自测：notch.board name=menu 让菜单弹出来（真的鼠标点不到）
+                if board.debugHeaderMenuOpen { return true }
+                #endif
+                return showHeaderMenu
+            },
+            set: { presented in
+                showHeaderMenu = presented
+                #if DEBUG
+                if !presented { board.debugHeaderMenuOpen = false }
+                #endif
+            }
+        )
+    }
+
+    /// 弹窗开着 / 换页之后对一遍旗标。「按应用音量」「计时器」那两页原来各是一块弹窗，
+    /// 上游靠这两个旗标知道弹窗开着（拦住自动收起）；现在换成同一块弹窗里的两页，旗标照旧
+    private func syncHeaderMenuActivity() {
+        let shown = showHeaderMenu
+        vm.isPerAppVolumePopoverActive = shown && headerMenuPage == .volume
+        vm.isTimerPopoverActive = shown && headerMenuPage == .timer
+        if shown {
+            vm.setAutoCloseSuppression(true, token: headerMenuToken)
+        } else {
+            vm.setAutoCloseSuppression(false, token: headerMenuToken)
+            // 收掉之后指针多半不在岛上了：补一次复查（和右键菜单收起时的做法一样）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                vm.shouldRecheckHover.toggle()
+            }
+        }
+    }
+
+    /// 某一页对应的功能被关掉了：弹窗正停在那一页就退回第一页
+    private func leaveHeaderMenuPage(_ page: IslandHeaderMenuPage) {
+        guard headerMenuPage == page else { return }
+        headerMenuPage = .root
+        syncHeaderMenuActivity()
+    }
+
+    @ViewBuilder
+    private var battery: some View {
+        if vm.notchState == .open && showBatteryIndicator {
+            if enableMinimalisticUI {
+                // In minimalistic notch mode, show the battery pill only when
+                // showMinimalisticBatteryIndicator is enabled (and not DI mode).
+                if !shouldUseDynamicIslandMode(for: vm.screen) && showMinimalisticBatteryIndicator {
+                    MinimalisticBatteryView(
+                        levelBattery: batteryModel.levelBattery,
+                        isPluggedIn: batteryModel.isPluggedIn,
+                        isCharging: batteryModel.isCharging,
+                        isInLowPowerMode: batteryModel.isInLowPowerMode,
+                        bodyWidth: 28,
+                        bodyHeight: 14,
+                        isForNotification: false,
+                        showPercentInside: showBatteryPercentInside
+                    )
+                    .padding(.trailing, 4)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            } else {
+                DynamicIslandBatteryView(
+                    batteryWidth: 30,
+                    isCharging: batteryModel.isCharging,
+                    isInLowPowerMode: batteryModel.isInLowPowerMode,
+                    isPluggedIn: batteryModel.isPluggedIn,
+                    levelBattery: batteryModel.levelBattery,
+                    maxCapacity: batteryModel.maxCapacity,
+                    timeToFullCharge: batteryModel.timeToFullCharge,
+                    isForNotification: false
+                )
+            }
+        }
+    }
+
+    /// 编辑小组件 / 完成。只在主页上，而且不绑「组件板正在显示」：进编辑本身就会把板子叫出来，
+    /// 绑上的话移除卡片退回上游布局后这个入口就没了，岛上再也加不回来
+    @ViewBuilder
+    private var editButton: some View {
+        if coordinator.currentView == .home {
+            IslandHeaderIcon(
+                symbol: board.isEditing ? "checkmark" : "slider.horizontal.3",
+                pointSize: Self.controlPointSize,
+                isActive: board.isEditing,
+                help: board.isEditing ? "完成编辑" : "编辑小组件"
+            ) {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    board.isEditing.toggle()
+                    // 进编辑前先退出放大：放大态下其余卡片都不在板上，没法排
+                    if board.isEditing { board.expandedID = nil }
+                }
+                // 退出编辑时面板会从 960 收回原来的宽度，而这颗「完成」就贴着旧的右缘——窗口一收窄，鼠标
+                // 多半已经在窗口外面。给面板一点时间把动画播完再让悬停复查去收岛，别在收到一半时就没影了
+                if !board.isEditing { IslandBoardState.shared.suppressAutoClose(for: 0.5) }
+            }
+        }
+    }
+
+    /// 设置：直达设置中心的「灵动岛」模块页（与其它模块面板一致）
+    @ViewBuilder
+    private var settingsButton: some View {
+        if Defaults[.settingsIconInNotch] {
+            IslandHeaderIcon(symbol: "gearshape", pointSize: Self.controlPointSize, help: "灵动岛设置") {
+                ModuleSettingsShortcut.open(moduleID: "notch")
+            }
+        }
+    }
+}
+
+/// ⋯ 菜单的弹出内容：第一页是一列快捷入口；「按应用音量」「计时器」换成上游原来那两块弹窗的内容
+///（视图、尺寸都没动，只是从各自挂一颗按钮改成挂在这颗 ⋯ 上）
+private enum IslandHeaderMenuPage {
+    case root
+    case volume
+    case timer
+}
+
+private struct IslandHeaderMenuContent: View {
+    @Binding var page: IslandHeaderMenuPage
+
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+    @Default(.showMirror) private var showMirror
+    @Default(.enablePerAppVolume) private var enablePerAppVolume
+    @Default(.showPerAppVolumeIcon) private var showPerAppVolumeIcon
+    @Default(.showKeepAwakeHeaderToggle) private var showKeepAwakeHeaderToggle
+    @Default(.keepAwakeEnabled) private var keepAwakeEnabled
+    @Default(.enableTimerFeature) private var enableTimerFeature
+    @Default(.timerDisplayMode) private var timerDisplayMode
+
+    var body: some View {
+        switch page {
+        case .root:
+            rootList
+        case .volume:
+            subPage(backAt: .topLeading) { PerAppVolumePopover() }
+        case .timer:
+            // 上游计时器弹窗的左上角放着自己的蓝色图标，返回钮挪到右上角
+            subPage(backAt: .topTrailing) { TimerPopover() }
+        }
+    }
+
+    /// 子页：角上压一颗「‹」小圆钮回到菜单第一页。上游这两块弹窗原样不动（它们以前各自是独立的弹窗，
+    /// 没有返回的入口）；钮压在弹窗里面而不是挂到外面，免得被弹窗的容器裁掉半截
+    private func subPage<Content: View>(backAt: Alignment, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .overlay(alignment: backAt) {
+                IslandCircleButton(
+                    symbol: "chevron.left",
+                    diameter: 20,
+                    pointSize: 9,
+                    fill: Color.white.opacity(0.14),
+                    help: "返回"
+                ) {
+                    page = .root
+                }
+                .padding(8)
+            }
+    }
+
+    private var rootList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if showMirror {
+                IslandHeaderMenuRow(
+                    symbol: "web.camera",
+                    title: vm.isCameraExpanded ? "收起镜像" : "打开镜像",
+                    isChecked: vm.isCameraExpanded
+                ) {
+                    vm.toggleCameraPreview()
+                }
+            }
+            if enablePerAppVolume && showPerAppVolumeIcon {
+                IslandHeaderMenuRow(symbol: "slider.vertical.3", title: "按应用音量", opensPage: true) {
+                    page = .volume
+                }
+            }
+            if showKeepAwakeHeaderToggle {
+                IslandHeaderMenuRow(symbol: "cup.and.saucer.fill", title: "防休眠", isChecked: keepAwakeEnabled) {
+                    toggleKeepAwake()
+                }
+            }
+            if enableTimerFeature && timerDisplayMode == .popover {
+                IslandHeaderMenuRow(symbol: "timer", title: "计时器", opensPage: true) {
+                    page = .timer
+                }
+            }
+        }
+        .padding(6)
+        .frame(width: 196)
+        .background(
+            VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
+                .cornerRadius(12)
+        )
+    }
+
+    /// 快捷开关：防休眠（点亮 = 断言生效中）
+    private func toggleKeepAwake() {
+        // 先落局部再写 Defaults：@Default 包装在赋值后同步翻新，
+        // 闭包内再读 keepAwakeEnabled 拿到的已是新值，反馈会反向
+        let enabling = !keepAwakeEnabled
+        Defaults[.keepAwakeEnabled] = enabling
+        CaffeineManager.shared.refresh()
+        coordinator.toggleSneakPeek(
+            status: true,
+            type: .caffeine,
+            duration: 2.0,
+            value: enabling ? 1 : 0
+        )
+    }
+}
+
+/// ⋯ 菜单里的一行：图标 + 中文名；开关类的开着时右边打勾，点开另一页的右边带一个 ›
+private struct IslandHeaderMenuRow: View {
+    let symbol: String
+    let title: String
+    var isChecked = false
+    var opensPage = false
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                Spacer(minLength: 10)
+                if isChecked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                } else if opensPage {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white.opacity(isHovering ? 0.1 : 0))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: isHovering)
+    }
+}
+
+/// 页眉左边的一行：品牌徽标、启动台、页签
+private struct IslandHeaderLeading: View {
+    let showsTabs: Bool
+
+    @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+
+    /// 图标之间的间距，从宽到窄依次试：徽标和页签都得落在物理刘海左边，
+    /// 面板窄、页签多的时候先收紧间距
+    private static let gaps: [CGFloat] = [20, 16, 12, 8, 4]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.gaps, id: \.self) { gap in
+                row(gap: gap)
+            }
+        }
+        .padding(.leading, 12)
+    }
+
+    private func row(gap: CGFloat) -> some View {
+        HStack(spacing: gap) {
+            IslandBrandBadge(isOnHome: coordinator.currentView == .home)
+            // 启动台不是页签：点一下打开 iMac 自己的启动台面板（岛上不再做一个应用网格）
+            IslandHeaderIcon(symbol: "square.grid.2x2", help: "打开启动台") {
+                LauncherModule.shared.show()
+            }
+            if showsTabs {
+                TabSelectionView(horizontalSpacing: gap)
             }
         }
     }
