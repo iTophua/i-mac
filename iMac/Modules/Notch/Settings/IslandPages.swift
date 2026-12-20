@@ -211,6 +211,7 @@ struct IslandShelfShareSections: View {
     }
 }
 
+/// 共享服务。iMac 多出来的上游段，排在 NookX 有的三段和「转换格式」后面
 private struct IslandShelfShareProviderSection: View {
     @Default(.quickShareProvider) private var quickShareProvider
     @ObservedObject private var quickShareService = QuickShareService.shared
@@ -226,13 +227,19 @@ private struct IslandShelfShareProviderSection: View {
 
     var body: some View {
         IslandSection("共享服务", icon: "square.and.arrow.up", reset: IslandReset([.init(.quickShareProvider)])) {
-            IslandPopupRow(
-                title: "共享服务", info: "暂存区里的文件点「共享」时用哪一个；选 LocalSend 的话，下面多出它设备选择器的外观",
-                selection: $quickShareProvider,
-                options: providerIDs,
-                titles: { Self.title(of: $0) },
-                width: 200
-            )
+            IslandIconRow(
+                tile: IslandTile("square.and.arrow.up", tint: .purple, size: 26, radius: 7),
+                title: "共享服务",
+                subtitle: "暂存区里的文件点「共享」时用哪一个；选 LocalSend 的话，下面多出它设备选择器的外观"
+            ) {
+                IslandMenuPicker(
+                    title: "共享服务",
+                    selection: $quickShareProvider,
+                    options: providerIDs,
+                    label: { Self.title(of: $0) },
+                    width: 200
+                )
+            }
         }
         // 上游打开旧设置页时顺手发现一遍系统里的共享服务（惰性的，不叫它列表里只有当前值）
         .task { QuickShareService.shared.ensureDiscovered() }
@@ -282,16 +289,27 @@ private struct IslandShelfPermissionsSection: View {
     }
 }
 
+/// 文件暂存页。段和行对着 NookX 的文件暂存页：灵动岛 → 拖入 → 整理，每一段里 NookX 有的行在前，iMac 多出来的
+/// 上游行跟在它后面；整段都是上游的（转换格式、共享服务）排在最后。NookX 有、这里没有的不做假开关：
+/// 「拖入」段的「拖入文件时展开」（拖着文件靠近就展开）和「拖入时显示快捷动作」（都是投放大厅那批的功能）、
+/// 整段「暂存井」（晃动唤出）、「整理」里的「自动清理」。
+/// 没有权限时的「权限」段照旧放最前面（它是用得了暂存的前提）。每一段是一个独立的 struct
 struct IslandShelfPage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 25) {
+            IslandShelfPermissionsSection()
+            IslandShelfIslandSection()
+            IslandShelfDropSection()
+            IslandShelfOrganizeSection()
+            IslandShelfConversionSection()
+            IslandShelfShareSections()
+        }
+    }
+}
+
+/// 「灵动岛」：暂存页在不在岛上。NookX 这一段只有这一行，字也照它
+private struct IslandShelfIslandSection: View {
     @Default(.dynamicShelf) private var enabled
-    @Default(.openShelfByDefault) private var openOnDrop
-    @Default(.expandedDragDetection) private var expandedDetection
-    @Default(.copyOnDrag) private var copyOnDrag
-    @Default(.allowMoveOnDrag) private var allowMove
-    @Default(.autoRemoveShelfItems) private var autoRemove
-    @Default(.enableShelfConversion) private var conversion
-    @Default(.shelfConversionReplacesOriginalItem) private var replaceOriginal
     @ObservedObject private var folderAccess = ShelfFolderAccessPermissionStore.shared
     @ObservedObject private var fullDiskAccess = FullDiskAccessPermissionStore.shared
 
@@ -301,71 +319,323 @@ struct IslandShelfPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            IslandShelfPermissionsSection()
-            IslandSection("灵动岛", icon: "laptopcomputer", reset: IslandReset([.init(.dynamicShelf)])) {
-                IslandIconRow(tile: IslandTile("tray.full", tint: .tan, size: 26, radius: 7), title: "在灵动岛显示", subtitle: "关闭后隐藏灵动岛上的暂存页，也不再接收拖入的文件", enabled: canEnableShelf) {
-                    IslandToggle(isOn: $enabled, label: "在灵动岛显示")
-                }
+        IslandSection("灵动岛", icon: "laptopcomputer", reset: IslandReset([.init(.dynamicShelf)])) {
+            IslandIconRow(
+                tile: IslandTile("tray.full", tint: .tan, size: 26, radius: 7),
+                title: "在灵动岛显示",
+                subtitle: "关闭后隐藏灵动岛上的暂存页，也不再接收拖入的文件",
+                enabled: canEnableShelf
+            ) {
+                IslandToggle(isOn: $enabled, label: "在灵动岛显示")
             }
-            IslandSection("拖入与拖出", icon: "arrow.down.to.line", reset: IslandReset([
-                .init(.openShelfByDefault), .init(.expandedDragDetection), .init(.copyOnDrag),
-                .init(.allowMoveOnDrag), .init(.autoRemoveShelfItems),
-            ])) {
-                IslandToggleRow(title: "拖入文件后打开暂存页", isOn: $openOnDrop)
-                IslandToggleRow(title: "扩大拖入的感应区", info: "拖着文件靠近刘海更大一片范围就算拖到", isOn: $expandedDetection)
-                IslandToggleRow(title: "拖出时复制一份", info: "从暂存区拖出去的是副本，原文件留在原处；关掉它拖出去的才是移动", isOn: $copyOnDrag)
-                IslandToggleRow(title: "拖出后移走原文件", info: "关掉时拖出去的文件原处还留着一份", isOn: $allowMove)
-                IslandToggleRow(title: "拖出后从暂存区移除", isOn: $autoRemove)
+        }
+    }
+}
+
+/// 「拖入」：段名照 NookX，里面是上游的两行。NookX 这一段的两行（「拖入文件时展开」拖着文件靠近就展开、
+/// 「拖入时显示快捷动作」）都是投放大厅那批的功能，还没做；上游的「拖入文件后打开暂存页」管的是展开之后默认
+/// 停在暂存页，不管拖近时展不展开，所以不借 NookX 那一行的叫法
+private struct IslandShelfDropSection: View {
+    @Default(.openShelfByDefault) private var openOnDrop
+    @Default(.expandedDragDetection) private var expandedDetection
+
+    var body: some View {
+        IslandSection("拖入", icon: "arrow.down.to.line", reset: IslandReset([
+            .init(.openShelfByDefault), .init(.expandedDragDetection),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("tray.full.fill", tint: .blue, size: 26, radius: 7),
+                title: "拖入文件后打开暂存页",
+                subtitle: "暂存区里有文件时，展开灵动岛默认停在暂存页"
+            ) {
+                IslandToggle(isOn: $openOnDrop, label: "拖入文件后打开暂存页")
             }
-            IslandSection("转换格式", icon: "doc.badge.arrow.up", reset: IslandReset([.init(.enableShelfConversion), .init(.shelfConversionReplacesOriginalItem)])) {
-                IslandToggleRow(title: "右键菜单里加「转换为」", info: "暂存区里的文件右键能转成它转得成的格式", isOn: $conversion)
-                IslandToggleRow(title: "转换后替换原文件", isOn: $replaceOriginal, enabled: conversion)
+            IslandIconRow(
+                tile: IslandTile("circle.dashed.inset.filled", tint: .sky, size: 26, radius: 7),
+                title: "扩大拖入的感应区",
+                subtitle: "拖着文件靠近刘海更大一片范围就算拖到"
+            ) {
+                IslandToggle(isOn: $expandedDetection, label: "扩大拖入的感应区")
             }
-            IslandShelfShareSections()
+        }
+    }
+}
+
+/// 「整理」：拖出去以后怎么样。NookX 的「拖出后移除」打头，上游多出来的「拖出时复制一份」「拖出后移走原文件」跟在后面。
+/// NookX 那一行说「按住 ⌥ 保留」，上游没有这个手势，副标题照实写
+private struct IslandShelfOrganizeSection: View {
+    @Default(.autoRemoveShelfItems) private var autoRemove
+    @Default(.copyOnDrag) private var copyOnDrag
+    @Default(.allowMoveOnDrag) private var allowMove
+
+    var body: some View {
+        IslandSection("整理", icon: "square.stack", reset: IslandReset([
+            .init(.autoRemoveShelfItems), .init(.copyOnDrag), .init(.allowMoveOnDrag),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("arrow.up.square.fill", tint: .green, size: 26, radius: 7),
+                title: "拖出后移除",
+                subtitle: "拖到别处后，这一项就从暂存区移除"
+            ) {
+                IslandToggle(isOn: $autoRemove, label: "拖出后移除")
+            }
+            IslandIconRow(
+                tile: IslandTile("doc.on.doc", tint: .teal, size: 26, radius: 7),
+                title: "拖出时复制一份",
+                subtitle: "从暂存区拖出去的是副本，原文件留在原处；关掉它拖出去的才是移动"
+            ) {
+                IslandToggle(isOn: $copyOnDrag, label: "拖出时复制一份")
+            }
+            IslandIconRow(
+                tile: IslandTile("rectangle.portrait.and.arrow.right", tint: .steel, size: 26, radius: 7),
+                title: "拖出后移走原文件",
+                subtitle: "关掉时拖出去的文件原处还留着一份"
+            ) {
+                IslandToggle(isOn: $allowMove, label: "拖出后移走原文件")
+            }
+        }
+    }
+}
+
+/// 「转换格式」：暂存区里右键能转格式。NookX 没有这一段（它的「拖入时显示快捷动作」里带一个「转换格式」，那个交互还没做）
+private struct IslandShelfConversionSection: View {
+    @Default(.enableShelfConversion) private var conversion
+    @Default(.shelfConversionReplacesOriginalItem) private var replaceOriginal
+
+    var body: some View {
+        IslandSection("转换格式", icon: "doc.badge.arrow.up", reset: IslandReset([.init(.enableShelfConversion), .init(.shelfConversionReplacesOriginalItem)])) {
+            IslandIconRow(
+                tile: IslandTile("arrow.triangle.2.circlepath", tint: .amber, size: 26, radius: 7),
+                title: "右键菜单里加「转换为」",
+                subtitle: "暂存区里的文件右键能转成它转得成的格式"
+            ) {
+                IslandToggle(isOn: $conversion, label: "右键菜单里加「转换为」")
+            }
+            IslandIconRow(
+                tile: IslandTile("doc.badge.gearshape", tint: .amber, size: 26, radius: 7),
+                title: "转换后替换原文件",
+                subtitle: "转好的文件顶替暂存区里的那一份；硬盘上的原文件不动",
+                enabled: conversion
+            ) {
+                IslandToggle(isOn: $replaceOriginal, label: "转换后替换原文件")
+            }
         }
     }
 }
 
 // MARK: - 声音与设备
 
+/// 声音与设备页。段和行对着 NookX 的声音与设备页：应用音量 → 蓝牙与屏幕。NookX 开头的「灵动岛」段
+/// （「在灵动岛显示」，管它岛上那一页「声音与设备」）iMac 没有——应用音量在 iMac 是页眉上的一个按钮，
+/// 不是岛上的一页，所以不加那个开关。NookX「蓝牙与屏幕」背后是它 Helper 提供的岛上「设备」页，
+/// iMac 这边能对上的是蓝牙连接提示、亮度 / 音量提示和它们的样子。每一段是一个独立的 struct
 struct IslandSoundDevicesPage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
-    @Default(.enablePerAppVolume) private var perAppVolume
-    @Default(.showPerAppVolumeIcon) private var perAppIcon
-    @Default(.showBluetoothDeviceConnections) private var bluetoothConnections
-    @Default(.useColorCodedBatteryDisplay) private var colorCoded
-
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            IslandSection("应用音量", icon: "speaker.wave.3", reset: IslandReset([.init(.enablePerAppVolume), .init(.showPerAppVolumeIcon)])) {
-                IslandIconRow(tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7), title: "列出最近发过声的应用", subtitle: "每个应用单独的音量和静音。第一次打开系统会问要不要录音（要靠它看谁在出声）") {
-                    IslandToggle(isOn: $perAppVolume, label: "列出最近发过声的应用")
+            IslandSoundAppsVolumeSection()
+            IslandSoundBluetoothScreenSection()
+            IslandSoundMoreSection()
+        }
+    }
+}
+
+/// 「应用音量」：列出最近发过声的应用；下面是单独设过音量的应用和「全部恢复」（对着 NookX）；
+/// 末尾是 iMac 多出来的「在页眉显示应用音量按钮」
+private struct IslandSoundAppsVolumeSection: View {
+    @Default(.enablePerAppVolume) private var perAppVolume
+    @Default(.showPerAppVolumeIcon) private var perAppIcon
+    /// 单独设过的音量和静音：`[bundle id: 音量]` 和静音的集合。只读它们来列清单，不去动 `PerAppVolumeManager`
+    /// 的跟踪（那会去问 CoreAudio 谁在出声）；两个键是用户设的数据，这一段的「重置」和页头的「重置」都不碰它们
+    @Default(.perAppVolumeLevels) private var levels
+    @Default(.perAppVolumeMuted) private var muted
+    @State private var showingResetAllConfirmation = false
+
+    /// 单独调过音量或静音的应用，按显示名排（同名的按 bundle id）。查名字要走 LaunchServices，所以先一家一家
+    /// 查出来再排，不放在比较闭包里一遍遍地问。这一页里列清单的三个（下面两个也是）都标了主线程：
+    /// 后面两个的按钮要调主线程上的 `PerAppVolumeManager`，名字的缓存也只在主线程上读写
+    @MainActor
+    private var adjustedIDs: [String] {
+        let names = Dictionary(uniqueKeysWithValues: Set(levels.keys).union(muted).map { ($0, IslandSoundAppInfo.name(of: $0)) })
+        return names.keys.sorted { lhs, rhs in
+            let order = names[lhs]!.localizedCaseInsensitiveCompare(names[rhs]!)
+            return order == .orderedSame ? lhs < rhs : order == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        IslandSection("应用音量", icon: "speaker.wave.3", reset: IslandReset([.init(.enablePerAppVolume), .init(.showPerAppVolumeIcon)])) {
+            IslandIconRow(
+                tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7),
+                title: "列出最近发过声的应用",
+                subtitle: "每个应用单独的音量和静音。第一次打开系统会问要不要录音（要靠它看谁在出声）"
+            ) {
+                IslandToggle(isOn: $perAppVolume, label: "列出最近发过声的应用")
+            }
+            adjustedHeader
+            ForEach(adjustedIDs, id: \.self) { bundleID in
+                adjustedRow(bundleID)
+            }
+            IslandIconRow(
+                tile: IslandTile("slider.horizontal.3", tint: .indigo, size: 26, radius: 7),
+                title: "在页眉显示应用音量按钮",
+                subtitle: "展开灵动岛后，页眉上留一个应用音量按钮，点开是各应用的音量滑杆",
+                enabled: perAppVolume
+            ) {
+                IslandToggle(isOn: $perAppIcon, label: "在页眉显示应用音量按钮")
+            }
+        }
+        // 「全部恢复」清的是用户一个个调出来的音量和静音，照 NookX 先问一句
+        .confirmationDialog("把所有应用恢复成默认音量？", isPresented: $showingResetAllConfirmation, titleVisibility: .visible) {
+            Button("全部恢复", role: .destructive) {
+                // 行从卡片里退场要有个过渡，不然一整排瞬间消失（上游弹窗里也是包着动画调的）
+                withAnimation(.smooth) {
+                    PerAppVolumeManager.shared.resetAll()
                 }
-                IslandIconRow(tile: IslandTile("chart.bar.fill", tint: .coral, size: 26, radius: 7), title: "单独设过音量的应用", subtitle: "刘海里留一个图标，滚动或拖它旁边的圆环调音量", enabled: perAppVolume) {
-                    IslandToggle(isOn: $perAppIcon, label: "单独设过音量的应用")
-                        .disabled(!perAppVolume)
+            }
+        } message: {
+            Text("单独设的音量和静音都会清掉。")
+        }
+    }
+
+    /// 「单独设了音量的应用」这一行：右边是「全部恢复」（一个都没有时灰掉，同 NookX）；还没有应用时，
+    /// 副标题写去哪儿调（NookX 是「在灵动岛上滚动或拖动应用圆环来调」，iMac 是页眉上那个按钮）
+    @MainActor
+    private var adjustedHeader: some View {
+        let adjusted = adjustedIDs
+        return IslandIconRow(
+            tile: IslandTile("slider.horizontal.3", tint: .purple, size: 26, radius: 7),
+            title: "单独设了音量的应用",
+            subtitle: adjusted.isEmpty ? emptyHint : nil,
+            info: "在灵动岛的应用音量面板里单独调过音量或静音的应用；恢复后它们回到系统音量"
+        ) {
+            IslandPillButton(title: "全部恢复", style: .gray, enabled: !adjusted.isEmpty) {
+                showingResetAllConfirmation = true
+            }
+        }
+    }
+
+    /// 一个都还没有时，副标题写去哪儿调（NookX 是「在灵动岛上滚动或拖动应用圆环来调」，iMac 是页眉上那个按钮）；
+    /// 入口没开时先说开入口
+    @MainActor
+    private var emptyHint: String {
+        if !perAppVolume { return "还没有。先打开上面的「列出最近发过声的应用」" }
+        if !perAppIcon { return "还没有。先打开下面的「在页眉显示应用音量按钮」" }
+        return "还没有，展开灵动岛后点页眉的应用音量按钮来调"
+    }
+
+    /// 单独调过的一个应用：名字，下面是它现在的音量 / 静音，右边把它一个恢复回系统音量
+    @MainActor
+    private func adjustedRow(_ bundleID: String) -> some View {
+        let isMuted = muted.contains(bundleID)
+        let level = levels[bundleID] ?? 1
+        let status = isMuted
+            ? (level == 1 ? "已静音" : "已静音 · \(Int((level * 100).rounded()))%")
+            : "\(Int((level * 100).rounded()))%"
+        return IslandSoundAppRow(bundleID: bundleID, title: IslandSoundAppInfo.name(of: bundleID), subtitle: status) {
+            IslandPillButton(title: "恢复", style: .gray) {
+                withAnimation(.smooth) {
+                    PerAppVolumeManager.shared.reset(bundleID)
                 }
+            }
+        }
+    }
+}
+
+/// 单独调过音量的一个应用那一行：磁贴 + 名字 + 现在的音量 / 静音，右边是「恢复」。布局和 `IslandIconRow` 一样，
+/// 但不用它：它拿标题当锚点（`.islandSearchable(应用名)`），装了两份的同名应用会撞；这一行的锚点是 bundle id。
+/// 这些行不进搜索（标题是应用名，会变），锚点只是让卡片认得出每一行、在它们之间画分隔线
+private struct IslandSoundAppRow<Trailing: View>: View {
+    let bundleID: String
+    let title: String
+    let subtitle: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 13) {
+            IslandTile("app.fill", tint: .blue, size: 26, radius: 7)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(IslandTheme.Typography.rowStrong)
+                    .foregroundStyle(IslandTheme.Palette.text)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(IslandTheme.Typography.subtitle)
+                    .foregroundStyle(IslandTheme.Palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            trailing()
+        }
+        .padding(.leading, 1)
+        .frame(minHeight: IslandTheme.Metric.iconRowHeight)
+        .contentShape(Rectangle())
+        .islandRowAnchor(alwaysSeparatedBelow: true)
+        .islandSearchable("app:\(bundleID)")
+    }
+}
+
+/// 按 bundle id 找应用叫什么（和岛上的应用音量面板找图标的办法一样：`NSWorkspace` 认得的用它的名字，
+/// 认不得的退到 bundle id 的最后一段）。查过的连查不到的一起记在主线程上的一份表里：应用改名要重装，
+/// 设置页开着的这点时间里不会变；排序时一遍遍地问 LaunchServices 太亏
+@MainActor
+private enum IslandSoundAppInfo {
+    private static var names: [String: String] = [:]
+
+    static func name(of bundleID: String) -> String {
+        if let cached = names[bundleID] { return cached }
+        let name = resolve(bundleID)
+        names[bundleID] = name
+        return name
+    }
+
+    private static func resolve(_ bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return PerAppVolumeManager.fallbackName(for: bundleID)
+        }
+        let bundle = Bundle(url: url)
+        let info = bundle?.localizedInfoDictionary ?? bundle?.infoDictionary ?? [:]
+        return (info["CFBundleDisplayName"] as? String)
+            ?? (info["CFBundleName"] as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+    }
+}
+
+/// 「蓝牙与屏幕」：耳机与音箱的连接提示，和蓝牙提示、亮度 / 音量提示的样子各去哪儿调
+private struct IslandSoundBluetoothScreenSection: View {
+    @ObservedObject private var router = IslandSettingsRouter.shared
+    @Default(.showBluetoothDeviceConnections) private var bluetoothConnections
+
+    var body: some View {
+        IslandSection("蓝牙与屏幕", icon: "dot.radiowaves.left.and.right", reset: IslandReset([
+            .init(.showBluetoothDeviceConnections),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("headphones", tint: .sky, size: 26, radius: 7),
+                title: "耳机与音箱的连接提示",
+                subtitle: "连上、断开时从岛上掉出设备名和电量"
+            ) {
+                IslandToggle(isOn: $bluetoothConnections, label: "耳机与音箱的连接提示")
             }
             // 环形电量、百分比、名字滚动、聆听模式那四行在「设备提示的样式」子页里，这里只留总开关和入口
-            IslandSection("蓝牙音频设备", icon: "dot.radiowaves.left.and.right", reset: IslandReset([
-                .init(.showBluetoothDeviceConnections),
-            ])) {
-                IslandIconRow(tile: IslandTile("headphones", tint: .sky, size: 26, radius: 7), title: "耳机与音箱的连接提示", subtitle: "连上、断开时从岛上掉出设备名和电量") {
-                    IslandToggle(isOn: $bluetoothConnections, label: "耳机与音箱的连接提示")
-                }
+            IslandNavRow(tile: IslandTile("headphones", tint: .sky, size: 26, radius: 7), title: "设备提示的样式", subtitle: "蓝牙 HUD 的图标样式、按电量着色") {
+                router.go(to: .detail(.deviceHUDDetails))
             }
-            IslandLabeledSection("battery.100percent", "更多") {
-                IslandCard {
-                    IslandNavRow(tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7), title: "HUD 与屏幕提示", subtitle: "亮度、音量、键盘背光提示的样式和位置") {
-                        router.go(to: .detail(.hudDetails))
-                    }
-                    IslandNavRow(tile: IslandTile("headphones", tint: .sky, size: 26, radius: 7), title: "设备提示的样式", subtitle: "蓝牙 HUD 的图标样式、按电量着色") {
-                        router.go(to: .detail(.deviceHUDDetails))
-                    }
-                    IslandNavRow(tile: IslandTile("battery.100percent", tint: .green, size: 26, radius: 7), title: "电池", subtitle: "刘海里的电池图标、百分比和低电量提示") {
-                        router.go(to: .detail(.batteryDetails))
-                    }
+            IslandNavRow(tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7), title: "HUD 与屏幕提示", subtitle: "亮度、音量、键盘背光提示的样式和位置") {
+                router.go(to: .detail(.hudDetails))
+            }
+        }
+    }
+}
+
+/// 电池和声音、蓝牙都不挨着，单独留在「更多」里（入口照旧）
+private struct IslandSoundMoreSection: View {
+    @ObservedObject private var router = IslandSettingsRouter.shared
+
+    var body: some View {
+        IslandLabeledSection("battery.100percent", "更多") {
+            IslandCard {
+                IslandNavRow(tile: IslandTile("battery.100percent", tint: .green, size: 26, radius: 7), title: "电池", subtitle: "刘海里的电池图标、百分比和低电量提示") {
+                    router.go(to: .detail(.batteryDetails))
                 }
             }
         }
@@ -374,109 +644,7 @@ struct IslandSoundDevicesPage: View {
 
 // MARK: - 流光声域
 
-struct IslandFlowSoundPage: View {
-    @Default(.enableLyrics) private var enableLyrics
-    @Default(.islandWingLyrics) private var wingLyrics
-    @Default(.islandWingLyricSide) private var lyricSideRaw
-    @Default(.enableRealTimeWaveform) private var realTimeWaveform
-    @Default(.enableSneakPeek) private var sneakPeek
-    @Default(.showSneakPeekOnTrackChange) private var sneakPeekOnTrackChange
-    @Default(.showStandardMediaControls) private var showStandardMediaControls
-    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            banner
-            // 最常用的几行放头里；其余音乐设置是从上游整段搬过来的（IslandFlowSoundSections）
-            lyricSection
-            collapsedSection
-            IslandFlowSoundSections()
-        }
-    }
-
-    private var lyricSection: some View {
-        IslandSection("歌词", icon: "music.quarternote.3", reset: IslandReset([.init(.enableLyrics), .init(.islandWingLyrics), .init(.islandWingLyricSide)])) {
-            IslandToggleRow(title: "显示歌词", info: "展开态的播放器里显示逐字歌词；也是翅膀歌词的总开关", isOn: $enableLyrics, enabled: !enableMinimalisticUI && showStandardMediaControls)
-            IslandToggleRow(title: "收起时翅膀显示当前一句", isOn: $wingLyrics, enabled: enableLyrics)
-            IslandPopupRow(title: "歌词位置", selection: $lyricSideRaw, options: IslandWingLyricSide.allCases.map(\.rawValue), titles: { IslandWingLyricSide(rawValue: $0)?.title ?? $0 }, enabled: wingLyrics && enableLyrics)
-        }
-    }
-
-    private var collapsedSection: some View {
-        IslandSection("收起态", icon: "waveform", reset: IslandReset([
-            .init(.enableRealTimeWaveform), .init(.enableSneakPeek), .init(.showSneakPeekOnTrackChange),
-        ])) {
-            IslandToggleRow(title: "实时频谱", info: "刘海里跟着声音跳动的频谱", isOn: $realTimeWaveform)
-            IslandToggleRow(title: "显示速览", info: "刘海下面掉出正在播放的歌名和歌手（也能用快捷键唤出来）", isOn: $sneakPeek)
-            IslandToggleRow(title: "切歌时显示速览", isOn: $sneakPeekOnTrackChange, enabled: sneakPeek)
-        }
-    }
-
-    /// 顶上的横幅（对标 NookX 流光声域页顶上那条）：一段壁纸，贴顶是收起态的岛——
-    /// 左边翅膀写着「歌词会显示在这里」，刘海里一块封面，右边隔开一段是频谱
-    private var banner: some View {
-        ZStack(alignment: .top) {
-            IslandWallpaper()
-            GeometryReader { proxy in
-                let size = getClosedNotchSize(screen: nil)
-                let notch = CGSize(width: size.width, height: size.height)
-                let center = CGPoint(x: proxy.size.width / 2, y: 10)
-                HStack(spacing: 0) {
-                    UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12, style: .continuous)
-                        .fill(.black)
-                        .frame(width: 190, height: 34)
-                        .overlay {
-                            HStack(spacing: 8) {
-                                Text("歌词会显示在这里")
-                                    .font(IslandTheme.Typography.rowStrong)
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                Image(systemName: "chart.bar.doc.horizontal")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.8))
-                            }
-                            .padding(.horizontal, 14)
-                        }
-                    NotchShape(topCornerRadius: 0, bottomCornerRadius: 9)
-                        .fill(.black)
-                        .frame(width: notch.width, height: notch.height)
-                        .overlay(alignment: .top) {
-                            HStack(spacing: 6) {
-                                IslandTile("music.note", tint: .indigo, size: 18, radius: 5)
-                                Capsule().fill(.white.opacity(0.35)).frame(width: 46, height: 6)
-                            }
-                            .padding(.top, 8)
-                        }
-                }
-                .frame(height: notch.height, alignment: .top)
-                .position(x: center.x - notch.width / 2, y: center.y + notch.height / 2)
-                // 右侧的频谱块
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(.black)
-                    .frame(width: 92, height: notch.height - 4)
-                    .overlay {
-                        HStack(spacing: 3) {
-                            ForEach(0..<9, id: \.self) { index in
-                                Capsule().fill(.white.opacity(0.55)).frame(width: 2.5, height: CGFloat(7 + (index * 5) % 13))
-                            }
-                        }
-                    }
-                    .position(x: center.x + notch.width / 2 + 30 + 46, y: center.y + (notch.height - 4) / 2)
-            }
-        }
-        .frame(height: 96)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .padding(.horizontal, -IslandTheme.Metric.cardBleed)
-        .overlay(alignment: .bottomLeading) {
-            Text("收起态预览")
-                .font(IslandTheme.Typography.subtitle)
-                .foregroundStyle(.white.opacity(0.85))
-                .shadow(color: .black.opacity(0.5), radius: 3)
-                .padding(10)
-        }
-    }
-}
+// 流光声域页（IslandFlowSoundPage）和它的两个子页都在 IslandFlowSoundSections.swift 里
 
 // MARK: - 实时活动
 
@@ -909,31 +1077,38 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, title: "触控板震动反馈", keywords: ["震动", "触控板", "反馈", "haptic"]),
         .init(owner: .dashboard, title: "常驻图标显示", keywords: ["常驻图标", "翅膀", "图标", "网速", "电量", "resident"]),
         .init(owner: .dashboard, title: "前台应用联动", keywords: ["前台应用", "应用名", "frontmost", "联动"]),
-        // 文件暂存
+        // 文件暂存（权限那两行没权限时才出来；「拖出后移除」的名字照 NookX）
         .init(owner: .fileShelf, title: "共享服务", keywords: ["文件暂存", "暂存", "共享", "分享", "隔空投送", "AirDrop", "LocalSend"]),
         .init(owner: .fileShelf, title: "需要「文稿」和「下载」文件夹的访问权限", keywords: ["文件暂存", "暂存", "权限", "文件夹", "文稿", "下载"]),
         .init(owner: .fileShelf, title: "「完全磁盘访问」用于全局模式", keywords: ["文件暂存", "暂存", "权限", "完全磁盘访问"]),
-        .init(owner: .fileShelf, title: "拖出后移走原文件", keywords: ["暂存", "拖出", "移动", "原文件"]),
-        .init(owner: .fileShelf, title: "转换后替换原文件", keywords: ["暂存", "转换", "格式", "替换"]),
         .init(owner: .fileShelf, title: "在灵动岛显示", keywords: ["文件暂存", "暂存", "shelf", "拖文件"]),
-        .init(owner: .fileShelf, title: "拖入文件后打开暂存页", keywords: ["暂存", "拖入", "展开"]),
-        .init(owner: .fileShelf, title: "扩大拖入的感应区", keywords: ["暂存", "感应", "拖入"]),
-        .init(owner: .fileShelf, title: "拖出时复制一份", keywords: ["暂存", "复制", "拖出", "copy"]),
-        .init(owner: .fileShelf, title: "拖出后从暂存区移除", keywords: ["暂存", "移除", "拖出"]),
+        .init(owner: .fileShelf, title: "拖入文件后打开暂存页", keywords: ["暂存", "拖入", "展开", "打开暂存页", "默认页签"]),
+        .init(owner: .fileShelf, title: "扩大拖入的感应区", keywords: ["暂存", "感应", "拖入", "感应区"]),
+        .init(owner: .fileShelf, title: "拖出后移除", keywords: ["暂存", "拖出", "移除", "从暂存区移除", "整理"]),
+        .init(owner: .fileShelf, title: "拖出时复制一份", keywords: ["暂存", "复制", "拖出", "copy", "整理"]),
+        .init(owner: .fileShelf, title: "拖出后移走原文件", keywords: ["暂存", "拖出", "移动", "原文件", "整理"]),
         .init(owner: .fileShelf, title: "右键菜单里加「转换为」", keywords: ["转换", "格式", "convert"]),
-        // 声音与设备
-        .init(owner: .soundDevices, title: "单独设过音量的应用", keywords: ["应用音量", "音量", "图标", "刘海"]),
-        .init(owner: .soundDevices, title: "设备提示的样式", keywords: ["蓝牙", "设备", "提示", "HUD", "图标样式", "电量"]),
+        .init(owner: .fileShelf, title: "转换后替换原文件", keywords: ["暂存", "转换", "格式", "替换"]),
+        // 声音与设备（「单独设了音量的应用」下面每个应用一行：标题是应用名、锚点是 bundle id，不进搜索）
         .init(owner: .soundDevices, title: "列出最近发过声的应用", keywords: ["应用音量", "音量", "静音", "volume"]),
+        .init(owner: .soundDevices, title: "单独设了音量的应用", keywords: ["应用音量", "音量", "全部恢复", "恢复默认", "静音"]),
+        .init(owner: .soundDevices, title: "在页眉显示应用音量按钮", keywords: ["应用音量", "音量", "图标", "页眉", "按钮", "刘海"]),
         .init(owner: .soundDevices, title: "耳机与音箱的连接提示", keywords: ["蓝牙", "耳机", "音箱", "airpods", "bluetooth"]),
-        .init(owner: .soundDevices, title: "HUD 与屏幕提示", keywords: ["hud", "osd", "亮度", "音量", "提示"]),
-        // 流光声域
+        .init(owner: .soundDevices, title: "设备提示的样式", keywords: ["蓝牙", "设备", "提示", "HUD", "图标样式", "电量"]),
+        .init(owner: .soundDevices, title: "HUD 与屏幕提示", keywords: ["hud", "osd", "亮度", "音量", "提示", "屏幕"]),
+        // 流光声域主页（两个子页里的行跟着子页走，在各自的 searchEntries 里）。
+        // 音乐来源那几行的标题是上游的本地化名字，和行上用同一个式子取
         .init(owner: .flowSound, title: "显示歌词", keywords: ["歌词", "音乐", "lyrics"]),
         .init(owner: .flowSound, title: "收起时翅膀显示当前一句", keywords: ["歌词", "翅膀", "收起"]),
         .init(owner: .flowSound, title: "歌词位置", keywords: ["歌词", "位置", "左侧", "右侧", "lyric"]),
-        .init(owner: .flowSound, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum"]),
+        .init(owner: .flowSound, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum", "右侧", "音频样式"]),
+        .init(owner: .flowSound, title: "可视化柱数", keywords: ["可视化", "柱", "频谱", "跳动", "右侧", "音频样式"]),
+        .init(owner: .flowSound, title: MediaControllerType.appleMusic.localizedName, keywords: ["音乐来源", "音乐", "音源", "媒体来源", "apple music", "music"]),
+        .init(owner: .flowSound, title: MediaControllerType.spotify.localizedName, keywords: ["音乐来源", "音乐", "音源", "媒体来源", "spotify", "canvas", "cookie"]),
+        .init(owner: .flowSound, title: IslandDetailPage.flowSoundPlayers.title, keywords: ["音乐来源", "音乐", "音源", "媒体来源", "正在播放", "youtube music", "amazon music", "网易云音乐", "qq 音乐", "播放器"]),
         .init(owner: .flowSound, title: "显示速览", keywords: ["速览", "歌名", "sneak peek"]),
         .init(owner: .flowSound, title: "切歌时显示速览", keywords: ["切歌", "速览", "sneak peek"]),
+        .init(owner: .flowSound, title: IslandDetailPage.flowSoundMore.title, keywords: ["播放器", "媒体控制", "歌词样式", "歌词缓存", "封面", "锁屏", "实时活动", "更多"]),
         // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
         .init(owner: .keysGestures, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"]),

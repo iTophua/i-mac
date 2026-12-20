@@ -2,79 +2,472 @@ import AppKit
 import Defaults
 import SwiftUI
 
-// MARK: - 流光声域：上游「媒体」页余下的各段
+// MARK: - 流光声域：主页
 
-/// 「流光声域」页的后半部分：上游「媒体」设置页（`Media`）里还没搬到新页的各段，顺序照上游。
-/// 页头的横幅和「歌词 / 收起态 / 展开态」三段在 `IslandFlowSoundPage` 里——显示歌词、翅膀歌词、
-/// 歌词位置、实时频谱、速览、封面取色那边已经有了，这里不重复
-struct IslandFlowSoundSections: View {
+/// 流光声域主页。段和行的顺序对着 NookX 的流光声域页：横幅 → 歌词卡片 → 右侧音频样式 → 音乐来源，
+/// 「音乐来源」段末尾的「更多播放器」通向它的子页（`IslandFlowSoundPlayersPage`）。
+/// NookX 主页上有、这里没有的：卡片上的「显示歌名」（翅膀上只放歌词）、十种「右侧音频样式」和整段
+/// 「歌词弹幕」（都还没做，不做假开关）。NookX 主页没有、上游才有的：速览两行跟在后面，其余收进
+/// 「更多音乐设置」子页（`IslandFlowSoundMorePage`）。每一段是一个独立的 struct，别让整页的泛型嵌得太深
+struct IslandFlowSoundPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            IslandFlowSoundSourceSection()
-            IslandFlowSoundPlayerSection()
-            IslandFlowSoundControlsSection()
-            IslandFlowSoundLockScreenMediaSection()
-            IslandFlowSoundPlaybackSection()
-            IslandFlowSoundLyricsSection()
-            IslandFlowSoundArtworkSection()
-            IslandFlowSoundVisualizerSection()
-            IslandFlowSoundLockScreenSection()
+            banner
+            IslandFlowSoundLyricsCard()
+            IslandFlowSoundAudioStyleSection()
+            IslandFlowSoundHomeSourceSection()
+            IslandFlowSoundSneakPeekSection()
+            IslandFlowSoundMoreSection()
+        }
+    }
+
+    /// 顶上的横幅（对标 NookX 流光声域页顶上那条）：一段壁纸，贴顶是收起态的岛——
+    /// 左边翅膀写着「歌词会显示在这里」，刘海里一块封面，右边隔开一段是频谱
+    private var banner: some View {
+        ZStack(alignment: .top) {
+            IslandWallpaper()
+            GeometryReader { proxy in
+                let size = getClosedNotchSize(screen: nil)
+                let notch = CGSize(width: size.width, height: size.height)
+                let center = CGPoint(x: proxy.size.width / 2, y: 10)
+                HStack(spacing: 0) {
+                    UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12, style: .continuous)
+                        .fill(.black)
+                        .frame(width: 190, height: 34)
+                        .overlay {
+                            HStack(spacing: 8) {
+                                Text("歌词会显示在这里")
+                                    .font(IslandTheme.Typography.rowStrong)
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chart.bar.doc.horizontal")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.8))
+                            }
+                            .padding(.horizontal, 14)
+                        }
+                    NotchShape(topCornerRadius: 0, bottomCornerRadius: 9)
+                        .fill(.black)
+                        .frame(width: notch.width, height: notch.height)
+                        .overlay(alignment: .top) {
+                            HStack(spacing: 6) {
+                                IslandTile("music.note", tint: .indigo, size: 18, radius: 5)
+                                Capsule().fill(.white.opacity(0.35)).frame(width: 46, height: 6)
+                            }
+                            .padding(.top, 8)
+                        }
+                }
+                .frame(height: notch.height, alignment: .top)
+                .position(x: center.x - notch.width / 2, y: center.y + notch.height / 2)
+                // 右侧的频谱块
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.black)
+                    .frame(width: 92, height: notch.height - 4)
+                    .overlay {
+                        HStack(spacing: 3) {
+                            ForEach(0..<9, id: \.self) { index in
+                                Capsule().fill(.white.opacity(0.55)).frame(width: 2.5, height: CGFloat(7 + (index * 5) % 13))
+                            }
+                        }
+                    }
+                    .position(x: center.x + notch.width / 2 + 30 + 46, y: center.y + (notch.height - 4) / 2)
+            }
+        }
+        .frame(height: 96)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, -IslandTheme.Metric.cardBleed)
+        .overlay(alignment: .bottomLeading) {
+            Text("收起态预览")
+                .font(IslandTheme.Typography.subtitle)
+                .foregroundStyle(.white.opacity(0.85))
+                .shadow(color: .black.opacity(0.5), radius: 3)
+                .padding(10)
+        }
+    }
+}
+
+/// 第一张卡片，对着 NookX 横幅下面那张（显示歌词 / 歌词位置）。NookX 这张卡片没有段标题，这里标题给空串：
+/// 不画标题行和段级的「重置」，横幅下面直接是卡片；三个键照旧往上报，页头的「重置」管得到。
+/// 哪一行灰了，副标题换成先去哪儿开（「显示歌词」靠的两样分别在通用设置页和「更多音乐设置」子页里）
+private struct IslandFlowSoundLyricsCard: View {
+    @Default(.enableLyrics) private var enableLyrics
+    @Default(.islandWingLyrics) private var wingLyrics
+    @Default(.islandWingLyricSide) private var lyricSideRaw
+    @Default(.showStandardMediaControls) private var showStandardMediaControls
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+
+    var body: some View {
+        IslandSection("", reset: IslandReset([.init(.enableLyrics), .init(.islandWingLyrics), .init(.islandWingLyricSide)])) {
+            IslandIconRow(
+                tile: IslandTile("music.note.list", tint: .indigo, size: 26, radius: 7),
+                title: "显示歌词",
+                subtitle: lyricsSubtitle,
+                enabled: !enableMinimalisticUI && showStandardMediaControls
+            ) {
+                IslandToggle(isOn: $enableLyrics, label: "显示歌词")
+            }
+            IslandIconRow(
+                tile: IslandTile("music.quarternote.3", tint: .sky, size: 26, radius: 7),
+                title: "收起时翅膀显示当前一句",
+                subtitle: enableLyrics
+                    ? "收起时，当前这一句显示在刘海旁的翅膀上"
+                    : "要先打开上面的「显示歌词」",
+                enabled: enableLyrics
+            ) {
+                IslandToggle(isOn: $wingLyrics, label: "收起时翅膀显示当前一句")
+            }
+            IslandIconRow(
+                tile: IslandTile("rectangle.split.2x1", tint: .purple, size: 26, radius: 7),
+                title: "歌词位置",
+                subtitle: wingLyrics && enableLyrics
+                    ? "歌词翅膀长在刘海的哪一侧；「自动」是右侧优先，那里放了图标就让到空着的左侧"
+                    : "要先打开上面的「收起时翅膀显示当前一句」",
+                enabled: wingLyrics && enableLyrics
+            ) {
+                IslandMenuPicker(
+                    title: "歌词位置",
+                    selection: $lyricSideRaw,
+                    options: IslandWingLyricSide.allCases.map(\.rawValue),
+                    label: { IslandWingLyricSide(rawValue: $0)?.title ?? $0 },
+                    width: 96,
+                    enabled: wingLyrics && enableLyrics
+                )
+            }
+        }
+    }
+
+    /// 「显示歌词」的副标题：能用时说它管什么，用不了时说先去哪儿（两个原因照上游的置灰条件）
+    private var lyricsSubtitle: String {
+        if enableMinimalisticUI {
+            return "现在用不了：开着极简界面。先去「通用设置 › 灵动岛」关掉极简界面"
+        }
+        if !showStandardMediaControls {
+            return "现在用不了：灵动岛里的媒体控制关着。先去「更多音乐设置 › 播放器」打开「在灵动岛中显示媒体控制」"
+        }
+        return "展开后的播放器里显示逐字歌词；也是翅膀歌词的总开关"
+    }
+}
+
+/// 「右侧音频样式」：NookX 这里是十种样式选一；iMac 现在只有一种跟着真实声音跳的频谱，
+/// 所以放的是「实时频谱」开关和柱数。频谱画在收起态播放器的右侧（上游 `musicRightWing`）
+private struct IslandFlowSoundAudioStyleSection: View {
+    @Default(.enableRealTimeWaveform) private var realTimeWaveform
+    @Default(.visualizerBarCount) private var visualizerBarCount
+
+    private static let barCounts = [4, 5, 6]
+
+    var body: some View {
+        IslandSection("右侧音频样式", icon: "waveform", reset: IslandReset([
+            .init(.enableRealTimeWaveform), .init(.visualizerBarCount),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("waveform", tint: .coral, size: 26, radius: 7),
+                title: "实时频谱",
+                subtitle: "收起时显示在灵动岛右侧，跟着正在放的声音跳动"
+            ) {
+                IslandToggle(isOn: $realTimeWaveform, label: "实时频谱")
+            }
+            IslandStackedRow(title: "可视化柱数", info: "灵动岛里跟着音乐跳的小柱子有几根") {
+                IslandSegmented(selection: $visualizerBarCount, options: Self.barCounts) { count in
+                    HStack(spacing: 5) {
+                        IslandFlowSoundBarMark(count: count)
+                        Text("\(count) 根")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 「速览」：从收起态的刘海下面掉出歌名。NookX 主页没有它，排在 NookX 有的三段后面
+private struct IslandFlowSoundSneakPeekSection: View {
+    @Default(.enableSneakPeek) private var sneakPeek
+    @Default(.showSneakPeekOnTrackChange) private var sneakPeekOnTrackChange
+
+    var body: some View {
+        IslandSection("速览", icon: "music.note.text", reset: IslandReset([
+            .init(.enableSneakPeek), .init(.showSneakPeekOnTrackChange),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("music.note.text", tint: .lavender, size: 26, radius: 7),
+                title: "显示速览",
+                subtitle: "刘海下面掉出正在播放的歌名和歌手（也能用快捷键唤出来）"
+            ) {
+                IslandToggle(isOn: $sneakPeek, label: "显示速览")
+            }
+            IslandIconRow(
+                tile: IslandTile("forward.end.fill", tint: .lavender, size: 26, radius: 7),
+                title: "切歌时显示速览",
+                subtitle: sneakPeek ? "每换一首歌掉出一次" : "要先打开上面的「显示速览」",
+                enabled: sneakPeek
+            ) {
+                IslandToggle(isOn: $sneakPeekOnTrackChange, label: "切歌时显示速览")
+            }
+        }
+    }
+}
+
+/// 主页末尾的去处：上游「媒体」页里 NookX 主页没有的那些段
+private struct IslandFlowSoundMoreSection: View {
+    @ObservedObject private var router = IslandSettingsRouter.shared
+
+    var body: some View {
+        IslandLabeledSection("slider.horizontal.3", "更多") {
+            IslandCard {
+                IslandNavRow(
+                    tile: IslandTile(IslandDetailPage.flowSoundMore.symbol, tint: .magenta, size: 26, radius: 7),
+                    title: IslandDetailPage.flowSoundMore.title,
+                    subtitle: "播放器显示、媒体按钮、歌词样式、封面动效、锁屏媒体"
+                ) {
+                    router.go(to: .detail(.flowSoundMore))
+                }
+            }
         }
     }
 }
 
 // MARK: - 音乐来源
 
-/// 音乐来源；选了 Spotify 时下面多一段 Canvas 会话
-private struct IslandFlowSoundSourceSection: View {
-    @ObservedObject private var musicManager = MusicManager.shared
+/// 主页的「音乐来源」：Apple Music、Spotify 各一行，末尾是「更多播放器」的入口（对着 NookX）。
+/// 卡片下面那句说明里写着现在用的是哪个来源——在子页里选了别的来源时，主页这两行都是「未开启」
+private struct IslandFlowSoundHomeSourceSection: View {
+    @ObservedObject private var router = IslandSettingsRouter.shared
     @Default(.mediaController) private var mediaController
 
-    private static let youtubeMusicURL = URL(string: "https://github.com/th-ch/youtube-music")!
-
-    /// 只列这台机器上选得到的来源（同上游：TIDAL / Cider 不露出；「正在播放」被系统弃用时也去掉）
-    private var availableControllers: [MediaControllerType] {
-        if musicManager.isNowPlayingDeprecated {
-            return MediaControllerType.allCases.filter { $0 != .nowPlaying && !$0.isHiddenInSettings }
-        } else {
-            return MediaControllerType.allCases.filter { !$0.isHiddenInSettings }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            IslandSection("音乐来源", icon: "music.note.list", reset: IslandReset([.init(.mediaController)])) {
+                IslandFlowSoundSourceRow(source: .appleMusic, selection: $mediaController)
+                IslandFlowSoundSourceRow(source: .spotify, selection: $mediaController)
+                IslandNavRow(
+                    // 和子页页头是同一枚图标
+                    tile: IslandTile(IslandDetailPage.flowSoundPlayers.symbol, tint: .magenta, size: 26, radius: 7),
+                    title: IslandDetailPage.flowSoundPlayers.title,
+                    subtitle: Self.moreTitles
+                ) {
+                    router.go(to: .detail(.flowSoundPlayers))
+                }
+            }
+            IslandFlowSoundCaption(text: IslandFlowSoundSourceNote.homeText(for: mediaController))
+        }
+        // 换了来源要让 MusicManager 重新按偏好挑控制器（同上游的 onChange）；段落「重置」写回键时也会走到这里
+        .onChange(of: mediaController) { _, _ in
+            NotificationCenter.default.post(
+                name: Notification.Name.mediaControllerChanged,
+                object: nil
+            )
         }
     }
 
+    /// 「更多播放器」里那几个的名字（子页各行的标题，同一份叫法）
+    private static let moreTitles: String = IslandFlowSoundSourceNote.morePlayers
+        .map(\.localizedName)
+        .joined(separator: "、")
+}
+
+/// 来源卡片下面那句说明。后半句是 NookX 的（「开启后才读取对应应用的状态」）加上 iMac 的实情（同一时间只接一个来源）；
+/// 主页只有 Apple Music / Spotify 两行，选的是别的来源时前面先点名现在用的是哪个、去哪儿换
+private enum IslandFlowSoundSourceNote {
+    /// 「更多播放器」子页里列的几个；「正在播放」只在它还能用的时候列
+    static let morePlayers: [MediaControllerType] = [.youtubeMusic, .amazonMusic, .netEaseCloudMusic, .qqMusic]
+
+    static let headline = "开启后才读取对应应用的状态。同一时间只从一个来源读歌曲、发播放指令"
+
+    /// 主页那张卡下面的
+    static func homeText(for selection: MediaControllerType) -> String {
+        switch selection {
+        case .appleMusic:
+            return headline
+        case .spotify:
+            // Spotify 的 Canvas 会话跟着「更多播放器」子页
+            return "Spotify 的 Canvas 会话在「\(IslandDetailPage.flowSoundPlayers.title)」里。" + headline
+        default:
+            return currentSourceText(selection) + headline
+        }
+    }
+
+    /// 「更多播放器」子页那张卡下面的：每一行都在眼前，只有偏好里存着一个这版不露出的来源时才要多说一句
+    static func text(for selection: MediaControllerType) -> String {
+        selection.isHiddenInSettings ? currentSourceText(selection) + headline : headline
+    }
+
+    /// 选的不是主页上那两行：说清楚现在用的是哪个、在哪儿换
+    private static func currentSourceText(_ selection: MediaControllerType) -> String {
+        let name = selection.localizedName
+        let players = IslandDetailPage.flowSoundPlayers.title
+        if selection.isHiddenInSettings {
+            // TIDAL / Cider：旧版本里选的，这一版不再单独列出
+            return "现在用的是 \(name)（旧版本里选的，这一版不再单独列出），在上面换一个来源就换掉它。"
+        }
+        if selection == .nowPlaying, MusicManager.shared.isNowPlayingDeprecated {
+            // 键里是「正在播放」，但这台 Mac 上系统已经弃用了它：上游会改用 Apple Music 的控制器
+            return "现在用的是「\(name)」：系统在这台 Mac 上已经弃用了它，实际由 Music app 兜底；想换就在上面选一个。"
+        }
+        return "现在用的是「\(name)」，在「\(players)」里切换。"
+    }
+}
+
+/// 拨关一个来源后的去处。原则只有一个：只往键里写此刻设置里列得出来的值。系统的「正在播放」列得出来
+/// （上游的探针没说它被弃用）就回它；列不出来就回偏好键的默认值。不然键里存着一个设置上看不见的值，
+/// 上游再悄悄换成 Apple Music 的控制器，设置页却显示「都没开」
+private enum IslandFlowSoundSourceFallback {
+    /// 关掉 `source` 之后的去处。等于 `source` 自己，表示这一个此刻关不掉（它是唯一的兜底来源）
+    static func afterTurningOff(_ source: MediaControllerType) -> MediaControllerType {
+        if source == .nowPlaying || MusicManager.shared.isNowPlayingDeprecated {
+            return Defaults.Keys.mediaController.defaultValue
+        }
+        return .nowPlaying
+    }
+}
+
+/// 音乐来源的一行（主页的 Apple Music / Spotify 和「更多播放器」子页共用）：磁贴 + 名字 + 状态，右边是开关。
+/// iMac 同一时间只从一个来源读歌曲、发播放指令，所以一个来源「开着」= 现在选的就是它：拨开一个，别的自己关上；
+/// 拨关现在用的这一个，回到 `IslandFlowSoundSourceFallback` 给的出处，回不去的（唯一的兜底来源）关不掉。
+/// 写键没有连带动作，发通知在外的 `.onChange(of:)` 上
+private struct IslandFlowSoundSourceRow: View {
+    let source: MediaControllerType
+    @Binding var selection: MediaControllerType
+    /// YouTube Music 那一行：系统的「正在播放」被弃用时要它单独控制，多一个去项目主页的按钮（同上游）
+    var showsProjectLink = false
+    /// 关不掉的那一下被拨了之后：换个身份，让开关按绑定里的值画回去
+    @State private var bounced = false
+
+    private static let youtubeMusicURL = URL(string: "https://github.com/th-ch/youtube-music")!
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            IslandSection("音乐来源", icon: "music.note.list", reset: IslandReset([.init(.mediaController)])) {
-                IslandPopupRow(
-                    title: "音乐来源",
-                    info: "灵动岛从哪个 app 读歌曲、发播放指令",
-                    selection: $mediaController,
-                    options: availableControllers,
-                    titles: \.localizedName
-                )
-                if musicManager.isNowPlayingDeprecated {
-                    IslandInlineRow(title: "YouTube Music 要先装第三方 app") {
-                        IslandPillButton(title: "打开项目主页", systemImage: "arrow.up.forward.app", style: .gray) {
-                            NSWorkspace.shared.open(Self.youtubeMusicURL)
-                        }
-                    }
-                } else {
-                    IslandFlowSoundNote([
-                        "「正在播放」对所有音乐 app 都管用",
-                        "选 Amazon Music 时走的也是系统的「正在播放」；它不支持远程拖动的话，进度条可能拖不动",
-                    ])
+        // 这一个是不是此刻唯一的兜底来源（关了没处可去）
+        let locked = IslandFlowSoundSourceFallback.afterTurningOff(source) == source
+        IslandIconRow(
+            tile: source.islandTile,
+            title: source.localizedName,
+            subtitle: subtitle,
+            info: locked
+                ? "系统的「正在播放」在这台 Mac 上用不了，它是兜底的来源，关不掉；想换就打开另一个来源"
+                : nil
+        ) {
+            if showsProjectLink {
+                IslandPillButton(title: "打开项目主页", systemImage: "arrow.up.forward.app", style: .gray) {
+                    NSWorkspace.shared.open(Self.youtubeMusicURL)
                 }
             }
-            // 换了来源要让 MusicManager 重新按偏好挑控制器（同上游的 onChange）；段落「重置」写回键时也会走到这里
-            .onChange(of: mediaController) { _, _ in
-                NotificationCenter.default.post(
-                    name: Notification.Name.mediaControllerChanged,
-                    object: nil
-                )
-            }
+            IslandToggle(isOn: isOn, label: source.localizedName)
+                .disabled(locked)
+                .id(bounced)
+                // 没锁的时候给一段空文字：空的提示不弹出来
+                .help(locked ? Text(verbatim: "至少要留一个来源；想换就打开另一个") : Text(verbatim: ""))
+        }
+    }
 
+    /// 「● 已开启 / 未开启 · 这一个来源的一句话说明」
+    private var subtitle: String {
+        (selection == source ? "● 已开启" : "● 未开启") + " · " + source.islandDetail
+    }
+
+    private var isOn: Binding<Bool> {
+        Binding(
+            get: { selection == source },
+            set: { on in
+                if on {
+                    selection = source
+                    return
+                }
+                guard selection == source else { return }
+                // 现读探针的结果：body 是上一次画的，点击这一下才是现在
+                let fallback = IslandFlowSoundSourceFallback.afterTurningOff(source)
+                if fallback == source {
+                    bounced.toggle()
+                } else {
+                    selection = fallback
+                }
+            }
+        )
+    }
+}
+
+private extension MediaControllerType {
+    /// 设置里的磁贴：对着 NookX（Apple Music 红的音符、Spotify 绿的），其余从调色板里各挑一枚不撞色的
+    var islandTile: IslandTile {
+        let symbol: String
+        let tint: IslandTile.Tint
+        switch self {
+        case .appleMusic: (symbol, tint) = ("music.note", .tomato)
+        case .spotify: (symbol, tint) = ("music.note.list", .green)
+        case .youtubeMusic: (symbol, tint) = ("play.rectangle", .coral)
+        case .amazonMusic: (symbol, tint) = ("waveform", .indigo)
+        case .netEaseCloudMusic: (symbol, tint) = ("music.quarternote.3", .purple)
+        case .qqMusic: (symbol, tint) = ("music.note.tv", .amber)
+        case .nowPlaying: (symbol, tint) = ("dot.radiowaves.left.and.right", .blue)
+        case .tidal, .cider: (symbol, tint) = ("music.note", .gray)
+        }
+        return IslandTile(symbol, tint: tint, size: 26, radius: 7)
+    }
+
+    /// 一句话说明：上游 onboarding 里每个来源的 description，换成中文
+    var islandDetail: String {
+        switch self {
+        case .nowPlaying: "对大多数媒体 app 都管用，浏览器里放的也认"
+        case .appleMusic: "直接连 Music app"
+        case .spotify: "直接连 Spotify app"
+        case .youtubeMusic: "要装第三方客户端，并打开它的 API 插件"
+        case .amazonMusic: "走系统的「正在播放」；它不支持远程拖动的话，进度条可能拖不动"
+        case .netEaseCloudMusic: "网易云音乐在播时走系统的「正在播放」"
+        case .qqMusic: "QQ 音乐在播时走系统的「正在播放」"
+        case .tidal, .cider: "走系统的「正在播放」"
+        }
+    }
+}
+
+// MARK: - 更多播放器（子页）
+
+/// 「更多播放器」子页：从流光声域页「音乐来源」段末尾点进来。主页上那两个之外的来源，选了 Spotify 时
+/// 下面跟它的 Canvas 会话
+struct IslandFlowSoundPlayersPage: View {
+    @Default(.mediaController) private var mediaController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 25) {
+            IslandFlowSoundPlayersSourceSection()
             if mediaController == .spotify {
                 IslandFlowSoundSpotifySection()
             }
+        }
+    }
+}
+
+/// 子页的来源段。页头已经写着「更多播放器」，段标题给空串、不再重复一遍（键照旧往上报，页头的「重置」管得到）。
+/// 只列这台机器上选得到的来源（同上游：TIDAL / Cider 不露出；「正在播放」被系统弃用时也去掉）
+private struct IslandFlowSoundPlayersSourceSection: View {
+    @ObservedObject private var musicManager = MusicManager.shared
+    @Default(.mediaController) private var mediaController
+
+    private var sources: [MediaControllerType] {
+        var list = IslandFlowSoundSourceNote.morePlayers
+        if !musicManager.isNowPlayingDeprecated {
+            list.append(.nowPlaying)
+        }
+        return list
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            IslandSection("", reset: IslandReset([.init(.mediaController)])) {
+                ForEach(sources, id: \.self) { source in
+                    IslandFlowSoundSourceRow(
+                        source: source,
+                        selection: $mediaController,
+                        showsProjectLink: source == .youtubeMusic && musicManager.isNowPlayingDeprecated
+                    )
+                }
+            }
+            IslandFlowSoundCaption(text: IslandFlowSoundSourceNote.text(for: mediaController))
+        }
+        // 和主页那一段一样：换了来源要让 MusicManager 重新挑控制器
+        .onChange(of: mediaController) { _, _ in
+            NotificationCenter.default.post(
+                name: Notification.Name.mediaControllerChanged,
+                object: nil
+            )
         }
     }
 }
@@ -231,6 +624,25 @@ private struct IslandFlowSoundSpotifySection: View {
         case "Paste the Spotify sp_dc cookie first.": return "请先粘贴 Spotify 的 sp_dc cookie"
         case "Spotify rejected the sp_dc cookie.": return "Spotify 不认这个 sp_dc cookie"
         default: return text
+        }
+    }
+}
+
+// MARK: - 更多音乐设置（子页）
+
+/// 「更多音乐设置」子页：从流光声域页末尾的「更多」点进来。上游「媒体」设置页（`Media`）里 NookX 主页没有的各段，
+/// 顺序照上游；歌词卡片、右侧音频样式、音乐来源、速览在主页（`IslandFlowSoundPage`）和「更多播放器」里，这里不重复
+struct IslandFlowSoundMorePage: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 25) {
+            IslandFlowSoundPlayerSection()
+            IslandFlowSoundControlsSection()
+            IslandFlowSoundLockScreenMediaSection()
+            IslandFlowSoundPlaybackSection()
+            IslandFlowSoundLyricsSection()
+            IslandFlowSoundArtworkSection()
+            IslandFlowSoundVisualizerSection()
+            IslandFlowSoundLockScreenSection()
         }
     }
 }
@@ -406,7 +818,7 @@ private struct IslandFlowSoundPlaybackSection: View {
             )
             IslandToggleRow(
                 title: "显示浮动媒体控制",
-                info: "放着歌的时候，在刘海旁边显示播放 / 暂停和跳过按钮",
+                info: floatingControlsHint,
                 isOn: $musicControlWindowEnabled,
                 enabled: coordinator.musicLiveActivityEnabled && !standardControlsSuppressed
             )
@@ -430,6 +842,17 @@ private struct IslandFlowSoundPlaybackSection: View {
                 isOn: $showSongMetadataInClosedNotch
             )
         }
+    }
+
+    /// 「显示浮动媒体控制」的说明：能用时说它是什么，灰了说先去哪儿开（上面一行的实时活动，「播放器」里的媒体控制）
+    private var floatingControlsHint: String {
+        if standardControlsSuppressed {
+            return "要先去「播放器」打开「在灵动岛中显示媒体控制」"
+        }
+        if !coordinator.musicLiveActivityEnabled {
+            return "要先打开上面的「启用音乐实时活动」"
+        }
+        return "放着歌的时候，在刘海旁边显示播放 / 暂停和跳过按钮"
     }
 }
 
@@ -591,13 +1014,17 @@ private struct IslandFlowSoundLyricsPanelSection: View {
         }
     }
 
-    /// 上游那几句说明：歌词和日历谁占哪儿，再是两种「现在用不了歌词」的原因（可能都不出）
+    /// 上游那几句说明：歌词和日历谁占哪儿，再是三种「现在用不了歌词」的原因（可能都不出）。
+    /// 第一种指到流光声域主页：「显示歌词」在那边的第一张卡片上，这一页里的样式和面板都靠它
     private var notes: [String] {
         var lines = [
             showCalendar
                 ? "日历开着，歌词只能挤在歌手名下面占一行；关掉日历，它就能在播放器旁边占一整块"
                 : "歌词在播放器旁边有自己的一块面板；打开日历后它会挪到歌手名下面",
         ]
+        if !enableLyrics {
+            lines.append("「显示歌词」关着，先回流光声域页打开它")
+        }
         if enableMinimalisticUI {
             lines.append("开着极简界面时用不了歌词，先去「通用设置 › 灵动岛」把它关掉")
         }
@@ -656,25 +1083,16 @@ private struct IslandFlowSoundArtworkSection: View {
 
 // MARK: - 音乐可视化
 
-/// 可视化的柱数、封面取色的办法、波形进度条（「实时波形」的开关在页面上方的「收起态」段里）
+/// 封面取色的办法、波形进度条（「实时频谱」开关和「可视化柱数」在主页的「右侧音频样式」里，
+/// 「实时波形」的进度条要开着实时频谱才有）
 private struct IslandFlowSoundVisualizerSection: View {
-    @Default(.visualizerBarCount) private var visualizerBarCount
     @Default(.colorExtractionMode) private var colorExtractionMode
     @Default(.enableWaveformScrubber) private var enableWaveformScrubber
 
-    private static let barCounts = [4, 5, 6]
-
     var body: some View {
         IslandSection("音乐可视化", icon: "chart.bar.fill", reset: IslandReset([
-            .init(.visualizerBarCount), .init(.colorExtractionMode), .init(.enableWaveformScrubber),
+            .init(.colorExtractionMode), .init(.enableWaveformScrubber),
         ])) {
-            IslandSegmentRow(
-                title: "可视化柱数",
-                info: "灵动岛里跟着音乐跳的小柱子有几根",
-                selection: $visualizerBarCount,
-                options: Self.barCounts,
-                titles: { "\($0) 根" }
-            )
             IslandSegmentRow(
                 title: "封面取色模式",
                 info: "从封面里挑颜色的办法，影响进度条、光效这些跟着封面走的地方",
@@ -741,7 +1159,9 @@ private struct IslandFlowSoundLockScreenPanelSection: View {
         ])) {
             IslandToggleRow(
                 title: "显示锁屏媒体面板",
-                info: "锁屏时在屏幕上放一块正在播放的面板",
+                info: showStandardMediaControls
+                    ? "锁屏时在屏幕上放一块正在播放的面板"
+                    : "要先去「播放器」打开「在灵动岛中显示媒体控制」",
                 isOn: $enableLockScreenMediaWidget,
                 enabled: showStandardMediaControls
             )
@@ -819,7 +1239,7 @@ private struct IslandFlowSoundLockScreenArtworkSection: View {
         ])) {
             IslandToggleRow(
                 title: "右键显示全屏封面",
-                info: "在锁屏面板的封面上按右键，把封面铺满全屏",
+                info: fullscreenArtworkHint,
                 isOn: $fullscreenArtwork,
                 enabled: panelOn
             )
@@ -839,6 +1259,17 @@ private struct IslandFlowSoundLockScreenArtworkSection: View {
                 "在锁屏上右键点击专辑封面，可以把它设成壁纸；再右键一次或者点一下背景就换回原来的壁纸",
             ])
         }
+    }
+
+    /// 「右键显示全屏封面」的说明：能用时说它是什么，灰了说先去哪儿开（上一段的锁屏媒体面板，再往上是「播放器」）
+    private var fullscreenArtworkHint: String {
+        if !showStandardMediaControls {
+            return "要先去「播放器」打开「在灵动岛中显示媒体控制」"
+        }
+        if !enableLockScreenMediaWidget {
+            return "要先打开上一段的「显示锁屏媒体面板」"
+        }
+        return "在锁屏面板的封面上按右键，把封面铺满全屏"
     }
 }
 
@@ -870,27 +1301,56 @@ private struct IslandFlowSoundNote: View {
     }
 }
 
+/// 段落卡片下面的一句小字说明（NookX 的段脚注画在卡片外面）。和上一张卡片隔 10，左缩进 6
+private struct IslandFlowSoundCaption: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(IslandTheme.Typography.subtitle)
+            .foregroundStyle(IslandTheme.Palette.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 6)
+    }
+}
+
+/// 「可视化柱数」每一格里的小样：几根高矮不一的柱子。颜色跟着分段控件走（选中的白、没选中的灰）
+private struct IslandFlowSoundBarMark: View {
+    let count: Int
+
+    private static let heights: [CGFloat] = [8, 14, 11, 16, 9, 13]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<count, id: \.self) { index in
+                Capsule()
+                    .fill(.foreground)
+                    .frame(width: 2.5, height: Self.heights[index % Self.heights.count])
+            }
+        }
+        .frame(height: 16)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - 搜索
 
-extension IslandFlowSoundSections {
-    /// 搜索用：每一行的标题（必须和行的 title 一字不差）和中文关键词
+extension IslandFlowSoundMorePage {
+    /// 「更多音乐设置」子页的搜索用：每一行的标题（必须和行的 title 一字不差）和中文关键词。
+    /// 流光声域主页上的行在 `IslandPageSearchEntries`，「更多播放器」子页的在 `IslandFlowSoundPlayersPage.searchEntries`。
+    /// 标了「条件行」的几条，它那一行要满足条件才画出来：搜到了照样跳到这一页，只是那一行不在，高亮不出来
     static let searchEntries: [(title: String, keywords: [String])] = [
-        // 音乐来源
-        ("音乐来源", ["音乐", "音源", "媒体来源", "正在播放", "apple music", "spotify", "youtube music", "amazon music", "网易云音乐", "qq 音乐"]),
-        ("YouTube Music 要先装第三方 app", ["音乐来源", "youtube music", "第三方"]),
-        ("登录 Spotify", ["spotify", "登录", "canvas", "cookie"]),
-        ("sp_dc cookie", ["spotify", "cookie", "sp_dc", "canvas", "验证"]),
         // 播放器
         ("在灵动岛中显示媒体控制", ["媒体控制", "播放器", "灵动岛", "媒体"]),
         ("自动隐藏闲置的播放器", ["播放器", "隐藏", "空闲", "闲置", "没在播放"]),
         // 媒体控制
         ("启用自定义控制", ["媒体控制", "自定义", "按钮", "随机", "循环", "自定义控制"]),
         ("显示「更改媒体输出」按钮", ["媒体输出", "隔空播放", "airplay", "输出设备", "按钮"]),
-        ("按钮布局", ["按钮", "布局", "槽位", "拖动", "随机", "循环", "自定义"]),
+        ("按钮布局", ["按钮", "布局", "槽位", "拖动", "随机", "循环", "自定义"]),  // 条件行：开着「启用自定义控制」才有
         // 锁屏媒体 / 浮动控制
         ("启用专辑封面视差效果", ["锁屏", "封面", "视差"]),
         ("始终显示音量控件", ["锁屏", "音量"]),
-        ("跳过按钮", ["跳过", "快进", "上一首", "下一首", "10 秒", "浮动"]),
+        ("跳过按钮", ["跳过", "快进", "上一首", "下一首", "10 秒", "浮动"]),  // 条件行：开着「显示浮动媒体控制」才有这一段
         // 播放实时活动
         ("启用音乐实时活动", ["实时活动", "音乐", "播放"]),
         ("显示浮动媒体控制", ["浮动", "悬浮", "媒体控制", "播放", "暂停", "跳过"]),
@@ -910,18 +1370,32 @@ extension IslandFlowSoundSections {
         ("显示动态 Canvas", ["canvas", "封面", "动态"]),
         ("视差效果强度", ["视差", "封面", "动效"]),
         // 音乐可视化
-        ("可视化柱数", ["可视化", "柱", "频谱", "跳动"]),
         ("封面取色模式", ["取色", "封面", "颜色", "经典", "鲜艳"]),
         ("可拖动实时波形", ["波形", "进度条", "拖动", "快进", "频谱"]),
         // 锁屏
         ("显示锁屏媒体面板", ["锁屏", "媒体面板", "面板"]),
         ("显示媒体应用图标", ["锁屏", "图标", "应用"]),
-        ("合并显示隔空播放和输出设备", ["锁屏", "隔空播放", "airplay", "输出设备"]),
+        ("合并显示隔空播放和输出设备", ["锁屏", "隔空播放", "airplay", "输出设备"]),  // 条件行：Apple Music 在播时才有
         ("显示面板边框", ["锁屏", "边框", "面板"]),
-        ("使用增强型液态玻璃边框", ["锁屏", "边框", "液态玻璃"]),
+        ("使用增强型液态玻璃边框", ["锁屏", "边框", "液态玻璃"]),  // 条件行：玻璃模式选了「自定义液态玻璃」才有
+        // 「启用媒体面板模糊」三种材质下都在，只是磨砂玻璃时才是开关，另外两种是写明状态的灰字
         ("启用媒体面板模糊", ["锁屏", "模糊", "磨砂玻璃", "面板"]),
         ("右键显示全屏封面", ["锁屏", "全屏", "封面", "右键", "壁纸"]),
         ("全屏动态画布上保留封面布局", ["锁屏", "全屏", "封面", "canvas", "布局"]),
         ("全屏封面时保留专辑封面", ["锁屏", "全屏", "封面", "专辑"]),
+    ]
+}
+
+extension IslandFlowSoundPlayersPage {
+    /// 「更多播放器」子页的搜索用。来源那几行的标题是上游的本地化名字，这里用同一个式子取，永远和行对得上。
+    /// 标了「条件行」的几条，它那一行此刻不一定在：搜到了照样跳到这一页，只是高亮不出来
+    static let searchEntries: [(title: String, keywords: [String])] = [
+        (MediaControllerType.youtubeMusic.localizedName, ["音乐来源", "音源", "媒体来源", "youtube music", "第三方", "客户端", "api"]),
+        (MediaControllerType.amazonMusic.localizedName, ["音乐来源", "音源", "媒体来源", "amazon music", "正在播放"]),
+        (MediaControllerType.netEaseCloudMusic.localizedName, ["音乐来源", "音源", "媒体来源", "网易云音乐", "netease"]),
+        (MediaControllerType.qqMusic.localizedName, ["音乐来源", "音源", "媒体来源", "qq 音乐", "qq"]),
+        (MediaControllerType.nowPlaying.localizedName, ["音乐来源", "音源", "媒体来源", "正在播放", "now playing"]),  // 条件行：系统没弃用「正在播放」时才列
+        ("登录 Spotify", ["spotify", "登录", "canvas", "cookie"]),  // 条件行：选了 Spotify 才有 Canvas 会话这一段
+        ("sp_dc cookie", ["spotify", "cookie", "sp_dc", "canvas", "验证"]),  // 同上
     ]
 }

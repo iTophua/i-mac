@@ -428,30 +428,11 @@ struct IslandSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 5) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(IslandTheme.Palette.sectionTitle)
-                        .frame(width: 18)
-                }
-                Text(title)
-                    .font(IslandTheme.Typography.sectionTitle)
-                    .foregroundStyle(IslandTheme.Palette.sectionTitle)
-                    .lineLimit(1)
-                if let accessory {
-                    // 占满剩下的一行：挂件里的 Spacer 和外面的「重置」才靠得住右边
-                    accessory()
-                        .frame(maxWidth: .infinity)
-                }
-                Spacer(minLength: 8)
-                if let reset {
-                    IslandResetButton(reset: reset)
-                        .padding(.trailing, 1)
-                }
+            // 标题给了空串：不画标题行（上面的挂件和段级的「重置」也跟着不画），上一张卡片下面直接是这一张；
+            // 段里的键照旧往上报，页头的「重置」管得到
+            if !title.isEmpty {
+                header
             }
-            .frame(height: IslandTheme.Metric.labelHeight)
-            .padding(.leading, icon == nil ? 10 : 0)
             if unwrapped {
                 content()
                     .frame(maxWidth: .infinity)
@@ -461,6 +442,34 @@ struct IslandSection<Content: View>: View {
             }
         }
         .preference(key: IslandSectionKeysKey.self, value: reset?.keys ?? [])
+    }
+
+    /// 标题行：小图标 + 标题 + 挂件 + 「重置」
+    private var header: some View {
+        HStack(spacing: 5) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(IslandTheme.Palette.sectionTitle)
+                    .frame(width: 18)
+            }
+            Text(title)
+                .font(IslandTheme.Typography.sectionTitle)
+                .foregroundStyle(IslandTheme.Palette.sectionTitle)
+                .lineLimit(1)
+            if let accessory {
+                // 占满剩下的一行：挂件里的 Spacer 和外面的「重置」才靠得住右边
+                accessory()
+                    .frame(maxWidth: .infinity)
+            }
+            Spacer(minLength: 8)
+            if let reset {
+                IslandResetButton(reset: reset)
+                    .padding(.trailing, 1)
+            }
+        }
+        .frame(height: IslandTheme.Metric.labelHeight)
+        .padding(.leading, icon == nil ? 10 : 0)
     }
 }
 

@@ -133,11 +133,16 @@ struct IslandDetailPage: Hashable {
     static let lockScreenDetails = IslandDetailPage(id: "lockScreen", title: "锁屏", symbol: "lock.display", tint: .indigo, owner: .enhancements)
     static let screenAssistantDetails = IslandDetailPage(id: "screenAssistant", title: "屏幕助手", symbol: "rectangle.on.rectangle", tint: .aqua, owner: .enhancements)
     static let extensionsDetails = IslandDetailPage(id: "extensions", title: "第三方扩展", symbol: "puzzlepiece.extension", tint: .steel, owner: .enhancements)
+    /// 流光声域页「音乐来源」段末尾的入口（对着 NookX 的「更多播放器」）：其余几个来源和 Spotify Canvas 会话。
+    /// 图标就是主页那张卡上入口磁贴的图标（同一个 `symbol`）
+    static let flowSoundPlayers = IslandDetailPage(id: "flowSoundPlayers", title: "更多播放器", symbol: "square.on.square", tint: .magenta, owner: .flowSound)
+    /// 流光声域页「更多」的入口：上游「媒体」页里 NookX 主页没有的那些段（播放器、媒体按钮、歌词样式、封面、锁屏媒体）
+    static let flowSoundMore = IslandDetailPage(id: "flowSoundMore", title: "更多音乐设置", symbol: "music.note.tv", tint: .magenta, owner: .flowSound)
 
     static let all = [
         hudDetails, deviceHUDDetails, behaviourDetails, appearanceDetails, batteryDetails, downloadsDetails,
         calendarDetails, liveActivityDetails, timerDetails, notesDetails, lockScreenDetails,
-        screenAssistantDetails, extensionsDetails,
+        screenAssistantDetails, extensionsDetails, flowSoundPlayers, flowSoundMore,
     ]
 
     /// 每个子页的内容（从上游表单一行一行搬来的那些段）
@@ -158,6 +163,8 @@ struct IslandDetailPage: Hashable {
         case lockScreenDetails.id: IslandLockScreenSections()
         case screenAssistantDetails.id: IslandScreenAssistantSections()
         case extensionsDetails.id: IslandExtensionsSections()
+        case flowSoundPlayers.id: IslandFlowSoundPlayersPage()
+        case flowSoundMore.id: IslandFlowSoundMorePage()
         default: EmptyView()
         }
     }
@@ -177,6 +184,8 @@ struct IslandDetailPage: Hashable {
         (lockScreenDetails, IslandLockScreenSections.searchEntries),
         (screenAssistantDetails, IslandScreenAssistantSections.searchEntries),
         (extensionsDetails, IslandExtensionsSections.searchEntries),
+        (flowSoundPlayers, IslandFlowSoundPlayersPage.searchEntries),
+        (flowSoundMore, IslandFlowSoundMorePage.searchEntries),
     ]
 }
 
@@ -432,9 +441,7 @@ enum IslandSearchIndex {
         + IslandRealtimeSections.searchEntries.map {
             IslandSearchEntry(owner: .realtime, title: $0.title, keywords: $0.keywords)
         }
-        + IslandFlowSoundSections.searchEntries.map {
-            IslandSearchEntry(owner: .flowSound, title: $0.title, keywords: $0.keywords)
-        }
+        // 流光声域：留在主页的行在 IslandPageSearchEntries 里，两个子页的各带自己所在的子页（见 searchSources）
         + IslandGeneralSections.searchEntries.map {
             IslandSearchEntry(owner: .general, title: $0.title, keywords: $0.keywords)
         }
