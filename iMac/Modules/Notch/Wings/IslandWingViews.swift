@@ -471,6 +471,8 @@ struct IslandWingFace: View {
     static func minimumPlaceholder(for content: IslandWingContent) -> String {
         switch content.kind {
         case .resident, .lyric: return content.reserveText ?? lyricPlaceholder
+        // 番茄钟左翼那几个字是定长的（专注中 / 休息中 / 已暂停），按它自己量
+        case .pomodoro: return content.reserveText ?? content.text
         case .notification: return notificationPlaceholder
         }
     }
@@ -485,6 +487,9 @@ struct IslandWingFace: View {
                 Self.idleLabel(content)
             }
         }
+        // 字的颜色写死：岛是纯黑的底，刘海窗口不强制深色外观，系统是浅色模式时默认的字色是黑的，
+        // 画出来黑字压黑底。图标有自己的 tint，不受影响
+        .foregroundStyle(Color.white.opacity(0.92))
     }
 
     /// 翅膀的骨架：图标 + 一行字 + 左右内边距。带了图（前台应用的图标）就画图，不然画 SF Symbol

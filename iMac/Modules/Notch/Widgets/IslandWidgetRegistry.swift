@@ -149,6 +149,11 @@ final class IslandWidgetRegistry: ObservableObject {
     /// 打开 / 关闭一个组件。带功能开关的写它自己的 Defaults 键
     func setEnabled(id: String, _ enabled: Bool) {
         guard let descriptor = descriptor(id: id) else { return }
+        // 番茄钟进行中把它从主页移走：这一轮跟着放弃。卡片没了就没有地方看它、停它，
+        // 翅膀却还挂着「专注中」——不如当场收场
+        if id == IslandWidgets.pomodoro.id, !enabled {
+            PomodoroManager.shared.abandon()
+        }
         if let featureKey = descriptor.featureKey {
             Defaults[featureKey] = enabled
         } else if enabled {

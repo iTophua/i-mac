@@ -13,6 +13,7 @@ enum IslandWidgets {
             weather,
             notes,
             timer,
+            pomodoro,
             mirror,
         ]
     }
@@ -146,6 +147,31 @@ enum IslandWidgets {
             AnyView(TimerWidgetView())
         },
         settingsRoute: .detail(.timerDetails)
+    )
+
+    /// 番茄钟：专注 → 短休息 →（每 N 轮）长休息的循环（对标 NookX 的番茄钟卡）。空闲时是一张圆环卡，
+    /// 点了播放后主页上别的卡片收起、换成居中的大圆环，收起后两侧翅膀接着显示状态。
+    /// 没有功能开关，由用户在「添加组件」里自己加；宽度放得下 62 的环和四角 18 的圆钮
+    @MainActor static let pomodoro = IslandWidgetDescriptor(
+        id: "pomodoro",
+        title: "番茄钟",
+        symbolName: "timer",
+        width: 148,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(IslandPomodoroCard())
+        },
+        makeExpandedView: { _ in
+            AnyView(IslandPomodoroBigRing())
+        },
+        expandedContentHeight: {
+            // 和放大后的播放器同一档高：上游主页的内容区（200 − 页眉 32 − 内边距 16）
+            openNotchSize.height - openNotchHeaderBaselineHeight - 16
+        },
+        settingsRoute: .page(.pomodoro)
     )
 
     /// 镜子：摄像头预览。宽度按正方形算：内容区多高，卡就多宽

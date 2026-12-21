@@ -3,13 +3,23 @@ import Combine
 import Defaults
 import SwiftUI
 
-/// 收起态的翅膀：刘海两侧长出来的那两块，放常驻图标、当前一句歌词，和呈现方式是「刘海两侧」的那条通知。
+/// 收起态的翅膀：刘海两侧长出来的那两块，放常驻图标、当前一句歌词、番茄钟进行中的两只，
+/// 和呈现方式是「刘海两侧」的那条通知。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 歌词 > 常驻图标。
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 番茄钟 > 歌词 > 常驻图标。
 /// 通知一次只放一条，默认长在左侧；它只管画，计时、重复提醒、收走都在通知中心
-///（见 `IslandNotificationCenter`）。歌词长在哪一侧看
-/// 「歌词位置」（自动 / 左侧 / 右侧）：自动是右侧优先，右侧选了图标而左侧空着时改长在左侧，
+///（见 `IslandNotificationCenter`）。
+///
+/// 番茄钟排在歌词前面、常驻图标后面都说不通，所以放在两者之间：
+/// - 它是用户主动开的一段专注，还剩多久是这段时间里最要紧的一个数，不能被常驻图标（电量、网速）挤掉；
+/// - 歌词是被动的装饰、一句一换，番茄钟进行时让它一让是应该的；通知是外面来的事，永远最优先。
+/// 它要占两侧（左「专注中」、右倒计时），所以两边原来长的东西（含前台应用联动、歌词）都先让开；
+/// 通知来了照旧顶掉一侧（默认左侧），另一侧的倒计时还在。会话一结束，让开的东西都回来。
+/// 「番茄钟 › 收起时在翅膀显示」关着就不长，也不给窗口留宽度
+///（见 `pomodoroContents`）
+///
+/// 歌词长在哪一侧看「歌词位置」（自动 / 左侧 / 右侧）：自动是右侧优先，右侧选了图标而左侧空着时改长在左侧，
 /// 两边都有东西时歌词顶掉右侧的
 @MainActor
 final class IslandWings: ObservableObject {
@@ -88,6 +98,18 @@ final class IslandWings: ObservableObject {
     var isEnabled: Bool {
         leadingIcon != nil || trailingIcon != nil || debugLyric != nil || (lyricsEnabled && Defaults[.enableLyrics])
             || (Defaults[.islandFrontAppLink] && !Defaults[.enableMinimalisticUI] && Defaults[.islandResidentIconsEnabled])
+        // 番茄钟的翅膀不算在这里：它的键默认开着，算上的话没加卡片、没开会话的用户收起态窗口也常年留宽。
+        // 有会话时由 `wantsWindowRoom` 自己加上
+    }
+
+    /// 设置里让不让番茄钟长翅膀（自测的临时覆盖不算）
+    private var pomodoroWingEnabled: Bool {
+        Defaults[.islandPomodoroWingEnabled]
+    }
+
+    /// 番茄钟的翅膀此刻能不能长：开关开着，而且不是极简界面（极简下什么都不长）
+    private var showsPomodoroWing: Bool {
+        pomodoroWingEnabled && !Defaults[.enableMinimalisticUI]
     }
 
     /// 前台应用联动开着时左侧翅膀显示的东西（拿不到前台应用就没有）
@@ -104,6 +126,9 @@ final class IslandWings: ObservableObject {
     /// 是发通知的一方自己指定要翅膀、窗口本来不宽的话，通知长出来才要地方，收走了再缩回去
     private var wantsWindowRoom: Bool {
         isEnabled || notification != nil || Defaults[.islandNotificationPresentation] == .wings
+            // 番茄钟进行中、而且「收起时在翅膀显示」开着：窗口本来不宽，翅膀长出来才要地方，会话结束再缩回去。
+            // 开关关着时会话不长翅膀，也就不该撑宽窗口
+            || (Defaults[.islandPomodoroWingEnabled] && PomodoroManager.shared.isActive)
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -122,6 +147,7 @@ final class IslandWings: ObservableObject {
         guard !isRunning else { return }
         isRunning = true
         let music = MusicManager.shared
+        let pomodoro = PomodoroManager.shared
         Publishers.MergeMany(
             Defaults.publisher(.islandResidentIconLeading, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandResidentIconTrailing, options: []).map { _ in () }.eraseToAnyPublisher(),
@@ -137,7 +163,16 @@ final class IslandWings: ObservableObject {
             music.$lyricsAvailability.map { _ in () }.eraseToAnyPublisher(),
             music.$isPlaying.map { _ in () }.eraseToAnyPublisher(),
             music.$isPlayerIdle.map { _ in () }.eraseToAnyPublisher(),
-            LockScreenWeatherManager.shared.$snapshot.map { _ in () }.eraseToAnyPublisher()
+            LockScreenWeatherManager.shared.$snapshot.map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandPomodoroWingEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            // 番茄钟：有会话 / 没会话、换段、暂停 / 继续要走一遍 refresh（窗口留不留宽度看它）；
+            // 每秒的倒计时只换两侧的内容。「收起时在翅膀显示」关着、或极简界面下不长翅膀，那两只没有内容可换，
+            // 倒计时就不过来了（不然会话进行中每秒白走一遍完整的 refresh）；开关一拨，上面两个键的订阅会补刷一次
+            pomodoro.$phase.map { _ in () }.eraseToAnyPublisher(),
+            pomodoro.$isPaused.map { _ in () }.eraseToAnyPublisher(),
+            pomodoro.$remaining
+                .filter { [weak self] _ in self?.showsPomodoroWing != false }
+                .map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.refresh() }
@@ -256,6 +291,14 @@ final class IslandWings: ObservableObject {
     private func refreshContents() {
         var left = leadingIcon.flatMap(residentContent)
         var right = trailingIcon.flatMap(residentContent)
+        // 番茄钟进行中：两侧都归它，常驻图标、前台应用联动、歌词都先让开（理由见类注释）
+        if let wings = pomodoroContents() {
+            left = wings.label
+            right = wings.countdown
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
         // 前台应用联动：左侧不看选的图标，换成前台应用；拿不到时退回选的那枚
         if let app = frontAppContent {
             left = app
@@ -281,14 +324,19 @@ final class IslandWings: ObservableObject {
         // 翅膀通知：通知 > 歌词 > 常驻图标。默认长在左侧（歌词默认在右侧）；左侧有东西而右侧空着时
         // 改到右侧，谁的位子都不用让。两侧都有东西时还是左侧——它顶掉左侧的，和歌词顶掉右侧的对称。
         // 放不放得下是 ContentView 落位的事；通知收走后这一侧原来的内容回来
-        if let notice = notificationContent() {
-            if left != nil, right == nil {
-                right = notice
-            } else {
-                left = notice
-            }
-        }
+        overlayNotification(&left, &right)
         publish(leading: left, trailing: right)
+    }
+
+    /// 把翅膀通知放到一侧（上面那段规矩）。番茄钟进行中时也走这里：默认顶掉左侧的「专注中」，
+    /// 右侧的倒计时留着
+    private func overlayNotification(_ left: inout IslandWingContent?, _ right: inout IslandWingContent?) {
+        guard let notice = notificationContent() else { return }
+        if left != nil, right == nil {
+            right = notice
+        } else {
+            left = notice
+        }
     }
 
     private func publish(leading newLeading: IslandWingContent?, trailing newTrailing: IslandWingContent?) {
@@ -315,6 +363,38 @@ final class IslandWings: ObservableObject {
         case .lyric, .notification: return true
         default: return false
         }
+    }
+
+    // MARK: 番茄钟
+
+    /// 番茄钟进行中的两只翅膀：左侧「专注中」（专注段是 NookX 那种橙、休息段是绿），右侧倒计时。
+    /// 暂停着、等着点播放的也算进行中（左翼写「已暂停」）。空闲、或设置里关了翅膀，是 nil
+    private func pomodoroContents() -> (label: IslandWingContent, countdown: IslandWingContent)? {
+        guard pomodoroWingEnabled else { return nil }
+        let pomodoro = PomodoroManager.shared
+        guard let phase = pomodoro.phase else { return nil }
+        let tint = IslandPomodoroStyle.tint(for: phase)
+        let label = IslandWingContent(
+            kind: .pomodoro(phase),
+            symbolName: phase.isBreak ? "cup.and.saucer" : "timer",
+            text: pomodoro.isPaused ? "已暂停" : phase.statusWord,
+            detail: pomodoro.isPaused
+                ? "已暂停 · 还剩 \(PomodoroManager.minutesText(pomodoro.remaining))"
+                : "\(phase.statusWord) · 第 \(pomodoro.roundInSet) 轮",
+            tint: tint,
+            // 「专注中」「休息中」「长休息」和「已暂停」宽度不一样：按最宽的「已暂停」垫着，暂停 / 继续时翅膀不跳
+            reserveText: "已暂停"
+        )
+        let countdown = IslandWingContent(
+            kind: .pomodoro(phase),
+            symbolName: "clock",
+            text: pomodoro.remainingText,
+            detail: "还剩 \(PomodoroManager.minutesText(pomodoro.remaining))",
+            tint: tint,
+            // 会变的数字：按最宽的样子垫着，翅膀不抖
+            reserveText: "88:88"
+        )
+        return (label, countdown)
     }
 
     // MARK: 翅膀通知

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// 主页「展开态组件」的行和左栏的搜索条目共用这一份，两边的字不会走样。
 /// 只管设置这一处：岛上的组件板和「添加组件」栏还读 `IslandWidgetDescriptor.title`，不去动它
 enum IslandWidgetEntry: CaseIterable, Identifiable {
-    case music, calendar, weather, notes, timer, mirror
+    case music, calendar, weather, notes, timer, pomodoro, mirror
 
     /// 组件的 id（就是 `IslandWidgetDescriptor.id`）
     var id: String {
@@ -19,6 +19,7 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .weather: "weather"
         case .notes: "notes"
         case .timer: "timer"
+        case .pomodoro: "pomodoro"
         case .mirror: "mirror"
         }
     }
@@ -30,7 +31,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .calendar: "日历天气"
         case .weather: "天气"
         case .notes: "临时笔记"
-        case .timer: "番茄钟"
+        case .timer: "计时器"
+        case .pomodoro: "番茄钟"
         case .mirror: "镜子"
         }
     }
@@ -43,7 +45,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .calendar: .blue
         case .weather: .sky
         case .notes: .bronze
-        case .timer: .tomato
+        case .timer: .amber
+        case .pomodoro: .tomato
         case .mirror: .teal
         }
     }
@@ -52,13 +55,13 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
     /// 那一行挂着同一个词。搜「小组件」「组件」靠它到这一段
     static let sectionTitle = "岛内"
 
-    /// 左栏搜索里的条目，都落在主页：先是这一段自己的那一条，再是六个组件
+    /// 左栏搜索里的条目，都落在主页：先是这一段自己的那一条，再是各组件
     static var searchEntries: [IslandSearchEntry] {
         [IslandSearchEntry(owner: .dashboard, title: sectionTitle, keywords: ["小组件", "组件", "展开态", "岛内"])]
             + allCases.map { IslandSearchEntry(owner: .dashboard, title: $0.title, keywords: $0.keywords) }
     }
 
-    /// 这一段里能被搜索定位的标题（六个组件 + 「岛内」）：搜索落到其中任何一个，主页都得先把预览切到展开态
+    /// 这一段里能被搜索定位的标题（各组件 + 「岛内」）：搜索落到其中任何一个，主页都得先把预览切到展开态
     static let searchableTitles: Set<String> = Set(searchEntries.map(\.title))
 
     /// 只放各自的专属词。「组件 / 小组件 / 展开态」这种泛词在这一段自己的条目上——
@@ -69,7 +72,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .calendar: ["日历", "日程"]
         case .weather: ["温度", "天气"]
         case .notes: ["便签", "笔记"]
-        case .timer: ["计时器", "倒计时", "专注"]
+        case .timer: ["计时器", "倒计时"]
+        case .pomodoro: ["专注", "休息", "focus", "循环"]
         case .mirror: ["摄像头", "镜像"]
         }
     }

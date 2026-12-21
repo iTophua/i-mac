@@ -20,7 +20,7 @@ import Defaults
 ///   notch.widgets + name=+<id>,-<id>                                   打开 / 关闭主页小组件（写偏好，测完要恢复）
 ///   notch.music + name=on|off|paused                                      假的「正在播放」曲目（核对播放器卡片排版）
 ///   notch.sound + name=<动作,动作…> / file=<文件>                           声音与设备页签的自测：devices:<n> 摆假设备、none 没有、real 看系统的、active:<n>、hover:<n>、vol:<0-100>、muted、unmuted、tap:<n>；setting:off|on 拨「在灵动岛显示」（写偏好，测完恢复）；不带动作只写一行报告（不碰系统的音量和输出设备）
-///   notch.board + name=edit|lock|expand|collapse                         编辑模式 / 小锁 / 日历卡片放大
+///   notch.board + name=edit|lock|expand|expand:<组件>|collapse|foldring    编辑模式 / 小锁 / 日历卡片放大 / 放大指定组件 / 番茄钟大圆环收成卡片
 ///   notch.board + name=hover:<组件>|hover 清空                            让哪张卡片当成「鼠标正停在它上面」（截悬停才出的放大钮）
 ///   notch.board + name=date:<yyyy-MM-dd>|date                            日历天气卡片把这一天当成「今天」（截四行 / 六行的月份）
 ///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
@@ -31,6 +31,8 @@ import Defaults
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
 ///     ↳ 翅膀呈现（E2）：name=wings[act][drop][<秒>][r] 发一条「刘海两侧」的样例（不出声；秒数默认 8，0 = 留到被点，r = 重复提醒）；name=wingtap 当作点了翅膀上那条；name=winghover 切换「鼠标停在翅膀通知上」。notch.wings name=dump 的输出里带 notification（id / title / presence / remaining / paused / queued）
+///   notch.pomodoro + name=start|pause|resume|skip|stop|mute|advance:<秒>|state|selftest|<文件>   番茄钟（干跑，不出声：name=start 起一轮前先把提示音关掉不写偏好，直接当作静音）；
+///     ↳ advance:<秒> 把这一段的结束时刻往前拨这么多秒（不用真等 25 分钟）；state 把会话状态写进日志；selftest 跑一遍状态机与统计（隔开的空偏好，不碰真实数据）；name=<文件> 把状态追加写进文件
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.care + name=report + file=<文件>                                   只读：关怀提醒此刻开着没有、计时器在不在跑、喝水开关的值，写进文件
 ///   notch.prefs + name=dump + file=<文件>                                    只读：灵动岛带点旧键 → 驼峰新键的迁移对照逐条报「旧键在不在 / 新键在不在 / 新键的值」
@@ -304,10 +306,13 @@ final class DebugCommandBridge {
             .islandDoNotDisturbIncludesTimers, .islandSettingsSidebarCollapsed, .islandSettingsPreviewExpanded,
             .islandShelfDropExpands, .islandShelfDropQuickActions, .islandKeepExpanded, .islandShowsLockButton,
             .islandWingLyrics, .islandResidentIconsEnabled, .islandClickToExpand, .islandFrontAppLink,
+            .islandPomodoroAutoStartNext, .islandPomodoroSoundEnabled, .islandPomodoroWingEnabled,
         ]
         let int: [Defaults.Keys.Key<Int>] = [
             .careWaterInterval, .careWaterStart, .careWaterEnd, .careSedentaryMinutes, .careSleepTime,
             .careOffWorkTime, .islandDoNotDisturbStart, .islandDoNotDisturbEnd,
+            .islandPomodoroFocusMinutes, .islandPomodoroShortBreakMinutes, .islandPomodoroLongBreakMinutes,
+            .islandPomodoroLongBreakInterval,
         ]
         let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume]
         let string: [Defaults.Keys.Key<String>] = [
@@ -319,6 +324,51 @@ final class DebugCommandBridge {
         if let value = decoded(Double.self), double.contains(where: { set($0, value) }) { return }
         if let value = decoded(String.self), string.contains(where: { set($0, value) }) { return }
         NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)
+    }
+
+    /// 自测番茄钟（干跑）：`start` 起一轮、`pause` / `resume` / `skip` / `stop` 各是卡片上那几颗钮，
+    /// `mute` 临时静音（进程内的覆盖，不写偏好；再发一次恢复），`advance:<秒>` 把时间往前拨，
+    /// `state` / `file` 报状态，`selftest` 跑状态机自测。测试里不该出声：`start` 自己先静音
+    private func debugPomodoro(_ rawName: String?) {
+        let manager = PomodoroManager.shared
+        let name = rawName ?? "state"
+        if name.hasPrefix("advance:") {
+            if let seconds = Double(name.dropFirst("advance:".count)) {
+                manager.debugAdvance(seconds: seconds)
+            }
+            return
+        }
+        if name.hasPrefix("/") {
+            let line = manager.debugState + "\n"
+            if let handle = FileHandle(forWritingAtPath: name) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(line.utf8))
+                try? handle.close()
+            } else {
+                try? Data(line.utf8).write(to: URL(fileURLWithPath: name))
+            }
+            return
+        }
+        switch name {
+        // 先静音再起一轮：不然自测真等到点会出声。静音是进程内的覆盖，不写偏好，`mute` 再切
+        case "start":
+            manager.debugForceMuted()
+            manager.startSession()
+        case "pause": manager.pause()
+        case "resume": manager.resume()
+        case "skip": manager.skip()
+        case "stop": manager.abandon()
+        case "mute": manager.debugToggleMuted()
+        case "selftest":
+            let suite = UserDefaults(suiteName: "iMac.debug.pomodoroSelfTest") ?? .standard
+            let failures = PomodoroStats.debugSelfTest(defaults: suite)
+            // NSLog 的动态内容在统一日志里是 <private>，结果另写一份文件给脚本读
+            let report = (failures.isEmpty ? "番茄钟状态机自测全过" : "番茄钟状态机自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_pomodoro_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        default:
+            NSLog("[iMac][debugcmd] 番茄钟：%@", manager.debugState)
+        }
     }
 
     /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
@@ -574,6 +624,8 @@ final class DebugCommandBridge {
             case "lock": IslandBoardState.shared.keepExpanded.toggle()
             case "expand": IslandBoardState.shared.expandedID = IslandWidgets.calendar.id
             case "collapse": IslandBoardState.shared.expandedID = nil
+            // name=foldring：番茄钟的大圆环收成卡片 / 再展开（等同点它下沿那颗圆钮）
+            case "foldring": IslandBoardState.shared.collapsesPomodoro.toggle()
             case "menu":
                 IslandBoardState.shared.debugHeaderMenuPage = nil
                 IslandBoardState.shared.debugHeaderMenuOpen.toggle()
@@ -660,6 +712,8 @@ final class DebugCommandBridge {
             // name=capsule|card|actions|repeat|timer|clear：往统一通知中心发一条样例（或清空），
             // 用来核对通知面板的位置、样式、计时与免打扰
             postSampleNotification(object["name"] ?? "capsule")
+        case "notch.pomodoro":
+            debugPomodoro(object["name"] ?? "state")
         case "notch.care":
             // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒；
             // name=report + file=<文件>：只读，报计时器在不在跑（写进文件，不发通知）

@@ -236,6 +236,8 @@ struct IslandWingContent: Equatable {
         /// 翅膀通知。带的是通知的 id：同一时刻最多一条（见 `IslandWings.notification`），
         /// 翅膀视图回报「画没画出来」时按它认，别的通知的旧回报不算数
         case notification(id: String)
+        /// 番茄钟进行中的那两只（左「专注中」、右倒计时）。带的是此刻在哪一段：换段时翅膀带着动画换字
+        case pomodoro(PomodoroPhase)
     }
 
     let kind: Kind
@@ -258,6 +260,12 @@ extension IslandWingContent {
         if case .notification = kind { return true }
         return false
     }
+
+    /// 这一块是不是番茄钟的那只翅膀
+    var isPomodoro: Bool {
+        if case .pomodoro = kind { return true }
+        return false
+    }
 }
 
 extension Optional where Wrapped == IslandWingContent {
@@ -270,6 +278,8 @@ extension Optional where Wrapped == IslandWingContent {
         case (.lyric, .lyric): return true
         // 前一条通知收走、排着的下一条顶上：位子没换，翅膀不收回去重长
         case (.notification, .notification): return true
+        // 番茄钟：同一段里倒计时每秒在变，翅膀不抖；换了段（专注 → 休息）带着动画换
+        case (.pomodoro(let a), .pomodoro(let b)): return a == b
         default: return false
         }
     }

@@ -41,7 +41,7 @@ struct IslandPageContent: View {
         case .shortcuts:
             IslandUnavailablePage(
                 symbol: "bolt.fill", tint: .indigo, title: "快捷指令还在制作中",
-                message: "把「快捷指令」app 里的动作挂到岛上。它依赖待办、番茄钟那几块一起做，现在还没有。"
+                message: "把「快捷指令」app 里的动作挂到岛上。它依赖待办那一块一起做，现在还没有。"
             )
         case .realtime: IslandRealtimePage()
         case .enhancements: IslandEnhancementsPage()
@@ -139,7 +139,7 @@ struct IslandUnavailablePage: View {
     }
 }
 
-// MARK: - 主题 / 应用启动台 / 番茄钟
+// MARK: - 主题 / 应用启动台
 
 /// 主题页：岛体的主题（四季 / 节日 / 随时令）还在制作中，先把「外形与尺寸」（上游外观页一行行搬来的）放在这里；
 /// 页头一段说明讲清楚哪些有了、哪些没有
@@ -182,21 +182,7 @@ struct IslandLauncherPage: View {
     }
 }
 
-struct IslandPomodoroPage: View {
-    @ObservedObject private var router = IslandSettingsRouter.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            IslandUnavailablePage(
-                symbol: "timer", tint: .tomato, title: "番茄钟还在制作中",
-                message: "专注、短休、长休的循环，加任务和大计时，是接下来要做的。岛上现在已经有倒计时、秒表和闹钟。",
-                buttonTitle: "查看计时器与闹钟"
-            ) {
-                router.go(to: .detail(.timerDetails))
-            }
-        }
-    }
-}
+// 番茄钟页（IslandPomodoroPage）在 IslandPomodoroSections.swift 里
 
 // MARK: - 文件暂存
 
@@ -1150,6 +1136,17 @@ enum IslandPageSearchEntries {
         .init(owner: .flowSound, title: "显示速览", keywords: ["速览", "歌名", "sneak peek"]),
         .init(owner: .flowSound, title: "切歌时显示速览", keywords: ["切歌", "速览", "sneak peek"]),
         .init(owner: .flowSound, title: IslandDetailPage.flowSoundMore.title, keywords: ["播放器", "媒体控制", "歌词样式", "歌词缓存", "封面", "锁屏", "实时活动", "更多"]),
+        // 番茄钟（统计三行的标题照页里的字；「计时器与闹钟」那一行归功能增强，不重复登记）
+        .init(owner: .pomodoro, title: "专注时长", keywords: ["番茄钟", "时长", "专注", "分钟", "pomodoro"]),
+        .init(owner: .pomodoro, title: "短休息时长", keywords: ["番茄钟", "休息", "短休息", "时长"]),
+        .init(owner: .pomodoro, title: "长休息时长", keywords: ["番茄钟", "休息", "长休息", "时长"]),
+        .init(owner: .pomodoro, title: "每几轮长休息", keywords: ["番茄钟", "长休息", "轮", "循环"]),
+        .init(owner: .pomodoro, title: "自动开始下一段", keywords: ["番茄钟", "自动开始", "自动", "下一段"]),
+        .init(owner: .pomodoro, title: "提醒声音", keywords: ["番茄钟", "声音", "提示音", "静音", "sound"]),
+        .init(owner: .pomodoro, title: "收起时在翅膀显示", keywords: ["番茄钟", "翅膀", "收起", "专注中", "倒计时"]),
+        .init(owner: .pomodoro, title: "今日专注", keywords: ["番茄钟", "统计", "今日", "完成", "stats"]),
+        .init(owner: .pomodoro, title: "连续天数", keywords: ["番茄钟", "统计", "连续", "streak"]),
+        .init(owner: .pomodoro, title: "累计专注", keywords: ["番茄钟", "统计", "累计", "总专注", "总时长"]),
         // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
         .init(owner: .keysGestures, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"]),

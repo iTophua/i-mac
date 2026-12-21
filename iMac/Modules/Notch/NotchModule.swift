@@ -29,6 +29,8 @@ final class NotchModule: AppModule {
             delegate.startIslandEngine()
             // 收起态的翅膀（常驻图标 / 当前歌词）：先起，窗口才知道要不要给翅膀留宽度
             IslandWings.shared.start()
+            // 番茄钟的会话跟着引擎：引擎起来之前开不了，停了就放弃
+            PomodoroManager.shared.start()
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
@@ -104,6 +106,7 @@ final class NotchModule: AppModule {
         IslandDoNotDisturb.shared.stop()
         CareReminderScheduler.shared.stop()
         IslandWings.shared.stop()
+        PomodoroManager.shared.stop()
         for (screen, window) in delegate.windows {
             delegate.viewModels[screen]?.onViewTeardown?()
             delegate.viewModels[screen]?.onViewTeardown = nil

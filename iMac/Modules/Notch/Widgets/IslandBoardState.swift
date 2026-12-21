@@ -26,6 +26,20 @@ final class IslandBoardState: ObservableObject {
     /// 没有别的卡片时日历本来就独占一行，不算放大
     @Published var expandedID: String?
 
+    /// 番茄钟一轮开始后用户把大圆环收成了紧凑的卡（大圆环下沿那颗圆钮）。收成卡之后这一轮里一直是卡，
+    /// 下一轮开始时回到大圆环。只对进行中的一轮有意义，空闲时不算
+    @Published var collapsesPomodoro = false
+
+    /// 此刻番茄钟卡片是不是该显示成大圆环：一轮在进行中（含暂停着、等着点播放的），并且用户没把它收成卡
+    var showsPomodoroBigRing: Bool {
+        !collapsesPomodoro && PomodoroManager.shared.isActive
+    }
+
+    /// 番茄钟开始新的一轮：大圆环的「收起」清掉
+    func pomodoroSessionStarted() {
+        if collapsesPomodoro { collapsesPomodoro = false }
+    }
+
     /// 有卡片正被拖着排序。拖动中指针会离开刘海，期间不能让岛自动收起
     @Published private(set) var isDraggingCard = false
     /// 到这个时间点之前不自动收起。移除卡片后刘海会跟着变窄，指针可能已经落在岛外，

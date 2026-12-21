@@ -15,6 +15,8 @@ struct IslandWidgetBoard: View {
     // 「可用」会读到的对象与开关：设置里改了、曲目来了走了，卡片都要跟着变
     @ObservedObject private var musicManager = MusicManager.shared
     @ObservedObject private var webcamManager = WebcamManager.shared
+    // 番茄钟一轮开始 / 放弃：主页在大圆环和卡片之间换，要的宽高跟着变
+    @ObservedObject private var pomodoroManager = PomodoroManager.shared
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.showCalendar) private var showCalendar
     @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
@@ -111,6 +113,12 @@ struct IslandWidgetBoard: View {
     @MainActor
     static var cards: [IslandWidgetDescriptor] {
         let visible = IslandWidgetRegistry.shared.visible
+        // 番茄钟的大圆环占着这一行：别的卡片收起（对标 NookX「点了播放后其它组件收起」）。
+        // 编辑模式除外：一轮进行中进的编辑模式也照常显示全部卡片，番茄钟按紧凑卡排（它才能被拖着换位、移出）
+        if !IslandBoardState.shared.isEditing, IslandBoardState.shared.showsPomodoroBigRing,
+           let ring = visible.first(where: { $0.id == IslandWidgets.pomodoro.id }) {
+            return [ring]
+        }
         guard let expandedID = IslandBoardState.shared.expandedID,
               visible.contains(where: { $0.id == expandedID }) else {
             return visible
@@ -131,6 +139,8 @@ struct IslandWidgetBoard: View {
     @MainActor
     static var expandingCardID: String? {
         if IslandBoardState.shared.isEditing { return nil }
+        // 番茄钟的大圆环撑满一行：环在面板里居中（面板至少有页签要的那么宽，不跟着卡片收窄）
+        if pomodoroBigRingShows { return IslandWidgets.pomodoro.id }
         if let filler = cards.first(where: \.fillsRemainingWidth) {
             return filler.id
         }
@@ -145,9 +155,23 @@ struct IslandWidgetBoard: View {
     static func showsExpandedContent(_ descriptor: IslandWidgetDescriptor,
                                      among cards: [IslandWidgetDescriptor]) -> Bool {
         guard descriptor.makeExpandedView != nil else { return false }
+        // 番茄钟进行中一律是大圆环，别的卡片让开（对标 NookX）；用户可以把它收成卡
+        if descriptor.id == IslandWidgets.pomodoro.id {
+            return !IslandBoardState.shared.isEditing && IslandBoardState.shared.showsPomodoroBigRing
+        }
         return IslandBoardState.shared.expandedID == descriptor.id
             || (cards.count == 1 && cards.first?.id == descriptor.id)
     }
+
+    /// 番茄钟的大圆环此刻占着这一行
+    @MainActor
+    static var pomodoroBigRingShows: Bool {
+        cards.contains { $0.id == IslandWidgets.pomodoro.id } && IslandBoardState.shared.showsPomodoroBigRing
+    }
+
+    /// 大圆环那一态面板要多宽：环居中、两侧各留一截黑，和放大后的播放器差不多宽（376）。
+    /// 放大后的播放器内容能跟着变宽，所以它按实际宽度算；大圆环是定大的，这里给个定数
+    private static let pomodoroBigRingWidth: CGFloat = IslandWidgets.music.width
 
     /// 一排里最高的那张卡片的紧凑高度
     @MainActor
@@ -165,6 +189,10 @@ struct IslandWidgetBoard: View {
         } else if let expandedID = IslandBoardState.shared.expandedID,
                   let expanded = cards.first(where: { $0.id == expandedID }),
                   let contentHeight = expanded.expandedContentHeight() {
+            height = contentHeight + cardPadding * 2
+        } else if pomodoroBigRingShows,
+                  let contentHeight = IslandWidgets.pomodoro.expandedContentHeight() {
+            // 番茄钟的大圆环不是「放大查看」出来的，按它自己报的高度定这一行
             height = contentHeight + cardPadding * 2
         } else {
             height = tallestCompactCard
@@ -200,7 +228,9 @@ struct IslandWidgetBoard: View {
     /// 这几张卡片连间距一共多宽（没人撑满时按各自的宽度算）
     @MainActor
     private static var cardsWidth: CGFloat {
-        cards.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(cards.count - 1, 0))
+        cards.reduce(CGFloat.zero) { total, card in
+            total + (card.id == IslandWidgets.pomodoro.id && pomodoroBigRingShows ? pomodoroBigRingWidth : card.width)
+        } + spacing * CGFloat(max(cards.count - 1, 0))
     }
 
     /// 刘海至少要多宽才放得下这一排卡片；0 表示不用加宽。
@@ -648,6 +678,7 @@ private struct IslandWidgetCard: View {
 
     @ObservedObject private var registry = IslandWidgetRegistry.shared
     @ObservedObject private var board = IslandBoardState.shared
+    @ObservedObject private var pomodoro = PomodoroManager.shared
     @EnvironmentObject private var vm: DynamicIslandViewModel
     /// 鼠标正停在卡片上。平时只有能放大的卡片用得上它：下沿出那颗放大钮
     @State private var isHovering = false
@@ -681,6 +712,11 @@ private struct IslandWidgetCard: View {
         guard descriptor.makeExpandedView != nil else { return false }
         // 流光声域没在播时不给放大：放大后是上游的完整播放器，这会儿没有曲目，画出来是占位内容
         if descriptor.id == IslandWidgets.music.id, !IslandWidgets.isPlayerActive { return false }
+        // 番茄钟：一轮进行中一律有这颗钮——大圆环时是「收起」，收成卡之后是「展开」。
+        // 板上只有它一张时也一样：收成卡之后没有别的卡片撑着这一行，不给这颗钮就回不到大圆环
+        if descriptor.id == IslandWidgets.pomodoro.id {
+            return pomodoro.isActive
+        }
         return count > 1 || board.expandedID == descriptor.id
     }
 
@@ -800,7 +836,9 @@ private struct IslandWidgetCard: View {
                 diameter: 18,
                 pointSize: 8,
                 fill: Color.black.opacity(0.7),
-                help: showsExpandedContent ? "收起，回到组件板" : "展开占满一行"
+                help: showsExpandedContent
+                    ? (descriptor.id == IslandWidgets.pomodoro.id ? "收成一张卡片，别的小组件回来" : "收起，回到组件板")
+                    : "展开占满一行"
             ) {
                 toggleExpansion()
             }
@@ -814,7 +852,12 @@ private struct IslandWidgetCard: View {
 
     private func toggleExpansion() {
         withAnimation(.snappy(duration: 0.25)) {
-            board.expandedID = showsExpandedContent ? nil : descriptor.id
+            // 番茄钟的大圆环不是「放大查看」：收起 / 展开记在它自己那一位上，一轮结束就清
+            if descriptor.id == IslandWidgets.pomodoro.id {
+                board.collapsesPomodoro = board.showsPomodoroBigRing
+            } else {
+                board.expandedID = showsExpandedContent ? nil : descriptor.id
+            }
         }
     }
 
