@@ -6,9 +6,9 @@ import SwiftUI
 extension Defaults.Keys {
     /// 「拖入文件时展开」：拖着文件靠近灵动岛就展开成投放大厅（对标 NookX）。
     /// 关掉后维持上游原来的行为——拖着文件经过只打开暂存页，把文件真正放到灵动岛上才进暂存
-    static let islandShelfDropExpands = Key<Bool>("island.shelf.dropExpands", default: true)
+    static let islandShelfDropExpands = Key<Bool>("islandShelfDropExpands", default: true)
     /// 「拖入时显示快捷动作」：大厅右边显示隔空投送 / 压缩 / 转换格式三块；关掉只剩「放进暂存」
-    static let islandShelfDropQuickActions = Key<Bool>("island.shelf.dropQuickActions", default: true)
+    static let islandShelfDropQuickActions = Key<Bool>("islandShelfDropQuickActions", default: true)
 }
 
 /// 大厅里的四块

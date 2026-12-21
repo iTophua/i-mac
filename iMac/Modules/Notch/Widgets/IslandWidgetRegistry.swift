@@ -97,8 +97,8 @@ struct IslandWidgetDescriptor: Identifiable {
 final class IslandWidgetRegistry: ObservableObject {
     static let shared = IslandWidgetRegistry(descriptors: IslandWidgets.builtIn)
 
-    static let orderKey = "notch.widgets.order"
-    static let enabledKey = "notch.widgets.enabled"
+    nonisolated static let orderKey = "notchWidgetsOrder"
+    nonisolated static let enabledKey = "notchWidgetsEnabled"
 
     /// 全部已注册的组件（注册顺序即默认顺序）
     let descriptors: [IslandWidgetDescriptor]

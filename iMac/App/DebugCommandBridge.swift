@@ -32,6 +32,10 @@ import Defaults
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
 ///     ↳ 翅膀呈现（E2）：name=wings[act][drop][<秒>][r] 发一条「刘海两侧」的样例（不出声；秒数默认 8，0 = 留到被点，r = 重复提醒）；name=wingtap 当作点了翅膀上那条；name=winghover 切换「鼠标停在翅膀通知上」。notch.wings name=dump 的输出里带 notification（id / title / presence / remaining / paused / queued）
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
+///   notch.care + name=report + file=<文件>                                   只读：关怀提醒此刻开着没有、计时器在不在跑、喝水开关的值，写进文件
+///   notch.prefs + name=dump + file=<文件>                                    只读：灵动岛带点旧键 → 驼峰新键的迁移对照逐条报「旧键在不在 / 新键在不在 / 新键的值」
+///   notch.prefs + name=set + key=<新键名> value=<JSON 值>                     在本进程里写一个灵动岛偏好键（走 Defaults，等同设置页里点开关；测完要恢复）
+///   notch.prefs + name=delete + key=<键名>                                   删一个偏好键（等同 defaults delete）
 ///   notch.dnd                                                             切换通知免打扰的手动开关
 ///   notch.wings + name=off|dump / left=<图标> / right=<图标> / lyric=<一句词> / lyrics=0 / rooms=<左>,<右> / file=<文件>   收起态的翅膀（常驻图标 / 歌词；rooms 顶替真实菜单的两侧余量，inf = 没菜单，空 = 量真实菜单）
 ///   settings.open + module=notch|all + page=<页>                         设置中心开到灵动岛的模块页（默认，可直接落到某一页）/ 通用页
@@ -216,6 +220,107 @@ final class DebugCommandBridge {
         return lines
     }
 
+    /// 关怀提醒的只读报告：有没有开着任何一种、20 秒计时器在不在跑、喝水开关的值
+    private func debugCareReport(_ object: [String: String]) {
+        let care = CareReminderScheduler.shared
+        var report: [String: Any] = [
+            "hasEnabledReminder": care.hasEnabledReminder,
+            "tickActive": care.debugTickActive,
+            "waterEnabled": Defaults[.careWaterEnabled],
+        ]
+        #if DEBUG
+        // 自测用的偏好键此刻在不在（只报名字，不带别的键）
+        let defaults = UserDefaults.standard
+        report["prefs"] = [
+            Defaults.Keys.careWaterEnabled.name: (defaults.object(forKey: Defaults.Keys.careWaterEnabled.name) as? Bool) ?? false,
+        ]
+        #endif
+        guard let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) else { return }
+        if let path = object["file"] {
+            Self.writeDebugOutput(data, to: path)
+        } else {
+            NSLog("[iMac][debugcmd] care report: %@", String(decoding: data, as: UTF8.self))
+        }
+    }
+
+    /// 灵动岛偏好键的自测入口：dump / set / delete
+    private func debugIslandPrefs(_ object: [String: String]) {
+        let defaults = UserDefaults.standard
+        switch object["name"] {
+        case "dump":
+            // 每对键报：旧键在不在、新键在不在、新键此刻读到的值。全是灵动岛自己的设置项，没有密钥
+            var rows: [[String: Any]] = []
+            // 「在不在」只看持久域：Defaults 把每个键的默认值都登记在注册域里，object(forKey:) 会读出来
+            let stored = Set((defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]).keys)
+            for (old, new) in IslandDefaultsMigration.renamed {
+                var row: [String: Any] = [
+                    "old": old, "oldPresent": stored.contains(old),
+                    "new": new, "newPresent": stored.contains(new),
+                ]
+                if let value = defaults.object(forKey: new) {
+                    row["value"] = value is String ? value : String(describing: value)
+                }
+                rows.append(row)
+            }
+            let report: [String: Any] = ["dottedLeft": defaults.dictionaryRepresentation().keys.filter { Self.isDottedIslandKey($0) }.sorted(),
+                                         "rows": rows]
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                if let path = object["file"] {
+                    Self.writeDebugOutput(data, to: path)
+                }
+            }
+        case "set":
+            // key=<新键名> value=<JSON>：按键名找到 Defaults 键，按它的类型写（等同设置页里拨动）
+            guard let key = object["key"], let raw = object["value"] else { return }
+            Self.setIslandPref(key: key, json: raw)
+        case "delete":
+            // 只让删迁移表里的键（新旧名都行）：这个通道本机任何进程都写得进来
+            let known = Set(IslandDefaultsMigration.renamed.flatMap { [$0.0, $0.1] })
+            if let key = object["key"], known.contains(key) { defaults.removeObject(forKey: key) }
+        default:
+            break
+        }
+    }
+
+    /// 偏好里还剩哪些带点的灵动岛旧键（迁移跑完应该是空的）
+    private static func isDottedIslandKey(_ name: String) -> Bool {
+        IslandDefaultsMigration.renamed.contains { $0.old == name }
+    }
+
+    /// `notch.prefs name=set` 的写入口：只认灵动岛这几个键，按类型解析 JSON
+    private static func setIslandPref(key: String, json: String) {
+        let decoder = JSONDecoder()
+        func decoded<T: Decodable>(_ type: T.Type) -> T? {
+            try? decoder.decode(T.self, from: Data(json.utf8))
+        }
+        func set<Value: Defaults.Serializable>(_ keys: Defaults.Keys.Key<Value>, _ value: Value) -> Bool {
+            guard keys.name == key else { return false }
+            Defaults[keys] = value
+            return true
+        }
+        let bool: [Defaults.Keys.Key<Bool>] = [
+            .careWaterEnabled, .careSedentaryEnabled, .careSleepEnabled, .careOffWorkEnabled,
+            .islandNotificationsEnabled, .islandDoNotDisturbManual, .islandDoNotDisturbScheduleEnabled,
+            .islandDoNotDisturbIncludesTimers, .islandSettingsSidebarCollapsed, .islandSettingsPreviewExpanded,
+            .islandShelfDropExpands, .islandShelfDropQuickActions, .islandKeepExpanded, .islandShowsLockButton,
+            .islandWingLyrics, .islandResidentIconsEnabled, .islandClickToExpand, .islandFrontAppLink,
+        ]
+        let int: [Defaults.Keys.Key<Int>] = [
+            .careWaterInterval, .careWaterStart, .careWaterEnd, .careSedentaryMinutes, .careSleepTime,
+            .careOffWorkTime, .islandDoNotDisturbStart, .islandDoNotDisturbEnd,
+        ]
+        let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume]
+        let string: [Defaults.Keys.Key<String>] = [
+            .islandNotificationSound, .islandSettingsRoute, .islandResidentIconLeading,
+            .islandResidentIconTrailing, .islandWingLyricSide,
+        ]
+        if let value = decoded(Bool.self), bool.contains(where: { set($0, value) }) { return }
+        if let value = decoded(Int.self), int.contains(where: { set($0, value) }) { return }
+        if let value = decoded(Double.self), double.contains(where: { set($0, value) }) { return }
+        if let value = decoded(String.self), string.contains(where: { set($0, value) }) { return }
+        NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)
+    }
+
     /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
     private func debugWings(_ object: [String: String]) {
         let wings = IslandWings.shared
@@ -243,6 +348,14 @@ final class DebugCommandBridge {
             #endif
             // 有没有辅助功能权限决定要不要给菜单让位（没有就不量菜单）
             report["accessibility"] = AXIsProcessTrusted()
+            // 偏好订阅触发的次数：写键前后各 dump 一次，涨了就是订阅收到了
+            report["refreshCount"] = wings.debugRefreshCount
+            report["prefs"] = [
+                "residentIconsEnabled": Defaults[.islandResidentIconsEnabled],
+                "residentIconLeading": Defaults[.islandResidentIconLeading],
+                "residentIconTrailing": Defaults[.islandResidentIconTrailing],
+                "wingLyrics": Defaults[.islandWingLyrics],
+            ] as [String: Any]
             if let metrics = wings.debugMetrics {
                 report["metrics"] = [
                     "cpu": metrics.cpuUsage,
@@ -548,8 +661,16 @@ final class DebugCommandBridge {
             // 用来核对通知面板的位置、样式、计时与免打扰
             postSampleNotification(object["name"] ?? "capsule")
         case "notch.care":
-            // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒
-            CareReminderScheduler.shared.debugFire(object["name"] ?? "water")
+            // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒；
+            // name=report + file=<文件>：只读，报计时器在不在跑（写进文件，不发通知）
+            if object["name"] == "report" {
+                debugCareReport(object)
+            } else {
+                CareReminderScheduler.shared.debugFire(object["name"] ?? "water")
+            }
+        case "notch.prefs":
+            // 灵动岛偏好键的自测：dump 看迁移对照，set 在进程里写键，delete 删键（见文件头）
+            debugIslandPrefs(object)
         case "notch.dnd":
             // 切换通知免打扰的手动开关
             Defaults[.islandDoNotDisturbManual].toggle()

@@ -6,9 +6,9 @@ import SwiftUI
 // 主页小组件板和它页眉的偏好键
 extension Defaults.Keys {
     /// 展开后鼠标移走也不收起（等于小锁默认开着；对标 NookX 的「移出后保持展开」）
-    static let islandKeepExpanded = Key<Bool>("island.keepExpanded", default: false)
+    static let islandKeepExpanded = Key<Bool>("islandKeepExpanded", default: false)
     /// 展开后面板右下角的外沿要不要显示小锁按钮（锁着的时候总会显示，不然没处解锁）
-    static let islandShowsLockButton = Key<Bool>("island.showsLockButton", default: true)
+    static let islandShowsLockButton = Key<Bool>("islandShowsLockButton", default: true)
 }
 
 /// 灵动岛主页「小组件板」的会话级状态（不持久化：每次启动回到默认）

@@ -7,22 +7,22 @@ import Foundation
 // 关怀提醒的偏好键
 extension Defaults.Keys {
     /// 喝水：每隔多少分钟提醒一次，只在当天的这个时段里
-    static let careWaterEnabled = Key<Bool>("island.care.water.enabled", default: false)
-    static let careWaterInterval = Key<Int>("island.care.water.interval", default: 45)
-    static let careWaterStart = Key<Int>("island.care.water.start", default: 10 * 60)
-    static let careWaterEnd = Key<Int>("island.care.water.end", default: 22 * 60)
+    static let careWaterEnabled = Key<Bool>("islandCareWaterEnabled", default: false)
+    static let careWaterInterval = Key<Int>("islandCareWaterInterval", default: 45)
+    static let careWaterStart = Key<Int>("islandCareWaterStart", default: 10 * 60)
+    static let careWaterEnd = Key<Int>("islandCareWaterEnd", default: 22 * 60)
 
     /// 久坐：连续坐着超过多少分钟就提醒起来活动
-    static let careSedentaryEnabled = Key<Bool>("island.care.sedentary.enabled", default: false)
-    static let careSedentaryMinutes = Key<Int>("island.care.sedentary.minutes", default: 60)
+    static let careSedentaryEnabled = Key<Bool>("islandCareSedentaryEnabled", default: false)
+    static let careSedentaryMinutes = Key<Int>("islandCareSedentaryMinutes", default: 60)
 
     /// 入睡：到点提醒准备睡觉
-    static let careSleepEnabled = Key<Bool>("island.care.sleep.enabled", default: false)
-    static let careSleepTime = Key<Int>("island.care.sleep.time", default: 23 * 60)
+    static let careSleepEnabled = Key<Bool>("islandCareSleepEnabled", default: false)
+    static let careSleepTime = Key<Int>("islandCareSleepTime", default: 23 * 60)
 
     /// 下班：下班前半小时与到点各提醒一次
-    static let careOffWorkEnabled = Key<Bool>("island.care.offwork.enabled", default: false)
-    static let careOffWorkTime = Key<Int>("island.care.offwork.time", default: 18 * 60)
+    static let careOffWorkEnabled = Key<Bool>("islandCareOffWorkEnabled", default: false)
+    static let careOffWorkTime = Key<Int>("islandCareOffWorkTime", default: 18 * 60)
 }
 
 /// 距上一次键鼠输入过了多久（不需要辅助功能权限）
@@ -51,8 +51,8 @@ final class CareReminderScheduler: ObservableObject {
     private var firedDay = ""
 
     private static let awayAfter: TimeInterval = 5 * 60
-    private static let waterLogKey = "island.care.water.log"
-    private static let firedLogKey = "island.care.fired"
+    nonisolated static let waterLogKey = "islandCareWaterLog"
+    nonisolated static let firedLogKey = "islandCareFired"
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -94,6 +94,9 @@ final class CareReminderScheduler: ObservableObject {
         Defaults[.careWaterEnabled] || Defaults[.careSedentaryEnabled]
             || Defaults[.careSleepEnabled] || Defaults[.careOffWorkEnabled]
     }
+
+    /// 自测：计时的 Timer 此刻在不在跑（「一种都没开 → 打开一种」后应该从 false 变 true，不用重启）
+    var debugTickActive: Bool { tick != nil }
 
     private func refreshTick() {
         if hasEnabledReminder {

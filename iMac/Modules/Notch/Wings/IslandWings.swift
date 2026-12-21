@@ -205,8 +205,12 @@ final class IslandWings: ObservableObject {
 
     // MARK: 每次有变化
 
+    /// 自测：偏好订阅一共触发过多少次 refresh（写键之后应该 +1，证明订阅收到了通知）
+    private(set) var debugRefreshCount = 0
+
     private func refresh() {
         guard isRunning else { return }
+        debugRefreshCount += 1
         syncMetricsSampling()
         syncMinuteTick()
         syncWeatherRefresh()

@@ -6,21 +6,21 @@ import SwiftUI
 // 收起态常驻图标的偏好键
 extension Defaults.Keys {
     /// 刘海左侧常驻显示哪一枚（IslandResidentIcon 的 rawValue；空字符串是不显示）
-    static let islandResidentIconLeading = Key<String>("island.residentIcon.leading", default: "")
+    static let islandResidentIconLeading = Key<String>("islandResidentIconLeading", default: "")
     /// 刘海右侧常驻显示哪一枚
-    static let islandResidentIconTrailing = Key<String>("island.residentIcon.trailing", default: "")
+    static let islandResidentIconTrailing = Key<String>("islandResidentIconTrailing", default: "")
     /// 放歌时翅膀显示当前一句歌词（没有逐字歌词的歌不显示）
-    static let islandWingLyrics = Key<Bool>("island.wing.lyrics", default: true)
+    static let islandWingLyrics = Key<Bool>("islandWingLyrics", default: true)
     /// 常驻图标总开关：关掉后两侧选了图标也不长（选了什么照旧留着）
-    static let islandResidentIconsEnabled = Key<Bool>("island.residentIcons.enabled", default: true)
+    static let islandResidentIconsEnabled = Key<Bool>("islandResidentIconsEnabled", default: true)
     /// 歌词翅膀长在哪一侧（IslandWingLyricSide 的 rawValue）
-    static let islandWingLyricSide = Key<String>("island.wing.lyric.side", default: IslandWingLyricSide.auto.rawValue)
+    static let islandWingLyricSide = Key<String>("islandWingLyricSide", default: IslandWingLyricSide.auto.rawValue)
     /// 收起时点一下刘海就展开。和「悬停展开」是两个独立的开关（对标 NookX 的展开模式）；
     /// 都关掉的话只能靠手势或快捷键展开
-    static let islandClickToExpand = Key<Bool>("island.clickToExpand", default: true)
+    static let islandClickToExpand = Key<Bool>("islandClickToExpand", default: true)
     /// 前台应用联动（对标 NookX 的「紧凑态左侧显示前台应用」）：开着时左侧翅膀不看选的图标，
     /// 直接换成前台应用的名字和图标
-    static let islandFrontAppLink = Key<Bool>("island.frontAppLink", default: false)
+    static let islandFrontAppLink = Key<Bool>("islandFrontAppLink", default: false)
 }
 
 /// 歌词翅膀长在哪一侧

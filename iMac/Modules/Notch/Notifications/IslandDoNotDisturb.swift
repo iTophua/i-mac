@@ -5,23 +5,23 @@ import Foundation
 // 灵动岛统一通知的偏好键
 extension Defaults.Keys {
     /// 总开关
-    static let islandNotificationsEnabled = Key<Bool>("island.notifications.enabled", default: true)
+    static let islandNotificationsEnabled = Key<Bool>("islandNotificationsEnabled", default: true)
     /// 默认呈现方式
     static let islandNotificationPresentation = Key<IslandNotification.Presentation>(
-        "island.notifications.presentation", default: .capsule)
+        "islandNotificationPresentation", default: .capsule)
     /// 默认停留秒数
-    static let islandNotificationDuration = Key<Double>("island.notifications.duration", default: 6)
+    static let islandNotificationDuration = Key<Double>("islandNotificationDuration", default: 6)
     /// 系统提示音的名字，空字符串是不出声
-    static let islandNotificationSound = Key<String>("island.notifications.sound", default: "Glass")
-    static let islandNotificationVolume = Key<Double>("island.notifications.volume", default: 0.6)
+    static let islandNotificationSound = Key<String>("islandNotificationSound", default: "Glass")
+    static let islandNotificationVolume = Key<Double>("islandNotificationVolume", default: 0.6)
 
     /// 免打扰：手动开关、每日时段（当天的分钟数；起止跨过午夜也能表达）
-    static let islandDoNotDisturbManual = Key<Bool>("island.dnd.manual", default: false)
-    static let islandDoNotDisturbScheduleEnabled = Key<Bool>("island.dnd.scheduleEnabled", default: false)
-    static let islandDoNotDisturbStart = Key<Int>("island.dnd.start", default: 22 * 60)
-    static let islandDoNotDisturbEnd = Key<Int>("island.dnd.end", default: 8 * 60)
+    static let islandDoNotDisturbManual = Key<Bool>("islandDoNotDisturbManual", default: false)
+    static let islandDoNotDisturbScheduleEnabled = Key<Bool>("islandDoNotDisturbScheduleEnabled", default: false)
+    static let islandDoNotDisturbStart = Key<Int>("islandDoNotDisturbStart", default: 22 * 60)
+    static let islandDoNotDisturbEnd = Key<Int>("islandDoNotDisturbEnd", default: 8 * 60)
     /// 免打扰连计时器、闹钟也一起憋掉（默认不：那种提醒憋掉就没了）
-    static let islandDoNotDisturbIncludesTimers = Key<Bool>("island.dnd.includesTimers", default: false)
+    static let islandDoNotDisturbIncludesTimers = Key<Bool>("islandDoNotDisturbIncludesTimers", default: false)
 }
 
 /// 灵动岛通知的免打扰：手动开关、每日时段；锁屏时不弹（锁屏有自己的小组件）。

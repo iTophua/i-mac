@@ -13,6 +13,9 @@ import SwiftUI
 @main
 enum iMacMain {
     static func main() {
+        // 灵动岛的偏好键从带点的旧名搬到不带点的新名。必须是第一句：本进程里任何地方
+        // 读这些键（含 Atoll 启动时顺着读到的）都得读到搬完之后的值
+        IslandDefaultsMigration.run()
         let app = NSApplication.shared
         let delegate = iMacAppDelegate()
         app.delegate = delegate

@@ -259,10 +259,10 @@ enum IslandRoute: Hashable {
 // MARK: - 路由
 
 extension Defaults.Keys {
-    static let islandSettingsRoute = Key<String>("island.settings.route", default: IslandPage.dashboard.rawValue)
-    static let islandSettingsSidebarCollapsed = Key<Bool>("island.settings.sidebarCollapsed", default: false)
+    static let islandSettingsRoute = Key<String>("islandSettingsRoute", default: IslandPage.dashboard.rawValue)
+    static let islandSettingsSidebarCollapsed = Key<Bool>("islandSettingsSidebarCollapsed", default: false)
     /// 主页的岛预览停在「紧凑态」还是「展开态」
-    static let islandSettingsPreviewExpanded = Key<Bool>("island.settings.previewExpanded", default: false)
+    static let islandSettingsPreviewExpanded = Key<Bool>("islandSettingsPreviewExpanded", default: false)
 }
 
 /// 灵动岛设置的路由：现在在哪一页、后退 / 前进各有哪些、左栏收没收起、主页的预览停在紧凑态还是展开态
