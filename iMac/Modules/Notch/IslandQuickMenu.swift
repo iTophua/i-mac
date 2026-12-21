@@ -1,17 +1,23 @@
+import Combine
 import Defaults
 import SwiftUI
 
 /// 灵动岛右键快切菜单（对标 NookX）：高频开关不埋在设置深处，在岛上右键即达。
 /// 挂在 ContentView 的 contextMenu 上，收起态、展开态都能右键
 ///
-/// 菜单项是打开时现搭、关掉就销毁的，`onChange` 在这里靠不住——改设置带来的连带动作
-/// （重建窗口、重排位置）都写在各自的 Binding 的 set 里
+/// 改设置带来的连带动作（重建窗口、重排位置）都写在各自的 Binding 的 set 里——菜单里没有
+/// `onChange` 可用。菜单内容只在搭出来时算一遍，要跟着状态变的地方得自己订阅（见「新建计时」）
 struct IslandQuickMenu: View {
+    /// 菜单内容不跟着岛的状态刷新：子菜单是岛第一次搭出来时算好的，之后谁变了它都不重算。
+    /// 计时器得自己盯着——不然计时正走着时再右键，「新建计时」里还是那一列时长（点了会把原计时顶掉）
+    @StateObject private var timerState = TimerMenuStateModel()
+
     var body: some View {
         Button("灵动岛设置…") {
             // 与岛头的齿轮一致：打开灵动岛设置（设置中心的模块页）
             ModuleSettingsShortcut.open(moduleID: "notch")
         }
+        newTimerMenu
 
         Divider()
 
@@ -63,6 +69,11 @@ struct IslandQuickMenu: View {
                 set: { Defaults[.islandWingLyrics] = $0 }
             ))
         }
+        // 和设置「主页 › 实时交互」里是同一个开关：左侧翅膀换成前台应用的名字和图标
+        Toggle("前台应用联动", isOn: Binding(
+            get: { Defaults[.islandFrontAppLink] },
+            set: { Defaults[.islandFrontAppLink] = $0 }
+        ))
 
         Divider()
 
@@ -86,6 +97,44 @@ struct IslandQuickMenu: View {
 
     // 展开方式 / 多屏显示 / 全屏时隐藏：和灵动岛设置「主页」里的同名行共用同一组绑定（IslandSettingBindings），
     // 连带动作写在那里
+
+    /// 右键快捷新建一个倒计时（对标 NookX 右键菜单的「新建计时」）。上游的手动计时只有一个：已经有计时在走的时候
+    /// 再新建会把原来那个停掉——所以这时不给时长，只给「停止」，免得手一滑把正走着的计时弄丢
+    @ViewBuilder
+    private var newTimerMenu: some View {
+        Menu("新建计时") {
+            if timerState.state == .idle {
+                ForEach(Self.quickDurations, id: \.self) { minutes in
+                    Button(minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时") {
+                        startTimer(minutes: minutes)
+                    }
+                }
+            } else {
+                Text(Self.timerStateText(timerState.state))
+                Button("停止计时") { TimerManager.shared.stopTimer() }
+            }
+        }
+    }
+
+    private static let quickDurations: [Int] = [5, 10, 15, 20, 25, 30, 45, 60]
+
+    private static func timerStateText(_ state: TimerMenuState) -> String {
+        switch state {
+        case .idle: return ""
+        case .running: return "已有计时在走"
+        case .paused: return "计时已暂停"
+        case .finished: return "计时已结束"
+        }
+    }
+
+    /// 起一个倒计时；计时器设在页签模式时顺手展开到计时页，看得见它
+    private func startTimer(minutes: Int) {
+        let manager = TimerManager.shared
+        manager.startTimer(duration: TimeInterval(minutes * 60))
+        if Defaults[.enableTimerFeature], Defaults[.timerDisplayMode] == .tab {
+            (NSApp.delegate as? AppDelegate)?.vm.open(target: .timer)
+        }
+    }
 
     /// 关怀提醒的四个开关（和设置「实时活动」页里是同一组；间隔、时段都在那一页调）
     private func careSetting<Value>(_ key: Defaults.Keys.Key<Value>) -> Binding<Value> {
@@ -123,5 +172,32 @@ struct IslandQuickMenu: View {
                 }
             }
         )
+    }
+}
+
+/// 「新建计时」子菜单认的几种计时状态
+private enum TimerMenuState: Equatable {
+    case idle, running, paused, finished
+}
+
+/// 把 TimerManager 的几路状态归成一个「只在状态真变了才发值」的对象。
+/// 不能直接 @ObservedObject TimerManager：剩余时间每秒变一次，菜单跟着重算的话 SwiftUI 会把
+/// 子菜单的 NSMenu 重建一遍——正悬停着会每秒闪没一次，点不到「停止计时」
+private final class TimerMenuStateModel: ObservableObject {
+    @Published var state: TimerMenuState = .idle
+    private var cancellables = Set<AnyCancellable>()
+
+    init() {
+        let manager = TimerManager.shared
+        manager.$isTimerActive
+            .combineLatest(manager.$isPaused, manager.$isOvertime, manager.$isFinished)
+            .map { active, paused, overtime, finished -> TimerMenuState in
+                guard active else { return .idle }
+                if finished || overtime { return .finished }
+                return paused ? .paused : .running
+            }
+            .removeDuplicates()
+            .sink { [weak self] state in self?.state = state }
+            .store(in: &cancellables)
     }
 }
