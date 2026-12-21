@@ -12,13 +12,14 @@ import Defaults
 ///   notifyutil -p com.itophua.imac.debugcmd
 ///
 /// 支持的命令：
-///   notch.tab + name=home|shelf|timer|notes|llmUsage                  展开并切页签
+///   notch.tab + name=home|shelf|timer|notes|llmUsage|sound              展开并切页签
 ///   notch.shelf + name=lobby|lobby:shelf|lobby:airdrop|lobby:compress|lobby:convert|lobby:quiet|lobby:off   投放大厅的自测预览（强制摆出来 / 当成指针停在某一块 / 关掉快捷动作 / 收回）
 ///   notch.shelf + name=lobbytest|<目录>|<文件>                         拿目录里的东西把大厅松手后的四个入口各写一遍报告（不放进暂存、不发送、不弹菜单），带上不用真拖的坐标换算和会话收场自测，写进文件
 ///   notch.close                                                          收起
 ///   notch.audio + name=<文件>                                             把 16 个频带的能量追加写进文件
 ///   notch.widgets + name=+<id>,-<id>                                   打开 / 关闭主页小组件（写偏好，测完要恢复）
 ///   notch.music + name=on|off|paused                                      假的「正在播放」曲目（核对播放器卡片排版）
+///   notch.sound + name=<动作,动作…> / file=<文件>                           声音与设备页签的自测：devices:<n> 摆假设备、none 没有、real 看系统的、active:<n>、hover:<n>、vol:<0-100>、muted、unmuted、tap:<n>；setting:off|on 拨「在灵动岛显示」（写偏好，测完恢复）；不带动作只写一行报告（不碰系统的音量和输出设备）
 ///   notch.board + name=edit|lock|expand|collapse                         编辑模式 / 小锁 / 日历卡片放大
 ///   notch.board + name=hover:<组件>|hover 清空                            让哪张卡片当成「鼠标正停在它上面」（截悬停才出的放大钮）
 ///   notch.board + name=date:<yyyy-MM-dd>|date                            日历天气卡片把这一天当成「今天」（截四行 / 六行的月份）
@@ -437,6 +438,14 @@ final class DebugCommandBridge {
                 music.songDuration = 0
                 music.elapsedTime = 0
                 music.isPlaying = false
+            }
+        case "notch.sound":
+            // 声音与设备页签的自测（见 IslandSoundTabDebug.apply）：摆几台假设备 / 假音量来截各种样子，
+            // 真的音量和输出设备都不碰。不带动作只写一行报告：停在哪页、几台设备、算出来多高、岛实际多高
+            let report = IslandSoundTabDebug.shared.apply(object["name"] ?? "")
+            NSLog("[iMac][debugcmd] %@", report)
+            if let path = object["file"] {
+                Self.writeDebugOutput(Data((report + "\n").utf8), to: path)
             }
         case "notch.board":
             // name=edit / lock / expand / collapse：切换小组件板的编辑模式、小锁、

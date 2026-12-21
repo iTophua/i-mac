@@ -169,6 +169,11 @@ func enabledStandardTabCount() -> Int {
         count += 1
     }
 
+    // iMac：「声音与设备」页签（设置里「在灵动岛显示」）
+    if Defaults[.islandSoundTabEnabled] {
+        count += 1
+    }
+
     return count
 }
 

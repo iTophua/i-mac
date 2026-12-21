@@ -96,27 +96,33 @@ struct TabSelectionView: View {
     private var tabs: [TabModel] {
         var tabsArray: [TabModel] = []
 
+        // label 用在悬停提示和竖排页签栏上：整个岛是中文的，这里也都用中文
         if coordinator.availableStandardTabs.contains(.home) {
-            tabsArray.append(TabModel(label: "Home", icon: "house.fill", view: .home))
+            tabsArray.append(TabModel(label: "主页", icon: "house.fill", view: .home))
         }
 
         if coordinator.availableStandardTabs.contains(.shelf) {
-            tabsArray.append(TabModel(label: "Shelf", icon: "tray.fill", view: .shelf))
+            tabsArray.append(TabModel(label: "文件暂存", icon: "tray.fill", view: .shelf))
         }
         
         if coordinator.availableStandardTabs.contains(.timer) {
-            tabsArray.append(TabModel(label: "Timer", icon: "timer", view: .timer))
+            tabsArray.append(TabModel(label: "计时", icon: "timer", view: .timer))
         }
 
         // Usage tab only shown when LLM usage feature is enabled
         if coordinator.availableStandardTabs.contains(.llmUsage) {
-            tabsArray.append(TabModel(label: "Usage", icon: "chart.bar.doc.horizontal", view: .llmUsage))
+            tabsArray.append(TabModel(label: "AI 用量", icon: "chart.bar.doc.horizontal", view: .llmUsage))
         }
 
 
         // iMac：系统统计 / 剪贴板 / 终端页签已删（监控、剪贴板、终端各有自己的模块）
         if coordinator.availableStandardTabs.contains(.notes) {
-            tabsArray.append(TabModel(label: "Notes", icon: "note.text", view: .notes))
+            tabsArray.append(TabModel(label: "便签", icon: "note.text", view: .notes))
+        }
+
+        // iMac：「声音与设备」页签（音量 / 输出设备 / 播放器），对标 NookX；label 只用在悬停提示上
+        if coordinator.availableStandardTabs.contains(.sound) {
+            tabsArray.append(TabModel(label: "声音与设备", icon: "speaker.wave.2.fill", view: .sound))
         }
         if extensionTabsEnabled {
             for payload in extensionTabPayloads {

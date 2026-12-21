@@ -1843,6 +1843,9 @@ struct ContentView: View {
                                       NotchLLMUsageView()
                                   case .notes:
                                       NotchNotesView()
+                                  // iMac：声音与设备（音量 / 输出设备 / 播放器），对标 NookX
+                                  case .sound:
+                                      IslandSoundTabView()
                                   case .extensionExperience:
                                       if let payload = currentExtensionTabPayload() {
                                           ExtensionNotchExperienceTabView(payload: payload)

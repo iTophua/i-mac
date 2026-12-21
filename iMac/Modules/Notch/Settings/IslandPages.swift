@@ -444,16 +444,35 @@ private struct IslandShelfConversionSection: View {
 
 // MARK: - 声音与设备
 
-/// 声音与设备页。段和行对着 NookX 的声音与设备页：应用音量 → 蓝牙与屏幕。NookX 开头的「灵动岛」段
-/// （「在灵动岛显示」，管它岛上那一页「声音与设备」）iMac 没有——应用音量在 iMac 是页眉上的一个按钮，
-/// 不是岛上的一页，所以不加那个开关。NookX「蓝牙与屏幕」背后是它 Helper 提供的岛上「设备」页，
-/// iMac 这边能对上的是蓝牙连接提示、亮度 / 音量提示和它们的样子。每一段是一个独立的 struct
+/// 声音与设备页。段和行对着 NookX 的声音与设备页：灵动岛 → 应用音量 → 蓝牙与屏幕。
+/// 开头的「灵动岛」段（「在灵动岛显示」）管岛上那一页「声音与设备」（音量 / 输出设备 / 播放器），字照 NookX。
+/// NookX「蓝牙与屏幕」背后是它 Helper 提供的岛上「设备」页，iMac 这边能对上的是蓝牙连接提示、
+/// 亮度 / 音量提示和它们的样子。每一段是一个独立的 struct
 struct IslandSoundDevicesPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
+            IslandSoundIslandSection()
             IslandSoundAppsVolumeSection()
             IslandSoundBluetoothScreenSection()
             IslandSoundMoreSection()
+        }
+    }
+}
+
+/// 「灵动岛」：声音与设备页在不在岛上。NookX 这一段只有这一行，字也照它（同文件暂存页的那一行）。
+/// 关掉后页眉少这个页签；正停在那一页时回主页（协调器里盯着这个键）
+private struct IslandSoundIslandSection: View {
+    @Default(.islandSoundTabEnabled) private var enabled
+
+    var body: some View {
+        IslandSection("灵动岛", icon: "laptopcomputer", reset: IslandReset([.init(.islandSoundTabEnabled)])) {
+            IslandIconRow(
+                tile: IslandTile("speaker.wave.2.fill", tint: .coral, size: 26, radius: 7),
+                title: "在灵动岛显示",
+                subtitle: "展开灵动岛后多一页「声音与设备」：音量、输出设备和正在播放的歌"
+            ) {
+                IslandToggle(isOn: $enabled, label: "在灵动岛显示")
+            }
         }
     }
 }
@@ -1111,6 +1130,7 @@ enum IslandPageSearchEntries {
         .init(owner: .fileShelf, title: "右键菜单里加「转换为」", keywords: ["转换", "格式", "convert"]),
         .init(owner: .fileShelf, title: "转换后替换原文件", keywords: ["暂存", "转换", "格式", "替换"]),
         // 声音与设备（「单独设了音量的应用」下面每个应用一行：标题是应用名、锚点是 bundle id，不进搜索）
+        .init(owner: .soundDevices, title: "在灵动岛显示", keywords: ["声音与设备", "声音", "设备", "音量", "输出设备", "播放器", "页签", "sound"]),
         .init(owner: .soundDevices, title: "列出最近发过声的应用", keywords: ["应用音量", "音量", "静音", "volume"]),
         .init(owner: .soundDevices, title: "单独设了音量的应用", keywords: ["应用音量", "音量", "全部恢复", "恢复默认", "静音"]),
         .init(owner: .soundDevices, title: "在页眉显示应用音量按钮", keywords: ["应用音量", "音量", "图标", "页眉", "按钮", "刘海"]),

@@ -76,6 +76,8 @@ public enum NotchViews {
     case timer
     case llmUsage
     case notes
+    /// iMac：「声音与设备」页签（对标 NookX）——音量、输出设备和正在播放的歌，视图在 iMac 的 IslandSoundTabView
+    case sound
     case extensionExperience
 }
 

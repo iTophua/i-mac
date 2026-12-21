@@ -144,7 +144,7 @@ final class NotchModule: AppModule {
     }
 
     #if DEBUG
-    /// 自测：展开灵动岛并切到指定页签（home / shelf / timer / notes / llmUsage，按用户
+    /// 自测：展开灵动岛并切到指定页签（home / shelf / timer / notes / llmUsage / sound，按用户
     /// 当前可用的页签来——功能没开的页签切过去是一片空白）。每块屏各有一套视图模型，
     /// 一起切；配合按窗口 ID 截图核对各页渲染。收起用 debugClose()。入口见 DebugCommandBridge
     func debugOpenTab(named raw: String) {
@@ -158,6 +158,7 @@ final class NotchModule: AppModule {
         case .timer: tab = .timer
         case .llmUsage: tab = .llmUsage
         case .notes: tab = .notes
+        case .sound: tab = .sound
         case .automatic, .lastUsed, nil: return
         }
         for viewModel in delegate.viewModels.values {

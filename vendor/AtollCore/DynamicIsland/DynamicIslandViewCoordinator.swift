@@ -107,7 +107,8 @@ class DynamicIslandViewCoordinator: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var hoverOpenSuppressedUntil: Date = .distantPast
     
-    private static let tabOrder: [NotchViews] = [.home, .shelf, .timer, .llmUsage, .notes, .extensionExperience]
+    // iMac：sound（声音与设备）排在便签后面、第三方扩展前面
+    private static let tabOrder: [NotchViews] = [.home, .shelf, .timer, .llmUsage, .notes, .sound, .extensionExperience]
     
     /// Direction of the most recent tab switch (true = forward/right, false = backward/left)
     @Published var tabSwitchForward: Bool = true
@@ -180,7 +181,9 @@ class DynamicIslandViewCoordinator: ObservableObject {
             shelf: Defaults[.dynamicShelf],
             timer: Defaults[.enableTimerFeature] && Defaults[.timerDisplayMode] == .tab,
             llmUsage: Defaults[.enableLLMUsageFeature],
-            notes: Defaults[.enableNotes]
+            notes: Defaults[.enableNotes],
+            // iMac：「声音与设备」页签跟着设置里的「在灵动岛显示」
+            sound: Defaults[.islandSoundTabEnabled]
         ).available
     }
 
@@ -199,6 +202,7 @@ class DynamicIslandViewCoordinator: ObservableObject {
         case .timer: currentView = .timer
         case .llmUsage: currentView = .llmUsage
         case .notes: currentView = .notes
+        case .sound: currentView = .sound
         case .automatic, .lastUsed: break
         }
     }
@@ -270,6 +274,14 @@ class DynamicIslandViewCoordinator: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // iMac：设置里关掉「声音与设备」的「在灵动岛显示」时，正停在那一页就回主页（同计时器的做法）
+        Defaults.publisher(.islandSoundTabEnabled)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] change in
+                self?.handleSoundTabToggle(change.newValue)
+            }
+            .store(in: &cancellables)
+
         extensionNotchExperienceManager.$activeExperiences
             .receive(on: DispatchQueue.main)
             .sink { [weak self] experiences in
@@ -309,6 +321,7 @@ class DynamicIslandViewCoordinator: ObservableObject {
             Defaults.publisher(.enableTimerFeature).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.timerDisplayMode).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableNotes).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandSoundTabEnabled).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableMinimalisticUI).map { _ in () }.eraseToAnyPublisher()
         )
         .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
@@ -338,6 +351,14 @@ class DynamicIslandViewCoordinator: ObservableObject {
 
     private func handleTimerFeatureToggle(_ isEnabled: Bool) {
         guard !isEnabled, currentView == .timer else { return }
+        withAnimation(.smooth) {
+            currentView = .home
+        }
+    }
+
+    /// iMac：「声音与设备」页签被关掉，而岛上正停在那一页——回主页（页签没了，停着也点不回来）
+    private func handleSoundTabToggle(_ isEnabled: Bool) {
+        guard !isEnabled, currentView == .sound else { return }
         withAnimation(.smooth) {
             currentView = .home
         }

@@ -63,6 +63,10 @@ func notchTabContentSize(
         )
     case .notes:
         size.height = max(size.height, DynamicIslandViewCoordinator.shared.notesLayoutState.preferredHeight)
+    // iMac：「声音与设备」页签按输出设备的行数定高——两台以内就是标准的 200，三台往上才比它高
+    //（数都写在 IslandSoundTab 里，SwiftUI 的内容框和 NSWindow 用同一套）
+    case .sound:
+        size.height = max(size.height, IslandSoundTab.notchHeight(deviceCount: IslandSoundTab.deviceCount))
     // iMac：clipboard / terminal / stats 页签已删（剪贴板、终端、监控各有自己的模块）
     case .extensionExperience:
         if let preferred = extensionTabPreferredHeight(baseSize: baseSize) {

@@ -19,6 +19,7 @@
 import Combine
 import CoreAudio
 import Foundation
+import os
 
 struct AudioOutputDevice: Identifiable, Equatable {
     let id: AudioDeviceID
@@ -115,8 +116,10 @@ final class AudioRouteManager: ObservableObject {
 
     func select(device: AudioOutputDevice) {
         queue.async { [weak self] in
-            guard let self else { return }
-            self.setDefaultOutputDevice(device.id)
+            guard let self, !self.setDefaultOutputDevice(device.id) else { return }
+            // 切不过去时界面上的高亮不会动（它跟的是系统回调）：留一行日志，别让人以为点了没反应是卡了
+            os.Logger(subsystem: "com.itophua.imac", category: "AudioRoute")
+                .error("切换输出设备失败：\(device.name, privacy: .public)")
         }
     }
 
@@ -252,7 +255,8 @@ final class AudioRouteManager: ObservableObject {
         return status == noErr ? deviceID : 0
     }
 
-    private func setDefaultOutputDevice(_ deviceID: AudioDeviceID) {
+    @discardableResult
+    private func setDefaultOutputDevice(_ deviceID: AudioDeviceID) -> Bool {
         var target = deviceID
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -273,5 +277,6 @@ final class AudioRouteManager: ObservableObject {
             }
             refreshDevices()
         }
+        return status == noErr
     }
 }

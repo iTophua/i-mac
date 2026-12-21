@@ -339,7 +339,11 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             IslandBoardState.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             // iMac：投放大厅出没时暂存页签要的高度宽度跟着变（只看「在不在显示」，指针停在
             // 哪一块那些不动尺寸的不管，免得拖着文件挪一下就重量一次）
-            IslandDropLobby.shared.$isActive.dropFirst().map { _ in () }.eraseToAnyPublisher()
+            IslandDropLobby.shared.$isActive.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            // iMac：声音与设备页签的高度跟着输出设备的行数走（插拔耳机、连上 AirPods 时设备增减）。
+            // 自测用的假设备变了也重算一次
+            AudioRouteManager.shared.$devices.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            IslandSoundTab.debugDeviceListChanges
         )
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
