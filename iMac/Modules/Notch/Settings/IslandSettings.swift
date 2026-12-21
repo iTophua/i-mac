@@ -475,7 +475,7 @@ enum IslandSearchIndex {
 // MARK: - 根
 
 /// 灵动岛的设置：左边栏（搜索 + 分组的入口 + 页脚），右边圆角面板（头部 + 滚动的内容）。
-/// 恒深色，布局对着 NookX 的设置窗口；整块装在 iMac 设置中心的「灵动岛」模块页里
+/// 布局对着 NookX 的设置窗口；整块装在 iMac 设置中心的「灵动岛」模块页里，深浅色跟随系统
 struct IslandSettingsView: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
 
@@ -491,7 +491,7 @@ struct IslandSettingsView: View {
     }
 }
 
-/// 设置窗口的模块页里的那块深色圆角卡片：离四周各留 10，和里面内容面板的留边、圆角一致
+/// 设置窗口的模块页里的那块圆角卡片：离四周各留 10，和里面内容面板的留边、圆角一致
 struct IslandSettingsCard: View {
     var body: some View {
         IslandSettingsEmbed()
@@ -500,17 +500,17 @@ struct IslandSettingsCard: View {
     }
 }
 
-/// 把灵动岛的设置装进 iMac 的设置窗口。它恒深色（NookX 的设置只有深色，iMac 的设置窗口跟着系统走），
-/// 所以自己带一个深色外观的宿主视图：SwiftUI 画的和系统的控件（输入框、日期选择器那些）在浅色窗口里也按深色画
+/// 把灵动岛的设置装进 iMac 的设置窗口。外观跟着系统走（和 NookX 白天的浅色 / 夜里的深色
+/// 一个路子）：不强制深色，宿主视图沿用窗口自己的外观，SwiftUI 画的和系统控件（输入框、
+/// 日期选择器那些）一起在浅色 / 深色之间切换
 struct IslandSettingsEmbed: NSViewRepresentable {
     func makeNSView(context: Context) -> NSHostingView<AnyView> {
-        var root: AnyView = AnyView(IslandSettingsView().environment(\.colorScheme, .dark))
+        var root: AnyView = AnyView(IslandSettingsView())
         // 上游的 HUD / 计时器 / 笔记等页声明了 @EnvironmentObject var vm，缺了会崩
         if let vm = (NSApp.delegate as? AppDelegate)?.vm {
             root = AnyView(root.environmentObject(vm))
         }
         let hosting = NSHostingView(rootView: root)
-        hosting.appearance = NSAppearance(named: .darkAqua)
         // 不让宿主视图自带的最小 / 理想尺寸约束反过来顶模块页的布局
         hosting.sizingOptions = []
         return hosting
@@ -651,7 +651,7 @@ private struct IslandSidebar: View {
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected ? IslandTheme.Palette.selectedRow : Color.white.opacity(hoveringPage == page ? 0.06 : 0))
+                    .fill(selected ? IslandTheme.Palette.selectedRow : IslandTheme.Palette.hover.opacity(hoveringPage == page ? 1 : 0))
             )
             .contentShape(Rectangle())
         }
@@ -700,7 +700,7 @@ private struct IslandSidebar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.white.opacity(hoveringEntry == entry.id ? 0.06 : 0))
+                                .fill(IslandTheme.Palette.hover.opacity(hoveringEntry == entry.id ? 1 : 0))
                         )
                         .contentShape(Rectangle())
                     }
@@ -876,7 +876,7 @@ private struct IslandPanel: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(enabled ? Color.white : Color(islandHex: 0x828284))
+                .foregroundStyle(enabled ? IslandTheme.Palette.buttonText : IslandTheme.Palette.secondaryText)
                 .frame(width: 33.5, height: 31)
                 .contentShape(Rectangle())
         }

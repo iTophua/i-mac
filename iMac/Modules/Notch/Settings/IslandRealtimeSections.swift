@@ -182,7 +182,7 @@ private struct ReminderStepper: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(enabled ? Color.white : IslandTheme.Palette.secondaryText)
+                .foregroundStyle(enabled ? IslandTheme.Palette.buttonText : IslandTheme.Palette.secondaryText)
                 .frame(width: 26, height: IslandTheme.Metric.popupHeight)
                 .contentShape(Rectangle())
         }

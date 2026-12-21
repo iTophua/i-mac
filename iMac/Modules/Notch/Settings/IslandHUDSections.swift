@@ -168,7 +168,7 @@ private struct IslandHUDStylePreview: View {
             .fill(.ultraThinMaterial)
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(.white.opacity(0.1), lineWidth: 1)
+                    .stroke(IslandTheme.Palette.hairline, lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
             .overlay {
@@ -201,7 +201,7 @@ private struct IslandHUDStylePreview: View {
             .fill(.ultraThinMaterial)
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(.white.opacity(0.1), lineWidth: 1)
+                    .stroke(IslandTheme.Palette.hairline, lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
             .overlay {
@@ -210,7 +210,7 @@ private struct IslandHUDStylePreview: View {
                         VStack {
                             Spacer()
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white)
+                                .fill(Color.primary)
                                 .frame(height: max(0, geo.size.height * CGFloat(level)))
                                 .animation(.spring(response: 0.3), value: level)
                         }
@@ -220,7 +220,8 @@ private struct IslandHUDStylePreview: View {
 
                     Image(systemName: iconName)
                         .font(.system(size: 9))
-                        .foregroundStyle(level > 0.15 ? .black : .secondary)
+                        // 图标在条下面、压在玻璃底上（不是压在条上）：用主文字色，深浅色都看得清
+                        .foregroundStyle(.primary)
                         .symbolRenderingMode(.hierarchical)
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -807,9 +808,9 @@ private struct IslandHUDExternalOwnership {
     var lunarConnected: Bool
     var refresh: () -> Void
 
-    /// 上游的状态色：运行中是绿，装了没开是橙，没装是灰
-    private static let running = Color(islandHex: 0x34C759)
-    private static let idle = Color(islandHex: 0xFF9F0A)
+    /// 上游的状态色：运行中是绿，装了没开是橙，没装是灰（浅色下压深一档）
+    private static let running = IslandTheme.Status.ok
+    private static let idle = IslandTheme.Status.warn
 
     private var providerRunning: Bool {
         switch provider {

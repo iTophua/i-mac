@@ -2,41 +2,66 @@ import SwiftUI
 
 /// 灵动岛设置的视觉令牌。数值和配色是对着 NookX 的设置窗口逐项量的：
 /// 窗口 800×665、左栏 155（收起 70）、右侧圆角面板上右下各留边 10、卡片圆角 12、
-/// 开关行高 44、分段 36 高、恒深色。以后调样式只动这里
+/// 开关行高 44、分段 36 高。深浅色跟随系统：深色是 NookX 夜里的样子；浅色是它白天的
+/// 「天光」灰调——左栏 `#BDBDBD`、面板 `#E2E2E2`、卡片 `#DBDBDB`、白色选中药丸、蓝 `#3BA7FF`
+/// （2026-12-21 实拍取样）。以后调样式只动这里
 enum IslandTheme {
-    /// 配色。灵动岛的东西永远是深色，不用语义色
+    /// 配色。浅色 / 深色各一副，用动态 NSColor 按绘制外观解析——整棵设置页跟着系统
+    /// 深浅色切换，不用每个视图自己读 `colorScheme`；里面硬编码的悬停底 / 按钮字色
+    /// 也收成这里的令牌，浅色下才不会白字压浅底
     enum Palette {
-        /// 窗口底 = 左栏底
-        static let window = Color(islandHex: 0x1A1A1A)
+        /// 窗口底 = 左栏底（NookX 浅色左栏是灰雾底 `#BDBDBD`）
+        static let window = AdaptiveColor(0xBDBDBD, 0x1A1A1A).color
         /// 右侧内容面板
-        static let panel = Color(islandHex: 0x303030)
-        /// 设置卡片
-        static let card = Color(islandHex: 0x3E3E3E)
+        static let panel = AdaptiveColor(0xE2E2E2, 0x303030).color
+        /// 设置卡片（浅色下比面板深一档的灰 `#DBDBDB`，同 NookX）
+        static let card = AdaptiveColor(0xDBDBDB, 0x3E3E3E).color
         /// 分段控件的轨道
-        static let track = Color(islandHex: 0x5A5A5A)
+        static let track = AdaptiveColor(0xC4C4C6, 0x5A5A5A).color
         /// 弹出按钮
-        static let popup = Color(islandHex: 0x515151)
-        /// 卡片里的灰按钮
-        static let button = Color(islandHex: 0x4C4C4C)
-        /// 「展开态组件」两张卡里药丸的底：比卡片略亮
-        static let pill = Color(islandHex: 0x484848)
-        /// 头部的导航胶囊和文字按钮
-        static let chrome = Color(islandHex: 0x505052)
-        /// 搜索框
-        static let field = Color(islandHex: 0x333333)
-        /// 左栏选中的那一行
-        static let selectedRow = Color(islandHex: 0x404040)
-        /// 强调蓝：选中的分段、开关、主按钮
-        static let accent = Color(islandHex: 0x6CB6FA)
-        /// 强调蓝的亮端（分段选中块向右渐亮）
-        static let accentLight = Color(islandHex: 0x8CC6FB)
-        static let text = Color(islandHex: 0xF2F2F2)
-        static let secondaryText = Color(islandHex: 0x8E8E8E)
-        static let sectionTitle = Color(islandHex: 0xB5B5B5)
-        /// 行间的点状分隔线
-        static let dotted = Color(islandHex: 0x6A6A6A)
+        static let popup = AdaptiveColor(0xCFCFCF, 0x515151).color
+        /// 卡片里的灰按钮（浅色下比卡片亮一档，像 NookX 卡片里的白灰药丸）
+        static let button = AdaptiveColor(0xE9E9E9, 0x4C4C4C).color
+        /// 「展开态组件」两张卡里药丸的底：和卡片差一档
+        static let pill = AdaptiveColor(0xE5E5E5, 0x484848).color
+        /// 头部的导航胶囊和文字按钮（NookX 浅色是白药丸）
+        static let chrome = AdaptiveColor(0xFFFFFF, 0x505052).color
+        /// 搜索框（浅色下比左栏底深一档 `#B3B3B3`）
+        static let field = AdaptiveColor(0xB3B3B3, 0x333333).color
+        /// 左栏选中的那一行（浅色下 `#ABABAB`）
+        static let selectedRow = AdaptiveColor(0xABABAB, 0x404040).color
+        /// 强调蓝：开关、滑杆、主按钮。浅色下是 NookX 的亮天蓝 `#3BA7FF`
+        static let accent = AdaptiveColor(0x3BA7FF, 0x6CB6FA).color
+        /// 强调蓝的亮端（滑杆 / 分段选中块的渐变右端）
+        static let accentLight = AdaptiveColor(0x5FB6FF, 0x8CC6FB).color
+        /// 分段控件选中块：深色是蓝色渐变（NookX 夜里）；浅色是白色药丸、深字（NookX 白天）
+        static let segmentStart = AdaptiveColor(0xF0F0F0, 0x6CB6FA).color
+        static let segmentEnd = AdaptiveColor(0xF0F0F0, 0x8CC6FB).color
+        static let text = AdaptiveColor(0x1D1D20, 0xF2F2F2).color
+        static let secondaryText = AdaptiveColor(0x666668, 0x8E8E8E).color
+        static let sectionTitle = AdaptiveColor(0x6E6E70, 0xB5B5B5).color
+        /// 行间的点状分隔线（NookX 浅色是带点蓝灰的细点线）
+        static let dotted = AdaptiveColor(0xBFC4CC, 0x6A6A6A).color
         /// 滑杆没走过的那段
-        static let offTrack = Color(islandHex: 0x4A4A4A)
+        static let offTrack = AdaptiveColor(0xC6C6C6, 0x4A4A4A).color
+        /// 滑杆圆钮的描边：浅色下压深一点，白圆钮在浅灰轨道上才有边
+        static let knobRim = AdaptiveColor(0x9FC2EC, 0xBFE0FE).color
+        /// 灰按钮 / 导航胶囊 / 弹出块上的字色和图标色（深色下是白的，浅色下是墨色）
+        static let buttonText = AdaptiveColor(0x1D1D20, 0xFFFFFF).color
+        /// 行和药丸的悬停底：深色下垫一层白，浅色下垫一层黑
+        static let hover = AdaptiveColor(inkAlpha: 0.06, whiteAlpha: 0.06).color
+        /// 玻璃小样（HUD 预览）的描边：浅色下墨色 10%，深色下白色 10%
+        static let hairline = AdaptiveColor(inkAlpha: 0.10, whiteAlpha: 0.10).color
+    }
+
+    /// 状态色（成功 / 提醒 / 错误 / 警示 / 紫）：浅色下压深一档，压在灰卡片上才读得出；
+    /// 深色下保持原来的亮色
+    enum Status {
+        static let ok = AdaptiveColor(0x1E8E3E, 0x34C759).color
+        static let warn = AdaptiveColor(0xB25000, 0xFF9F0A).color
+        static let bad = AdaptiveColor(0xD70015, 0xFF453A).color
+        static let caution = AdaptiveColor(0x9A6700, 0xFFD60A).color
+        static let purple = AdaptiveColor(0x8944AB, 0xBF5AF2).color
     }
 
     enum Metric {
@@ -99,9 +124,15 @@ enum IslandTheme {
         static let primary = Font.system(size: 15, weight: .bold)
     }
 
-    /// 选中的分段、主按钮用的蓝：从左到右略微变亮
+    /// 选中的分段、滑杆用到的强调渐变：从左到右略微变亮
     static let accentGradient = LinearGradient(
         colors: [Palette.accent, Palette.accentLight],
+        startPoint: .leading, endPoint: .trailing
+    )
+
+    /// 分段控件的选中块：深色是蓝色渐变（NookX 夜里），浅色是白色药丸（NookX 白天）
+    static let segmentGradient = LinearGradient(
+        colors: [Palette.segmentStart, Palette.segmentEnd],
         startPoint: .leading, endPoint: .trailing
     )
 }
@@ -126,27 +157,28 @@ struct IslandTile: View {
         case blue, purple, teal, tan, pink, sky, coral, magenta, amber, tomato
         case indigo, bronze, steel, gray, lavender, mint, aqua, green
 
-        /// 上浅下深的两个端色
+        /// 上浅下深的两个端色。浅色下用深一档的同一色相（原来那套粉彩是给深底调的，
+        /// 压在浅色左栏 / 卡片上发白），深色下保持原来那套
         var colors: (Color, Color) {
             switch self {
-            case .blue: (Color(islandHex: 0x6AA0F5), Color(islandHex: 0x4F84EC))
-            case .purple: (Color(islandHex: 0xB49BF8), Color(islandHex: 0x9376EE))
-            case .teal: (Color(islandHex: 0x45C2E0), Color(islandHex: 0x2BA3CC))
-            case .tan: (Color(islandHex: 0xC2A67A), Color(islandHex: 0xA98B5E))
-            case .pink: (Color(islandHex: 0xEE85D0), Color(islandHex: 0xDD5FB4))
-            case .sky: (Color(islandHex: 0x6FD0F8), Color(islandHex: 0x47B6EC))
-            case .coral: (Color(islandHex: 0xF59468), Color(islandHex: 0xEE7448))
-            case .magenta: (Color(islandHex: 0xF577BE), Color(islandHex: 0xE85AA6))
-            case .amber: (Color(islandHex: 0xF8C050), Color(islandHex: 0xEEA533))
-            case .tomato: (Color(islandHex: 0xF4867A), Color(islandHex: 0xEA665C))
-            case .indigo: (Color(islandHex: 0x9FA9F7), Color(islandHex: 0x8490EF))
-            case .bronze: (Color(islandHex: 0xE0B066), Color(islandHex: 0xCD9A4C))
-            case .steel: (Color(islandHex: 0xC2CCDC), Color(islandHex: 0xA7B4C9))
-            case .gray: (Color(islandHex: 0xCDCDD1), Color(islandHex: 0xB5B5BA))
-            case .lavender: (Color(islandHex: 0xD3D7EA), Color(islandHex: 0xBCC2DD))
-            case .mint: (Color(islandHex: 0x7BDBA2), Color(islandHex: 0x5FCB8B))
-            case .aqua: (Color(islandHex: 0x86D6C4), Color(islandHex: 0x66C4B0))
-            case .green: (Color(islandHex: 0x5FCF9A), Color(islandHex: 0x3FB87E))
+            case .blue: (AdaptiveColor(0x5B93F0, 0x6AA0F5).color, AdaptiveColor(0x3F78E0, 0x4F84EC).color)
+            case .purple: (AdaptiveColor(0x9F84F0, 0xB49BF8).color, AdaptiveColor(0x7F63E6, 0x9376EE).color)
+            case .teal: (AdaptiveColor(0x2FB5D4, 0x45C2E0).color, AdaptiveColor(0x1C97BE, 0x2BA3CC).color)
+            case .tan: (AdaptiveColor(0xB59466, 0xC2A67A).color, AdaptiveColor(0x9B7C50, 0xA98B5E).color)
+            case .pink: (AdaptiveColor(0xE56BC4, 0xEE85D0).color, AdaptiveColor(0xD24DA8, 0xDD5FB4).color)
+            case .sky: (AdaptiveColor(0x4FBEEA, 0x6FD0F8).color, AdaptiveColor(0x2FA8DC, 0x47B6EC).color)
+            case .coral: (AdaptiveColor(0xEC7B50, 0xF59468).color, AdaptiveColor(0xDF5E34, 0xEE7448).color)
+            case .magenta: (AdaptiveColor(0xE85FAE, 0xF577BE).color, AdaptiveColor(0xD64093, 0xE85AA6).color)
+            case .amber: (AdaptiveColor(0xE0A526, 0xF8C050).color, AdaptiveColor(0xCB8E14, 0xEEA533).color)
+            case .tomato: (AdaptiveColor(0xE96A5D, 0xF4867A).color, AdaptiveColor(0xD94D42, 0xEA665C).color)
+            case .indigo: (AdaptiveColor(0x8792F0, 0x9FA9F7).color, AdaptiveColor(0x6B78E6, 0x8490EF).color)
+            case .bronze: (AdaptiveColor(0xCE9E4E, 0xE0B066).color, AdaptiveColor(0xB88636, 0xCD9A4C).color)
+            case .steel: (AdaptiveColor(0x9EACC2, 0xC2CCDC).color, AdaptiveColor(0x8293AD, 0xA7B4C9).color)
+            case .gray: (AdaptiveColor(0xA8A8AE, 0xCDCDD1).color, AdaptiveColor(0x8F8F96, 0xB5B5BA).color)
+            case .lavender: (AdaptiveColor(0xAEB5D4, 0xD3D7EA).color, AdaptiveColor(0x969EC3, 0xBCC2DD).color)
+            case .mint: (AdaptiveColor(0x55C883, 0x7BDBA2).color, AdaptiveColor(0x3AB16B, 0x5FCB8B).color)
+            case .aqua: (AdaptiveColor(0x5FC3AF, 0x86D6C4).color, AdaptiveColor(0x44AD98, 0x66C4B0).color)
+            case .green: (AdaptiveColor(0x3FBA7E, 0x5FCF9A).color, AdaptiveColor(0x2AA065, 0x3FB87E).color)
             }
         }
     }
@@ -209,7 +241,7 @@ struct IslandPillButton: View {
                 Text(title)
             }
             .font(IslandTheme.Typography.button)
-            .foregroundStyle(enabled ? Color.white : IslandTheme.Palette.secondaryText)
+            .foregroundStyle(enabled ? IslandTheme.Palette.buttonText : IslandTheme.Palette.secondaryText)
             .padding(.horizontal, 13)
             .frame(height: style.height)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(style.fill))
@@ -231,7 +263,7 @@ struct IslandChromeButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(enabled ? .white : IslandTheme.Palette.secondaryText)
+                .foregroundStyle(enabled ? IslandTheme.Palette.buttonText : IslandTheme.Palette.secondaryText)
                 .frame(width: 36, height: 32)
                 .background(Capsule().fill(IslandTheme.Palette.chrome))
                 .contentShape(Capsule())

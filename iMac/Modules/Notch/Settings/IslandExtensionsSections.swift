@@ -18,11 +18,11 @@ struct IslandExtensionsSections: View {
 
 // MARK: - 共用的小件
 
-/// 状态用的三个颜色（上游用的是系统的绿 / 橙 / 灰 / 红）
+/// 状态用的三个颜色（浅色下压深一档，压在灰卡片上才读得出）
 private enum ExtensionsStatusColor {
-    static let ok = Color(islandHex: 0x34C759)
-    static let warn = Color(islandHex: 0xFF9F0A)
-    static let bad = Color(islandHex: 0xFF453A)
+    static let ok = IslandTheme.Status.ok
+    static let warn = IslandTheme.Status.warn
+    static let bad = IslandTheme.Status.bad
 }
 
 /// 卡片里的说明小字：跟在相关的那一行下面。按 Markdown 解析，说明里的链接（BetterDisplay / Lunar 的主页）能点

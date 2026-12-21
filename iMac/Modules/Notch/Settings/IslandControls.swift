@@ -46,7 +46,7 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
         } label: {
             label(option)
                 .font(IslandTheme.Typography.rowStrong)
-                .foregroundStyle(isSelected ? Color.white : (hovering == option ? Color.white.opacity(0.8) : IslandTheme.Palette.secondaryText))
+                .foregroundStyle(isSelected ? IslandTheme.Palette.buttonText : (hovering == option ? IslandTheme.Palette.text.opacity(0.85) : IslandTheme.Palette.secondaryText))
                 .lineLimit(1)
                 .padding(.horizontal, fillsWidth ? 0 : 15)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
@@ -54,7 +54,7 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
                 .background {
                     if isSelected {
                         Capsule()
-                            .fill(IslandTheme.accentGradient)
+                            .fill(IslandTheme.segmentGradient)
                             .matchedGeometryEffect(id: "selection", in: namespace)
                     }
                 }
@@ -106,7 +106,7 @@ struct IslandSlider: View {
                 dots(width: proxy.size.width, filled: filled)
                 Circle()
                     .fill(.white)
-                    .overlay(Circle().strokeBorder(Color(islandHex: 0xBFE0FE), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(IslandTheme.Palette.knobRim, lineWidth: 1))
                     .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
                     .frame(width: knob, height: knob)
                     .offset(x: x)
@@ -182,7 +182,7 @@ struct IslandSlider: View {
 
 // MARK: - 弹出选择
 
-/// 深灰圆角块的弹出选择（140×28），右边一对上下小箭头
+/// 圆角块的弹出选择（140×28），右边一对上下小箭头
 struct IslandMenuPicker<Option: Hashable>: View {
     let title: String
     @Binding var selection: Option
@@ -215,7 +215,7 @@ struct IslandMenuPicker<Option: Hashable>: View {
                     .foregroundStyle(IslandTheme.Palette.secondaryText)
             }
             .font(IslandTheme.Typography.rowStrong)
-            .foregroundStyle(enabled ? Color.white : IslandTheme.Palette.secondaryText)
+            .foregroundStyle(enabled ? IslandTheme.Palette.buttonText : IslandTheme.Palette.secondaryText)
             .padding(.horizontal, 10)
             .frame(width: width, height: IslandTheme.Metric.popupHeight)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(IslandTheme.Palette.popup))
@@ -306,7 +306,7 @@ struct IslandHoverHighlightModifier: ViewModifier {
         content
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color.white.opacity(hovering && active ? 0.06 : 0))
+                    .fill(IslandTheme.Palette.hover.opacity(hovering && active ? 1 : 0))
             )
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)

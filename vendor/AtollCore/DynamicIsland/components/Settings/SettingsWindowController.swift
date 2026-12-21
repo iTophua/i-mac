@@ -146,12 +146,6 @@ class SettingsWindowController: NSWindowController {
             }
             return nil
         }
-        // sheet 成为关键窗口时改成深色（见 darkenIslandSheet）
-        sheetObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            self?.darkenIslandSheet(note.object as? NSWindow)
-        }
     }
 
     private var titleCancellable: AnyCancellable?
@@ -171,8 +165,6 @@ class SettingsWindowController: NSWindowController {
     private var prefittedGeneration = -1
     /// 撑出来之前窗口多大、撑完多大（切走时窗口还是撑完的那个尺寸，就还回去）
     private var detailFitSaved: (fitted: CGSize, previous: CGSize)?
-    /// 从灵动岛页弹出去的 sheet 一律深色（见 setupWindow）
-    private var sheetObserver: NSObjectProtocol?
 
     /// 换页时调：切到自带布局的页就先按估算撑一下、等它量出地方再按实测补或收；切到别的页把之前撑出来的尺寸还回去
     func moduleSelectionChanged(_ id: String) {
@@ -283,15 +275,6 @@ class SettingsWindowController: NSWindowController {
 
     private func roughlyEqual(_ a: CGSize, _ b: CGSize) -> Bool {
         abs(a.width - b.width) < 1.5 && abs(a.height - b.height) < 1.5
-    }
-
-    /// 灵动岛的设置是恒深色的一块；从它里面弹出去的 sheet / 提示框挂在设置窗口上，浅色模式下会是浅底配白字。
-    /// 灵动岛模块页在前时，从设置窗口弹出去的 sheet 一律按深色外观画
-    private func darkenIslandSheet(_ sheet: NSWindow?) {
-        guard let sheet, let window, sheet !== window, sheet.sheetParent === window,
-              ModuleRegistry.shared.module(id: iMacSettingsRouter.shared.selectedID)?.settingsDetailSize != nil
-        else { return }
-        sheet.appearance = NSAppearance(named: .darkAqua)
     }
 
     /// 打开设置窗口。停在哪个模块页由路由决定（托盘菜单「设置」、深链、⌘, 都是先写路由再开窗）。

@@ -22,10 +22,10 @@ struct IslandScreenAssistantSections: View {
 
 // MARK: - 共用的小件
 
-/// 状态用的两个颜色（上游用的是系统的绿 / 红）
+/// 状态用的两个颜色（浅色下压深一档，压在灰卡片上才读得出）
 private enum ScreenAssistantStatusColor {
-    static let ok = Color(islandHex: 0x34C759)
-    static let bad = Color(islandHex: 0xFF453A)
+    static let ok = IslandTheme.Status.ok
+    static let bad = IslandTheme.Status.bad
 }
 
 /// 行右边带圆点的状态小字

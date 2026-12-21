@@ -264,12 +264,12 @@ private struct IslandLiveReminderSection: View {
 
 // MARK: - 本页自己用的小零件
 
-/// 状态文字用的几个系统色（主题里只有灰字，红黄绿紫这里自己定）
+/// 状态文字用的几个状态色（浅色下压深一档，压在灰卡片上才读得出）
 private enum IslandLiveStatusColor {
-    static let green = Color(islandHex: 0x34C759)
-    static let yellow = Color(islandHex: 0xFFD60A)
-    static let red = Color(islandHex: 0xFF453A)
-    static let purple = Color(islandHex: 0xBF5AF2)
+    static let green = IslandTheme.Status.ok
+    static let yellow = IslandTheme.Status.caution
+    static let red = IslandTheme.Status.bad
+    static let purple = IslandTheme.Status.purple
 }
 
 /// 「现在怎么样」那一小段：一个圆点 + 一句状态，放在检测类功能的「xx 状态」行右边

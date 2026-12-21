@@ -495,10 +495,10 @@ private struct IslandFlowSoundSpotifySection: View {
     /// 状态点：已连接是绿的，填了 cookie 还没验证是橙的，其它是灰的（同上游）
     private var statusColor: Color {
         if spotifyAuthManager.isAuthenticated {
-            return Color(islandHex: 0x34C759)
+            return IslandTheme.Status.ok
         }
         if hasCookie {
-            return Color(islandHex: 0xFF9F0A)
+            return IslandTheme.Status.warn
         }
         return IslandTheme.Palette.secondaryText
     }
@@ -552,7 +552,7 @@ private struct IslandFlowSoundSpotifySection: View {
                 if let message = Self.localized(spotifyAuthManager.authErrorMessage), !message.isEmpty {
                     Text(message)
                         .font(IslandTheme.Typography.row)
-                        .foregroundStyle(Color(islandHex: 0xFF453A))
+                        .foregroundStyle(IslandTheme.Status.bad)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 

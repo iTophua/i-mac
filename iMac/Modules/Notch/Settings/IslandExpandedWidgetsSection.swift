@@ -414,7 +414,7 @@ private struct IslandInIslandRow: View {
         .overlay {
             // 停上来亮一点（看得出拖着走）；别的行拖到这一行上时垫一层蓝底、描一圈蓝边；
             // 点了页签垫一层蓝底闪一下（和左栏搜到一行时的高亮同一种蓝）
-            Capsule().fill(Color.white.opacity(hovering && !targeted ? 0.05 : 0))
+            Capsule().fill(IslandTheme.Palette.hover.opacity(hovering && !targeted ? 1 : 0))
             Capsule().fill(IslandTheme.Palette.accent.opacity(flashing ? 0.22 : 0))
             Capsule().fill(IslandTheme.Palette.accent.opacity(targeted ? 0.16 : 0))
             Capsule().strokeBorder(IslandTheme.Palette.accent.opacity(targeted ? 0.9 : 0), lineWidth: 1.5)
@@ -607,7 +607,7 @@ private struct IslandNotJoinedPill: View {
             .background(Capsule().fill(IslandTheme.Palette.pill))
             .overlay {
                 // 停上来亮一点：看得出点得动
-                Capsule().fill(Color.white.opacity(hovering && available ? 0.07 : 0))
+                Capsule().fill(IslandTheme.Palette.hover.opacity(hovering && available ? 1 : 0))
             }
             .contentShape(Capsule())
         }

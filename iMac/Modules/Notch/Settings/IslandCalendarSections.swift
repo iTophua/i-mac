@@ -527,11 +527,11 @@ private struct IslandCalendarSelectionSection: View {
 
 // MARK: - 本页自己用的小零件
 
-/// 状态文字用的三个系统色（主题里只有灰字，红黄绿这里自己定）
+/// 状态文字用的三个状态色（浅色下压深一档，压在灰卡片上才读得出）
 private enum IslandCalendarStatusColor {
-    static let green = Color(islandHex: 0x34C759)
-    static let yellow = Color(islandHex: 0xFFD60A)
-    static let red = Color(islandHex: 0xFF453A)
+    static let green = IslandTheme.Status.ok
+    static let yellow = IslandTheme.Status.caution
+    static let red = IslandTheme.Status.bad
 }
 
 /// 卡片里的小字说明：上游表单里行下面、控件下面、段下面的那行脚注。

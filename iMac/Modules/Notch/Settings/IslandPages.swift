@@ -73,7 +73,7 @@ struct IslandPageActions: View {
                 IslandPillButton(title: "灵动岛速览", systemImage: "play.rectangle", style: .chrome) {
                     IslandSettingsRouter.shared.go(to: .page(.dashboard))
                 }
-                Rectangle().fill(Color(islandHex: 0x6A6A6C)).frame(width: 1.2, height: 16)
+                Rectangle().fill(IslandTheme.Palette.dotted).frame(width: 1.2, height: 16)
                 IslandPillButton(title: "重新查看引导", systemImage: "sparkles", style: .chrome) {
                     IslandSettingsRouter.shared.scrollTopRequest += 1
                 }
@@ -918,7 +918,7 @@ struct IslandHelpPage: View {
                 .foregroundStyle(IslandTheme.Palette.text)
             Spacer(minLength: 8)
             HStack(spacing: 5) {
-                Circle().fill(granted ? Color(islandHex: 0x34C759) : Color(islandHex: 0x8E8E8E)).frame(width: 6, height: 6)
+                Circle().fill(granted ? IslandTheme.Status.ok : IslandTheme.Palette.secondaryText).frame(width: 6, height: 6)
                 Text(granted ? "已授权" : "未授权")
                     .font(IslandTheme.Typography.subtitle)
                     .foregroundStyle(IslandTheme.Palette.secondaryText)
@@ -1015,7 +1015,8 @@ struct IslandGuidePage: View {
     private func illustration(index: Int) -> some View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(islandHex: 0xF2F2F0))
+                // 浅色下卡片本身是灰的，演示区的「桌面」用亮一档的纸色 + 一道细边，别和卡片融成一块
+                .fill(AdaptiveColor(0xE7E8EB, 0xF2F2F0).color)
                 .overlay {
                     Canvas { context, size in
                         var y: CGFloat = 18
@@ -1023,7 +1024,7 @@ struct IslandGuidePage: View {
                         while y < size.height - 8 {
                             var x: CGFloat = CGFloat(14 + (row % 2) * 4)
                             while x < size.width - 10 {
-                                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.6, height: 1.6)), with: .color(Color(islandHex: 0xC9CCD0)))
+                                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.6, height: 1.6)), with: .color(Color(islandHex: 0xB9BDC5)))
                                 x += 9
                             }
                             y += 9
@@ -1031,6 +1032,10 @@ struct IslandGuidePage: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(IslandTheme.Palette.dotted.opacity(0.7), lineWidth: 1)
                 }
             Group {
                 switch index {

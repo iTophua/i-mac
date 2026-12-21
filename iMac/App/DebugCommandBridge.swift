@@ -51,6 +51,7 @@ import Defaults
 ///   settings.preview + name=closed|open / side=leading|trailing           主页岛预览的状态、正在编辑哪一侧
 ///   notch.snapshot + file=<png 前缀>                                         把每块屏的刘海窗口内容离屏画成图（锁屏时也能截）
 ///   settings.snapshot + file=<png>                                          把设置窗口内容离屏画成图（锁屏时也能截）
+///   settings.appearance + name=light|dark|system                             自测：把设置窗口临时定成浅色 / 深色 / 跟随系统（浅色深色各截一张图）
 ///   settings.search + name=<关键字> / settings.searchpick                   设置左栏的搜索框填字 / 选第一条结果
 ///   app.quit                                                             退出这个 Debug 实例
 @MainActor
@@ -872,10 +873,22 @@ final class DebugCommandBridge {
                     scroll.reflectScrolledClipView(scroll.contentView)
                 }
             }
+        case "settings.appearance":
+            // name=light|dark|system：自测浅色 / 深色两套配色各截一张图用，临时改窗口外观（不写偏好）
+            if let name = object["name"], let window = SettingsWindowController.shared.window {
+                switch name {
+                case "light": window.appearance = NSAppearance(named: .aqua)
+                case "dark": window.appearance = NSAppearance(named: .darkAqua)
+                default: window.appearance = nil
+                }
+            }
         case "settings.close":
-            // 窗口是进程级单例：先还原 grow 拉高的尺寸，再关
-            if let frame = settingsFrameBeforeGrow, let window = SettingsWindowController.shared.window {
-                window.setFrame(frame, display: false)
+            // 窗口是进程级单例：先还原 grow 拉高的尺寸、清掉自测临时改的外观，再关
+            if let window = SettingsWindowController.shared.window {
+                window.appearance = nil
+                if let frame = settingsFrameBeforeGrow {
+                    window.setFrame(frame, display: false)
+                }
             }
             settingsFrameBeforeGrow = nil
             SettingsWindowController.shared.window?.close()

@@ -191,7 +191,7 @@ struct IslandResidentIconCard: View {
                     .foregroundStyle(IslandTheme.Palette.secondaryText)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                    .background(Capsule().fill(IslandTheme.Palette.pill))
             } else {
                 Text("尚未选择")
                     .font(IslandTheme.Typography.subtitle)
