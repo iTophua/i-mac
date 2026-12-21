@@ -23,8 +23,12 @@ struct IslandWidgetBoard: View {
     @Default(.enableNotes) private var enableNotes
     @Default(.enableTimerFeature) private var enableTimerFeature
     @EnvironmentObject private var vm: DynamicIslandViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var drag = IslandCardDragState()
     @State private var presentedToken: UUID?
+    /// 板子出现后翻成 true：卡片错峰淡入（见 body 里 ForEach 那几行）。板子每次被建出来（展开、切回主页）
+    /// 都是新的一份 `@State`，所以每次出现都淡入一次
+    @State private var cardReveal = false
 
     // MARK: 尺寸
 
@@ -292,6 +296,12 @@ struct IslandWidgetBoard: View {
                         visibleIDs: visibleIDs,
                         drag: drag
                     )
+                    // 板子出现时卡片逐张淡入（对标 NookX 实拍的内容错峰淡入）：每张比前一张晚 0.04 秒，
+                    // 连着上面轻轻抬起一点。平时卡片变化（加 / 减 / 换位）不受它影响——`cardReveal` 翻过
+                    // 就是 true 了。系统开着「减少动态效果」时直接到位
+                    .opacity(cardReveal ? 1 : 0)
+                    .offset(y: cardReveal ? 0 : 5)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.30).delay(Double(index) * 0.04), value: cardReveal)
                 }
                 if cards.isEmpty {
                     emptyState
@@ -317,11 +327,13 @@ struct IslandWidgetBoard: View {
         .padding(.top, Self.verticalRebalance)
         .padding(.bottom, -Self.verticalRebalance)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.snappy(duration: 0.25), value: registry.order)
-        .animation(.snappy(duration: 0.25), value: board.expandedID)
-        // 进出编辑跟面板轮廓用同一条曲线（ContentView 那边是 .smooth）：卡片收得比轮廓快的话，中途会画到轮廓外面
-        .animation(.smooth, value: board.isEditing)
+        .animation(IslandPanelMotion.resizeAnimation, value: registry.order)
+        .animation(IslandPanelMotion.resizeAnimation, value: board.expandedID)
+        // 进出编辑跟面板轮廓用同一条曲线（`IslandPanelMotion`）：卡片收得比轮廓快的话，中途会画到轮廓外面
+        .animation(IslandPanelMotion.resizeAnimation, value: board.isEditing)
         .onAppear {
+            // 错峰淡入：板子出现后翻这一位，卡片一张张冒出来
+            cardReveal = true
             let token = UUID()
             presentedToken = token
             IslandBoardState.shared.boardAppeared(token: token)
@@ -428,7 +440,7 @@ struct IslandWidgetBoard: View {
                 ForEach(candidates) { descriptor in
                     let available = descriptor.isAvailable()
                     IslandAddCandidateButton(descriptor: descriptor, available: available) {
-                        withAnimation(.snappy(duration: 0.25)) {
+                        withAnimation(IslandPanelMotion.resizeAnimation) {
                             registry.setEnabled(id: descriptor.id, true)
                         }
                     }
@@ -851,7 +863,7 @@ private struct IslandWidgetCard: View {
     }
 
     private func toggleExpansion() {
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(IslandPanelMotion.resizeAnimation) {
             // 番茄钟的大圆环不是「放大查看」：收起 / 展开记在它自己那一位上，一轮结束就清
             if descriptor.id == IslandWidgets.pomodoro.id {
                 board.collapsesPomodoro = board.showsPomodoroBigRing
@@ -884,14 +896,14 @@ private struct IslandWidgetCard: View {
     /// 和相邻的卡片换位。顺序表里可能夹着没显示出来的组件，按标识挪、不按下标
     private func move(beside targetID: String?, side: IslandWidgetRegistry.DropSide) {
         guard let targetID else { return }
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(IslandPanelMotion.resizeAnimation) {
             registry.move(id: descriptor.id, beside: targetID, side: side)
         }
     }
 
     /// 从板上移除这张卡片。编辑模式下本来就不自动收起，移除后板子多宽都不碍事
     private func removeCard() {
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(IslandPanelMotion.resizeAnimation) {
             registry.setEnabled(id: descriptor.id, false)
         }
     }
@@ -930,7 +942,7 @@ private struct IslandWidgetCard: View {
             return
         }
         let others = drop.orderedIDs.filter { $0 != descriptor.id }
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(IslandPanelMotion.resizeAnimation) {
             drag.reset()
             if drop.index < others.count {
                 registry.move(id: descriptor.id, beside: others[drop.index], side: .before)

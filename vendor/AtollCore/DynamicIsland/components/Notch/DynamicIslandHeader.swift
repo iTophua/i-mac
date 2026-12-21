@@ -290,7 +290,9 @@ struct DynamicIslandHeader: View {
                 isActive: board.isEditing,
                 help: board.isEditing ? "完成编辑" : "编辑小组件"
             ) {
-                withAnimation(.easeOut(duration: 0.15)) {
+                // 进 / 出编辑模式会让面板变宽加高：和窗口尺寸过渡共用同一个动画（`IslandPanelMotion`），
+                // 形状和窗口边缘一起变，收窄时内容不会被窗口先裁一截
+                withAnimation(IslandPanelMotion.resizeAnimation) {
                     board.isEditing.toggle()
                     // 进编辑前先退出放大：放大态下其余卡片都不在板上，没法排
                     if board.isEditing { board.expandedID = nil }

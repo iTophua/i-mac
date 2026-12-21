@@ -127,6 +127,8 @@ private struct IslandAppearanceWidthSection: View {
     @Default(.closedNotchWidth) private var closedNotchWidth
     @Default(.customizePhysicalNotchWidth) private var customizePhysicalNotchWidth
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    // 「随组件撑开」时展开宽度不看这个滑杆（主页 › 展开与动画里那一档）
+    @Default(.islandExpandWidthFollowsContent) private var expandWidthFollowsContent
 
     /// 收起时的宽度能调的范围
     private static let closedRange = 80.0...400.0
@@ -142,10 +144,14 @@ private struct IslandAppearanceWidthSection: View {
                 DispatchQueue.main.async { Self.postWindowsResized() }
             },
             // 展开宽度的「默认」是推荐的最小值（跟着页签数变），不是键里写死的 640——
-            // 和上游那颗「重置宽度」一个意思；页签栏在左侧时最小值是 682，按 640 算重置键会一直亮着
+            // 和上游那颗「重置宽度」一个意思；页签栏在左侧时最小值是 682，按 640 算重置键会一直亮着。
+            // 「随组件撑开」时宽度不看这个值（滑杆也置灰），存着的旧值不算「改过」
             .init(
                 name: "openNotchWidth",
-                isDefault: { abs(Defaults[.openNotchWidth] - currentRecommendedMinimumNotchWidth()) < 0.5 },
+                isDefault: {
+                    expandWidthFollowsContent
+                        || abs(Defaults[.openNotchWidth] - currentRecommendedMinimumNotchWidth()) < 0.5
+                },
                 reset: { Defaults[.openNotchWidth] = currentRecommendedMinimumNotchWidth() }
             ),
         ])) {
@@ -163,18 +169,20 @@ private struct IslandAppearanceWidthSection: View {
                 title: "展开后的宽度",
                 info: enableMinimalisticUI
                     ? "极简界面下展开后的宽度是固定的，关掉「极简界面」才能改"
-                    : "最小不能低于下面那行的推荐值",
+                    : (expandWidthFollowsContent
+                        ? "现在选的是「随组件撑开」，宽度跟着主页这一排组件走；在主页 › 展开与动画里改成「固定宽度」才能调"
+                        : "最小不能低于下面那行的推荐值"),
                 value: widthBinding(minimum: Double(recommendedMin)),
                 range: Double(recommendedMin)...900,
                 step: 10,
-                enabled: !enableMinimalisticUI
+                enabled: !enableMinimalisticUI && !expandWidthFollowsContent
             ) { "\(Int($0)) px" }
             IslandInlineRow(title: "推荐宽度", info: "展开后的宽度最小能到多少，跟着启用的页签数自动变") {
                 HStack(spacing: 8) {
                     Text("\(tabCount) 个页签 · 最小 \(Int(recommendedMin)) px")
                         .font(IslandTheme.Typography.subtitle)
                         .foregroundStyle(IslandTheme.Palette.secondaryText)
-                    IslandPillButton(title: "恢复推荐宽度", enabled: abs(openNotchWidth - recommendedMin) >= 0.5) {
+                    IslandPillButton(title: "恢复推荐宽度", enabled: abs(openNotchWidth - recommendedMin) >= 0.5 && !expandWidthFollowsContent) {
                         openNotchWidth = recommendedMin
                     }
                 }

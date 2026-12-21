@@ -117,7 +117,17 @@ var openNotchSize: CGSize {
     let storedWidth = Defaults[.openNotchWidth]
     let minWidth = currentRecommendedMinimumNotchWidth()
     let maxWidth = maxAllowedNotchWidth()
-    let width = min(max(storedWidth, minWidth, homeContentRequiredNotchWidth()), maxWidth)
+    let requiredWidth = homeContentRequiredNotchWidth()
+    let width: CGFloat
+    if Defaults[.islandExpandWidthFollowsContent] {
+        // iMac：「随组件撑开」——只看内容要的宽度（主页这一排卡片、编辑模式等，见
+        // `homeContentRequiredNotchWidth`），不读「展开后的宽度」那个滑杆。下限仍是页签要的
+        // 推荐宽度（页眉那排图标得放得下）。暂存大厅那种页签自己的二次加宽在 `notchTabContentSize` 里
+        width = min(max(minWidth, requiredWidth), maxWidth)
+    } else {
+        // iMac：「固定宽度」——按滑杆来；内容放不下时仍自动加宽，不裁卡片
+        width = min(max(storedWidth, minWidth, requiredWidth), maxWidth)
+    }
     return .init(width: width, height: 200)
 }
 

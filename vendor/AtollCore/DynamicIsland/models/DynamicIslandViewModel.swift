@@ -180,7 +180,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 let updatedTarget = self.calculateDynamicNotchSize()
                 guard self.notchState == .open else { return }
                 guard self.notchSize != updatedTarget else { return }
-                withAnimation(.smooth) {
+                withAnimation(IslandPanelMotion.resizeAnimation) {
                     self.notchSize = updatedTarget
                 }
                 if let delegate = AppDelegate.shared {
@@ -206,7 +206,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 let updatedTarget = self.calculateDynamicNotchSize()
                 guard self.notchState == .open else { return }
                 guard self.notchSize != updatedTarget else { return }
-                withAnimation(.smooth) {
+                withAnimation(IslandPanelMotion.resizeAnimation) {
                     self.notchSize = updatedTarget
                 }
                 if let delegate = AppDelegate.shared {
@@ -281,7 +281,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 guard self.notchState == .open else { return }
                 let updatedTarget = self.calculateDynamicNotchSize()
                 guard self.notchSize != updatedTarget else { return }
-                withAnimation(.easeInOut(duration: 0.25)) {
+                withAnimation(IslandPanelMotion.resizeAnimation) {
                     self.notchSize = updatedTarget
                 }
                 if let delegate = AppDelegate.shared {
@@ -304,7 +304,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 guard !Defaults[.enableMinimalisticUI] else { return }
                 let updatedTarget = self.calculateDynamicNotchSize()
                 guard self.notchSize != updatedTarget else { return }
-                withAnimation(.smooth) {
+                withAnimation(IslandPanelMotion.resizeAnimation) {
                     self.notchSize = updatedTarget
                 }
                 if let delegate = AppDelegate.shared {
@@ -337,13 +337,24 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             // iMac：主页小组件板的卡片增减、排序、编辑与放大都会改主页要的宽高
             IslandWidgetRegistry.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             IslandBoardState.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            // iMac：番茄钟一轮开始 / 放弃时主页在大圆环和卡片之间换，并进下面投放大厅那一条里
+            // iMac：番茄钟一轮开始 / 放弃时主页在大圆环和卡片之间换
             // iMac：投放大厅出没时暂存页签要的高度宽度跟着变（只看「在不在显示」，指针停在
             // 哪一块那些不动尺寸的不管，免得拖着文件挪一下就重量一次）
-            // （这两条并成一条再并进来：MergeMany 的参数再多一个，类型检查就超时了）
-            Publishers.Merge(
+            // iMac：「展开宽度」在固定宽度 / 随组件撑开之间换档，宽度跟着变
+            // （这几条并成一条再并进来：MergeMany 的参数再多一个，类型检查就超时了）
+            Publishers.Merge4(
                 IslandDropLobby.shared.$isActive.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-                PomodoroManager.shared.isActiveDrop.map { _ in () }.eraseToAnyPublisher()
+                PomodoroManager.shared.isActiveDrop.map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.islandExpandWidthFollowsContent, options: []).map { _ in () }.eraseToAnyPublisher(),
+                // iMac：这几个开关会改页签数量 / 页签栏位置 →「随组件撑开」时推荐的最小宽度跟着变，
+                // 面板和窗口都要重量。它们本来只靠 `enforceMinimumNotchWidth` 写 openNotchWidth 间接触发，
+                // 存的宽度已经够大时就不写了
+                Publishers.Merge4(
+                    Defaults.publisher(.dynamicShelf, options: []).map { _ in () }.eraseToAnyPublisher(),
+                    Defaults.publisher(.timerDisplayMode, options: []).map { _ in () }.eraseToAnyPublisher(),
+                    Defaults.publisher(.islandSoundTabEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+                    Defaults.publisher(.tabBarPosition, options: []).map { _ in () }.eraseToAnyPublisher()
+                ).eraseToAnyPublisher()
             ).eraseToAnyPublisher(),
             // iMac：声音与设备页签的高度跟着输出设备的行数走（插拔耳机、连上 AirPods 时设备增减）。
             // 自测用的假设备变了也重算一次
@@ -362,7 +373,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
 
         let updatedTarget = calculateDynamicNotchSize()
         guard notchSize != updatedTarget else { return }
-        withAnimation(.smooth) {
+        withAnimation(IslandPanelMotion.resizeAnimation) {
             notchSize = updatedTarget
         }
         AppDelegate.shared?.ensureWindowSize(
@@ -377,7 +388,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         guard notchState == .open else { return }
         let updatedTarget = calculateDynamicNotchSize()
         guard notchSize != updatedTarget else { return }
-        withAnimation(.smooth) {
+        withAnimation(IslandPanelMotion.resizeAnimation) {
             notchSize = updatedTarget
         }
         if let delegate = AppDelegate.shared {

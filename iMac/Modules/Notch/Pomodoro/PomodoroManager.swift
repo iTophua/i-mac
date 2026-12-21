@@ -1,6 +1,7 @@
 import Combine
 import Defaults
 import Foundation
+import SwiftUI
 
 // 番茄钟的偏好键。键名一律不带点（见需求文档 §3.8.14：带点的键 KVO 监听不到）
 extension Defaults.Keys {
@@ -223,9 +224,12 @@ final class PomodoroManager: ObservableObject {
     /// 开始一轮：从专注开始（空闲时）。已经在会话里点它等于「继续」
     func startSession() {
         guard !isActive else { return }
-        completedFocusCount = 0
-        IslandBoardState.shared.pomodoroSessionStarted()
-        enter(.focus, started: true)
+        // 主页从卡片排换成大圆环（面板尺寸跟着变）：和窗口尺寸过渡共用同一个动画
+        withAnimation(IslandPanelMotion.resizeAnimation) {
+            completedFocusCount = 0
+            IslandBoardState.shared.pomodoroSessionStarted()
+            enter(.focus, started: true)
+        }
     }
 
     /// 暂停 / 继续
@@ -266,12 +270,15 @@ final class PomodoroManager: ObservableObject {
     /// 放弃这一轮：回到空闲
     func abandon() {
         guard isActive else { return }
-        stopTimer()
-        endDate = nil
-        phase = nil
-        isPaused = false
-        remaining = 0
-        completedFocusCount = 0
+        // 大圆环换回卡片排：和窗口尺寸过渡共用同一个动画
+        withAnimation(IslandPanelMotion.resizeAnimation) {
+            stopTimer()
+            endDate = nil
+            phase = nil
+            isPaused = false
+            remaining = 0
+            completedFocusCount = 0
+        }
     }
 
     /// 「静音」：这一轮的到点提示出不出声（写偏好，设置页里那一行和它同一条真相）

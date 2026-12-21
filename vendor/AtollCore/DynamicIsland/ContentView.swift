@@ -233,6 +233,8 @@ struct ContentView: View {
     @Default(.showNotHumanFace) var showNotHumanFace
     @Default(.useModernCloseAnimation) var useModernCloseAnimation
     @Default(.notchAnimationSpeed) private var notchAnimationSpeed
+    // iMac：展开 / 收起的弹动幅度（轻微 / 常规 / 弹动）——决定下面那两根弹簧的阻尼
+    @Default(.islandNotchBounce) private var notchBounce
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
 
@@ -743,10 +745,13 @@ struct ContentView: View {
 
     private var configuredMainLayout: some View {
         let speed = notchAnimationSpeed.isFinite ? min(max(notchAnimationSpeed, 1), 2) : 1
+        // iMac：展开 / 收起的弹簧——对标 NookX 实拍（约 0.1–0.2 秒弹开、带过冲再回弹）：
+        // 响应收短到 0.3 左右，回弹量由设置里的「弹动幅度」定（轻微不过冲 / 常规一点 / 弹动更弹）
+        let bounce = reduceMotion ? 1.0 : notchBounce.dampingFraction
         return mainLayoutBase
             .conditionalModifier(!useModernCloseAnimation) { view in
                 let hoverAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.bouncy.speed(1.2 * speed)
-                let notchStateAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.spring(response: 0.42, dampingFraction: 1.0, blendDuration: 0).speed(speed)
+                let notchStateAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.spring(response: 0.30, dampingFraction: bounce, blendDuration: 0).speed(speed)
                 return view
                     .animation(hoverAnimation, value: isHovering)
                     .animation(notchStateAnimation, value: vm.notchState)
@@ -755,8 +760,8 @@ struct ContentView: View {
             }
             .conditionalModifier(useModernCloseAnimation) { view in
                 let hoverAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.bouncy.speed(1.2 * speed)
-                let openAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.spring(response: 0.42, dampingFraction: 1.0, blendDuration: 0).speed(speed)
-                let closeAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0).speed(speed)
+                let openAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.spring(response: 0.30, dampingFraction: bounce, blendDuration: 0).speed(speed)
+                let closeAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.spring(response: 0.32, dampingFraction: bounce, blendDuration: 0).speed(speed)
                 let notchAnimation = vm.notchState == .open ? openAnimation : closeAnimation
                 return view
                     .animation(hoverAnimation, value: isHovering)

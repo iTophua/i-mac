@@ -307,6 +307,7 @@ final class DebugCommandBridge {
             .islandShelfDropExpands, .islandShelfDropQuickActions, .islandKeepExpanded, .islandShowsLockButton,
             .islandWingLyrics, .islandResidentIconsEnabled, .islandClickToExpand, .islandFrontAppLink,
             .islandPomodoroAutoStartNext, .islandPomodoroSoundEnabled, .islandPomodoroWingEnabled,
+            .islandExpandWidthFollowsContent,
         ]
         let int: [Defaults.Keys.Key<Int>] = [
             .careWaterInterval, .careWaterStart, .careWaterEnd, .careSedentaryMinutes, .careSleepTime,
@@ -314,7 +315,8 @@ final class DebugCommandBridge {
             .islandPomodoroFocusMinutes, .islandPomodoroShortBreakMinutes, .islandPomodoroLongBreakMinutes,
             .islandPomodoroLongBreakInterval,
         ]
-        let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume]
+        let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed]
+        let cgFloat: [Defaults.Keys.Key<CGFloat>] = [.openNotchWidth, .closedNotchWidth]
         let string: [Defaults.Keys.Key<String>] = [
             .islandNotificationSound, .islandSettingsRoute, .islandResidentIconLeading,
             .islandResidentIconTrailing, .islandWingLyricSide,
@@ -322,7 +324,13 @@ final class DebugCommandBridge {
         if let value = decoded(Bool.self), bool.contains(where: { set($0, value) }) { return }
         if let value = decoded(Int.self), int.contains(where: { set($0, value) }) { return }
         if let value = decoded(Double.self), double.contains(where: { set($0, value) }) { return }
+        if let value = decoded(Double.self), cgFloat.contains(where: { set($0, CGFloat(value)) }) { return }
         if let value = decoded(String.self), string.contains(where: { set($0, value) }) { return }
+        if let value = decoded(String.self), Defaults.Keys.islandNotchBounce.name == key,
+           let bounce = IslandNotchBounce(rawValue: value) {
+            Defaults[.islandNotchBounce] = bounce
+            return
+        }
         NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)
     }
 

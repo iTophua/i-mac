@@ -20,6 +20,7 @@ import AVFoundation
 import Combine
 import Defaults
 import KeyboardShortcuts
+import QuartzCore
 import Sparkle
 import SwiftUI
 import SkyLightWindow
@@ -142,6 +143,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // Debouncing mechanism for window size updates
     private var windowSizeUpdateWorkItem: DispatchWorkItem?
     private var screenConfigurationWorkItem: DispatchWorkItem?
+    /// iMac：每个窗口改尺寸的代际（见 `resizeWindow`）。动画的收尾回来时对一下代际，
+    /// 被更新的请求顶掉的旧动画不再动手
+    private var resizeGenerations: [ObjectIdentifier: UInt] = [:]
 
     // Block-based AudioTap observers, kept with their center so they can be removed by token
     private var audioTapObserverTokens: [(center: NotificationCenter, token: NSObjectProtocol)] = []
@@ -155,13 +159,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 //    // Debouncing mechanism for window size updates
 //    private var windowSizeUpdateWorkItem: DispatchWorkItem?
     
-    private func debouncedUpdateWindowSize() {
+    private func debouncedUpdateWindowSize(animated: Bool = true) {
         // Cancel any existing work item
         windowSizeUpdateWorkItem?.cancel()
         
         // Create new work item with delay
         let workItem = DispatchWorkItem { [weak self] in
-            self?.updateWindowSizeIfNeeded()
+            self?.updateWindowSizeIfNeeded(animated: animated)
         }
         
         // Store reference and schedule
@@ -398,6 +402,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 viewModels[screen]?.onViewTeardown = nil
                 NotchSpaceManager.shared.notchSpace.windows.remove(window)
                 window.close()
+                resizeGenerations.removeValue(forKey: ObjectIdentifier(window))
             }
             windows.removeAll()
             viewModels.removeAll()
@@ -409,6 +414,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             vm.onViewTeardown = nil
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
             window.close()
+            resizeGenerations.removeValue(forKey: ObjectIdentifier(window))
             self.window = nil
         }
     }
@@ -519,10 +525,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     
-    private func updateWindowSizeIfNeeded() {
+    private func updateWindowSizeIfNeeded(animated: Bool = true) {
         // Calculate required size based on current state
         let requiredSize = calculateRequiredNotchSize()
-        let animateResize = shouldAnimateResize(for: requiredSize)
+        let animateResize = animated && shouldAnimateResize(for: requiredSize)
         resizeWindows(to: requiredSize, animated: animateResize, force: false)
     }
 
@@ -729,7 +735,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let size = applyingIslandWingFloor(requestedSize, notchWidth: viewModels[screen]?.closedNotchSize.width ?? vm.closedNotchSize.width)
                 let screenSize = adjustedSizeForScreen(size, screen: screen)
                 if force || window.frame.size != screenSize {
-                    resizeWindow(window, on: screen, to: screenSize, animated: animated)
+                    // iMac：只有展开着的面板改尺寸才带动画（见 `resizeWindow`）；收起态的
+                    // 翅膀让位、HUD 出没还是立刻到位。`shouldAnimateResize` 的例外（极简界面 + 提醒）
+                    // 在这里也兜住：视图模型那边直接调 `ensureWindowSize(animated: true)` 的路径也认
+                    let isOpen = (viewModels[screen] ?? vm).notchState == .open
+                    resizeWindow(window, on: screen, to: screenSize,
+                                 animated: animated && isOpen && shouldAnimateResize(for: screenSize))
                 }
             }
         } else if let window {
@@ -738,7 +749,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let size = applyingIslandWingFloor(requestedSize, notchWidth: viewModels[screen]?.closedNotchSize.width ?? vm.closedNotchSize.width)
             let screenSize = adjustedSizeForScreen(size, screen: screen)
             if force || window.frame.size != screenSize {
-                resizeWindow(window, on: screen, to: screenSize, animated: animated)
+                resizeWindow(window, on: screen, to: screenSize,
+                             animated: animated && vm.notchState == .open && shouldAnimateResize(for: screenSize))
             }
         }
     }
@@ -760,7 +772,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // transaction. Avoiding that no-op matters during hover/click opens.
         //（上游 #741）
         guard window.frame != targetFrame else { return }
-        window.setFrame(targetFrame, display: true)
+        // 每次改尺寸（含立即 setFrame）都记一代：被新请求顶掉的旧动画收尾时不再补 frame
+        let windowID = ObjectIdentifier(window)
+        let generation = (resizeGenerations[windowID] ?? 0) &+ 1
+        resizeGenerations[windowID] = generation
+        // iMac：系统开着「减少动态效果」时不做窗口过渡
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            window.setFrame(targetFrame, display: true)
+            return
+        }
+        // iMac：展开着的面板改尺寸（进出编辑模式、加减组件、放大卡片、番茄钟大圆环……）时，
+        // 窗口和里面的面板形状一起过渡——时长和 SwiftUI 那边共用 `IslandPanelMotion`，
+        // 窗口不会先跳一步，把还在缩回去的形状裁一截（退出编辑时那一帧）
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = IslandPanelMotion.resizeDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(targetFrame, display: true)
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.resizeGenerations[windowID] == generation else { return }
+                if window.frame != targetFrame {
+                    window.setFrame(targetFrame, display: false)
+                }
+            }
+        })
     }
 
     private func shouldAnimateResize(for newSize: CGSize) -> Bool {
@@ -915,7 +950,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // ad flag has changed so minimalistic mode drops/adds the
                 // lyrics height from both the SwiftUI surface and NSWindow.
                 DispatchQueue.main.async {
-                    self?.updateWindowSizeIfNeeded()
+                    // iMac：这条 SwiftUI 侧是直接跳到新尺寸的，窗口别单独做过渡
+                    self?.updateWindowSizeIfNeeded(animated: false)
                 }
             }
             .store(in: &cancellables)
@@ -960,9 +996,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
 
+        // iMac：「展开宽度」从固定宽度 / 随组件撑开之间换档，宽度跟着变
+        Defaults.publisher(.islandExpandWidthFollowsContent, options: []).sink { [weak self] _ in
+            self?.debouncedUpdateWindowSize()
+        }.store(in: &cancellables)
+
         // The island's top margin is part of the window height on non-notch displays.
         Defaults.publisher(.dynamicIslandTopMargin, options: []).sink { [weak self] _ in
-            self?.debouncedUpdateWindowSize()
+            // iMac：顶边距是布局直接跳的（SwiftUI 侧没有过渡），窗口也立刻到位
+            self?.debouncedUpdateWindowSize(animated: false)
         }.store(in: &cancellables)
         ReminderLiveActivityManager.shared.$activeWindowReminders
             .receive(on: RunLoop.main)
@@ -1016,7 +1058,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Observe minimalistic UI setting changes - trigger window resize
         Defaults.publisher(.enableMinimalisticUI, options: []).sink { [weak self] _ in
             // Update window size IMMEDIATELY (no debouncing) to prevent position shift
-            self?.updateWindowSizeIfNeeded()
+            // iMac：切极简界面是整个布局直接换（SwiftUI 侧没有过渡），窗口也立刻到位
+            self?.updateWindowSizeIfNeeded(animated: false)
         }.store(in: &cancellables)
         
         // Observe screen recording settings changes

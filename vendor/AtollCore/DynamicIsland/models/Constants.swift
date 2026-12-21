@@ -984,6 +984,8 @@ extension Defaults.Keys {
     static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)
     /// Multiplier (1×–2×) for the notch open/close and hover animations.
     static let notchAnimationSpeed = Key<Double>("notchAnimationSpeed", default: 1.0)
+    /// iMac：展开 / 收起的弹动幅度（对标 NookX 的「弹动幅度」三档：轻微 / 常规 / 弹动）
+    static let islandNotchBounce = Key<IslandNotchBounce>("islandNotchBounce", default: .regular)
     static let enableHaptics = Key<Bool>("enableHaptics", default: true)
     static let openNotchOnHover = Key<Bool>("openNotchOnHover", default: true)
 	static let extendHoverArea = Key<Bool>("extendHoverArea", default: false)
@@ -1009,6 +1011,9 @@ extension Defaults.Keys {
     static let nonNotchHeight = Key<CGFloat>("nonNotchHeight", default: 32)
     static let notchHeight = Key<CGFloat>("notchHeight", default: 32)
     static let openNotchWidth = Key<CGFloat>("openNotchWidth", default: 640)
+    /// iMac：展开宽度两档（对标 NookX 的「展开宽度」）。开着是「随组件撑开」——宽度跟着主页这一排
+    /// 组件要多宽走，不读 openNotchWidth；关掉是「固定宽度」，按滑杆来（组件放不下时仍会自动加宽）
+    static let islandExpandWidthFollowsContent = Key<Bool>("islandExpandWidthFollowsContent", default: true)
     static let closedNotchWidth = Key<CGFloat>("closedNotchWidth", default: 150)
     static let customizePhysicalNotchWidth = Key<Bool>("customizePhysicalNotchWidth", default: false)
         //static let openLastTabByDefault = Key<Bool>("openLastTabByDefault", default: false)

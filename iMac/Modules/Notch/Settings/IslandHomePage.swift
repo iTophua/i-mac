@@ -25,6 +25,9 @@ struct IslandHomePage: View {
     @Default(.enableHaptics) private var enableHaptics
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
     @Default(.islandResidentIconsEnabled) private var residentIconsEnabled
+    // 「展开宽度」：固定宽度 / 随组件撑开
+    @Default(.islandExpandWidthFollowsContent) private var expandWidthFollowsContent
+    @Default(.islandNotchBounce) private var notchBounce: IslandNotchBounce
     // 绑的是带连带动作的 Binding，视图自己也要观察它，重置后开关才跟着复位
     @Default(.islandKeepExpanded) private var keepExpanded
     @Default(.islandFrontAppLink) private var frontAppLink
@@ -202,6 +205,7 @@ struct IslandHomePage: View {
             .init(.minimumHoverDuration) { Self.notifyWindowsResized() },
             .init(.islandKeepExpanded) { IslandBoardState.shared.keepExpanded = false },
             .init(.islandShowsLockButton),
+            .init(.islandExpandWidthFollowsContent),
         ])) {
             IslandSegmentRow(
                 title: "灵动岛展开模式", selection: IslandSettingBindings.expandsOnHoverOrClick,
@@ -221,6 +225,16 @@ struct IslandHomePage: View {
                     }
                 }
             }
+            // 对标 NookX 的「展开宽度」：随组件撑开 = 宽度跟着主页这一排组件要多宽走（不读外形与尺寸里的滑杆）；
+            // 固定宽度 = 按那颗滑杆来
+            IslandSegmentRow(
+                title: "展开宽度",
+                info: "随组件撑开：宽度跟着主页这一排组件走，组件多就宽；固定宽度：按「外形与尺寸」里的展开宽度滑杆",
+                selection: $expandWidthFollowsContent,
+                options: [false, true],
+                titles: { $0 ? "随组件撑开" : "固定宽度" },
+                enabled: !enableMinimalisticUI
+            )
             IslandToggleRow(title: "显示固定展开按钮", info: "展开后面板右下角的外沿有一颗小锁；保持展开开着时它一定显示", isOn: $showsLockButton, enabled: !enableMinimalisticUI)
             IslandNavRow(tile: IslandTile("cursorarrow.click", tint: .blue, size: 26, radius: 7), title: "展开方式的更多设置", subtitle: "悬停区外扩、记住上一个页签、悬浮胶囊的顶边距、没有刘海的屏幕上藏到悬停") {
                 router.go(to: .detail(.behaviourDetails))
@@ -266,8 +280,10 @@ struct IslandHomePage: View {
     }
 
     private var feedbackSection: some View {
-        IslandSection("动画与反馈", icon: "sparkles", reset: IslandReset([.init(.notchAnimationSpeed), .init(.enableHaptics)])) {
+        IslandSection("动画与反馈", icon: "sparkles", reset: IslandReset([.init(.notchAnimationSpeed), .init(.islandNotchBounce), .init(.enableHaptics)])) {
             IslandSegmentRow(title: "展开 / 收缩速度", selection: speedStep, options: SpeedStep.allCases, titles: \.title)
+            // 对标 NookX 的「弹动幅度」：展开 / 收起那一下弹簧的回弹量
+            IslandSegmentRow(title: "弹动幅度", selection: $notchBounce, options: IslandNotchBounce.allCases, titles: \.title)
             // 上游：系统开着「减少动态效果」时动画速度不起作用，跟一句说明
             if reduceMotion {
                 Text("关闭系统的「减少动态效果」后，动画速度才会生效")
