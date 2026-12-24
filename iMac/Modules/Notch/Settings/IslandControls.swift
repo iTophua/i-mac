@@ -3,14 +3,15 @@ import SwiftUI
 // MARK: - 分段控件
 
 /// 灰胶囊轨道 + 蓝色胶囊选中块的分段控件（选中块在格间滑动）。
-/// 默认撑满一行等分；`fillsWidth: false` 时每格按文字自适应宽（筛选条那种）
+/// 选中块是饱和蓝的芯、上下渐隐的柔光药丸（对 NookX 实测复刻，见 `IslandTheme.segmentGradient`）。
+/// 默认撑满一行等分；`fillsWidth: false` 时每格按文字自适应宽（筛选条那种）。
+/// 带轨道时高 35、选中块 30；不带轨道（`showsTrack: false`）时选中块满高（预览的「紧凑态 / 展开态」28 那颗）
 struct IslandSegmented<Option: Hashable, Label: View>: View {
     @Binding var selection: Option
     let options: [Option]
     var fillsWidth = true
-    /// 画不画灰色的轨道（挂在别的东西上的那种分段不画）
+    /// 画不画灰色的轨道（直接悬在面板上的那种分段不画，比如预览的「紧凑态 / 展开态」切换）
     var showsTrack = true
-    /// 整体多高（通栏的是 36；挂在页签上的那一个是 40）
     var height: CGFloat = IslandTheme.Metric.segmentedHeight
     @ViewBuilder let label: (Option) -> Label
 
@@ -24,9 +25,9 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
                 segment(option)
             }
         }
-        // 选中块离轨道上下各 3、左右各不到 2
-        .padding(.vertical, 3)
-        .padding(.horizontal, 2)
+        // 带轨道时选中块离轨道上下各 2.5、左右各不到 2；不带轨道时贴满
+        .padding(.vertical, showsTrack ? 2.5 : 0)
+        .padding(.horizontal, showsTrack ? 2 : 0)
         .frame(maxWidth: fillsWidth ? .infinity : nil)
         .frame(height: height)
         .background {
@@ -38,6 +39,7 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
 
     private func segment(_ option: Option) -> some View {
         let isSelected = option == selection
+        let pillHeight = showsTrack ? height - 5 : height
         return Button {
             guard !isSelected else { return }
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
@@ -45,12 +47,12 @@ struct IslandSegmented<Option: Hashable, Label: View>: View {
             }
         } label: {
             label(option)
-                .font(IslandTheme.Typography.rowStrong)
-                .foregroundStyle(isSelected ? IslandTheme.Palette.buttonText : (hovering == option ? IslandTheme.Palette.text.opacity(0.85) : IslandTheme.Palette.secondaryText))
+                .font(IslandTheme.Typography.segment)
+                .foregroundStyle(isSelected ? IslandTheme.Palette.segmentText : (hovering == option ? IslandTheme.Palette.text.opacity(0.85) : IslandTheme.Palette.secondaryText))
                 .lineLimit(1)
                 .padding(.horizontal, fillsWidth ? 0 : 15)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
-                .frame(height: height - 6)
+                .frame(height: pillHeight)
                 .background {
                     if isSelected {
                         Capsule()

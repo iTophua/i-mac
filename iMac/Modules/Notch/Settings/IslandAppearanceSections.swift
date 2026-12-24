@@ -965,7 +965,7 @@ private struct IslandAppearanceAppIconSection: View {
                 Text(title)
                     .font(IslandTheme.Typography.subtitle)
                     .lineLimit(1)
-                    .foregroundStyle(isSelected ? IslandTheme.Palette.buttonText : IslandTheme.Palette.secondaryText)
+                    .foregroundStyle(isSelected ? IslandTheme.Palette.segmentText : IslandTheme.Palette.secondaryText)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(

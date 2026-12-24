@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 岛预览
 
 /// 主页顶上的岛预览：一张壁纸卡，中间贴顶画着岛，左右两块深色的是翅膀的位置；
-/// 点左半边 / 右半边选要编辑哪一侧的常驻图标。卡片下沿正中挂一个「紧凑态 / 展开态」的页签
+/// 点左半边 / 右半边选要编辑哪一侧的常驻图标。卡片下面居中悬一颗「紧凑态 / 展开态」切换
 struct IslandHeroPreview: View {
     @Binding var expanded: Bool
     var leadingName: String?
@@ -16,8 +16,10 @@ struct IslandHeroPreview: View {
     private static let height: CGFloat = 176
 
     var body: some View {
-        card
-            .overlay(alignment: .bottom) { tab.offset(y: 4) }
+        VStack(spacing: 10) {
+            card
+            toggle
+        }
     }
 
     private var card: some View {
@@ -95,16 +97,13 @@ struct IslandHeroPreview: View {
             .help(editingSide == side ? "正在编辑\(side.title)图标，从下面的格子里选" : "点这里改为编辑\(side.title)图标")
     }
 
-    private var tab: some View {
-        IslandSegmented(selection: $expanded, options: [false, true], fillsWidth: false, showsTrack: false, height: 40) { isExpanded in
+    /// 「紧凑态 / 展开态」切换：28 高、不带轨道也没有底块，选中格是满高的柔光蓝药丸，
+    /// 直接悬在预览卡下面的面板上（NookX 实测就是这个样子，居中放）
+    private var toggle: some View {
+        IslandSegmented(selection: $expanded, options: [false, true], fillsWidth: false, showsTrack: false, height: IslandTheme.Metric.bareSegmentedHeight) { isExpanded in
             Text(isExpanded ? "展开态" : "紧凑态")
-                .frame(width: 78)
         }
-        .frame(width: 162, height: 40)
-        .background(
-            UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12, style: .continuous)
-                .fill(IslandTheme.Palette.panel)
-        )
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     /// 展开态：展开后的岛按卡片宽度等比缩小，只看得到上面一截

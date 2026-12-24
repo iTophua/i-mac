@@ -49,8 +49,7 @@ struct IslandHomePage: View {
                 trailingName: IslandResidentIcon.named(trailingRaw)?.title,
                 editingSide: $editingSide
             )
-            // 页签凸出卡片 4，再留出 SPEC 量的 23
-            .padding(.bottom, 2)
+            // 「紧凑态 / 展开态」切换在预览自己的竖排里（卡下 10、切换 28 高），下面的段接着排
 
             // 预览在紧凑态：下面是常驻图标的格选；在展开态：换成「展开态组件」
             if router.previewExpanded {

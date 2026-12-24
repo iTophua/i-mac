@@ -156,9 +156,9 @@ struct IslandResidentIconCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     IslandSegmented(selection: $filter, options: IslandIconCategory.allCases, fillsWidth: false) { category in
                         HStack(spacing: 6) {
+                            // 数字不自设字色：跟着分段控件走，选中格在蓝药丸上是白字（NookX 的「全部 57」整个是一串字）
                             Text(category.title)
                             Text("\(category.icons.count)")
-                                .foregroundStyle(IslandTheme.Palette.secondaryText)
                         }
                         .padding(.horizontal, 2)
                     }

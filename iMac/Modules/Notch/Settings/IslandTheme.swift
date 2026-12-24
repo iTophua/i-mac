@@ -2,8 +2,8 @@ import SwiftUI
 
 /// 灵动岛设置的视觉令牌。数值和配色是对着 NookX 的设置窗口逐项量的：
 /// 窗口 800×665、左栏 155（收起 70）、右侧圆角面板上右下各留边 10、卡片圆角 12、
-/// 开关行高 44、分段 36 高。深浅色跟随系统：深色是 NookX 夜里的样子；浅色是它白天的
-/// 「天光」灰调——左栏 `#BDBDBD`、面板 `#E2E2E2`、卡片 `#DBDBDB`、白色选中药丸、蓝 `#3BA7FF`
+/// 开关行高 44、分段 35 高。深浅色跟随系统：深色是 NookX 夜里的样子；浅色是它白天的
+/// 「天光」灰调——左栏 `#BDBDBD`、面板 `#E2E2E2`、卡片 `#DBDBDB`、蓝 `#3BA7FF`
 /// （2026-12-21 实拍取样）。以后调样式只动这里
 enum IslandTheme {
     /// 配色。浅色 / 深色各一副，用动态 NSColor 按绘制外观解析——整棵设置页跟着系统
@@ -16,8 +16,8 @@ enum IslandTheme {
         static let panel = AdaptiveColor(0xE2E2E2, 0x303030).color
         /// 设置卡片（浅色下比面板深一档的灰 `#DBDBDB`，同 NookX）
         static let card = AdaptiveColor(0xDBDBDB, 0x3E3E3E).color
-        /// 分段控件的轨道
-        static let track = AdaptiveColor(0xC4C4C6, 0x5A5A5A).color
+        /// 分段控件的轨道（2026-12-24 实测 NookX 白天的轨道是 `#BFBFBF`，比卡片深一档）
+        static let track = AdaptiveColor(0xBFBFBF, 0x5A5A5A).color
         /// 弹出按钮
         static let popup = AdaptiveColor(0xCFCFCF, 0x515151).color
         /// 卡片里的灰按钮（浅色下比卡片亮一档，像 NookX 卡片里的白灰药丸）
@@ -32,11 +32,13 @@ enum IslandTheme {
         static let selectedRow = AdaptiveColor(0xABABAB, 0x404040).color
         /// 强调蓝：开关、滑杆、主按钮。浅色下是 NookX 的亮天蓝 `#3BA7FF`
         static let accent = AdaptiveColor(0x3BA7FF, 0x6CB6FA).color
-        /// 强调蓝的亮端（滑杆 / 分段选中块的渐变右端）
+        /// 强调蓝的亮端（滑杆强调渐变的亮端；分段选中块改走 `pillEdge` 了）
         static let accentLight = AdaptiveColor(0x5FB6FF, 0x8CC6FB).color
-        /// 分段控件选中块：深色是蓝色渐变（NookX 夜里）；浅色是白色药丸、深字（NookX 白天）
-        static let segmentStart = AdaptiveColor(0xF0F0F0, 0x6CB6FA).color
-        static let segmentEnd = AdaptiveColor(0xF0F0F0, 0x8CC6FB).color
+        /// 分段控件选中块的柔光边：饱和蓝的芯（accent）上下各渐隐到这个亮蓝
+        /// （2026-12-24 实测 NookX 白天的药丸：芯 `#3BA7FF`、晕 `#9ED2FF`——是上下柔光，不是左右渐变）
+        static let pillEdge = AdaptiveColor(0x9ED2FF, 0x8CC6FB).color
+        /// 蓝色选中块上的字：浅深两色都是白（`buttonText` 是配灰底按钮的，浅色是墨字，别用错）
+        static let segmentText = Color.white
         static let text = AdaptiveColor(0x1D1D20, 0xF2F2F2).color
         static let secondaryText = AdaptiveColor(0x666668, 0x8E8E8E).color
         static let sectionTitle = AdaptiveColor(0x6E6E70, 0xB5B5B5).color
@@ -101,7 +103,10 @@ enum IslandTheme {
         static let stackedBottom: CGFloat = 12
         /// 带磁贴的行（标题 + 副标题）
         static let iconRowHeight: CGFloat = 55
-        static let segmentedHeight: CGFloat = 36
+        /// 通栏分段控件的高（NookX 实测 35；选中块 30，离轨道上下各 2.5）
+        static let segmentedHeight: CGFloat = 35
+        /// 不带轨道的分段（预览的「紧凑态 / 展开态」那颗）：NookX 实测 28，选中块满高
+        static let bareSegmentedHeight: CGFloat = 28
         static let sliderHeight: CGFloat = 24
         static let sliderKnob: CGFloat = 22
         static let popupWidth: CGFloat = 140
@@ -117,6 +122,8 @@ enum IslandTheme {
         static let sidebar = Font.system(size: 13, weight: .semibold)
         static let row = Font.system(size: 13)
         static let rowStrong = Font.system(size: 13, weight: .semibold)
+        /// 分段控件每一格的字（NookX 实测约 12.5，比行字小半号才显得轻）
+        static let segment = Font.system(size: 12.5, weight: .medium)
         static let subtitle = Font.system(size: 11)
         static let caption = Font.system(size: 10)
         static let button = Font.system(size: 13, weight: .semibold)
@@ -124,16 +131,22 @@ enum IslandTheme {
         static let primary = Font.system(size: 15, weight: .bold)
     }
 
-    /// 选中的分段、滑杆用到的强调渐变：从左到右略微变亮
+    /// 滑杆走过的那段用的强调渐变：从左到右略微变亮
     static let accentGradient = LinearGradient(
         colors: [Palette.accent, Palette.accentLight],
         startPoint: .leading, endPoint: .trailing
     )
 
-    /// 分段控件的选中块：深色是蓝色渐变（NookX 夜里），浅色是白色药丸（NookX 白天）
+    /// 分段控件的选中块：饱和蓝的芯、上下各渐隐到亮蓝的柔光边（NookX 实测是上下渐隐，
+    /// 不是左右渐变；浅色芯 `#3BA7FF` / 晕 `#9ED2FF`，深色 `#6CB6FA` / `#8CC6FB`）
     static let segmentGradient = LinearGradient(
-        colors: [Palette.segmentStart, Palette.segmentEnd],
-        startPoint: .leading, endPoint: .trailing
+        stops: [
+            .init(color: Palette.pillEdge, location: 0),
+            .init(color: Palette.accent, location: 0.27),
+            .init(color: Palette.accent, location: 0.73),
+            .init(color: Palette.pillEdge, location: 1),
+        ],
+        startPoint: .top, endPoint: .bottom
     )
 }
 
