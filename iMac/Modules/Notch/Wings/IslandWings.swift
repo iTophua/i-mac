@@ -7,9 +7,12 @@ import SwiftUI
 /// 和呈现方式是「刘海两侧」的那条通知。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 番茄钟 > 实时活动 > 歌词 > 常驻图标。
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 日程倒计时 / 会议 > 番茄钟 > 实时活动 > 歌词 > 常驻图标。
 /// 通知一次只放一条，默认长在左侧；它只管画，计时、重复提醒、收走都在通知中心
 ///（见 `IslandNotificationCenter`）。
+///
+/// 日程倒计时 / 会中免打扰（见 `IslandScheduleMonitor`）占两侧，排在番茄钟之前——会议要开了是最要紧的事；
+/// 左边图标 + 标题，右边倒计时（或会议结束的钟点）。到会议结束 / 不在提前窗口里就不长
 ///
 /// 开放接口塞进来的实时活动（`imac://live/…` / 快捷指令，见 `IslandLiveActivityCenter`）占两侧：
 /// 左边图标 + 标题，右边右侧文字 / 倒计时 / 进度 / 说明。它排在番茄钟之后、歌词和常驻图标之前——
@@ -60,6 +63,8 @@ final class IslandWings: ObservableObject {
     private var windowShrinkTask: Task<Void, Never>?
     /// 窗口刚长开时，推迟换两侧内容的那一下（见 `refresh`）
     private var windowSettleTask: Task<Void, Never>?
+    /// 上一次看到的日程翅膀签名（日程标识 + 阶段）：变了才走完整的 `refresh`
+    private var scheduleWingSignature: String?
 
     /// 自测用的临时覆盖（不写偏好，进程退出即失效）
     private(set) var debugLeadingIcon: IslandResidentIcon?
@@ -135,6 +140,8 @@ final class IslandWings: ObservableObject {
             || (Defaults[.islandPomodoroWingEnabled] && PomodoroManager.shared.isActive)
             // 开放接口的实时活动：有一条在显示就要两侧的地方，结束 / 收走后缩回去
             || IslandLiveActivityCenter.shared.hasVisibleActivity
+            // 日程倒计时 / 会议进行中：在提前窗口里（或会议中）要两侧的地方，收起后缩回去
+            || IslandScheduleMonitor.shared.wing != nil
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -196,6 +203,21 @@ final class IslandWings: ObservableObject {
                 // 窗口刚长开、还在等重新居中那一帧（windowSettleTask 没完）时先别换，等排着的那一下到
                 guard let self, self.windowSettleTask == nil else { return }
                 self.refreshContents()
+            }
+            .store(in: &cancellables)
+        // 日程倒计时 / 会议进行中：出现 / 收起 / 换日程 / 换阶段才走完整的 refresh（窗口留宽）；
+        // 只剩倒计时数字每秒变时只重排两侧文字，别每秒重起采样 / 对表
+        IslandScheduleMonitor.shared.$wing
+            .receive(on: RunLoop.main)
+            .sink { [weak self] newWing in
+                guard let self else { return }
+                let signature = newWing.map { "\($0.eventID)|\($0.phase == .meeting ? "meeting" : "countdown")" }
+                if signature != self.scheduleWingSignature {
+                    self.scheduleWingSignature = signature
+                    self.refresh()
+                } else if self.windowSettleTask == nil {
+                    self.refreshContents()
+                }
             }
             .store(in: &cancellables)
         // 前台应用联动：换了个应用在前台就换显示。单独订阅：它只要重排两侧内容，不用重起采样 / 对表
@@ -312,6 +334,14 @@ final class IslandWings: ObservableObject {
     private func refreshContents() {
         var left = leadingIcon.flatMap(residentContent)
         var right = trailingIcon.flatMap(residentContent)
+        // 日程倒计时 / 会中免打扰：排在番茄钟之前、通知之后
+        if let wings = scheduleContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
         // 番茄钟进行中：两侧都归它，常驻图标、前台应用联动、歌词都先让开（理由见类注释）
         if let wings = pomodoroContents() {
             left = wings.label
@@ -392,6 +422,31 @@ final class IslandWings: ObservableObject {
         case .lyric, .notification: return true
         default: return false
         }
+    }
+
+    // MARK: 日程
+
+    /// 日程倒计时 / 会议进行中的两只翅膀：左边图标 + 标题，右边倒计时或会议结束的钟点
+    private func scheduleContents() -> (leading: IslandWingContent, trailing: IslandWingContent?)? {
+        guard let wing = IslandScheduleMonitor.shared.wing else { return nil }
+        let kind = IslandWingContent.Kind.schedule(eventID: wing.eventID, phase: wing.phase)
+        let leading = IslandWingContent(
+            kind: kind,
+            symbolName: wing.symbolName,
+            text: wing.title,
+            detail: wing.detail,
+            tint: wing.tint,
+            reserveText: nil
+        )
+        let trailing = IslandWingContent(
+            kind: kind,
+            symbolName: "clock",
+            text: wing.trailingText,
+            detail: wing.detail,
+            tint: wing.tint,
+            reserveText: wing.reserveText
+        )
+        return (leading, trailing)
     }
 
     // MARK: 番茄钟

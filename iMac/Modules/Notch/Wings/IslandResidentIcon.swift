@@ -241,6 +241,9 @@ struct IslandWingContent: Equatable {
         /// 开放接口塞进来的实时活动（`imac://live/…` / 快捷指令）。带的是它的标识：
         /// 同一条更新进度 / 倒计时不换位子，换了一条才带着动画换
         case liveActivity(id: String)
+        /// 日程倒计时 / 会议进行中（`IslandScheduleMonitor`）。带的是日程标识和阶段：
+        /// 同一条日程每秒变倒计时不换位子，从倒计时换成会议中 / 换了一条才带着动画换
+        case schedule(eventID: String, phase: IslandSchedulePhase)
     }
 
     let kind: Kind
@@ -285,6 +288,9 @@ extension Optional where Wrapped == IslandWingContent {
         case (.pomodoro(let a), .pomodoro(let b)): return a == b
         // 实时活动：同一条更新进度 / 倒计时不换位子；换了一条（标识不同）带着动画换
         case (.liveActivity(let a), .liveActivity(let b)): return a == b
+        // 日程：同一条日程倒计时每秒在变不换位子；换成会议中 / 换了日程带着动画换
+        case (.schedule(let aID, let aPhase), .schedule(let bID, let bPhase)):
+            return aID == bID && aPhase == bPhase
         default: return false
         }
     }

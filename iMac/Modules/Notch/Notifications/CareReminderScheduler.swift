@@ -11,6 +11,8 @@ extension Defaults.Keys {
     static let careWaterInterval = Key<Int>("islandCareWaterInterval", default: 45)
     static let careWaterStart = Key<Int>("islandCareWaterStart", default: 10 * 60)
     static let careWaterEnd = Key<Int>("islandCareWaterEnd", default: 22 * 60)
+    /// 每天喝够多少杯算完成目标（通知和「今天已喝」按它写 x/目标 杯）
+    static let careWaterGoal = Key<Int>("islandCareWaterGoal", default: 8)
 
     /// 久坐：连续坐着超过多少分钟就提醒起来活动
     static let careSedentaryEnabled = Key<Bool>("islandCareSedentaryEnabled", default: false)
@@ -207,9 +209,19 @@ final class CareReminderScheduler: ObservableObject {
 
     private func fireWater() {
         let ordinal = glassesToday + 1
+        let goal = max(1, Defaults[.careWaterGoal])
+        let body: String
+        if glassesToday < goal {
+            body = "今天目标 \(goal) 杯，已喝 \(glassesToday) 杯"
+        } else if glassesToday == goal {
+            body = "今天已达成目标 \(goal) 杯"
+        } else {
+            body = "今天已喝 \(glassesToday) 杯，超过目标 \(goal) 杯了"
+        }
         IslandNotificationCenter.shared.post(IslandNotification(
             category: .care,
             title: ordinal == 1 ? "喝杯水吧，开始今天的第一杯" : "该喝水了，今天是第 \(ordinal) 杯",
+            body: body,
             symbolName: "drop",
             duration: Defaults[.islandNotificationDuration],
             repeatInterval: 10 * 60,

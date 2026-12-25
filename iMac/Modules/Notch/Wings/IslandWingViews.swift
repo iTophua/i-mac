@@ -463,6 +463,8 @@ struct IslandWingFace: View {
     static let notificationPlaceholder = "通知标题"
     /// 实时活动的翅膀：没有固定数字占位时按这四个字估（标题 / 右侧文字 / 说明都按内容宽）
     static let liveActivityPlaceholder = "实时活动"
+    /// 日程倒计时 / 会议进行中的翅膀：没有固定数字占位时按这两个字估
+    static let schedulePlaceholder = "日程"
 
     let content: IslandWingContent
     /// 悬停时换成详情行
@@ -478,6 +480,8 @@ struct IslandWingFace: View {
         case .notification: return notificationPlaceholder
         // 实时活动的两翼：倒计时 / 进度垫自己的占位字（88:88 / 100%），其余按内容宽、最窄按四个字估
         case .liveActivity: return content.reserveText ?? liveActivityPlaceholder
+        // 日程：左边标题按两个字估，右边倒计时 / 结束钟点垫自己的占位字（88:88 / 8:88:88）
+        case .schedule: return content.reserveText ?? schedulePlaceholder
         }
     }
 

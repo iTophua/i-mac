@@ -31,6 +31,8 @@ final class NotchModule: AppModule {
             IslandWings.shared.start()
             // 番茄钟的会话跟着引擎：引擎起来之前开不了，停了就放弃
             PomodoroManager.shared.start()
+            // 日程倒计时 / 会中免打扰 / 提醒事项到期跟着引擎启停
+            IslandScheduleMonitor.shared.start()
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
@@ -105,6 +107,7 @@ final class NotchModule: AppModule {
         IslandNotificationCenter.shared.clearAll()
         IslandDoNotDisturb.shared.stop()
         CareReminderScheduler.shared.stop()
+        IslandScheduleMonitor.shared.stop()
         IslandWings.shared.stop()
         PomodoroManager.shared.stop()
         // 开放接口塞进来的实时活动只在内存里：灵动岛一关就清掉，重新打开不会冒出来旧条目

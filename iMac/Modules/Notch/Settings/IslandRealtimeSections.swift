@@ -1,16 +1,19 @@
+import AppKit
 import Defaults
+import EventKit
 import SwiftUI
 
 // 实时活动页的各个段落，搬自旧式页 IslandRemindersSettingsView（「关怀提醒与免打扰」）：
-// 日常关怀（喝水 / 久坐 / 入睡 / 下班的完整设置）、通知与声音、免打扰、快捷指令与链接；最底下留着这一页原有的「更多」入口
+// 日常关怀（喝水 / 久坐 / 入睡 / 下班的完整设置）、通知与声音、免打扰、日程与计时、快捷指令与链接；最底下留着这一页原有的「更多」入口
 
-/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 快捷指令与链接 + 更多
+/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 日程与计时 + 快捷指令与链接 + 更多
 struct IslandRealtimeSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             ReminderCareSection()
             ReminderNotificationSection()
             ReminderDoNotDisturbSection()
+            ReminderScheduleSection()
             ReminderLiveAPISection()
             ReminderMoreSection()
         }
@@ -28,6 +31,7 @@ private struct ReminderCareSection: View {
     @Default(.careWaterInterval) private var waterInterval
     @Default(.careWaterStart) private var waterStart
     @Default(.careWaterEnd) private var waterEnd
+    @Default(.careWaterGoal) private var waterGoal
     @Default(.careSedentaryEnabled) private var sedentaryEnabled
     @Default(.careSedentaryMinutes) private var sedentaryMinutes
     @Default(.careSleepEnabled) private var sleepEnabled
@@ -41,6 +45,7 @@ private struct ReminderCareSection: View {
     var body: some View {
         IslandSection("日常关怀", icon: "cup.and.saucer.fill", reset: IslandReset([
             .init(.careWaterEnabled), .init(.careWaterInterval), .init(.careWaterStart), .init(.careWaterEnd),
+            .init(.careWaterGoal),
             .init(.careSedentaryEnabled), .init(.careSedentaryMinutes),
             .init(.careSleepEnabled), .init(.careSleepTime),
             .init(.careOffWorkEnabled), .init(.careOffWorkTime),
@@ -99,12 +104,26 @@ private struct ReminderCareSection: View {
                 ReminderTimeRange("提醒时段", start: $waterStart, end: $waterEnd)
             }
             IslandInlineRow(title: "今天已喝", info: "点通知上的「喝了一杯」加一，过了当天自动清零") {
-                Text("\(care.glassesToday) 杯")
+                Text("\(care.glassesToday) / \(waterGoal) 杯")
                     .font(IslandTheme.Typography.rowStrong)
                     .foregroundStyle(IslandTheme.Palette.text)
                     .monospacedDigit()
             }
+            IslandPopupRow(
+                title: "每日目标",
+                info: "每天喝够多少杯算完成目标；通知和上面的「今天已喝」都按它写 x/目标 杯",
+                selection: $waterGoal,
+                options: waterGoalOptions,
+                titles: { "\($0) 杯" },
+                width: 90
+            )
         }
+    }
+
+    /// 每日目标几档；旧值不在档里也列上
+    private var waterGoalOptions: [Int] {
+        let base = [4, 6, 8, 10, 12]
+        return base.contains(waterGoal) ? base : (base + [waterGoal]).sorted()
     }
 
     /// 固定几档之外，把现在设的那个也列上（旧页能设的值不一定在档里），不然设过的值回不去
@@ -404,6 +423,126 @@ private struct ReminderDoNotDisturbSection: View {
     }
 }
 
+// MARK: - 日程与计时
+
+/// 「日程与计时」：日程倒计时（两侧倒计时 / 会议链接可一键加入 / 开会前 1 分钟弹卡片）、
+/// 会中免打扰、提醒事项到期（完成 / 推迟 10 分钟写回系统）。对标 NookX 的同名几项
+private struct ReminderScheduleSection: View {
+    @ObservedObject private var calendarManager = CalendarManager.shared
+    @Default(.islandCalendarCountdownEnabled) private var countdownEnabled
+    @Default(.islandCalendarLinkOnly) private var linkOnly
+    @Default(.islandCalendarLeadMinutes) private var leadMinutes
+    @Default(.islandCalendarAutoCard) private var autoCard
+    @Default(.islandMeetingQuietEnabled) private var meetingQuiet
+    @Default(.islandReminderDueEnabled) private var reminderDue
+
+    /// 提前量几档之外，把现在设的那个也列上（旧值不在档里时还能显示）
+    private var leadOptions: [Int] {
+        let base = [1, 5, 10, 15, 30, 60]
+        return base.contains(leadMinutes) ? base : (base + [leadMinutes]).sorted()
+    }
+
+    var body: some View {
+        IslandSection("日程与计时", icon: "calendar.badge.clock", reset: IslandReset([
+            .init(.islandCalendarCountdownEnabled), .init(.islandCalendarLinkOnly),
+            .init(.islandCalendarLeadMinutes), .init(.islandCalendarAutoCard),
+            .init(.islandMeetingQuietEnabled), .init(.islandReminderDueEnabled),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("calendar.badge.clock", tint: .amber, size: 26, radius: 7),
+                title: "日程倒计时",
+                subtitle: "开会前在灵动岛两侧倒计时，日程里有视频会议链接时可一键加入。只在本机读取日历"
+            ) {
+                IslandToggle(isOn: $countdownEnabled, label: "日程倒计时")
+            }
+            IslandToggleRow(
+                title: "只为带有视频会议链接的日程倒计时",
+                info: "打开后只有带会议链接的日程才倒计时",
+                isOn: $linkOnly,
+                enabled: countdownEnabled
+            )
+            IslandPopupRow(
+                title: "提前多久开始倒计时",
+                info: "到会议开始前这段时间里两侧显示倒计时",
+                selection: $leadMinutes,
+                options: leadOptions,
+                titles: { "\($0) 分钟" },
+                enabled: countdownEnabled,
+                width: 110
+            )
+            IslandToggleRow(
+                title: "开会前 1 分钟自动显示日程卡片",
+                info: "开会前 1 分钟弹出日程卡片，没人理会时几秒后收回",
+                isOn: $autoCard,
+                enabled: countdownEnabled
+            )
+            IslandToggleRow(
+                title: "会中免打扰",
+                info: "点了「加入会议」后到会议结束，暂停喝水、天气、设备等实时提醒，会后自动恢复；卡片里可临时关闭",
+                isOn: $meetingQuiet,
+                enabled: countdownEnabled
+            )
+            IslandToggleRow(
+                title: "提醒事项到期",
+                info: "系统「提醒事项」里带时间的项目，到期时弹出通知，可完成或推迟 10 分钟，改动写回系统",
+                isOn: $reminderDue
+            )
+            if countdownEnabled, !calendarManager.hasCalendarAccess {
+                permissionRow(
+                    title: "需要「日历」权限",
+                    info: "读日程要它；没授权时两侧倒计时和日程卡片都不出",
+                    status: calendarManager.calendarAuthorizationStatus,
+                    request: { Task { await calendarManager.checkCalendarAuthorization() } },
+                    openSettings: { Self.openPrivacyPane("Privacy_Calendars") }
+                )
+            }
+            if reminderDue, !calendarManager.hasReminderAccess {
+                permissionRow(
+                    title: "需要「提醒事项」权限",
+                    info: "读到期的提醒要它；没授权时到点通知不出，也写不回完成 / 推迟",
+                    status: calendarManager.reminderAuthorizationStatus,
+                    request: { Task { await calendarManager.checkReminderAuthorization() } },
+                    openSettings: { Self.openPrivacyPane("Privacy_Reminders") }
+                )
+            }
+            ReminderFootnote(
+                text: "日程倒计时按上面的提前量；日程和提醒都按「功能增强 › 日历」里勾选的日历 / 列表读，那边没勾的不会倒计时也不会提醒。"
+                    + "提醒事项到期前的倒计时在「功能增强 › 日历 › 提醒实时活动」里。"
+                    + "会中免打扰和手动 / 定时免打扰一样拦通知（计时器与闹钟照常提醒，除非「免打扰」里勾了「一并静音」）；"
+                    + "「完成 / 推迟」会直接改系统「提醒事项」。"
+            )
+        }
+        // 启动后 CalendarManager 的授权状态还是 notDetermined，这里只读一次现况（不弹窗），权限行才不会是错的
+        .onAppear {
+            Task { await calendarManager.refreshAuthorizationIfChanged() }
+        }
+    }
+
+    /// 没授权时那一行：还能向系统要授权的（没问过 / 仅写入）给「授权」（会弹系统授权窗），拒绝过给「打开系统设置」
+    @ViewBuilder
+    private func permissionRow(
+        title: String,
+        info: String,
+        status: EKAuthorizationStatus,
+        request: @escaping () -> Void,
+        openSettings: @escaping () -> Void
+    ) -> some View {
+        IslandInlineRow(title: title, info: info) {
+            if CalendarAccess.canRequest(status) {
+                IslandPillButton(title: "授权", style: .gray, action: request)
+            } else {
+                IslandPillButton(title: "打开系统设置", style: .gray, action: openSettings)
+            }
+        }
+    }
+
+    private static func openPrivacyPane(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
 // MARK: - 快捷指令与链接
 
 /// 「快捷指令与链接」：实时活动开放接口（对标 NookX 的「快捷指令与链接」）——
@@ -497,6 +636,7 @@ extension IslandRealtimeSections {
         (title: "喝水提醒", keywords: ["喝水", "关怀", "提醒", "间隔", "时段", "water"]),
         (title: "提醒时段", keywords: ["喝水", "关怀", "时段", "开始", "结束"]),
         (title: "今天已喝", keywords: ["喝水", "关怀", "杯", "记录", "喝了几杯"]),
+        (title: "每日目标", keywords: ["喝水", "关怀", "目标", "每日", "杯", "喝够"]),
         (title: "久坐提醒", keywords: ["久坐", "关怀", "提醒", "坐下", "活动", "分钟", "sedentary"]),
         (title: "入睡提醒", keywords: ["入睡", "睡觉", "睡眠", "关怀", "提醒", "sleep"]),
         (title: "下班提醒", keywords: ["下班", "关怀", "提醒", "下班时间", "off work"]),
@@ -512,6 +652,13 @@ extension IslandRealtimeSections {
         (title: "每日定时", keywords: ["免打扰", "勿扰", "定时", "dnd"]),
         (title: "每日时段", keywords: ["免打扰", "勿扰", "时段", "开始", "结束"]),
         (title: "计时器、闹钟也一并静音", keywords: ["免打扰", "勿扰", "计时器", "闹钟", "静音", "dnd"]),
+        // 日程与计时
+        (title: "日程倒计时", keywords: ["日程", "会议", "倒计时", "日历", "会议链接", "开始前"]),
+        (title: "只为带有视频会议链接的日程倒计时", keywords: ["日程", "会议", "视频会议", "会议链接", "只看"]),
+        (title: "提前多久开始倒计时", keywords: ["日程", "会议", "提前", "分钟", "倒计时"]),
+        (title: "开会前 1 分钟自动显示日程卡片", keywords: ["日程", "会议", "卡片", "自动", "展开"]),
+        (title: "会中免打扰", keywords: ["会议", "免打扰", "勿扰", "加入会议", "实时提醒"]),
+        (title: "提醒事项到期", keywords: ["提醒事项", "到期", "完成", "推迟", "提醒"]),
         // 快捷指令与链接（开放接口）
         (title: "启用快捷指令与链接", keywords: ["实时活动", "快捷指令", "链接", "开放接口", "API", "imac://live", "进度", "倒计时"]),
         (title: "正在显示", keywords: ["实时活动", "快捷指令", "链接", "正在显示", "进度", "倒计时"]),

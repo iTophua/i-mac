@@ -35,6 +35,7 @@ import Defaults
 ///     ↳ advance:<秒> 把这一段的结束时刻往前拨这么多秒（不用真等 25 分钟）；state 把会话状态写进日志；selftest 跑一遍状态机与统计（隔开的空偏好，不碰真实数据）；name=<文件> 把状态追加写进文件
 ///   notch.todo + name=selftest|state|seed|clear                            待办：selftest 拿隔开的空偏好走一遍增删改查（写 /tmp/imac_debug_todo_selftest.txt）；state 报条目数；seed / clear 往真实库里塞两条样例 / 清空（测完要清掉）
 ///   notch.live + name=selftest|url|start|update|end|clear|dump + file=<文件>   实时活动开放接口：selftest 拿隔开的空偏好跑一遍 URL 与开始 / 更新 / 结束（写 /tmp/imac_debug_live_selftest.txt）；url=<链接> 走一遍链接路由；start / update 带 identifier / title / detail / progress / seconds / value / color；end / clear 结束一条 / 全清；dump 时 file=<文件> 把状态和两侧翅膀内容写进文件
+///   notch.schedule + name=selftest|refresh|state|quiet|endquiet + file=<文件>   日程与提醒：selftest 只跑纯判断规则（写 /tmp/imac_debug_schedule_selftest.txt）；refresh 立刻重取日程 / 提醒；state 时 file=<文件> 把状态（授权、翅膀、免打扰）写进文件；quiet 模拟加入会议开 10 分钟免打扰 / endquiet 结束
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.care + name=report + file=<文件>                                   只读：关怀提醒此刻开着没有、计时器在不在跑、喝水开关的值，写进文件
 ///   notch.prefs + name=dump + file=<文件>                                    只读：灵动岛带点旧键 → 驼峰新键的迁移对照逐条报「旧键在不在 / 新键在不在 / 新键的值」
@@ -488,6 +489,35 @@ final class DebugCommandBridge {
         }
     }
 
+    /// 自测日程与提醒：selftest 只跑纯规则；state 把状态写进文件；quiet / endquiet 模拟加入会议 / 结束
+    private func debugSchedule(_ object: [String: String]) {
+        let monitor = IslandScheduleMonitor.shared
+        switch object["name"] ?? "state" {
+        case "selftest":
+            let failures = IslandScheduleMonitor.debugSelfTest()
+            let report = (failures.isEmpty ? "日程与提醒自测全过" : "日程与提醒自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_schedule_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "refresh":
+            monitor.debugRefresh()
+        case "quiet":
+            let minutes = object["minutes"].flatMap(Int.init) ?? 10
+            monitor.debugStartQuiet(eventID: object["event"] ?? "debug-meeting", minutes: minutes)
+        case "endquiet":
+            monitor.debugEndQuiet()
+        case "state":
+            guard let path = object["file"] else {
+                NSLog("[iMac][debugcmd] 日程与提醒：wing=%@ quiet=%d", monitor.wing?.title ?? "无", monitor.debugState["quietActive"] as? Bool ?? false)
+                return
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: monitor.debugState, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            }
+        default:
+            NSLog("[iMac][debugcmd] 日程与提醒：未知动作 %@", object["name"] ?? "")
+        }
+    }
+
     /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
     private func debugWings(_ object: [String: String]) {
         let wings = IslandWings.shared
@@ -835,6 +865,8 @@ final class DebugCommandBridge {
             debugTodo(object)
         case "notch.live":
             debugLive(object)
+        case "notch.schedule":
+            debugSchedule(object)
         case "notch.care":
             // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒；
             // name=report + file=<文件>：只读，报计时器在不在跑（写进文件，不发通知）

@@ -24,8 +24,8 @@ extension Defaults.Keys {
     static let islandDoNotDisturbIncludesTimers = Key<Bool>("islandDoNotDisturbIncludesTimers", default: false)
 }
 
-/// 灵动岛通知的免打扰：手动开关、每日时段；锁屏时不弹（锁屏有自己的小组件）。
-/// 计时与闹钟默认照常打断
+/// 灵动岛通知的免打扰：手动开关、每日时段、会中免打扰（点了「加入会议」后的会中时段）；
+/// 锁屏时不弹（锁屏有自己的小组件）。计时与闹钟默认照常打断
 @MainActor
 final class IslandDoNotDisturb: ObservableObject {
     static let shared = IslandDoNotDisturb()
@@ -55,6 +55,8 @@ final class IslandDoNotDisturb: ObservableObject {
 
     /// 此刻在每日时段里
     @Published private(set) var inSchedule = false
+    /// 此刻在会中免打扰里（界面用；真正的判断用 `isMeetingQuietActive` 现算）
+    @Published private(set) var inMeetingQuiet = false
 
     private var clock: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
@@ -66,10 +68,14 @@ final class IslandDoNotDisturb: ObservableObject {
         guard clock == nil else { return }
         clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in self?.refresh() }
-        Publishers.Merge3(
-            Defaults.publisher(.islandDoNotDisturbScheduleEnabled, options: []).map { _ in () },
-            Defaults.publisher(.islandDoNotDisturbStart, options: []).map { _ in () },
-            Defaults.publisher(.islandDoNotDisturbEnd, options: []).map { _ in () }
+        Publishers.MergeMany(
+            Defaults.publisher(.islandDoNotDisturbScheduleEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDoNotDisturbStart, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDoNotDisturbEnd, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandMeetingQuietEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandMeetingQuietUntil, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandMeetingQuietSuspended, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandMeetingQuietEventID, options: []).map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.refresh() }
@@ -85,11 +91,20 @@ final class IslandDoNotDisturb: ObservableObject {
     func refresh() {
         let now = Self.minutesSinceMidnight(Date())
         inSchedule = isScheduled && Self.isContained(now, start: scheduleStart, end: scheduleEnd)
+        inMeetingQuiet = isMeetingQuietActive
     }
 
-    /// 手动开着，或在每日时段里
+    /// 会中免打扰此刻生效着没有：点了「加入会议」后到会议结束；卡片里临时关闭时不算
+    var isMeetingQuietActive: Bool {
+        guard Defaults[.islandCalendarCountdownEnabled], Defaults[.islandMeetingQuietEnabled] else { return false }
+        return !Defaults[.islandMeetingQuietEventID].isEmpty
+            && Defaults[.islandMeetingQuietUntil] > Date().timeIntervalSince1970
+            && !Defaults[.islandMeetingQuietSuspended]
+    }
+
+    /// 手动开着，或在每日时段 / 会中免打扰里
     var isActive: Bool {
-        isManual || inSchedule
+        isManual || inSchedule || isMeetingQuietActive
     }
 
     /// 这条通知此刻该不该被拦下

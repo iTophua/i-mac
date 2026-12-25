@@ -29,6 +29,8 @@ protocol CalendarServiceProviding {
     func calendars() async -> [CalendarModel]
     func events(from start: Date, to end: Date, calendars: [String]) async -> [EventModel]
     func setReminderCompleted(reminderID: String, completed: Bool) async
+    /// 把提醒的到期时间往后推（到点通知里的「推迟 10 分钟」），改动写回系统「提醒事项」
+    func postponeReminder(reminderID: String, minutes: Int) async
 }
 
 class CalendarService: CalendarServiceProviding {
@@ -156,6 +158,29 @@ class CalendarService: CalendarServiceProviding {
             try store.save(reminder, commit: true)
         } catch {
             print("Failed to update reminder completion: \(error)")
+        }
+        invalidateReminderCache()
+    }
+
+    @MainActor
+    func postponeReminder(reminderID: String, minutes: Int) async {
+        guard let reminder = store.calendarItem(withIdentifier: reminderID) as? EKReminder else { return }
+        let original = reminder.dueDateComponents
+        // 按提醒原来的时区算（它可能不是本机时区）：读旧到期时间和写回新时间用同一个日历
+        var cal = Calendar.current
+        if let timeZone = original?.timeZone { cal.timeZone = timeZone }
+        let now = Date()
+        let originalDue = original.flatMap { cal.date(from: $0) }
+        // 已经过点的提醒从现在往后推（不然 10:00 到期、10:25 点推迟只推到 10:10，立刻又弹）
+        let base = max(originalDue ?? now, now)
+        let next = base.addingTimeInterval(TimeInterval(minutes) * 60)
+        var components = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: next)
+        components.timeZone = original?.timeZone
+        reminder.dueDateComponents = components
+        do {
+            try store.save(reminder, commit: true)
+        } catch {
+            print("Failed to postpone reminder: \(error)")
         }
         invalidateReminderCache()
     }

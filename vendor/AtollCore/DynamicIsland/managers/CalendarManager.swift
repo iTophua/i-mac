@@ -449,6 +449,12 @@ class CalendarManager: ObservableObject {
         await calendarService.setReminderCompleted(reminderID: reminderID, completed: completed)
         await updateEvents(force: true)
     }
+
+    /// 提醒到点通知里的「推迟」：到期时间往后推，改动写回系统「提醒事项」
+    func postponeReminder(reminderID: String, minutes: Int) async {
+        await calendarService.postponeReminder(reminderID: reminderID, minutes: minutes)
+        await updateEvents(force: true)
+    }
 }
 
 // MARK: - Event Fetch Limiter

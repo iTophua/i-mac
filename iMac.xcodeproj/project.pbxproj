@@ -157,6 +157,7 @@
 		3CC1CEC1A1DA5AE5507E62C6 /* ModelSelectionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE75275045BD644E41147EF /* ModelSelectionPanel.swift */; };
 		3CD05AC603D5663F125598B4 /* Ext+NSImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E9372AF75E82FDC975301D /* Ext+NSImage.swift */; };
 		3CEE602B621BCD9BF2C94296 /* IslandPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1894D0A81E4B9853B3603A /* IslandPages.swift */; };
+		3CF15B05FF6B970DB8299B50 /* IslandScheduleMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66BCF5100E4212D786168D1 /* IslandScheduleMonitor.swift */; };
 		3D08CF3AD014227C9C2A1CA0 /* SystemMediaControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7F1D4F0486CD9E9CA61994 /* SystemMediaControllers.swift */; };
 		3DD186D6A91F95484A34C10F /* LockScreenWeatherManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32EB2F25A1357FB5B40CC965 /* LockScreenWeatherManager.swift */; };
 		3E0E5EBACEF0805ED10EF8A9 /* BLEBatteryReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B4AB9CD127792366CFCF852 /* BLEBatteryReader.swift */; };
@@ -968,6 +969,7 @@
 		A5E94B1B7A27C104C59F7692 /* ProOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProOnboarding.swift; sourceTree = "<group>"; };
 		A5F0D0573FBA5342D8FC31D8 /* TranslateInputPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateInputPanel.swift; sourceTree = "<group>"; };
 		A65F5A1939DB795B580EFB5B /* ShelfMarqueeSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfMarqueeSelectionView.swift; sourceTree = "<group>"; };
+		A66BCF5100E4212D786168D1 /* IslandScheduleMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandScheduleMonitor.swift; sourceTree = "<group>"; };
 		A6D53B7D169C28A22141DE9D /* QuickLookService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookService.swift; sourceTree = "<group>"; };
 		A6EB9C50597F16969DDDA951 /* DynamicIslandViewCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicIslandViewCoordinator.swift; sourceTree = "<group>"; };
 		A6EF91F6B73850175102C749 /* MonitorCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorCenterView.swift; sourceTree = "<group>"; };
@@ -1645,6 +1647,14 @@
 			path = observers;
 			sourceTree = "<group>";
 		};
+		689F5D22789EEA156967D4E9 /* Schedule */ = {
+			isa = PBXGroup;
+			children = (
+				A66BCF5100E4212D786168D1 /* IslandScheduleMonitor.swift */,
+			);
+			path = Schedule;
+			sourceTree = "<group>";
+		};
 		68D33E33FAB5150780684434 /* Terminal */ = {
 			isa = PBXGroup;
 			children = (
@@ -2087,6 +2097,7 @@
 				26E378C5590A51D509400059 /* LiveActivity */,
 				346472287E058F37F83E65CC /* Notifications */,
 				92A19508C99644C351132F17 /* Pomodoro */,
+				689F5D22789EEA156967D4E9 /* Schedule */,
 				7AD79900432A67247170BFFA /* Settings */,
 				9615FEFCE423BDD77E1D81F8 /* Shelf */,
 				18D1385BC6B21373C95A1FD2 /* Shortcuts */,
@@ -2991,6 +3002,7 @@
 				1DEB180F30A26B67A0EE525D /* IslandResidentIcon.swift in Sources */,
 				62DDBE5A6AB9292B0E5432B1 /* IslandResidentIconCard.swift in Sources */,
 				4F0AB869EB5A0D99523A98DE /* IslandRows.swift in Sources */,
+				3CF15B05FF6B970DB8299B50 /* IslandScheduleMonitor.swift in Sources */,
 				CCD7FAA4958996EDDA397BA9 /* IslandScreenAssistantSections.swift in Sources */,
 				40F7AA800B5C7D06B9A615AB /* IslandSettingBindings.swift in Sources */,
 				FB768AD2253D9D42B2DE74B3 /* IslandSettings.swift in Sources */,

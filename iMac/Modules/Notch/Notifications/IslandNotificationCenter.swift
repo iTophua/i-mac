@@ -100,12 +100,22 @@ final class IslandNotificationCenter: ObservableObject {
         dismiss(id: notification.id)
     }
 
-    /// 收起并停止它的重复提醒（在面板上的、在翅膀里的都算）
+    /// 收起并停止它的重复提醒（在面板上的、在翅膀里的、排着队的都算）
     func dismiss(id: String) {
         // 排在翅膀里还没出的那一条也要收得掉：被「一直留着直到被点」的那条顶回队列之后，发送方照样会来收它
-        if let index = wingQueue.firstIndex(where: { $0.id == id }) {
-            wingQueue.remove(at: index)
+        if wingQueue.contains(where: { $0.id == id }) {
+            wingQueue.removeAll { $0.id == id }
+            remainingSeconds[id] = nil
             repeatsLeft[id] = nil
+            reShows.removeAll { $0.notification.id == id }
+            return
+        }
+        // 排队等面板空位的也要收得掉：会中免打扰那张一直留着的卡片收走时，别等前面的通知清完又冒出来
+        if queue.contains(where: { $0.id == id }) {
+            queue.removeAll { $0.id == id }
+            remainingSeconds[id] = nil
+            repeatsLeft[id] = nil
+            reShows.removeAll { $0.notification.id == id }
             return
         }
         let target = visible.first { $0.id == id } ?? wing.flatMap { $0.id == id ? $0 : nil }

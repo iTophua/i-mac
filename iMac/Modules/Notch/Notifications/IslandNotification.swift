@@ -5,7 +5,8 @@ import SwiftUI
 /// 设备、下载、系统、计时——都发这一个模型给 `IslandNotificationCenter`，呈现方式、提示音、
 /// 免打扰、重复提醒在一处定，不再各做各的
 struct IslandNotification: Identifiable {
-    /// 通知的一个动作。主动作：点胶囊本身等于点它（没有标主动作时第一个动作就是）
+    /// 通知的一个动作。主动作：点胶囊 / 卡片本体等于点它（没有标主动作、且 autoPromotesFirstAction 没关时，
+    /// 第一个动作就是主动作）
     struct Action: Identifiable {
         let id: String
         let title: String
@@ -112,6 +113,9 @@ struct IslandNotification: Identifiable {
         repeatInterval: TimeInterval? = nil,
         repeatCount: Int = 0,
         breaksThroughDoNotDisturb: Bool = false,
+        /// 没有动作标了主动作时，把第一个动作当主动作（点卡片本体 = 点它）。
+        /// 传 false 是给「完成 / 推迟」这类有副作用的卡片：点卡片本体只收起，别误写数据
+        autoPromotesFirstAction: Bool = true,
         actions: [Action] = []
     ) {
         self.id = id
@@ -127,9 +131,9 @@ struct IslandNotification: Identifiable {
         self.repeatInterval = repeatInterval
         self.repeatCount = repeatCount
         self.breaksThroughDoNotDisturb = breaksThroughDoNotDisturb
-        // 没有标主动作时，第一个动作就是主动作
+        // 没有标主动作时，第一个动作就是主动作（autoPromotesFirstAction 关着的「完成 / 推迟」卡片除外）
         var actions = actions
-        if !actions.isEmpty, !actions.contains(where: \.isPrimary) {
+        if autoPromotesFirstAction, !actions.isEmpty, !actions.contains(where: \.isPrimary) {
             actions[0].isPrimary = true
         }
         self.actions = actions
