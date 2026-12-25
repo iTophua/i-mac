@@ -413,7 +413,35 @@ final class PomodoroManager: ObservableObject {
 
 // MARK: - 统计
 
-/// 番茄钟的统计。只记完成的专注（休息不算）：今日完成数与专注秒数、累计、连续天数。
+/// 某一天完成的专注：几次、共多少秒（统计页的逐日 / 逐周图表用）
+struct PomodoroDailyLog: Codable, Equatable {
+    var count: Int = 0
+    var seconds: TimeInterval = 0
+}
+
+extension PomodoroDailyLog {
+    enum CodingKeys: String, CodingKey {
+        case count, seconds
+    }
+
+    /// 缺字段的老记录按 0 读，不因为一个字段读不出来把整份历史扔掉
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        count = try container.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        seconds = try container.decodeIfPresent(TimeInterval.self, forKey: .seconds) ?? 0
+    }
+}
+
+/// 统计页柱状图的一根柱子：某一天 / 某一周
+struct PomodoroHistoryEntry: Equatable, Identifiable {
+    let id: String
+    let date: Date
+    let count: Int
+    let seconds: TimeInterval
+}
+
+/// 番茄钟的统计。只记完成的专注（休息不算）：今日完成数与专注秒数、累计、连续天数，
+/// 外加一份逐日历史（`islandPomodoroDailyLog`，图表用）。
 /// 是用户的数据不是设置，直接走 UserDefaults 的裸键（同样不带点）；设置页的「重置」不碰它们
 struct PomodoroStats: Equatable {
     var todayCount = 0
@@ -430,8 +458,10 @@ struct PomodoroStats: Equatable {
     private static let totalSecondsKey = "islandPomodoroStatTotalSeconds"
     private static let lastDayKey = "islandPomodoroStatLastDay"
     private static let streakKey = "islandPomodoroStatStreak"
+    /// 逐日历史（JSON：[dayKey: PomodoroDailyLog]）
+    private static let dailyLogKey = "islandPomodoroDailyLog"
 
-    static let keys = [todayKey, todayCountKey, todaySecondsKey, totalCountKey, totalSecondsKey, lastDayKey, streakKey]
+    static let keys = [todayKey, todayCountKey, todaySecondsKey, totalCountKey, totalSecondsKey, lastDayKey, streakKey, dailyLogKey]
 
     private static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -464,7 +494,61 @@ struct PomodoroStats: Equatable {
         return stats
     }
 
-    /// 完成了一次专注：今日、累计各加一笔，连续天数按「昨天专注过就接着数、否则从 1 起」
+    // MARK: 逐日历史
+
+    private static func loadDailyLog(defaults: UserDefaults) -> [String: PomodoroDailyLog] {
+        guard let data = defaults.data(forKey: dailyLogKey),
+              let decoded = try? JSONDecoder().decode([String: PomodoroDailyLog].self, from: data) else { return [:] }
+        return decoded
+    }
+
+    /// `yyyyMMdd` 的 key 还原成那一天的零点
+    private static func date(fromDayKey key: String, calendar: Calendar) -> Date? {
+        guard key.count == 8, let value = Int(key) else { return nil }
+        var components = DateComponents()
+        components.year = value / 10000
+        components.month = (value / 100) % 100
+        components.day = value % 100
+        return calendar.date(from: components)
+    }
+
+    /// 逐日历史：最近 `days` 天（含今天），从早到晚；没有记录的日子 count 是 0
+    static func dailyHistory(days: Int, defaults: UserDefaults = .standard, now: Date = Date()) -> [PomodoroHistoryEntry] {
+        let calendar = Calendar.current
+        let log = loadDailyLog(defaults: defaults)
+        let today = calendar.startOfDay(for: now)
+        return (0..<max(days, 1)).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = dayKey(day, calendar: calendar)
+            let record = log[key] ?? PomodoroDailyLog()
+            return PomodoroHistoryEntry(id: "d-\(key)", date: day, count: record.count, seconds: record.seconds)
+        }
+    }
+
+    /// 逐周历史：最近 `weeks` 周（含本周），从早到晚。一周按日历的 `firstWeekday` 起算
+    static func weeklyHistory(weeks: Int, defaults: UserDefaults = .standard, now: Date = Date()) -> [PomodoroHistoryEntry] {
+        let calendar = Calendar.current
+        let log = loadDailyLog(defaults: defaults)
+        var byWeek: [Date: PomodoroDailyLog] = [:]
+        for (key, record) in log {
+            guard let date = date(fromDayKey: key, calendar: calendar),
+                  let week = calendar.dateInterval(of: .weekOfYear, for: date)?.start else { continue }
+            var existing = byWeek[week] ?? PomodoroDailyLog()
+            existing.count += record.count
+            existing.seconds += record.seconds
+            byWeek[week] = existing
+        }
+        // 每一周都从那一周里的某一天按 `dateInterval(of: .weekOfYear)` 求起点——和上面 `byWeek` 的键同一个算法；
+        // 不用「本周起点往前减 N 周」，那种时区里夏令时换点不在零点时对不上键
+        return (0..<max(weeks, 1)).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -7 * offset, to: now),
+                  let week = calendar.dateInterval(of: .weekOfYear, for: day)?.start else { return nil }
+            let record = byWeek[week] ?? PomodoroDailyLog()
+            return PomodoroHistoryEntry(id: "w-\(dayKey(week, calendar: calendar))", date: week, count: record.count, seconds: record.seconds)
+        }
+    }
+
+    /// 完成了一次专注：今日、累计各加一笔，连续天数按「昨天专注过就接着数、否则从 1 起」，逐日历史也记一笔
     @MainActor
     @discardableResult
     static func recordFocus(seconds: TimeInterval, defaults: UserDefaults = .standard, now: Date = Date()) -> PomodoroStats {
@@ -485,7 +569,24 @@ struct PomodoroStats: Equatable {
         defaults.set(stats.totalCount, forKey: totalCountKey)
         defaults.set(stats.totalSeconds, forKey: totalSecondsKey)
         defaults.set(stats.streakDays, forKey: streakKey)
+        recordDailyLog(seconds: seconds, today: today, defaults: defaults, now: now)
         return stats
+    }
+
+    /// 逐日历史记一笔；只留最近 400 天，别让偏好越积越大
+    private static func recordDailyLog(seconds: TimeInterval, today: String, defaults: UserDefaults, now: Date) {
+        var log = loadDailyLog(defaults: defaults)
+        var record = log[today] ?? PomodoroDailyLog()
+        record.count += 1
+        record.seconds += seconds
+        log[today] = record
+        if let cutoff = Calendar.current.date(byAdding: .day, value: -399, to: now) {
+            let cutoffKey = dayKey(cutoff)
+            log = log.filter { $0.key >= cutoffKey }
+        }
+        if let data = try? JSONEncoder().encode(log) {
+            defaults.set(data, forKey: dailyLogKey)
+        }
     }
 
     #if DEBUG
@@ -502,6 +603,7 @@ struct PomodoroStats: Equatable {
             if !manager.debugState.hasPrefix(prefix) { failures.append("\(name)：得到〔\(manager.debugState)〕，应以〔\(prefix)〕开头") }
         }
         defaults.removeObject(forKey: todayKey)
+        defaults.removeObject(forKey: dailyLogKey)
         defaults.set(1, forKey: Defaults.Keys.islandPomodoroFocusMinutes.name)
         defaults.set(1, forKey: Defaults.Keys.islandPomodoroShortBreakMinutes.name)
         defaults.set(1, forKey: Defaults.Keys.islandPomodoroLongBreakMinutes.name)
@@ -550,6 +652,13 @@ struct PomodoroStats: Equatable {
         check("连续·次日早上读出来还是 1", "\(load(defaults: defaults, now: nextDay).streakDays)", "1")
         recordFocus(seconds: 60, defaults: defaults, now: nextDay)
         check("连续·次日 → 2", "\(load(defaults: defaults, now: nextDay).streakDays)", "2")
+        // 逐日 / 逐周历史（统计页的图表）：base 那天两笔、nextDay 一笔
+        let history = dailyHistory(days: 7, defaults: defaults, now: nextDay)
+        check("逐日历史·长度", "\(history.count)", "7")
+        check("逐日历史·最近两天", history.suffix(2).map { "\($0.count)" }.joined(separator: ","), "2,1")
+        let weeks = weeklyHistory(weeks: 4, defaults: defaults, now: nextDay)
+        check("逐周历史·长度", "\(weeks.count)", "4")
+        check("逐周历史·本周", "\(weeks.last?.count ?? 0)", "3")
         let gap = base.addingTimeInterval(86_400 * 3)
         check("连续·断了读 0", "\(load(defaults: defaults, now: gap).streakDays)", "0")
         recordFocus(seconds: 60, defaults: defaults, now: gap)

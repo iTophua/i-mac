@@ -3,11 +3,11 @@ import SwiftUI
 
 // MARK: - 番茄钟
 
-/// 番茄钟页（对标 NookX 的番茄钟页）。段和行照 NookX：时长 → 进行中 → 统计；
+/// 番茄钟页（对标 NookX 的番茄钟页）。段和行照 NookX：时长 → 进行中 → 统计 → 专注记录；
 /// NookX 有的行在前，iMac 多出来的（翅膀、计时器入口）跟在后面。每一段是一个独立的 struct。
 ///
-/// NookX 另有一个统计页（逐日 / 逐周的图表）：这里先做成页里的一小节——今日完成数、总专注时长、连续天数，
-/// 没有历史图表。番茄钟是主页上的小组件，开没开在主页「展开态组件」里管，这一页不放重复的开关
+/// 「专注记录」是 NookX 统计页（逐日 / 逐周图表）在这里的那一节：最近 7 天 / 最近 8 周的柱状图，
+/// 数据是 `PomodoroStats` 的逐日历史。番茄钟是主页上的小组件，开没开在主页「展开态组件」里管，这一页不放重复的开关
 struct IslandPomodoroPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
 
@@ -16,6 +16,7 @@ struct IslandPomodoroPage: View {
             IslandPomodoroDurationSection()
             IslandPomodoroRunningSection()
             IslandPomodoroStatsSection()
+            IslandPomodoroHistorySection()
             IslandLabeledSection("timer", "更多") {
                 IslandCard {
                     IslandNavRow(tile: IslandTile("timer", tint: .amber, size: 26, radius: 7),
@@ -146,5 +147,114 @@ private struct IslandPomodoroStatsSection: View {
         .contentShape(Rectangle())
         .islandRowAnchor(alwaysSeparatedBelow: separatedBelow)
         .islandSearchable(title)
+    }
+}
+
+/// 「专注记录」：最近 7 天 / 最近 8 周的柱状图（NookX 的统计页逐日 / 逐周）。柱子高低按完成数，
+/// 只记完成的专注（`PomodoroStats.dailyHistory` / `weeklyHistory`，逐日历史存在 `islandPomodoroDailyLog`）
+private struct IslandPomodoroHistorySection: View {
+    enum Range: String, CaseIterable, Identifiable {
+        case daily
+        case weekly
+
+        var id: String { rawValue }
+        var title: String { self == .daily ? "按日" : "按周" }
+    }
+
+    @ObservedObject private var pomodoro = PomodoroManager.shared
+    @State private var range: Range = .daily
+
+    private static let dailyDays = 7
+    private static let weeklyWeeks = 8
+    /// 柱子最高这么多；上面一行数是计数，下面一行是日期
+    private static let barHeight: CGFloat = 58
+
+    var body: some View {
+        // 一帧只读一次逐日历史：说明和柱子用的是同一份
+        let entries = entries
+        IslandLabeledSection("chart.bar.fill", "专注记录") {
+            IslandCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        IslandSegmented(selection: $range, options: Range.allCases, fillsWidth: false, height: 28) {
+                            Text($0.title)
+                        }
+                        .accessibilityLabel("统计范围")
+                        Spacer(minLength: 8)
+                        Text(summary(for: entries))
+                            .font(IslandTheme.Typography.subtitle)
+                            .foregroundStyle(IslandTheme.Palette.secondaryText)
+                            .lineLimit(1)
+                    }
+                    chart(entries)
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+            }
+        }
+    }
+
+    private var entries: [PomodoroHistoryEntry] {
+        switch range {
+        case .daily: PomodoroStats.dailyHistory(days: Self.dailyDays)
+        case .weekly: PomodoroStats.weeklyHistory(weeks: Self.weeklyWeeks)
+        }
+    }
+
+    private func summary(for entries: [PomodoroHistoryEntry]) -> String {
+        let span = range == .daily ? "最近 7 天" : "最近 8 周"
+        let total = entries.reduce(0) { $0 + $1.count }
+        return total == 0 ? "\(span)还没有完成的专注" : "\(span) · 共 \(total) 个"
+    }
+
+    private func chart(_ entries: [PomodoroHistoryEntry]) -> some View {
+        let peak = max(entries.map(\.count).max() ?? 0, 1)
+        return HStack(alignment: .bottom, spacing: 6) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                VStack(spacing: 4) {
+                    Text(entry.count > 0 ? "\(entry.count)" : " ")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(IslandTheme.Palette.secondaryText)
+                        .frame(height: 11)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(entry.count > 0 ? IslandPomodoroStyle.focusTint : IslandTheme.Palette.offTrack.opacity(0.55))
+                        .frame(height: max(4, Self.barHeight * CGFloat(entry.count) / CGFloat(peak)))
+                    Text(label(for: entry, index: index, count: entries.count))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(index == entries.count - 1
+                                         ? IslandTheme.Palette.text
+                                         : IslandTheme.Palette.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(label(for: entry, index: index, count: entries.count))，\(entry.count) 个")
+            }
+        }
+        .frame(height: Self.barHeight + 11 + 12 + 8, alignment: .bottom)
+    }
+
+    private func label(for entry: PomodoroHistoryEntry, index: Int, count: Int) -> String {
+        let isLast = index == count - 1
+        switch range {
+        case .daily:
+            return isLast ? "今天" : weekday(entry.date)
+        case .weekly:
+            return isLast ? "本周" : shortDate(entry.date)
+        }
+    }
+
+    private func weekday(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let symbols = calendar.shortStandaloneWeekdaySymbols
+        let index = calendar.component(.weekday, from: date) - 1
+        return symbols.indices.contains(index) ? symbols[index] : ""
+    }
+
+    private func shortDate(_ date: Date) -> String {
+        let calendar = Calendar.current
+        return "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date))"
     }
 }
