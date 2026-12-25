@@ -33,6 +33,7 @@ import Defaults
 ///     ↳ 翅膀呈现（E2）：name=wings[act][drop][<秒>][r] 发一条「刘海两侧」的样例（不出声；秒数默认 8，0 = 留到被点，r = 重复提醒）；name=wingtap 当作点了翅膀上那条；name=winghover 切换「鼠标停在翅膀通知上」。notch.wings name=dump 的输出里带 notification（id / title / presence / remaining / paused / queued）
 ///   notch.pomodoro + name=start|pause|resume|skip|stop|mute|advance:<秒>|state|selftest|<文件>   番茄钟（干跑，不出声：name=start 起一轮前先把提示音关掉不写偏好，直接当作静音）；
 ///     ↳ advance:<秒> 把这一段的结束时刻往前拨这么多秒（不用真等 25 分钟）；state 把会话状态写进日志；selftest 跑一遍状态机与统计（隔开的空偏好，不碰真实数据）；name=<文件> 把状态追加写进文件
+///   notch.todo + name=selftest|state|seed|clear                            待办：selftest 拿隔开的空偏好走一遍增删改查（写 /tmp/imac_debug_todo_selftest.txt）；state 报条目数；seed / clear 往真实库里塞两条样例 / 清空（测完要清掉）
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.care + name=report + file=<文件>                                   只读：关怀提醒此刻开着没有、计时器在不在跑、喝水开关的值，写进文件
 ///   notch.prefs + name=dump + file=<文件>                                    只读：灵动岛带点旧键 → 驼峰新键的迁移对照逐条报「旧键在不在 / 新键在不在 / 新键的值」
@@ -380,6 +381,30 @@ final class DebugCommandBridge {
         }
     }
 
+    /// 自测待办：`selftest` 拿一份独立偏好走一遍增删改查；`state` 报条目数；`seed` / `clear` 往真实库里塞样例 / 清空
+    private func debugTodo(_ object: [String: String]) {
+        switch object["name"] ?? "selftest" {
+        case "selftest":
+            let suite = UserDefaults(suiteName: "iMac.debug.todoSelfTest") ?? .standard
+            let failures = IslandTodoStore.debugSelfTest(defaults: suite)
+            let report = (failures.isEmpty ? "待办自测全过" : "待办自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_todo_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "state":
+            let store = IslandTodoStore.shared
+            NSLog("[iMac][debugcmd] 待办：%d 条，已完成 %d 条", store.items.count, store.completedCount)
+        case "seed":
+            let store = IslandTodoStore.shared
+            store.add(title: "写周报")
+            store.add(title: "买咖啡豆", important: true)
+        case "clear":
+            let store = IslandTodoStore.shared
+            for item in store.items { store.remove(item.id) }
+        default:
+            NSLog("[iMac][debugcmd] 待办：未知动作 %@", object["name"] ?? "")
+        }
+    }
+
     /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
     private func debugWings(_ object: [String: String]) {
         let wings = IslandWings.shared
@@ -723,6 +748,8 @@ final class DebugCommandBridge {
             postSampleNotification(object["name"] ?? "capsule")
         case "notch.pomodoro":
             debugPomodoro(object["name"] ?? "state")
+        case "notch.todo":
+            debugTodo(object)
         case "notch.care":
             // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒；
             // name=report + file=<文件>：只读，报计时器在不在跑（写进文件，不发通知）

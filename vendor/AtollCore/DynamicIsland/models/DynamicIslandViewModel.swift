@@ -54,6 +54,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
     /// 页签右上角的数字提示画不画：岛展开着、指针在岛上、数字键切页签没关、并且修饰键正按着
     @Published private(set) var showsShortcutBadges = false
+    /// iMac：这块屏的主页待办卡片正在录一条新待办——录的时候这个窗口要能收键盘
+    ///（`DynamicIslandWindow.canBecomeKey` 看这一位）。按屏记：别的屏的窗口不受影响
+    var isAddingTodo = false
     private var shortcutKeyTask: Task<Void, Never>?
     private let shortcutOwner = UUID()
 
@@ -181,6 +184,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
 
     func destroy() {
+        isAddingTodo = false
         // 修饰键的轮询跟着视图模型一起收（不然它每 60ms 空转下去）；全局监听也交回去
         shortcutKeyTask?.cancel()
         shortcutKeyTask = nil
@@ -548,6 +552,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
 
     func close() {
+        isAddingTodo = false
         returnKeyboardFocusIfNeeded()
         let targetSize = getClosedNotchSize(screen: screen)
         notchSize = targetSize
@@ -599,6 +604,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             notchSize = targetSize
             closedNotchSize = targetSize
             notchState = .closed
+            isAddingTodo = false
             NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
             resetScrollGestureSuppression()
             resetAutoCloseSuppression()

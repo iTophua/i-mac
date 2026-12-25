@@ -68,10 +68,12 @@ class DynamicIslandWindow: NSPanel {
     /// the keyboard from the frontmost app, and in a full-screen Space that left the
     /// app's title bar and the menu bar showing after the notch closed.
     override var canBecomeKey: Bool {
-        notchTabTakesKeyboardInput(
-            DynamicIslandViewCoordinator.shared.currentView,
-            arrowKeySeekEnabled: Defaults[.arrowKeySeekEnabled]
-        )
+        // iMac：这块屏的主页待办卡片正在录一条新待办时也要收键盘（录完就 `isAddingTodo = false`）
+        (notchViewModel?.isAddingTodo ?? false)
+            || notchTabTakesKeyboardInput(
+                DynamicIslandViewCoordinator.shared.currentView,
+                arrowKeySeekEnabled: Defaults[.arrowKeySeekEnabled]
+            )
     }
     
     override var canBecomeMain: Bool {

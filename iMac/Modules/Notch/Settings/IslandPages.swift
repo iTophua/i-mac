@@ -27,22 +27,14 @@ struct IslandPageContent: View {
             )
         case .soundDevices: IslandSoundDevicesPage()
         case .flowSound: IslandFlowSoundPage()
-        case .todo:
-            IslandUnavailablePage(
-                symbol: "checklist", tint: .amber, title: "待办还在制作中",
-                message: "带日期、看板和到期提醒的待办是接下来要做的功能，做完会出现在灵动岛的展开态和实时活动里。"
-            )
+        case .todo: IslandTodoPage()
         case .pomodoro: IslandPomodoroPage()
         case .quickLaunch:
             IslandUnavailablePage(
                 symbol: "paperplane", tint: .purple, title: "快捷启动还在制作中",
                 message: "在岛上摆一格一格的 app、文件夹和网页，点一下就打开。现在要开 app 可以用 iMac 的启动台。"
             )
-        case .shortcuts:
-            IslandUnavailablePage(
-                symbol: "bolt.fill", tint: .indigo, title: "快捷指令还在制作中",
-                message: "把「快捷指令」app 里的动作挂到岛上。它依赖待办那一块一起做，现在还没有。"
-            )
+        case .shortcuts: IslandShortcutsPage()
         case .realtime: IslandRealtimePage()
         case .enhancements: IslandEnhancementsPage()
         case .keysGestures: IslandKeysGesturesPage()
@@ -182,7 +174,8 @@ struct IslandLauncherPage: View {
     }
 }
 
-// 番茄钟页（IslandPomodoroPage）在 IslandPomodoroSections.swift 里
+// 番茄钟页（IslandPomodoroPage）在 IslandPomodoroSections.swift 里；待办页（IslandTodoPage）在 IslandTodoSections.swift 里；
+// 快捷指令页（IslandShortcutsPage）在 IslandShortcutsSections.swift 里
 
 // MARK: - 文件暂存
 
@@ -1168,6 +1161,15 @@ enum IslandPageSearchEntries {
         .init(owner: .pomodoro, title: "今日专注", keywords: ["番茄钟", "统计", "今日", "完成", "stats"]),
         .init(owner: .pomodoro, title: "连续天数", keywords: ["番茄钟", "统计", "连续", "streak"]),
         .init(owner: .pomodoro, title: "累计专注", keywords: ["番茄钟", "统计", "累计", "总专注", "总时长"]),
+        // 待办（行在 IslandTodoSections 里；标题和那一行的字一字不差）
+        .init(owner: .todo, title: "排序方式", keywords: ["待办", "排序", "todo", "智能排序", "截止日期", "重要程度"]),
+        .init(owner: .todo, title: "显示已完成的待办", keywords: ["待办", "已完成", "打勾", "todo"]),
+        .init(owner: .todo, title: "清空已完成的待办", keywords: ["待办", "清空", "删除", "已完成", "todo"]),
+        .init(owner: .todo, title: "今天的待办", keywords: ["待办", "今天", "计数", "todo"]),
+        // 快捷指令
+        .init(owner: .shortcuts, title: "第一个快捷指令", keywords: ["快捷指令", "shortcut", "运行", "自动化"]),
+        .init(owner: .shortcuts, title: "第二个快捷指令", keywords: ["快捷指令", "shortcut", "运行", "自动化"]),
+        .init(owner: .shortcuts, title: "快捷指令列表", keywords: ["快捷指令", "shortcut", "刷新", "列表"]),
         // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
         .init(owner: .keysGestures, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"]),

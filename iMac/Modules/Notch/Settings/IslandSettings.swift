@@ -32,8 +32,8 @@ enum IslandPage: String, CaseIterable, Identifiable {
     static let groups: [[IslandPage]] = [
         [.dashboard, .theme],
         [.appLauncher, .fileShelf, .smartAI, .agents, .soundDevices],
-        // 对标 NookX 的页序「流光声域 · 待办 · 番茄钟 · 快捷启动 · 快捷指令」。.todo 在这条分支里还是占位页
-        //（见 IslandPageContent），但页序按最终的样子排：番茄钟在待办之后、快捷启动之前，待做好后直接填进去，不用再挪
+        // 对标 NookX 的页序「流光声域 · 待办 · 番茄钟 · 快捷启动 · 快捷指令」。待办和快捷指令 2026-12-25 换成了真页面；
+        // 快捷启动按用户定的规则不做（和 iMac 的启动台重复），仍是说明页
         [.flowSound, .todo, .pomodoro, .quickLaunch, .shortcuts],
         [.realtime, .enhancements],
         [.keysGestures, .general, .help, .guide],

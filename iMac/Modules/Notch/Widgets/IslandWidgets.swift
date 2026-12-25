@@ -14,6 +14,8 @@ enum IslandWidgets {
             notes,
             timer,
             pomodoro,
+            todo,
+            shortcuts,
             mirror,
         ]
     }
@@ -172,6 +174,41 @@ enum IslandWidgets {
             openNotchSize.height - openNotchHeaderBaselineHeight - 16
         },
         settingsRoute: .page(.pomodoro)
+    )
+
+    /// 待办：昨天 / 今天 / 明天三颗日期 + 所选那一天的待办，点方框打勾；「…」里新增和排序。
+    /// 数据是本机自己的待办（`IslandTodoStore`），不和系统「提醒事项」同步；没有功能开关，由用户在「添加组件」里自己加。
+    /// 宽度放得下月份、三颗日期、菜单钮和一整行「方框 + 标题 + 重要圆点」
+    @MainActor static let todo = IslandWidgetDescriptor(
+        id: "todo",
+        title: "待办",
+        symbolName: "checklist",
+        width: 236,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(IslandTodoCard())
+        },
+        settingsRoute: .page(.todo)
+    )
+
+    /// 快捷指令：两行药丸按钮，点一下跑那个快捷指令（走 `/usr/bin/shortcuts run`），结果显示在刘海下方。
+    /// 最多两个，在设置「快捷指令」页里选；没有功能开关，由用户在「添加组件」里自己加
+    @MainActor static let shortcuts = IslandWidgetDescriptor(
+        id: "shortcuts",
+        title: "快捷指令",
+        symbolName: "bolt.fill",
+        width: 184,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(IslandShortcutsCard())
+        },
+        settingsRoute: .page(.shortcuts)
     )
 
     /// 镜子：摄像头预览。宽度按正方形算：内容区多高，卡就多宽

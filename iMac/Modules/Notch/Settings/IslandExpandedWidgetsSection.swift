@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// 主页「展开态组件」的行和左栏的搜索条目共用这一份，两边的字不会走样。
 /// 只管设置这一处：岛上的组件板和「添加组件」栏还读 `IslandWidgetDescriptor.title`，不去动它
 enum IslandWidgetEntry: CaseIterable, Identifiable {
-    case music, calendar, weather, notes, timer, pomodoro, mirror
+    case music, calendar, weather, notes, timer, pomodoro, todo, shortcuts, mirror
 
     /// 组件的 id（就是 `IslandWidgetDescriptor.id`）
     var id: String {
@@ -20,6 +20,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .notes: "notes"
         case .timer: "timer"
         case .pomodoro: "pomodoro"
+        case .todo: "todo"
+        case .shortcuts: "shortcuts"
         case .mirror: "mirror"
         }
     }
@@ -33,6 +35,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .notes: "临时笔记"
         case .timer: "计时器"
         case .pomodoro: "番茄钟"
+        case .todo: "待办"
+        case .shortcuts: "快捷指令"
         case .mirror: "镜子"
         }
     }
@@ -47,6 +51,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .notes: .bronze
         case .timer: .amber
         case .pomodoro: .tomato
+        case .todo: .amber
+        case .shortcuts: .indigo
         case .mirror: .teal
         }
     }
@@ -65,7 +71,7 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
     static let searchableTitles: Set<String> = Set(searchEntries.map(\.title))
 
     /// 只放各自的专属词。「组件 / 小组件 / 展开态」这种泛词在这一段自己的条目上——
-    /// 六条都带的话，查一次一起冒出来，把别的真结果挤出前 12
+    /// 各组件条目都带的话，查一次一起冒出来，把别的真结果挤出前 12
     private var keywords: [String] {
         switch self {
         case .music: ["音乐", "歌词", "播放器"]
@@ -74,6 +80,8 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .notes: ["便签", "笔记"]
         case .timer: ["计时器", "倒计时"]
         case .pomodoro: ["专注", "休息", "focus", "循环"]
+        case .todo: ["清单", "任务", "todo", "checklist", "今天"]
+        case .shortcuts: ["shortcut", "自动化", "运行", "快捷指令"]
         case .mirror: ["摄像头", "镜像"]
         }
     }
