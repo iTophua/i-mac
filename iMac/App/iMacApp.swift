@@ -99,24 +99,25 @@ final class iMacAppDelegate: AppDelegate {
     /// 路由表：imac://<command-id>（对应 CommandRegistry 注册的命令 id，点分隔转横线）
     /// 常用：imac://launcher / clipboard.openPanel / clean.center / clean.smartScan / terminal.toggle /
     ///       monitor.panel / translate.input / screenshot.start
+    /// 实时活动开放接口：imac://live/start|update|end?identifier=…&title=…&detail=…&progress=0…1&seconds=…&value=…&color=…
+    ///（不是命令，见 IslandLiveActivityCenter）
     override func application(_ application: NSApplication, open urls: [URL]) {
         // 深链去重：macOS 对 open URL 存在双投递（Apple 事件 + NSApp delegate
         // 各一次，实测同 URL 252ms 内到达两次——toggle 类命令会藏了又显，
         // 启动台深链"时灵时不灵"的根因）。同 URL 800ms 内只处理一次
+        //（实时活动 imac://live/… 用 300ms 的短窗：刚够吃掉那一次双投递，又不吞半秒一拍的进度更新）
         let now = Date().timeIntervalSince1970
         let deduped = urls.filter { url in
             guard url.scheme == "imac" else { return true }
-            if let last = lastDeepLinkTimes[url.absoluteString], now - last < 0.8 {
+            let window: TimeInterval = IslandLiveActivityCenter.isLiveActivityURL(url) ? 0.3 : 0.8
+            if let last = lastDeepLinkTimes[url.absoluteString], now - last < window {
                 return false
             }
             lastDeepLinkTimes[url.absoluteString] = now
             return true
         }
-        urls.forEach { url in // 清理过期记录，防字典无限增长
-            if let last = lastDeepLinkTimes[url.absoluteString], now - last >= 0.8 {
-                lastDeepLinkTimes.removeValue(forKey: url.absoluteString)
-            }
-        }
+        // 清理过期记录，防字典无限增长（整张表扫，不只当前这一批）
+        lastDeepLinkTimes = lastDeepLinkTimes.filter { now - $0.value < 0.8 }
 
         let imacURLs = deduped.filter { $0.scheme == "imac" }
         // 双击 .imacpkg / .zip 插件包（Finder 关联打开）：解包 + 权限确认安装。
@@ -133,6 +134,12 @@ final class iMacAppDelegate: AppDelegate {
         }
 
         for url in imacURLs {
+            // 实时活动开放接口：imac://live/start|update|end?...（不是命令面板里的命令，单独路由；
+            // 没有主机名的 imac:///live/... 也认，见 IslandLiveActivityCenter.isLiveActivityURL）
+            if IslandLiveActivityCenter.isLiveActivityURL(url) {
+                IslandLiveActivityCenter.shared.handle(url: url)
+                continue
+            }
             let host = url.host ?? url.pathComponents.dropFirst().first ?? ""
             let commandID = host.replacingOccurrences(of: "-", with: ".")
             guard !commandID.isEmpty else { continue }

@@ -34,6 +34,7 @@ import Defaults
 ///   notch.pomodoro + name=start|pause|resume|skip|stop|mute|advance:<秒>|state|selftest|<文件>   番茄钟（干跑，不出声：name=start 起一轮前先把提示音关掉不写偏好，直接当作静音）；
 ///     ↳ advance:<秒> 把这一段的结束时刻往前拨这么多秒（不用真等 25 分钟）；state 把会话状态写进日志；selftest 跑一遍状态机与统计（隔开的空偏好，不碰真实数据）；name=<文件> 把状态追加写进文件
 ///   notch.todo + name=selftest|state|seed|clear                            待办：selftest 拿隔开的空偏好走一遍增删改查（写 /tmp/imac_debug_todo_selftest.txt）；state 报条目数；seed / clear 往真实库里塞两条样例 / 清空（测完要清掉）
+///   notch.live + name=selftest|url|start|update|end|clear|dump + file=<文件>   实时活动开放接口：selftest 拿隔开的空偏好跑一遍 URL 与开始 / 更新 / 结束（写 /tmp/imac_debug_live_selftest.txt）；url=<链接> 走一遍链接路由；start / update 带 identifier / title / detail / progress / seconds / value / color；end / clear 结束一条 / 全清；dump 时 file=<文件> 把状态和两侧翅膀内容写进文件
 ///   notch.care + name=water|sedentary|sleep|offworkSoon|offwork             立刻发一条关怀提醒
 ///   notch.care + name=report + file=<文件>                                   只读：关怀提醒此刻开着没有、计时器在不在跑、喝水开关的值，写进文件
 ///   notch.prefs + name=dump + file=<文件>                                    只读：灵动岛带点旧键 → 驼峰新键的迁移对照逐条报「旧键在不在 / 新键在不在 / 新键的值」
@@ -405,6 +406,88 @@ final class DebugCommandBridge {
         }
     }
 
+    /// 自测实时活动开放接口：selftest 走隔开的空偏好跑一遍（写 /tmp/imac_debug_live_selftest.txt）；
+    /// url / start / update / end 直接喂真实的那一份（测完用 clear 清掉）；dump 把状态和翅膀内容写进文件
+    private func debugLive(_ object: [String: String]) {
+        let center = IslandLiveActivityCenter.shared
+        switch object["name"] ?? "dump" {
+        case "selftest":
+            let suite = UserDefaults(suiteName: "iMac.debug.liveSelfTest") ?? .standard
+            let failures = IslandLiveActivityCenter.debugSelfTest(defaults: suite)
+            let report = (failures.isEmpty ? "实时活动自测全过" : "实时活动自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_live_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "url":
+            guard let raw = object["url"], let url = URL(string: raw) else { return }
+            let handled = center.handle(url: url)
+            NSLog("[iMac][debugcmd] 实时活动链接 %@：%@", handled ? "已处理" : "未处理", raw)
+        case "start":
+            _ = center.start(
+                identifier: object["identifier"] ?? "default",
+                title: object["title"] ?? "iMac 实时活动",
+                detail: object["detail"],
+                progress: object["progress"].flatMap(Double.init),
+                seconds: object["seconds"].flatMap(Double.init),
+                value: object["value"],
+                color: object["color"].flatMap(IslandLiveActivityColor.named)
+            )
+        case "update":
+            _ = center.update(
+                identifier: object["identifier"] ?? "default",
+                title: object["title"],
+                detail: object["detail"],
+                progress: object["progress"].flatMap(Double.init),
+                seconds: object["seconds"].flatMap(Double.init),
+                value: object["value"]
+            )
+        case "end":
+            _ = center.end(identifier: object["identifier"] ?? "default")
+        case "clear":
+            center.endAll()
+        case "dump":
+            guard let path = object["file"] else { return }
+            let now = Date()
+            let items: [[String: Any]] = center.activities.map { activity in
+                var item: [String: Any] = [
+                    "identifier": activity.identifier,
+                    "title": activity.title,
+                    "detail": activity.detail,
+                    "value": activity.value,
+                    "color": activity.color.rawValue,
+                    "hasCountdown": activity.hasCountdown,
+                ]
+                if let progress = activity.progress { item["progress"] = progress }
+                if let deadline = activity.deadline { item["deadline"] = deadline.timeIntervalSince1970 }
+                if let remaining = activity.remaining(at: now) { item["remaining"] = remaining }
+                if let trailing = activity.trailing(at: now) {
+                    item["trailingText"] = trailing.text
+                    item["trailingSymbol"] = trailing.symbolName
+                }
+                return item
+            }
+            let wings = IslandWings.shared
+            func describe(_ content: IslandWingContent?) -> [String: Any] {
+                guard let content else { return ["shown": false] }
+                return [
+                    "shown": true, "symbol": content.symbolName, "text": content.text,
+                    "detail": content.detail, "reserve": content.reserveText ?? "",
+                ]
+            }
+            var report: [String: Any] = [
+                "enabled": center.isEnabled,
+                "activities": items,
+                "leading": describe(wings.leading),
+                "trailing": describe(wings.trailing),
+            ]
+            if let display = center.displayActivity { report["display"] = display.identifier }
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            }
+        default:
+            NSLog("[iMac][debugcmd] 实时活动：未知动作 %@", object["name"] ?? "")
+        }
+    }
+
     /// 自测收起态的翅膀：临时覆盖两侧的常驻图标和歌词，或把现状写进文件给脚本核对
     private func debugWings(_ object: [String: String]) {
         let wings = IslandWings.shared
@@ -750,6 +833,8 @@ final class DebugCommandBridge {
             debugPomodoro(object["name"] ?? "state")
         case "notch.todo":
             debugTodo(object)
+        case "notch.live":
+            debugLive(object)
         case "notch.care":
             // name=water|sedentary|sleep|offworkSoon|offwork：当成到点了，立刻发某一种关怀提醒；
             // name=report + file=<文件>：只读，报计时器在不在跑（写进文件，不发通知）

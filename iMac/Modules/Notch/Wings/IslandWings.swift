@@ -7,9 +7,13 @@ import SwiftUI
 /// 和呈现方式是「刘海两侧」的那条通知。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 番茄钟 > 歌词 > 常驻图标。
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 番茄钟 > 实时活动 > 歌词 > 常驻图标。
 /// 通知一次只放一条，默认长在左侧；它只管画，计时、重复提醒、收走都在通知中心
 ///（见 `IslandNotificationCenter`）。
+///
+/// 开放接口塞进来的实时活动（`imac://live/…` / 快捷指令，见 `IslandLiveActivityCenter`）占两侧：
+/// 左边图标 + 标题，右边右侧文字 / 倒计时 / 进度 / 说明。它排在番茄钟之后、歌词和常驻图标之前——
+/// 是用户（或外部的工具）正在跑的一段进度 / 倒计时，比被动的歌词要紧。同一时刻只显示最近开始的一条
 ///
 /// 番茄钟排在歌词前面、常驻图标后面都说不通，所以放在两者之间：
 /// - 它是用户主动开的一段专注，还剩多久是这段时间里最要紧的一个数，不能被常驻图标（电量、网速）挤掉；
@@ -129,6 +133,8 @@ final class IslandWings: ObservableObject {
             // 番茄钟进行中、而且「收起时在翅膀显示」开着：窗口本来不宽，翅膀长出来才要地方，会话结束再缩回去。
             // 开关关着时会话不长翅膀，也就不该撑宽窗口
             || (Defaults[.islandPomodoroWingEnabled] && PomodoroManager.shared.isActive)
+            // 开放接口的实时活动：有一条在显示就要两侧的地方，结束 / 收走后缩回去
+            || IslandLiveActivityCenter.shared.hasVisibleActivity
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -177,6 +183,21 @@ final class IslandWings: ObservableObject {
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.refresh() }
         .store(in: &cancellables)
+        // 实时活动开放接口：开始了 / 更新了 / 结束了 / 倒计时到点收走了都要重排两侧（窗口要不要留宽也看它）；
+        // 有倒计时时中心每 0.5 秒跳一下，只刷新文字（窗口宽度不变）
+        let liveActivities = IslandLiveActivityCenter.shared
+        liveActivities.$activities
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+        liveActivities.ticker.$tick
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                // 窗口刚长开、还在等重新居中那一帧（windowSettleTask 没完）时先别换，等排着的那一下到
+                guard let self, self.windowSettleTask == nil else { return }
+                self.refreshContents()
+            }
+            .store(in: &cancellables)
         // 前台应用联动：换了个应用在前台就换显示。单独订阅：它只要重排两侧内容，不用重起采样 / 对表
         NSWorkspace.shared.notificationCenter
             .publisher(for: NSWorkspace.didActivateApplicationNotification)
@@ -299,6 +320,14 @@ final class IslandWings: ObservableObject {
             publish(leading: left, trailing: right)
             return
         }
+        // 开放接口的实时活动：占两侧，排在番茄钟之后、歌词 / 常驻图标之前
+        if let wings = liveActivityContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
         // 前台应用联动：左侧不看选的图标，换成前台应用；拿不到时退回选的那枚
         if let app = frontAppContent {
             left = app
@@ -395,6 +424,37 @@ final class IslandWings: ObservableObject {
             reserveText: "88:88"
         )
         return (label, countdown)
+    }
+
+    // MARK: 实时活动
+
+    /// 开放接口塞进来的那条实时活动（最近开始的一条）：左边图标 + 标题，右边右侧文字 / 倒计时 / 进度 / 说明。
+    /// 右侧没有可显示的东西时只有左边一只；开关关着、没有活动时是 nil
+    private func liveActivityContents() -> (leading: IslandWingContent, trailing: IslandWingContent?)? {
+        let center = IslandLiveActivityCenter.shared
+        guard center.isEnabled, let activity = center.displayActivity else { return nil }
+        let now = Date()
+        let tint = activity.color.tint
+        let detail = activity.hoverDetail(at: now, others: center.activities.count - 1)
+        let leading = IslandWingContent(
+            kind: .liveActivity(id: activity.identifier),
+            symbolName: activity.symbolName,
+            text: activity.title,
+            detail: detail,
+            tint: tint,
+            reserveText: nil
+        )
+        let trailing = activity.trailing(at: now).map { part in
+            IslandWingContent(
+                kind: .liveActivity(id: activity.identifier),
+                symbolName: part.symbolName,
+                text: part.text,
+                detail: detail,
+                tint: tint,
+                reserveText: part.reserveText
+            )
+        }
+        return (leading, trailing)
     }
 
     // MARK: 翅膀通知

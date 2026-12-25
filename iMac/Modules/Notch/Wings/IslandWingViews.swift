@@ -461,6 +461,8 @@ struct IslandWingFace: View {
     static let lyricPlaceholder = "歌词"
     /// 翅膀通知最窄的样子按这四个字估：再窄就只剩图标、看不出是什么通知了，不如退回胶囊
     static let notificationPlaceholder = "通知标题"
+    /// 实时活动的翅膀：没有固定数字占位时按这四个字估（标题 / 右侧文字 / 说明都按内容宽）
+    static let liveActivityPlaceholder = "实时活动"
 
     let content: IslandWingContent
     /// 悬停时换成详情行
@@ -474,6 +476,8 @@ struct IslandWingFace: View {
         // 番茄钟左翼那几个字是定长的（专注中 / 休息中 / 已暂停），按它自己量
         case .pomodoro: return content.reserveText ?? content.text
         case .notification: return notificationPlaceholder
+        // 实时活动的两翼：倒计时 / 进度垫自己的占位字（88:88 / 100%），其余按内容宽、最窄按四个字估
+        case .liveActivity: return content.reserveText ?? liveActivityPlaceholder
         }
     }
 

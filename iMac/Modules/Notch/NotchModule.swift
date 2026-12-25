@@ -107,6 +107,8 @@ final class NotchModule: AppModule {
         CareReminderScheduler.shared.stop()
         IslandWings.shared.stop()
         PomodoroManager.shared.stop()
+        // 开放接口塞进来的实时活动只在内存里：灵动岛一关就清掉，重新打开不会冒出来旧条目
+        IslandLiveActivityCenter.shared.endAll()
         for (screen, window) in delegate.windows {
             delegate.viewModels[screen]?.onViewTeardown?()
             delegate.viewModels[screen]?.onViewTeardown = nil

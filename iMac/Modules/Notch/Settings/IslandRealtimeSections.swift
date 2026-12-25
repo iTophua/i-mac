@@ -2,15 +2,16 @@ import Defaults
 import SwiftUI
 
 // 实时活动页的各个段落，搬自旧式页 IslandRemindersSettingsView（「关怀提醒与免打扰」）：
-// 日常关怀（喝水 / 久坐 / 入睡 / 下班的完整设置）、通知与声音、免打扰；最底下留着这一页原有的「更多」入口
+// 日常关怀（喝水 / 久坐 / 入睡 / 下班的完整设置）、通知与声音、免打扰、快捷指令与链接；最底下留着这一页原有的「更多」入口
 
-/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 更多
+/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 快捷指令与链接 + 更多
 struct IslandRealtimeSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             ReminderCareSection()
             ReminderNotificationSection()
             ReminderDoNotDisturbSection()
+            ReminderLiveAPISection()
             ReminderMoreSection()
         }
     }
@@ -403,6 +404,63 @@ private struct ReminderDoNotDisturbSection: View {
     }
 }
 
+// MARK: - 快捷指令与链接
+
+/// 「快捷指令与链接」：实时活动开放接口（对标 NookX 的「快捷指令与链接」）——
+/// 链接 `imac://live/start|update|end` 和系统「快捷指令」里的三个同名动作都能往岛上放进度 / 倒计时。
+/// 这里只管开关、看现在显示着什么、试一下；参数说明写在卡片下面
+private struct ReminderLiveAPISection: View {
+    @Default(.islandLiveActivityEnabled) private var enabled
+    @ObservedObject private var center = IslandLiveActivityCenter.shared
+    /// 跟着模块开关重画：模块关着时「正在显示」写「灵动岛模块未开启」、试一试灰掉，打开后跟着回来
+    @ObservedObject private var modules = ModuleRegistry.shared
+
+    private var moduleEnabled: Bool { modules.isEnabled(NotchModule.shared.id) }
+
+    var body: some View {
+        IslandSection("快捷指令与链接", icon: "bolt.badge.clock", reset: IslandReset([.init(.islandLiveActivityEnabled)])) {
+            IslandIconRow(
+                tile: IslandTile("bolt.badge.clock", tint: .bronze, size: 26, radius: 7),
+                title: "启用快捷指令与链接",
+                subtitle: "快捷指令、命令行或插件打开 imac://live/… 链接，就能在灵动岛两侧显示进度、倒计时或一行字"
+            ) {
+                IslandToggle(isOn: $enabled, label: "启用快捷指令与链接")
+            }
+            IslandInlineRow(title: "正在显示", info: "收起时两侧那条最近开始的实时活动；同一时刻只显示一条") {
+                Text(summary)
+                    .font(IslandTheme.Typography.rowStrong)
+                    .foregroundStyle(hasActive ? IslandTheme.Palette.text : IslandTheme.Palette.secondaryText)
+                    .lineLimit(1)
+            }
+            IslandInlineRow(title: "试一试", info: "开始一条 15 秒的倒计时演示，到点自动收起") {
+                IslandPillButton(title: "开始演示", style: .gray, enabled: enabled && moduleEnabled) {
+                    _ = center.start(
+                        identifier: "demo", title: "iMac 实时活动演示", detail: "这是一条演示用的倒计时",
+                        progress: 0.4, seconds: 15, color: .blue
+                    )
+                }
+            }
+            ReminderFootnote(
+                text: "快捷指令里是「开始实时活动」「更新实时活动」「结束实时活动」三个动作；链接写 "
+                    + "imac://live/start?title=构建&progress=0.4 这样就行。只显示传入的文字和数字，不执行任何东西。"
+                    + "参数：title 标题、detail 说明、progress 进度（0–1）、seconds 倒计时（秒）、value 右侧文字、"
+                    + "color 颜色（粉 / 蓝 / 薄荷 / 琥珀 / 紫 / 红 / 绿 / 白）、identifier 标识（默认 default）。"
+                    + "同一个标识再开始一次会替换原来的；倒计时最长 7 天、到点自动收起；内容只记在内存里，关掉灵动岛就清空。"
+            )
+        }
+    }
+
+    private var hasActive: Bool { enabled && moduleEnabled && !center.activities.isEmpty }
+
+    private var summary: String {
+        guard enabled else { return "未启用" }
+        guard moduleEnabled else { return "灵动岛模块未开启" }
+        guard let activity = center.displayActivity else { return "没有进行中的实时活动" }
+        let others = center.activities.count - 1
+        return others > 0 ? "\(activity.title) 等 \(center.activities.count) 条" : activity.title
+    }
+}
+
 // MARK: - 更多
 
 /// 这一页原来的「更多」：和关怀 / 通知无关的两条入口照旧留着；
@@ -454,6 +512,10 @@ extension IslandRealtimeSections {
         (title: "每日定时", keywords: ["免打扰", "勿扰", "定时", "dnd"]),
         (title: "每日时段", keywords: ["免打扰", "勿扰", "时段", "开始", "结束"]),
         (title: "计时器、闹钟也一并静音", keywords: ["免打扰", "勿扰", "计时器", "闹钟", "静音", "dnd"]),
+        // 快捷指令与链接（开放接口）
+        (title: "启用快捷指令与链接", keywords: ["实时活动", "快捷指令", "链接", "开放接口", "API", "imac://live", "进度", "倒计时"]),
+        (title: "正在显示", keywords: ["实时活动", "快捷指令", "链接", "正在显示", "进度", "倒计时"]),
+        (title: "试一试", keywords: ["实时活动", "快捷指令", "链接", "演示", "试一试", "进度", "倒计时"]),
         // 更多
         (title: "实时活动卡片", keywords: ["实时活动", "卡片", "日程", "提醒事项", "计时"]),
         (title: "下载进度", keywords: ["下载", "进度", "实时活动"]),

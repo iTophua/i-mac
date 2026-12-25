@@ -238,6 +238,9 @@ struct IslandWingContent: Equatable {
         case notification(id: String)
         /// 番茄钟进行中的那两只（左「专注中」、右倒计时）。带的是此刻在哪一段：换段时翅膀带着动画换字
         case pomodoro(PomodoroPhase)
+        /// 开放接口塞进来的实时活动（`imac://live/…` / 快捷指令）。带的是它的标识：
+        /// 同一条更新进度 / 倒计时不换位子，换了一条才带着动画换
+        case liveActivity(id: String)
     }
 
     let kind: Kind
@@ -280,6 +283,8 @@ extension Optional where Wrapped == IslandWingContent {
         case (.notification, .notification): return true
         // 番茄钟：同一段里倒计时每秒在变，翅膀不抖；换了段（专注 → 休息）带着动画换
         case (.pomodoro(let a), .pomodoro(let b)): return a == b
+        // 实时活动：同一条更新进度 / 倒计时不换位子；换了一条（标识不同）带着动画换
+        case (.liveActivity(let a), .liveActivity(let b)): return a == b
         default: return false
         }
     }
