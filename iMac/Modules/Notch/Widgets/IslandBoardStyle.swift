@@ -15,6 +15,8 @@ enum IslandBoardStyle {
     static let chromeFillHover = gray(0x4A)
     static let pillFill = gray(0x2A)
     static let iconTint = gray(0xB4)
+    /// ⌘ 按住时页签右上角的数字提示
+    static let shortcutTint = gray(0xC8)
     static let hintTint = gray(0x8E)
 
     /// 卡片的圆角（实拍约 16）
@@ -46,11 +48,15 @@ enum IslandBoardStyle {
 // MARK: - 页眉
 
 /// 页眉图标位的样式：24pt 的点击区、图标平时没有底、颜色是 `#B4B4B4`；
-/// 悬停出 24pt 的圆底（`#3A3A3A`）并且图标变白，激活（选中的页签、开着的开关）时常驻圆底
+/// 悬停出 24pt 的圆底（`#3A3A3A`）并且图标变白，激活（选中的页签、开着的开关）时常驻圆底。
+/// `shortcut` 是这一格对应的数字键：`showsShortcut` 为真时在右上角画一个上标（「修饰键 + 数字」直达页签的提示，
+/// 对标 NookX——按住所选修饰键（默认 ⌘，见 `IslandTabShortcuts`）、指针停在展开的岛上时才出）
 struct IslandHeaderIconLabel: View {
     let symbol: String
     var pointSize: CGFloat = 16
     var isActive: Bool = false
+    var shortcut: Int?
+    var showsShortcut = false
     /// 没激活时的图标颜色（第三方扩展页签用它自己的强调色）
     var tint: Color = IslandBoardStyle.iconTint
     /// 激活时的图标颜色
@@ -69,9 +75,32 @@ struct IslandHeaderIconLabel: View {
                     .fill(IslandBoardStyle.chromeFill)
                     .opacity(showsCircle ? 1 : 0)
             }
-            .contentShape(Circle())
+            .overlay(alignment: .topTrailing) {
+                if showsShortcut, let shortcut {
+                    IslandShortcutBadge(digit: shortcut)
+                        .offset(x: 9, y: -7.5)
+                }
+            }
             .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: showsShortcut)
             .onHover { isHovering = $0 }
+            .accessibilityHint(shortcut.map { "\(IslandTabShortcuts.title(IslandTabShortcuts.carbonModifiers))\($0)" } ?? "")
+    }
+}
+
+/// 页签右上角的数字上标（NookX 2026-12-25 实拍）：只有数字、没有底，约 10pt 的常规字，
+/// 浅灰白；数字落在图标中心的右上（右 9、上 7.5），下沿贴着图标顶
+struct IslandShortcutBadge: View {
+    let digit: Int
+
+    var body: some View {
+        Text("\(digit)")
+            .font(.system(size: 10, weight: .regular))
+            .monospacedDigit()
+            .foregroundStyle(IslandBoardStyle.shortcutTint)
+            .fixedSize()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -83,11 +112,14 @@ struct IslandHeaderIcon: View {
     var tint: Color = IslandBoardStyle.iconTint
     var activeTint: Color = .white
     var help: String = ""
+    var shortcut: Int?
+    var showsShortcut = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             IslandHeaderIconLabel(symbol: symbol, pointSize: pointSize, isActive: isActive,
+                                  shortcut: shortcut, showsShortcut: showsShortcut,
                                   tint: tint, activeTint: activeTint)
         }
         .buttonStyle(PlainButtonStyle())
@@ -101,6 +133,8 @@ struct IslandHeaderIcon: View {
 struct IslandBrandBadge: View {
     /// 此刻在不在主页上
     var isOnHome = true
+    /// 主页就是第 1 个页签：修饰键按住时右上角出 1
+    var showsShortcut = false
 
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
     @State private var isHovering = false
@@ -129,8 +163,15 @@ struct IslandBrandBadge: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .overlay(alignment: .topTrailing) {
+                    if showsShortcut {
+                        IslandShortcutBadge(digit: 1)
+                            .offset(x: 6, y: -7.5)
+                    }
+                }
         }
         .buttonStyle(PlainButtonStyle())
+        .animation(.easeOut(duration: 0.12), value: showsShortcut)
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .help("回到主页")

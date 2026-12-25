@@ -466,6 +466,7 @@ private struct IslandHeaderLeading: View {
     let showsTabs: Bool
 
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+    @EnvironmentObject private var vm: DynamicIslandViewModel
 
     /// 图标之间的间距，从宽到窄依次试：徽标和页签都得落在物理刘海左边，
     /// 面板窄、页签多的时候先收紧间距
@@ -482,7 +483,7 @@ private struct IslandHeaderLeading: View {
 
     private func row(gap: CGFloat) -> some View {
         HStack(spacing: gap) {
-            IslandBrandBadge(isOnHome: coordinator.currentView == .home)
+            IslandBrandBadge(isOnHome: coordinator.currentView == .home, showsShortcut: vm.showsShortcutBadges)
             // 启动台不是页签：点一下打开 iMac 自己的启动台面板（岛上不再做一个应用网格）
             IslandHeaderIcon(symbol: "square.grid.2x2", help: "打开启动台") {
                 LauncherModule.shared.show()

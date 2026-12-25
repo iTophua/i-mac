@@ -761,10 +761,13 @@ struct IslandKeysGesturesPage: View {
     @Default(.reverseScrollGestures) private var reverseScroll
     @Default(.swipeBetweenTabs) private var swipeTabs
     @Default(.arrowKeySeekEnabled) private var arrowSeek
+    @Default(.islandTabNumberShortcutModifiers) private var tabShortcutModifiers
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            IslandSection("快捷键", icon: "keyboard.fill", reset: IslandReset([.init(.enableShortcuts)])) {
+            IslandSection("快捷键", icon: "keyboard.fill", reset: IslandReset([
+                .init(.enableShortcuts), .init(.islandTabNumberShortcutModifiers),
+            ])) {
                 IslandToggleRow(title: "启用全局快捷键", info: "关掉后下面这些快捷键都不生效，鼠标和手势照常", isOn: $enableShortcuts)
                 recorderRow("切换刘海展开", .toggleNotchOpen, info: "在任何 app 里按它都能展开或收起灵动岛")
                 recorderRow("显示 / 隐藏速览", .toggleSneakPeek, info: "刘海下面掉出正在播放的歌名")
@@ -772,6 +775,17 @@ struct IslandKeysGesturesPage: View {
                 recorderRow("屏幕助手", .screenAssistantPanel, info: "打开屏幕助手面板")
                 recorderRow("调低键盘背光", .decreaseBacklight)
                 recorderRow("调高键盘背光", .increaseBacklight)
+                IslandStackedRow(
+                    title: "数字键切页签",
+                    info: "展开灵动岛后，指针停在岛上时按「修饰键 + 数字」直达对应页签（主页是 1）；按住修饰键时页签右上角会显示数字。在任何 app 里都能用，前台 app 也会收到这个组合键",
+                    enabled: enableShortcuts
+                ) {
+                    IslandSegmented(selection: $tabShortcutModifiers, options: IslandTabShortcuts.choices, fillsWidth: false, height: 28) { carbon in
+                        Text(IslandTabShortcuts.title(carbon))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("修饰键")
+                }
             }
             gesturesSection
         }

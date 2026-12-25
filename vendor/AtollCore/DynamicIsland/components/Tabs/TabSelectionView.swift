@@ -48,12 +48,13 @@ struct TabSelectionView: View {
     var horizontalSpacing: CGFloat = 20
 
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
-    @ObservedObject private var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
     @StateObject private var quickShareService = QuickShareService.shared
     @Default(.quickShareProvider) private var quickShareProvider
     @State private var showQuickSharePopover = false
     @Default(.enableTimerFeature) var enableTimerFeature
     @Default(.timerDisplayMode) var timerDisplayMode
+    // 下面这些自己不读，只是看着：它们一变，页签列表（静态的 `orderedTabs`）要重画
+    @ObservedObject private var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
     @Default(.enableThirdPartyExtensions) private var enableThirdPartyExtensions
     @Default(.enableExtensionNotchExperiences) private var enableExtensionNotchExperiences
     @Default(.enableExtensionNotchTabs) private var enableExtensionNotchTabs
@@ -93,39 +94,41 @@ struct TabSelectionView: View {
     /// The tab step a swipe asked for, applied in `onChange` so it reads the current tabs.
     @State private var requestedSwipeStep: Int?
     
-    private var tabs: [TabModel] {
+    /// 此刻的页签，按页眉里的顺序（主页排第一）。数字键直达（`IslandTabShortcuts`）按这个顺序数第几个
+    @MainActor
+    static func orderedTabs() -> [TabModel] {
         var tabsArray: [TabModel] = []
 
         // label 用在悬停提示和竖排页签栏上：整个岛是中文的，这里也都用中文
-        if coordinator.availableStandardTabs.contains(.home) {
+        if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.home) {
             tabsArray.append(TabModel(label: "主页", icon: "house.fill", view: .home))
         }
 
-        if coordinator.availableStandardTabs.contains(.shelf) {
+        if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.shelf) {
             tabsArray.append(TabModel(label: "文件暂存", icon: "tray.fill", view: .shelf))
         }
         
-        if coordinator.availableStandardTabs.contains(.timer) {
+        if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.timer) {
             tabsArray.append(TabModel(label: "计时", icon: "timer", view: .timer))
         }
 
         // Usage tab only shown when LLM usage feature is enabled
-        if coordinator.availableStandardTabs.contains(.llmUsage) {
+        if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.llmUsage) {
             tabsArray.append(TabModel(label: "AI 用量", icon: "chart.bar.doc.horizontal", view: .llmUsage))
         }
 
 
         // iMac：系统统计 / 剪贴板 / 终端页签已删（监控、剪贴板、终端各有自己的模块）
-        if coordinator.availableStandardTabs.contains(.notes) {
+        if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.notes) {
             tabsArray.append(TabModel(label: "便签", icon: "note.text", view: .notes))
         }
 
         // iMac：「声音与设备」页签（音量 / 输出设备 / 播放器），对标 NookX；label 只用在悬停提示上
-        if coordinator.availableStandardTabs.contains(.sound) {
+        if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.sound) {
             tabsArray.append(TabModel(label: "声音与设备", icon: "speaker.wave.2.fill", view: .sound))
         }
-        if extensionTabsEnabled {
-            for payload in extensionTabPayloads {
+        if Self.extensionTabsEnabled {
+            for payload in Self.extensionTabPayloads {
                 guard let tab = payload.descriptor.tab else { continue }
                 let accent = payload.descriptor.accentColor.swiftUIColor
                 let iconName = tab.iconSymbolName ?? "puzzlepiece.extension"
@@ -142,6 +145,27 @@ struct TabSelectionView: View {
         }
         return tabsArray
     }
+
+    private var tabs: [TabModel] { Self.orderedTabs() }
+
+    /// iMac：切到某个页签（点页签、数字键直达都走这里）
+    @MainActor
+    static func select(_ tab: TabModel) {
+        let coordinator = DynamicIslandViewCoordinator.shared
+        if tab.view == .extensionExperience {
+            coordinator.selectedExtensionExperienceID = tab.experienceID
+        }
+        coordinator.currentView = tab.view
+    }
+
+    private static var extensionTabsEnabled: Bool {
+        Defaults[.enableThirdPartyExtensions] && Defaults[.enableExtensionNotchExperiences] && Defaults[.enableExtensionNotchTabs]
+    }
+
+    private static var extensionTabPayloads: [ExtensionNotchExperiencePayload] {
+        ExtensionNotchExperienceManager.shared.activeExperiences.filter { $0.descriptor.tab != nil }
+    }
+
     @ViewBuilder
     var body: some View {
         if tabBarPosition == .left {
@@ -196,7 +220,9 @@ struct TabSelectionView: View {
                         isActive: isSelected,
                         tint: IslandBoardStyle.iconTint,
                         activeTint: activeAccent,
-                        help: tab.label
+                        help: tab.label,
+                        shortcut: idx + 1,
+                        showsShortcut: vm.showsShortcutBadges
                     ) {
                         select(tab)
                     }
@@ -306,18 +332,7 @@ struct TabSelectionView: View {
     }
 
     private func select(_ tab: TabModel) {
-        if tab.view == .extensionExperience {
-            coordinator.selectedExtensionExperienceID = tab.experienceID
-        }
-        coordinator.currentView = tab.view
-    }
-
-    private var extensionTabsEnabled: Bool {
-        enableThirdPartyExtensions && enableExtensionNotchExperiences && enableExtensionNotchTabs
-    }
-
-    private var extensionTabPayloads: [ExtensionNotchExperiencePayload] {
-        extensionNotchExperienceManager.activeExperiences.filter { $0.descriptor.tab != nil }
+        Self.select(tab)
     }
 
     private func isSelected(_ tab: TabModel) -> Bool {

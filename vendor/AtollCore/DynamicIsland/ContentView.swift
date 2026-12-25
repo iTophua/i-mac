@@ -1140,6 +1140,7 @@ struct ContentView: View {
                 }
             }
             .onChange(of: isHovering) { _, hovering in
+                vm.isPointerInside = hovering
                 if hovering {
                     startHiddenEdgeHoverPolling()
                 }

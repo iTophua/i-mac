@@ -47,6 +47,39 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     /// The pointer is over the tab bar while swiping between tabs is on, so a horizontal
     /// swipe there switches tabs instead of skipping tracks (#794).
     @Published var isHoveringSwipeableTabBar: Bool = false
+    /// iMac：指针正停在这块屏的岛上（ContentView 的悬停态原样递过来）。停着期间每 60ms 看一眼
+    /// 岛是不是开着、修饰键按着没有（下面的 `shortcutKeyTask`），出来就停
+    @Published var isPointerInside: Bool = false {
+        didSet { syncShortcutTracking() }
+    }
+    /// 页签右上角的数字提示画不画：岛展开着、指针在岛上、数字键切页签没关、并且修饰键正按着
+    @Published private(set) var showsShortcutBadges = false
+    private var shortcutKeyTask: Task<Void, Never>?
+    private let shortcutOwner = UUID()
+
+    /// 悬停期间轮询：`flagsChanged` 只在 app 自己是前台时才送得到，而岛多半是悬停唤出的、
+    /// 没有键盘焦点，所以直接读 `NSEvent.modifierFlags`。只在指针停着时跑，一秒不到 20 次
+    private func syncShortcutTracking() {
+        shortcutKeyTask?.cancel()
+        shortcutKeyTask = nil
+        guard isPointerInside else {
+            IslandTabShortcuts.setActive(false, owner: shortcutOwner)
+            if showsShortcutBadges { showsShortcutBadges = false }
+            return
+        }
+        shortcutKeyTask = Task { [weak self] in
+            while !Task.isCancelled {
+                // 视图模型没了就别再问了（destroy 之外的路径，比如窗口被直接拆掉）
+                guard let self else { return }
+                let open = notchState == .open
+                IslandTabShortcuts.setActive(open, owner: shortcutOwner)
+                let shows = open && IslandTabShortcuts.isModifierHeld
+                if showsShortcutBadges != shows { showsShortcutBadges = shows }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+        }
+    }
+
     @Published var isBatteryPopoverActive: Bool = false
     @Published var isReminderPopoverActive: Bool = false
     /// Whether any output picker popover is open.
@@ -148,6 +181,14 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
 
     func destroy() {
+        // 修饰键的轮询跟着视图模型一起收（不然它每 60ms 空转下去）；全局监听也交回去
+        shortcutKeyTask?.cancel()
+        shortcutKeyTask = nil
+        // 同 seek 监听那一条：deinit 可能不在主线程上收尾，跳回主线程交还；多交一次没有副作用
+        let shortcutOwner = shortcutOwner
+        Task { @MainActor in
+            IslandTabShortcuts.setActive(false, owner: shortcutOwner)
+        }
         onViewTeardown?()
         onViewTeardown = nil
         cancellables.forEach { $0.cancel() }
