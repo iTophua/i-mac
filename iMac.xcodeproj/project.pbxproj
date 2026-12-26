@@ -332,6 +332,7 @@
 		8D1BDEDF4440826568AD04EB /* CPUSensorCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A4F34D37E81A5107416FC3A /* CPUSensorCollector.swift */; };
 		8E088C44DF746614033E8375 /* TrayDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3126A55668ED1A8CEC951D0 /* TrayDrop.swift */; };
 		8E1469A206FBDBCD8B0F19CA /* IslandLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F04A41EDBE80F8EB6FB2E2 /* IslandLiveActivityIntents.swift */; };
+		8E30C9B2B6F799784AA0F9F1 /* IslandWeatherMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E19C88C1C54B0E8A752596 /* IslandWeatherMonitor.swift */; };
 		8E9B1674C02D1D6E39758D07 /* beatssolo.mov in Resources */ = {isa = PBXBuildFile; fileRef = 4D50ACA2D7C8CE3AF8095E5F /* beatssolo.mov */; };
 		8EE5DBD372D2FE4352066D8C /* AppleTranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A63DC2C4B131FE0EDE8CB2A /* AppleTranslationService.swift */; };
 		8FAC30B2C5355CA568157DAC /* AppIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D9812C50F5A8F6C4AE8483B /* AppIcons.swift */; };
@@ -1015,6 +1016,7 @@
 		B3BB1F7C7D38C209253E2C93 /* SnapshotPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotPane.swift; sourceTree = "<group>"; };
 		B3C204545EEF2EFFF26ADCD9 /* DownloadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadView.swift; sourceTree = "<group>"; };
 		B3D54A41C6732F55229CE632 /* IslandBoardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandBoardState.swift; sourceTree = "<group>"; };
+		B3E19C88C1C54B0E8A752596 /* IslandWeatherMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandWeatherMonitor.swift; sourceTree = "<group>"; };
 		B3FAB53BD90D1A1C3C662A4A /* IslandTabShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandTabShortcuts.swift; sourceTree = "<group>"; };
 		B510B10D63171C2B302E2CAB /* DockPolicyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockPolicyManager.swift; sourceTree = "<group>"; };
 		B58B0A3E58970D77BA03F467 /* SpaceLensPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceLensPage.swift; sourceTree = "<group>"; };
@@ -2103,6 +2105,7 @@
 				18D1385BC6B21373C95A1FD2 /* Shortcuts */,
 				B392E9E3CBD91EEB4DFC5870 /* Sound */,
 				BDD1B0E75A201D4C18514D75 /* Todo */,
+				D4534BCBD81BB31F14E83139 /* Weather */,
 				3B93E6C314F4901A72C8E93C /* Widgets */,
 				A4ECD0456C3DDBFEC193C963 /* Wings */,
 			);
@@ -2297,6 +2300,14 @@
 				E62CCA750AE7A103CF469A54 /* SpotifyTokenStore.swift */,
 			);
 			path = Spotify;
+			sourceTree = "<group>";
+		};
+		D4534BCBD81BB31F14E83139 /* Weather */ = {
+			isa = PBXGroup;
+			children = (
+				B3E19C88C1C54B0E8A752596 /* IslandWeatherMonitor.swift */,
+			);
+			path = Weather;
 			sourceTree = "<group>";
 		};
 		D5F603172DA14817D219849C /* Webcam */ = {
@@ -3017,6 +3028,7 @@
 				F795A08BB4E0FE62FBB8152A /* IslandTodoCard.swift in Sources */,
 				DE804FE0230B510938A5888F /* IslandTodoSections.swift in Sources */,
 				9E0A56C558E29EE06A298738 /* IslandTodoStore.swift in Sources */,
+				8E30C9B2B6F799784AA0F9F1 /* IslandWeatherMonitor.swift in Sources */,
 				E72408787FF91673A3B8AAED /* IslandWidgetBoard.swift in Sources */,
 				E9916B23599019C4F190B13E /* IslandWidgetRegistry.swift in Sources */,
 				114F2F392A06910E44E38099 /* IslandWidgets.swift in Sources */,

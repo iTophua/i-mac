@@ -465,6 +465,8 @@ struct IslandWingFace: View {
     static let liveActivityPlaceholder = "实时活动"
     /// 日程倒计时 / 会议进行中的翅膀：没有固定数字占位时按这两个字估
     static let schedulePlaceholder = "日程"
+    /// 天气（日落倒计时）的翅膀：左翼按这两个字估，右翼倒计时垫 88:88
+    static let weatherPlaceholder = "日落"
 
     let content: IslandWingContent
     /// 悬停时换成详情行
@@ -482,6 +484,8 @@ struct IslandWingFace: View {
         case .liveActivity: return content.reserveText ?? liveActivityPlaceholder
         // 日程：左边标题按两个字估，右边倒计时 / 结束钟点垫自己的占位字（88:88 / 8:88:88）
         case .schedule: return content.reserveText ?? schedulePlaceholder
+        // 天气：左边「日落」按两个字估，右边倒计时垫 88:88
+        case .weather: return content.reserveText ?? weatherPlaceholder
         }
     }
 

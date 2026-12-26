@@ -26,7 +26,7 @@ import Defaults
 ///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
 ///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
-///   notch.weather                                                       天气管理器的请求 / 蓝牙刷新计数
+///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
@@ -489,6 +489,52 @@ final class DebugCommandBridge {
         }
     }
 
+    /// 自测天气提醒：selftest 只跑纯规则；state 把状态写进文件；refresh 立刻重取天气；
+    /// 其余 `name` 当成文件路径，写天气管理器的请求 / 蓝牙刷新计数（原来的用法）
+    private func debugWeather(_ object: [String: String]) {
+        switch object["name"] {
+        case "selftest":
+            let failures = IslandWeatherMonitor.debugSelfTest()
+            let report = (failures.isEmpty ? "天气提醒自测全过" : "天气提醒自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_weather_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "refresh":
+            IslandWeatherMonitor.shared.debugRefresh()
+        case "state":
+            let monitor = IslandWeatherMonitor.shared
+            guard let path = object["file"] else {
+                NSLog("[iMac][debugcmd] 天气提醒：wing=%@ 已记=%d", monitor.wing?.title ?? "无", monitor.debugState["notifiedCount"] as? Int ?? 0)
+                return
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: monitor.debugState, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            }
+        default:
+            // name=<文件>：把这一回运行里天气这条线的计数追加写进文件——管理器建了几次、刷新几次（其中日历卡片
+            // 要的几次）、真发了几次请求、刷了几次蓝牙耳机电量。日历天气卡片「闸门关着不发请求、要的刷新
+            // 不带锁屏的连带动作」靠它证（读的是静态计数，不会把管理器建出来）
+            guard let path = object["name"] else {
+                NSLog("[iMac][debugcmd] 天气：未知动作（可写 selftest / refresh / state|<文件>）")
+                return
+            }
+            let counters = LockScreenWeatherManager.debugCounters
+            // 第一行保持原样（老的脚本按这一行核对日历天气卡片的计数），天气提醒的闸门另起一行
+            let line = "天气：别处要不要=\(LockScreenWeatherManager.isWantedElsewhere ? "要" : "不要")；"
+                + "管理器建了 \(counters.instantiations) 次；刷新请求 \(counters.refreshRequests) 次"
+                + "（其中日历卡片要的 \(counters.cardRefreshRequests) 次）；"
+                + "真发了 \(counters.fetches) 次请求；刷蓝牙耳机电量 \(counters.bluetoothRefreshes) 次\n"
+                + "天气提醒要不要=\(LockScreenWeatherManager.isWeatherReminderEnabled ? "要" : "不要")；"
+                + "天气提醒监控建了 \(IslandWeatherMonitor.debugInstantiations) 次\n"
+            if let handle = FileHandle(forWritingAtPath: path) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(line.utf8))
+                try? handle.close()
+            } else {
+                try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
+            }
+        }
+    }
+
     /// 自测日程与提醒：selftest 只跑纯规则；state 把状态写进文件；quiet / endquiet 模拟加入会议 / 结束
     private func debugSchedule(_ object: [String: String]) {
         let monitor = IslandScheduleMonitor.shared
@@ -838,23 +884,7 @@ final class DebugCommandBridge {
                 break
             }
         case "notch.weather":
-            // name=<文件>：把这一回运行里天气这条线的计数追加写进文件——管理器建了几次、刷新几次（其中日历卡片
-            // 要的几次）、真发了几次请求、刷了几次蓝牙耳机电量。日历天气卡片「闸门关着不发请求、要的刷新
-            // 不带锁屏的连带动作」靠它证（读的是静态计数，不会把管理器建出来）
-            if let path = object["name"] {
-                let counters = LockScreenWeatherManager.debugCounters
-                let line = "天气：别处要不要=\(LockScreenWeatherManager.isWantedElsewhere ? "要" : "不要")；"
-                    + "管理器建了 \(counters.instantiations) 次；刷新请求 \(counters.refreshRequests) 次"
-                    + "（其中日历卡片要的 \(counters.cardRefreshRequests) 次）；"
-                    + "真发了 \(counters.fetches) 次请求；刷蓝牙耳机电量 \(counters.bluetoothRefreshes) 次\n"
-                if let handle = FileHandle(forWritingAtPath: path) {
-                    _ = try? handle.seekToEnd()
-                    try? handle.write(contentsOf: Data(line.utf8))
-                    try? handle.close()
-                } else {
-                    try? Data(line.utf8).write(to: URL(fileURLWithPath: path))
-                }
-            }
+            debugWeather(object)
         case "notch.notify":
             // name=capsule|card|actions|repeat|timer|clear：往统一通知中心发一条样例（或清空），
             // 用来核对通知面板的位置、样式、计时与免打扰

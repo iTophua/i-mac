@@ -7,7 +7,7 @@ import SwiftUI
 /// 和呈现方式是「刘海两侧」的那条通知。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 日程倒计时 / 会议 > 番茄钟 > 实时活动 > 歌词 > 常驻图标。
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 日程倒计时 / 会议 > 番茄钟 > 实时活动 > 天气（日落倒计时）> 歌词 > 常驻图标。
 /// 通知一次只放一条，默认长在左侧；它只管画，计时、重复提醒、收走都在通知中心
 ///（见 `IslandNotificationCenter`）。
 ///
@@ -17,6 +17,9 @@ import SwiftUI
 /// 开放接口塞进来的实时活动（`imac://live/…` / 快捷指令，见 `IslandLiveActivityCenter`）占两侧：
 /// 左边图标 + 标题，右边右侧文字 / 倒计时 / 进度 / 说明。它排在番茄钟之后、歌词和常驻图标之前——
 /// 是用户（或外部的工具）正在跑的一段进度 / 倒计时，比被动的歌词要紧。同一时刻只显示最近开始的一条
+///
+/// 天气的日落倒计时（见 `IslandWeatherMonitor`）占两侧：左边日落图标 + 「日落」，右边 `m:ss`。
+/// 只在日落前半小时到日落这一刻之间出；排在实时活动之后、歌词和常驻图标之前
 ///
 /// 番茄钟排在歌词前面、常驻图标后面都说不通，所以放在两者之间：
 /// - 它是用户主动开的一段专注，还剩多久是这段时间里最要紧的一个数，不能被常驻图标（电量、网速）挤掉；
@@ -65,6 +68,8 @@ final class IslandWings: ObservableObject {
     private var windowSettleTask: Task<Void, Never>?
     /// 上一次看到的日程翅膀签名（日程标识 + 阶段）：变了才走完整的 `refresh`
     private var scheduleWingSignature: String?
+    /// 上一次看到的天气翅膀签名（日落）：变了才走完整的 `refresh`，每秒只换文字
+    private var weatherWingSignature: String?
 
     /// 自测用的临时覆盖（不写偏好，进程退出即失效）
     private(set) var debugLeadingIcon: IslandResidentIcon?
@@ -142,6 +147,8 @@ final class IslandWings: ObservableObject {
             || IslandLiveActivityCenter.shared.hasVisibleActivity
             // 日程倒计时 / 会议进行中：在提前窗口里（或会议中）要两侧的地方，收起后缩回去
             || IslandScheduleMonitor.shared.wing != nil
+            // 天气（日落倒计时）：在日落前半小时里要两侧的地方，到点收走后缩回去
+            || IslandWeatherMonitor.shared.wing != nil
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -214,6 +221,20 @@ final class IslandWings: ObservableObject {
                 let signature = newWing.map { "\($0.eventID)|\($0.phase == .meeting ? "meeting" : "countdown")" }
                 if signature != self.scheduleWingSignature {
                     self.scheduleWingSignature = signature
+                    self.refresh()
+                } else if self.windowSettleTask == nil {
+                    self.refreshContents()
+                }
+            }
+            .store(in: &cancellables)
+        // 天气（日落倒计时）：出现 / 收起才走完整的 refresh（窗口留宽）；每秒只换倒计时文字时只重排两侧
+        IslandWeatherMonitor.shared.$wing
+            .receive(on: RunLoop.main)
+            .sink { [weak self] newWing in
+                guard let self else { return }
+                let signature = newWing.map { "\($0.phase)" }
+                if signature != self.weatherWingSignature {
+                    self.weatherWingSignature = signature
                     self.refresh()
                 } else if self.windowSettleTask == nil {
                     self.refreshContents()
@@ -352,6 +373,14 @@ final class IslandWings: ObservableObject {
         }
         // 开放接口的实时活动：占两侧，排在番茄钟之后、歌词 / 常驻图标之前
         if let wings = liveActivityContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
+        // 天气（日落倒计时）：占两侧，排在实时活动之后、歌词 / 常驻图标之前
+        if let wings = weatherContents() {
             left = wings.leading
             right = wings.trailing
             overlayNotification(&left, &right)
@@ -509,6 +538,31 @@ final class IslandWings: ObservableObject {
                 reserveText: part.reserveText
             )
         }
+        return (leading, trailing)
+    }
+
+    // MARK: 天气
+
+    /// 天气（日落倒计时）的两只翅膀：左边日落图标 + 「日落」，右边 `m:ss` 倒计时
+    private func weatherContents() -> (leading: IslandWingContent, trailing: IslandWingContent?)? {
+        guard let wing = IslandWeatherMonitor.shared.wing else { return nil }
+        let kind = IslandWingContent.Kind.weather(wing.phase)
+        let leading = IslandWingContent(
+            kind: kind,
+            symbolName: wing.symbolName,
+            text: wing.title,
+            detail: wing.detail,
+            tint: wing.tint,
+            reserveText: nil
+        )
+        let trailing = IslandWingContent(
+            kind: kind,
+            symbolName: "clock",
+            text: wing.trailingText,
+            detail: wing.detail,
+            tint: wing.tint,
+            reserveText: wing.reserveText
+        )
         return (leading, trailing)
     }
 

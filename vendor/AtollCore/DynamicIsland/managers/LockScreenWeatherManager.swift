@@ -116,11 +116,16 @@ final class LockScreenWeatherManager: ObservableObject {
         return await locationProvider.currentLocation()
     }
 
-    /// iMac：要不要天气数据。锁屏天气开着、主页的天气卡片开着，或者收起态的常驻图标选了天气
-    ///（卡片和图标都由用户主动选，选了即同意联网和定位）。锁屏天气关着不等于不要天气。
+    /// iMac：要不要天气数据。锁屏天气开着、主页的天气卡片开着、收起态的常驻图标选了天气，
+    /// 或者天气提醒（降雨 / 恶劣天气 / 日落倒计时）开着——都要取。锁屏天气关着不等于不要天气。
     /// 主页的日历天气卡片不在这个条件里：它默认就在主页上，不能替用户做联网的决定
     private var weatherWanted: Bool {
-        Self.isWantedElsewhere
+        Self.isWantedElsewhere || Self.isWeatherReminderEnabled
+    }
+
+    /// 天气提醒要不要用天气数据（键定义在 `IslandWeatherMonitor`）
+    static var isWeatherReminderEnabled: Bool {
+        IslandWeatherPreferences.isAnyEnabled
     }
 
     /// 和上面同一个条件，但不碰 `shared`（一碰管理器就起来了、就可能联网）。
@@ -303,7 +308,8 @@ final class LockScreenWeatherManager: ObservableObject {
                 temperatureInfo: snapshot?.temperatureInfo,
                 usesGaugeTint: Defaults[.lockScreenWeatherUsesGaugeTint],
                 sunCycle: sunCycle,
-                showsSunrise: shouldShowSunrise
+                showsSunrise: shouldShowSunrise,
+                forecast: snapshot?.forecast
             )
 
             self.snapshot = fallback
@@ -571,7 +577,8 @@ final class LockScreenWeatherManager: ObservableObject {
             temperatureInfo: payload.temperatureInfo,
             usesGaugeTint: usesGaugeTint,
             sunCycle: payload.sunCycle,
-            showsSunrise: shouldShowSunrise
+            showsSunrise: shouldShowSunrise,
+            forecast: payload.forecast
         )
     }
 
@@ -650,6 +657,30 @@ struct LockScreenWeatherSnapshot: Equatable {
     struct SunCycleInfo: Equatable {
         let sunrise: Date?
         let sunset: Date?
+    }
+
+    /// 逐小时预报里天气提醒要用的那一份（iMac：和主天气请求同一趟取回来，不另发请求）
+    struct HourlyForecast: Equatable {
+        let date: Date
+        /// 0–100
+        let precipitationProbability: Int?
+        /// WMO 天气代码（Open-Meteo）
+        let weatherCode: Int?
+        /// 统一成摄氏度
+        let temperatureCelsius: Double?
+        /// km/h
+        let windSpeed: Double?
+        /// km/h
+        let windGusts: Double?
+        /// mm
+        let precipitation: Double?
+    }
+
+    struct ForecastInfo: Equatable {
+        let hourly: [HourlyForecast]
+        /// 地点时区：Open-Meteo 的逐小时时间按地点当地时区给的，算「今天」和 12 小时窗口要用它
+        let timezoneIdentifier: String?
+        let utcOffsetSeconds: Int?
     }
 
     struct TemperatureInfo: Equatable {
@@ -760,6 +791,8 @@ struct LockScreenWeatherSnapshot: Equatable {
     /// False when only the battery/Bluetooth/calendar parts of the widget are
     /// enabled; the panel then hides the weather segments (#523).
     var showsWeather: Bool = true
+    /// 天气提醒用的逐小时预报；wttr.in 回落或还没取到时是 nil
+    var forecast: ForecastInfo? = nil
 }
 
 extension LockScreenWeatherSnapshot.AirQualityInfo.Category {
@@ -968,6 +1001,15 @@ private actor LockScreenWeatherProvider {
             URLQueryItem(name: "timezone", value: "auto")
         ]
 
+        // 天气提醒（降雨 / 恶劣天气）开着才带逐小时字段：只开日落倒计时用不着它们，
+        // 三项都关时请求和原来一模一样
+        if Defaults[.islandWeatherRainEnabled] || Defaults[.islandWeatherSevereEnabled] {
+            weatherQueryItems.append(URLQueryItem(
+                name: "hourly",
+                value: "precipitation_probability,weather_code,temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation"
+            ))
+        }
+
         if let temperatureUnitParameter = unit.openMeteoTemperatureParameter {
             weatherQueryItems.append(URLQueryItem(name: "temperature_unit", value: temperatureUnitParameter))
         }
@@ -1024,6 +1066,18 @@ private actor LockScreenWeatherProvider {
             airQualityInfo = try? await fetchOpenMeteoAirQuality(latitude: latitude, longitude: longitude, scale: selectedScale)
         }
 
+        let hourlyForecast = makeHourlyForecast(
+            from: weatherPayload.hourly,
+            timezoneIdentifier: timezoneIdentifier,
+            offsetSeconds: utcOffsetSeconds,
+            usesMetric: usesMetric
+        )
+        let forecast = hourlyForecast.isEmpty ? nil : LockScreenWeatherSnapshot.ForecastInfo(
+            hourly: hourlyForecast,
+            timezoneIdentifier: timezoneIdentifier,
+            utcOffsetSeconds: utcOffsetSeconds
+        )
+
         return LockScreenWeatherSnapshot(
             temperatureText: temperatureText,
             symbolName: symbolName,
@@ -1039,8 +1093,43 @@ private actor LockScreenWeatherProvider {
             temperatureInfo: temperatureInfo,
             usesGaugeTint: true,
             sunCycle: sunCycle,
-            showsSunrise: false
+            showsSunrise: false,
+            forecast: forecast
         )
+    }
+
+    /// 逐小时预报 → 天气提醒要的那份。时间按地点时区解析（和日出日落用同一个解析）；
+    /// 气温统一折算成摄氏度（请求按用户单位取回来），概率钳在 0–100
+    private func makeHourlyForecast(
+        from payload: OpenMeteoForecastResponse.Hourly?,
+        timezoneIdentifier: String?,
+        offsetSeconds: Int?,
+        usesMetric: Bool
+    ) -> [LockScreenWeatherSnapshot.HourlyForecast] {
+        guard let payload, let times = payload.time else { return [] }
+        func element<T>(_ values: [T?]?, at index: Int) -> T? {
+            guard let values, values.indices.contains(index) else { return nil }
+            return values[index]
+        }
+        var result: [LockScreenWeatherSnapshot.HourlyForecast] = []
+        result.reserveCapacity(times.count)
+        for (index, raw) in times.enumerated() {
+            guard let date = parseLocalSunTime(raw, timezoneIdentifier: timezoneIdentifier, offsetSeconds: offsetSeconds) else {
+                continue
+            }
+            let celsius = element(payload.temperature2M, at: index).map { usesMetric ? $0 : ($0 - 32) * 5 / 9 }
+            let probability = element(payload.precipitationProbability, at: index).map { min(max($0, 0), 100) }
+            result.append(LockScreenWeatherSnapshot.HourlyForecast(
+                date: date,
+                precipitationProbability: probability,
+                weatherCode: element(payload.weatherCode, at: index),
+                temperatureCelsius: celsius,
+                windSpeed: element(payload.windSpeed10M, at: index),
+                windGusts: element(payload.windGusts10M, at: index),
+                precipitation: element(payload.precipitation, at: index)
+            ))
+        }
+        return result
     }
 
     private func fetchOpenMeteoAirQuality(latitude: String, longitude: String, scale: LockScreenWeatherAirQualityScale) async throws -> LockScreenWeatherSnapshot.AirQualityInfo? {
@@ -1246,7 +1335,18 @@ private struct OpenMeteoForecastResponse: Decodable {
         let isDay: Int?
     }
 
+    struct Hourly: Decodable {
+        let time: [String]?
+        let precipitationProbability: [Int?]?
+        let weatherCode: [Int?]?
+        let temperature2M: [Double?]?
+        let windSpeed10M: [Double?]?
+        let windGusts10M: [Double?]?
+        let precipitation: [Double?]?
+    }
+
     let current: Current?
+    let hourly: Hourly?
     let daily: Daily?
     let timezone: String?
     let utcOffsetSeconds: Int?

@@ -244,6 +244,9 @@ struct IslandWingContent: Equatable {
         /// 日程倒计时 / 会议进行中（`IslandScheduleMonitor`）。带的是日程标识和阶段：
         /// 同一条日程每秒变倒计时不换位子，从倒计时换成会议中 / 换了一条才带着动画换
         case schedule(eventID: String, phase: IslandSchedulePhase)
+        /// 天气（`IslandWeatherMonitor`）：日落倒计时。倒计时每秒变不换位子，出现 / 收起才带
+        /// 动画长出来 / 收回去
+        case weather(IslandWeatherWingPhase)
     }
 
     let kind: Kind
@@ -291,6 +294,9 @@ extension Optional where Wrapped == IslandWingContent {
         // 日程：同一条日程倒计时每秒在变不换位子；换成会议中 / 换了日程带着动画换
         case (.schedule(let aID, let aPhase), .schedule(let bID, let bPhase)):
             return aID == bID && aPhase == bPhase
+        // 天气：日落倒计时每秒在变不换位子
+        case (.weather(let a), .weather(let b)):
+            return a == b
         default: return false
         }
     }

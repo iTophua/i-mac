@@ -4,15 +4,16 @@ import EventKit
 import SwiftUI
 
 // 实时活动页的各个段落，搬自旧式页 IslandRemindersSettingsView（「关怀提醒与免打扰」）：
-// 日常关怀（喝水 / 久坐 / 入睡 / 下班的完整设置）、通知与声音、免打扰、日程与计时、快捷指令与链接；最底下留着这一页原有的「更多」入口
+// 日常关怀（喝水 / 久坐 / 入睡 / 下班的完整设置）、通知与声音、免打扰、天气、日程与计时、快捷指令与链接；最底下留着这一页原有的「更多」入口
 
-/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 日程与计时 + 快捷指令与链接 + 更多
+/// 实时活动页：日常关怀 + 通知与声音 + 免打扰 + 天气 + 日程与计时 + 快捷指令与链接 + 更多
 struct IslandRealtimeSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             ReminderCareSection()
             ReminderNotificationSection()
             ReminderDoNotDisturbSection()
+            ReminderWeatherSection()
             ReminderScheduleSection()
             ReminderLiveAPISection()
             ReminderMoreSection()
@@ -423,6 +424,191 @@ private struct ReminderDoNotDisturbSection: View {
     }
 }
 
+// MARK: - 天气
+
+/// 「天气」：降雨提醒（多选时机 + 概率阈值）、恶劣天气提醒（多选类别）、日落倒计时、检查频率、显示方式。
+/// 对标 NookX 的实时通知 › 天气；天气数据共用「锁屏天气」那套（随同一趟请求带回逐小时预报，不另发请求）
+private struct ReminderWeatherSection: View {
+    @Default(.islandWeatherRainEnabled) private var rainEnabled
+    @Default(.islandWeatherRainConditions) private var rainConditions
+    @Default(.islandWeatherRainThreshold) private var rainThreshold
+    @Default(.islandWeatherSevereEnabled) private var severeEnabled
+    @Default(.islandWeatherSevereCategories) private var severeCategories
+    @Default(.islandWeatherSunsetEnabled) private var sunsetEnabled
+    @Default(.islandWeatherCheckMinutes) private var checkMinutes
+    @Default(.islandWeatherPresentation) private var presentation
+
+    private static let thresholdChoices = [20, 30, 40, 50, 60, 70, 80]
+    private static let checkChoices = [15, 30, 60, 120]
+
+    var body: some View {
+        IslandSection("天气", icon: "cloud.sun.fill", reset: IslandReset([
+            .init(.islandWeatherRainEnabled), .init(.islandWeatherRainConditions),
+            .init(.islandWeatherRainThreshold), .init(.islandWeatherSevereEnabled),
+            .init(.islandWeatherSevereCategories), .init(.islandWeatherSunsetEnabled),
+            .init(.islandWeatherCheckMinutes), .init(.islandWeatherPresentation),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("cloud.rain.fill", tint: .sky, size: 26, radius: 7),
+                title: "降雨提醒",
+                subtitle: "按勾选的时机在灵动岛上提醒，出门前记得带伞"
+            ) {
+                IslandToggle(isOn: $rainEnabled, label: "降雨提醒")
+            }
+            if rainEnabled {
+                ReminderMultiSelectRow(
+                    title: "提醒时机",
+                    info: "可多选；会按时机优先提醒更紧急的降雨情况",
+                    selection: rainConditionSelection,
+                    options: IslandWeatherRainCondition.allCases,
+                    label: \.title
+                )
+                IslandPopupRow(
+                    title: "降雨概率阈值",
+                    info: "用于「降雨概率超过阈值」这一项：未来 12 小时内有任一时段超过它就提醒",
+                    selection: $rainThreshold,
+                    options: Self.withCurrent(Self.thresholdChoices, current: rainThreshold),
+                    titles: { "\($0)%" },
+                    enabled: rainConditions.contains(IslandWeatherRainCondition.probabilityThreshold.rawValue),
+                    width: 90
+                )
+            }
+            IslandIconRow(
+                tile: IslandTile("exclamationmark.triangle.fill", tint: .amber, size: 26, radius: 7),
+                title: "恶劣天气提醒",
+                subtitle: "出现强降雨、大风、高温、雨雪冰冻、雷电等恶劣天气时提醒"
+            ) {
+                IslandToggle(isOn: $severeEnabled, label: "恶劣天气提醒")
+            }
+            if severeEnabled {
+                ReminderMultiSelectRow(
+                    title: "提醒范围",
+                    info: "可多选；未勾选的天气情况不会提醒你",
+                    selection: severeCategorySelection,
+                    options: IslandWeatherSevereCategory.allCases,
+                    label: \.title
+                )
+            }
+            IslandToggleRow(
+                title: "日落倒计时",
+                info: "日落前半小时在收起态两侧倒计时，到点自动收起；和天气组件共用同一份天气数据",
+                isOn: $sunsetEnabled
+            )
+            IslandPopupRow(
+                title: "天气检查频率",
+                info: "多久检查一次天气变化；越频繁越及时，也会更耗电",
+                selection: $checkMinutes,
+                options: Self.withCurrent(Self.checkChoices, current: checkMinutes),
+                titles: { $0 % 60 == 0 ? "\($0 / 60) 小时" : "\($0) 分钟" },
+                width: 100
+            )
+            IslandPopupRow(
+                title: "天气显示方式",
+                info: "下拉卡片：刘海弹开成卡片；刘海两侧：收起时贴在刘海两侧；文字胶囊：从岛下边缘掉出一句",
+                selection: $presentation,
+                options: IslandWeatherPresentation.allCases,
+                titles: { $0.title },
+                width: 120
+            )
+            ReminderFootnote(
+                text: "降雨提醒用逐小时降水概率和天气代码判断：今天有雨 = 今天任一时段 ≥30% 或预报有雨；一小时内下雨 = 接下来 60 分钟 ≥50% 或预报有雨；概率阈值 = 未来 12 小时最高概率超过阈值。"
+                    + "恶劣天气按预报里的天气代码、气温和风速判断（强降雨 = 暴雨代码或 ≥10mm/h，大风 = 平均 ≥42km/h 或阵风 ≥75km/h，高温 = ≥35°C，雨雪冰冻 = 雪 / 冻雨代码，其他 = 大雾），不是气象台发布的预警信号；候选看未来 12 小时，临近 2 小时内才提醒。"
+                    + "数据来自「锁屏天气」那套天气来源（Open-Meteo 的逐小时预报，随同一趟请求取回，不另发请求）；两次天气提醒至少隔 2 分钟，同一场雨 / 同一个天气过程只提醒一次。"
+                    + "已经由「一小时内下雨」或「概率阈值」提醒过当天雨情时，「今天有雨」不再重复发。"
+                    + "打开天气提醒时也会开始取天气数据（和天气组件共用位置与天气来源）；天气来源切到 wttr.in 或拿不到定位又没设自定义城市时没有逐小时预报，这一轮不提醒。"
+            )
+        }
+    }
+
+    private var rainConditionSelection: Binding<[IslandWeatherRainCondition]> {
+        Binding(
+            get: { Defaults[.islandWeatherRainConditions].compactMap(IslandWeatherRainCondition.init(rawValue:)) },
+            set: { newValue in
+                // 按 allCases 的固定顺序写回：取消再勾选同一个选项也还是默认的数组，「重置」按钮才不会误亮
+                let picked = Set(newValue)
+                Defaults[.islandWeatherRainConditions] = IslandWeatherRainCondition.allCases
+                    .filter(picked.contains)
+                    .map(\.rawValue)
+            }
+        )
+    }
+
+    private var severeCategorySelection: Binding<[IslandWeatherSevereCategory]> {
+        Binding(
+            get: { Defaults[.islandWeatherSevereCategories].compactMap(IslandWeatherSevereCategory.init(rawValue:)) },
+            set: { newValue in
+                let picked = Set(newValue)
+                Defaults[.islandWeatherSevereCategories] = IslandWeatherSevereCategory.allCases
+                    .filter(picked.contains)
+                    .map(\.rawValue)
+            }
+        )
+    }
+
+    /// 档位之外把现值也列上（旧值不在档里时还能显示）
+    private static func withCurrent(_ choices: [Int], current: Int) -> [Int] {
+        choices.contains(current) ? choices : (choices + [current]).sorted()
+    }
+}
+
+/// 多选：标签 + 说明在上，下面一排能换行的药丸（选中画实心对勾、垫一档亮底）。
+/// 选中的原始值按 `selection` 里的先后写回（`RainNotificationSelection` 那种字符串数组）
+private struct ReminderMultiSelectRow<Option: Hashable & Identifiable>: View {
+    let title: String
+    var info: String?
+    @Binding var selection: [Option]
+    let options: [Option]
+    let label: (Option) -> String
+
+    var body: some View {
+        IslandStackedRow(title: title, info: info) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 134), spacing: 8, alignment: .leading)],
+                alignment: .leading,
+                spacing: 8
+            ) {
+                ForEach(options) { option in
+                    let isOn = selection.contains(option)
+                    Button {
+                        if isOn {
+                            selection.removeAll { $0 == option }
+                        } else {
+                            selection.append(option)
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(isOn ? IslandTheme.Palette.accent : IslandTheme.Palette.secondaryText)
+                            Text(label(option))
+                                .font(IslandTheme.Typography.subtitle.weight(.medium))
+                                .foregroundStyle(IslandTheme.Palette.text)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: IslandTheme.Metric.popupHeight)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isOn ? IslandTheme.Palette.button : IslandTheme.Palette.popup.opacity(0.45))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isOn ? IslandTheme.Palette.accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IslandPressStyle())
+                    .accessibilityLabel(Text(label(option)))
+                    .accessibilityValue(Text(isOn ? "已选" : "未选"))
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
 // MARK: - 日程与计时
 
 /// 「日程与计时」：日程倒计时（两侧倒计时 / 会议链接可一键加入 / 开会前 1 分钟弹卡片）、
@@ -652,6 +838,15 @@ extension IslandRealtimeSections {
         (title: "每日定时", keywords: ["免打扰", "勿扰", "定时", "dnd"]),
         (title: "每日时段", keywords: ["免打扰", "勿扰", "时段", "开始", "结束"]),
         (title: "计时器、闹钟也一并静音", keywords: ["免打扰", "勿扰", "计时器", "闹钟", "静音", "dnd"]),
+        // 天气（「提醒时机」「降雨概率阈值」开着降雨提醒才出来，「提醒范围」开着恶劣天气提醒才出来）
+        (title: "降雨提醒", keywords: ["天气", "降雨", "下雨", "带伞", "提醒", "rain", "雨"]),
+        (title: "提醒时机", keywords: ["天气", "降雨", "时机", "今天有雨", "一小时内下雨", "概率阈值", "带伞"]),
+        (title: "降雨概率阈值", keywords: ["天气", "降雨", "概率", "阈值", "百分比", "12 小时", "rain"]),
+        (title: "恶劣天气提醒", keywords: ["天气", "恶劣天气", "极端天气", "暴雨", "台风", "高温", "寒潮", "雷电", "冰雹", "预警"]),
+        (title: "提醒范围", keywords: ["天气", "恶劣天气", "类别", "多选", "强降雨", "大风", "高温", "雨雪", "雷电", "大雾"]),
+        (title: "日落倒计时", keywords: ["天气", "日落", "倒计时", "日落前", "半小时", "sunset"]),
+        (title: "天气检查频率", keywords: ["天气", "检查", "频率", "间隔", "刷新", "分钟"]),
+        (title: "天气显示方式", keywords: ["天气", "显示方式", "下拉卡片", "刘海两侧", "文字胶囊", "呈现"]),
         // 日程与计时
         (title: "日程倒计时", keywords: ["日程", "会议", "倒计时", "日历", "会议链接", "开始前"]),
         (title: "只为带有视频会议链接的日程倒计时", keywords: ["日程", "会议", "视频会议", "会议链接", "只看"]),

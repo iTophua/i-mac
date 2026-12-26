@@ -33,6 +33,8 @@ final class NotchModule: AppModule {
             PomodoroManager.shared.start()
             // 日程倒计时 / 会中免打扰 / 提醒事项到期跟着引擎启停
             IslandScheduleMonitor.shared.start()
+            // 天气提醒（降雨 / 恶劣天气通知、日落倒计时）也跟着引擎启停
+            IslandWeatherMonitor.shared.start()
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
@@ -108,6 +110,7 @@ final class NotchModule: AppModule {
         IslandDoNotDisturb.shared.stop()
         CareReminderScheduler.shared.stop()
         IslandScheduleMonitor.shared.stop()
+        IslandWeatherMonitor.shared.stop()
         IslandWings.shared.stop()
         PomodoroManager.shared.stop()
         // 开放接口塞进来的实时活动只在内存里：灵动岛一关就清掉，重新打开不会冒出来旧条目
