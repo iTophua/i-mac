@@ -7,6 +7,7 @@ struct IslandThemeBackdrop: View {
     let isOpen: Bool
     @ObservedObject private var manager = IslandThemeManager.shared
     @State private var pointer: CGPoint?
+    @State private var lastPointerUpdate = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -18,17 +19,32 @@ struct IslandThemeBackdrop: View {
                         palette: manager.palette,
                         timeOfDay: manager.timeOfDay,
                         density: manager.density,
-                        pointer: manager.pointerInteraction ? pointer : nil,
+                        pointer: reduceMotion ? nil : (manager.pointerInteraction ? pointer : nil),
                         edgeDecorations: manager.edgeDecorations,
                         time: context.date,
                         animated: !reduceMotion
                     )
                 }
                 .allowsHitTesting(false)
-                .background(IslandPointerTracker { point in pointer = point })
-                .transition(.opacity)
+                .background(IslandPointerTracker { point in
+                    // 关掉指针互动就不收；开着也节流到 40ms 一档、量化到 1/64，别让鼠标事件把 Canvas 重绘抬到 120Hz
+                    guard manager.pointerInteraction, !reduceMotion else { return }
+                    let now = Date()
+                    guard now.timeIntervalSince(lastPointerUpdate) >= 0.04 else { return }
+                    lastPointerUpdate = now
+                    if let point {
+                        pointer = CGPoint(
+                            x: (point.x * 64).rounded() / 64,
+                            y: (point.y * 64).rounded() / 64
+                        )
+                    } else {
+                        pointer = nil
+                    }
+                })
+                .transition(reduceMotion ? .identity : .opacity)
             } else {
                 Color.clear
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -67,7 +83,6 @@ struct IslandPointerTracker: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.acceptsMouseMovedEvents = true
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -186,23 +201,13 @@ enum IslandThemeRenderer {
             drawLotusScene(&context, w: w, h: h, colors: colors, t: t, d: d)
         }
 
-        // 暗角遮罩：白字压在主题上也要读得清
-        context.fill(full, with: .linearGradient(
-            Gradient(colors: [
-                Color.black.opacity(0.08 + 0.08 * d),
-                Color.black.opacity(0.26 + 0.18 * d),
-            ]),
-            startPoint: .zero,
-            endPoint: CGPoint(x: 0, y: h)
-        ))
-
-        // 指针光晕
+        // 指针光晕（画在暗角之前，别把白字对比度拉低）
         if let pointer {
             let p = CGPoint(x: pointer.x * w, y: pointer.y * h)
             let radius = max(w, h) * 0.42
             let glow = Gradient(colors: [
-                colors.glow.color.opacity(0.24),
-                colors.accent.color.opacity(0.10),
+                colors.glow.color.opacity(0.18),
+                colors.accent.color.opacity(0.08),
                 .clear,
             ])
             context.fill(
@@ -210,6 +215,16 @@ enum IslandThemeRenderer {
                 with: .radialGradient(glow, center: p, startRadius: 0, endRadius: radius)
             )
         }
+
+        // 暗角遮罩：白字压在主题上也要读得清（顶部也压够，面板上 / 中部白字密集）
+        context.fill(full, with: .linearGradient(
+            Gradient(colors: [
+                Color.black.opacity(0.16 + 0.10 * d),
+                Color.black.opacity(0.28 + 0.18 * d),
+            ]),
+            startPoint: .zero,
+            endPoint: CGPoint(x: 0, y: h)
+        ))
 
         // 边缘装饰
         if edgeDecorations {
@@ -484,7 +499,7 @@ enum IslandThemeRenderer {
             // 车窗
             for window in 0..<4 {
                 let wx = rect.minX + 8 + CGFloat(window) * (carW - 16) / 4
-                let wRect = CGRect(x: wx, y: rect.minY + trainH * 0.24, width: (carW - 16) / 4 - 4, height: trainH * 0.34)
+                let wRect = CGRect(x: wx, y: rect.minY + trainH * 0.24, width: max(2, (carW - 16) / 4 - 4), height: trainH * 0.34)
                 context.fill(Path(roundedRect: wRect, cornerRadius: 2), with: .color(colors.accent2.color.opacity(0.75)))
             }
         }

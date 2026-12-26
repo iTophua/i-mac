@@ -501,7 +501,7 @@ final class IslandScheduleMonitor: ObservableObject {
             symbolName: suspended ? "bell" : "moon.fill",
             presentation: .card,
             duration: 0,
-            sound: .none,
+            sound: IslandNotification.Sound.none,
             breaksThroughDoNotDisturb: true,
             actions: [action]
         )

@@ -441,7 +441,8 @@ enum IslandThemeCatalog {
     static func palette(for theme: IslandSceneTheme, date: Date, calendar: Calendar = .current) -> IslandThemePalette {
         guard theme.id == "dailyColor" else { return theme.palette }
         let day = dayOfYear(for: date, calendar: calendar)
-        let degrees = Double(day - 1) / 365.0 * 360.0
+        let daysInYear = calendar.range(of: .day, in: .year, for: date)?.count ?? 365
+        let degrees = Double(day - 1) / Double(max(daysInYear, 1)) * 360.0
         let base = theme.palette
         return IslandThemePalette(
             skyTop: base.skyTop.rotatedHue(by: degrees),
@@ -457,13 +458,47 @@ enum IslandThemeCatalog {
         calendar.ordinality(of: .day, in: .year, for: date) ?? 1
     }
 
-    /// 农历月 / 日（春节、元宵、端午、中秋这些按农历算）
-    static func lunarComponents(for date: Date, calendar: Calendar = .current) -> (month: Int, day: Int)? {
+    /// 农历月 / 日 / 是否闰月（春节、元宵、端午、中秋这些按农历算；闰月不算节日）
+    static func lunarComponents(for date: Date, calendar: Calendar = .current) -> (month: Int, day: Int, isLeap: Bool)? {
         var chinese = Calendar(identifier: .chinese)
         chinese.timeZone = calendar.timeZone
-        let parts = chinese.dateComponents([.month, .day], from: date)
+        let parts = chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
         guard let month = parts.month, let day = parts.day else { return nil }
-        return (month, day)
+        return (month, day, parts.isLeapMonth ?? false)
+    }
+
+    /// 四个有主题的节气在 2024–2035 年的实际交节日期（北京时间，按天文公式算好；
+    /// 表外年份退回固定日期）。节气按「交节当天起 5 天」生效
+    private static let solarTermDates: [Int: [Int: (month: Int, day: Int)]] = [
+        // 立春（2 月）
+        2: [
+            2024: (2, 4), 2025: (2, 3), 2026: (2, 4), 2027: (2, 4),
+            2028: (2, 4), 2029: (2, 3), 2030: (2, 4), 2031: (2, 4),
+            2032: (2, 4), 2033: (2, 3), 2034: (2, 4), 2035: (2, 4),
+        ],
+        // 谷雨（4 月）
+        4: [
+            2024: (4, 19), 2025: (4, 20), 2026: (4, 20), 2027: (4, 20),
+            2028: (4, 19), 2029: (4, 20), 2030: (4, 20), 2031: (4, 20),
+            2032: (4, 19), 2033: (4, 20), 2034: (4, 20), 2035: (4, 20),
+        ],
+        // 白露（9 月）
+        9: [
+            2024: (9, 7), 2025: (9, 7), 2026: (9, 7), 2027: (9, 8),
+            2028: (9, 7), 2029: (9, 7), 2030: (9, 7), 2031: (9, 8),
+            2032: (9, 7), 2033: (9, 7), 2034: (9, 7), 2035: (9, 8),
+        ],
+        // 大雪（12 月）
+        12: [
+            2024: (12, 6), 2025: (12, 7), 2026: (12, 7), 2027: (12, 7),
+            2028: (12, 6), 2029: (12, 7), 2030: (12, 7), 2031: (12, 7),
+            2032: (12, 6), 2033: (12, 7), 2034: (12, 7), 2035: (12, 7),
+        ],
+    ]
+
+    /// 某年某个节气的实际交节日期；表外年份退回规则里写的固定日期
+    static func solarTermDate(month: Int, day: Int, year: Int) -> (month: Int, day: Int) {
+        solarTermDates[month]?[year] ?? (month, day)
     }
 
     /// 随时令：节日 > 农历节日 > 节气（交节起 5 天）> 季节兜底
@@ -479,8 +514,8 @@ enum IslandThemeCatalog {
                 return theme.id
             }
         }
-        // 农历节日（春节从初一起 span 天）
-        if let lunar = lunarComponents(for: date, calendar: calendar) {
+        // 农历节日（春节从初一起 span 天；闰月不算）
+        if let lunar = lunarComponents(for: date, calendar: calendar), !lunar.isLeap {
             for theme in themes {
                 if case .lunarFestival(let m, let d, let span) = theme.autoRule,
                    lunar.month == m, lunar.day >= d, lunar.day < d + span {
@@ -488,11 +523,12 @@ enum IslandThemeCatalog {
                 }
             }
         }
-        // 节气：交节当天起 5 天
+        // 节气：交节当天起 5 天（按年份查实际交节日）
         let today = calendar.startOfDay(for: date)
         for theme in themes {
             if case .solarTerm(let m, let d) = theme.autoRule {
-                guard let termDate = calendar.date(from: DateComponents(year: year, month: m, day: d)) else { continue }
+                let actual = solarTermDate(month: m, day: d, year: year)
+                guard let termDate = calendar.date(from: DateComponents(year: year, month: actual.month, day: actual.day)) else { continue }
                 let diff = calendar.dateComponents([.day], from: calendar.startOfDay(for: termDate), to: today).day ?? -1
                 if diff >= 0, diff < 5 { return theme.id }
             }
@@ -534,7 +570,7 @@ final class IslandThemeManager: ObservableObject {
     func start() {
         guard !isRunning else { return }
         isRunning = true
-        let settings = Publishers.MergeMany(
+        Publishers.MergeMany(
             Defaults.publisher(.islandThemeEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandThemeID, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandThemeFollowSeason, options: []).map { _ in () }.eraseToAnyPublisher(),
@@ -672,6 +708,35 @@ extension IslandThemeManager {
             check(IslandThemeCatalog.autoThemeID(for: afterSpan, calendar: calendar) != "newYear",
                   "春节 7 天后不再算新春")
         }
+        // 元宵 / 端午 / 中秋（2027 年）
+        check(IslandThemeCatalog.autoThemeID(for: date(2027, 2, 20), calendar: calendar) == "lanternFestival",
+              "2027-02-20 元宵")
+        check(IslandThemeCatalog.autoThemeID(for: date(2027, 6, 9), calendar: calendar) == "dragonBoat",
+              "2027-06-09 端午")
+        check(IslandThemeCatalog.autoThemeID(for: date(2027, 9, 15), calendar: calendar) == "midAutumn",
+              "2027-09-15 中秋")
+        // 闰月不算节日：2028 闰五月初五（6/27）不是端午，正五月初五（5/28）才是
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 6, 27), calendar: calendar) != "dragonBoat",
+              "闰五月初五不该算端午")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 5, 28), calendar: calendar) == "dragonBoat",
+              "2028-05-28 正五月初五才是端午")
+        // 节气跨年浮动：2025 立春 2/3、2028 谷雨 4/19 / 白露 9/7 / 大雪 12/6
+        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 3), calendar: calendar) == "lichun",
+              "2025 立春是 2 月 3 日")
+        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 2), calendar: calendar) == "firstSnow",
+              "2025-02-02 还没到立春")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 4, 19), calendar: calendar) == "guyu",
+              "2028 谷雨是 4 月 19 日")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 4, 18), calendar: calendar) == "springBreeze",
+              "2028-04-18 还没到谷雨")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 9, 7), calendar: calendar) == "bailu",
+              "2028 白露是 9 月 7 日")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 9, 6), calendar: calendar) == "autumnLeaves",
+              "2028-09-06 还没到白露")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 12, 6), calendar: calendar) == "daxue",
+              "2028 大雪是 12 月 6 日")
+        check(IslandThemeCatalog.autoThemeID(for: date(2028, 12, 5), calendar: calendar) == "firstSnow",
+              "2028-12-05 还没到大雪")
         // 时间分段
         check(IslandThemeDaylight.auto.resolved(now: date(2027, 3, 15, hour: 6), calendar: calendar) == .dawn, "6 点是晨")
         check(IslandThemeDaylight.auto.resolved(now: date(2027, 3, 15, hour: 12), calendar: calendar) == .day, "12 点是昼")

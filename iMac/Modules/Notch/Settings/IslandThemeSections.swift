@@ -13,6 +13,7 @@ struct IslandThemeSections: View {
     @Default(.islandThemePointerInteraction) private var pointerInteraction
     @Default(.islandThemeEdgeDecorations) private var edgeDecorations
     @State private var category: IslandThemeCategory?
+    @State private var now = Date()
 
     private static let densityChoices = [0, 1, 2, 3]
     private static let previewDate = Date(timeIntervalSinceReferenceDate: 1000)
@@ -21,6 +22,10 @@ struct IslandThemeSections: View {
         VStack(alignment: .leading, spacing: 25) {
             controls
             library
+        }
+        // 页面开着跨天 / 跨时段时「当前主题」「当令」角标也跟着换（模块关着时管理器不跑，这里自己走）
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
+            now = date
         }
     }
 
@@ -81,7 +86,7 @@ struct IslandThemeSections: View {
                 isOn: $edgeDecorations,
                 enabled: enabled
             )
-            Text("主题背景只在展开灵动岛时显示，收起时仍是纯黑；随时令按日期自动换（节日 > 节气 > 季节），手动选一个主题会关闭随时令；跟随时间按这台 Mac 的钟点调光；每日一色按一年里的第几天换色相；指针互动和边缘装饰可以单独关。主题全部是程序化画的，不加载图片。")
+            Text("主题背景只在展开灵动岛时显示，收起时仍是纯黑；随时令按日期自动换（固定节日 > 农历节日 > 节气交节起 5 天 > 季节），手动选一个主题会关闭随时令；跟随时间按这台 Mac 的钟点调光；每日一色按一年里的第几天换色相；指针互动和边缘装饰可以单独关。主题全部是程序化画的，不加载图片。")
                 .font(IslandTheme.Typography.subtitle)
                 .foregroundStyle(IslandTheme.Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -91,7 +96,7 @@ struct IslandThemeSections: View {
     }
 
     private var currentTheme: IslandSceneTheme {
-        let id = followSeason ? IslandThemeCatalog.autoThemeID(for: Date()) : manualThemeID
+        let id = followSeason ? IslandThemeCatalog.autoThemeID(for: now) : manualThemeID
         return IslandThemeCatalog.theme(id: id)
     }
 
@@ -112,7 +117,8 @@ struct IslandThemeSections: View {
     // MARK: 主题库
 
     private var library: some View {
-        IslandLabeledSection("square.grid.2x2.fill", "主题库") {
+        let autoID = IslandThemeCatalog.autoThemeID(for: now)
+        return IslandLabeledSection("square.grid.2x2.fill", "主题库") {
             VStack(alignment: .leading, spacing: 12) {
                 categoryBar
                 LazyVGrid(
@@ -123,7 +129,7 @@ struct IslandThemeSections: View {
                     spacing: 12
                 ) {
                     ForEach(IslandThemeCatalog.themes(in: category)) { theme in
-                        themeCard(theme)
+                        themeCard(theme, autoID: autoID, now: now)
                     }
                 }
             }
@@ -161,9 +167,7 @@ struct IslandThemeSections: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func themeCard(_ theme: IslandSceneTheme) -> some View {
-        let now = Date()
-        let autoID = IslandThemeCatalog.autoThemeID(for: now)
+    private func themeCard(_ theme: IslandSceneTheme, autoID: String, now: Date) -> some View {
         let isAuto = followSeason && theme.id == autoID
         let isSelected = followSeason ? isAuto : theme.id == manualThemeID
         let palette = IslandThemeCatalog.palette(for: theme, date: now)
@@ -176,8 +180,8 @@ struct IslandThemeSections: View {
                 IslandThemeSceneView(
                     theme: theme,
                     palette: palette,
-                    timeOfDay: .dusk,
-                    density: 0.9,
+                    timeOfDay: manager.timeOfDay,
+                    density: manager.density,
                     pointer: nil,
                     edgeDecorations: true,
                     time: Self.previewDate,

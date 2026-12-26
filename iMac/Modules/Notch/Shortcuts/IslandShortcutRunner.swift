@@ -79,7 +79,7 @@ final class IslandShortcutRunner: ObservableObject {
             body: "「\(name)」",
             symbolName: "bolt.fill",
             presentation: .capsule,
-            sound: .none
+            sound: IslandNotification.Sound.none
         )
         _ = IslandNotificationCenter.shared.post(notification)
     }

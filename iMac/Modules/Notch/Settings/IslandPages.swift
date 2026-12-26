@@ -851,10 +851,34 @@ struct IslandGeneralPage: View {
 
 // MARK: - 帮助与排查
 
+/// 帮助页「定位」状态：持有一个 CLLocationManager 并当代理，授权变化时自动刷新（不用每次新建实例）
+@MainActor
+private final class IslandLocationStatusObserver: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published private(set) var authorized: Bool
+    private let manager = CLLocationManager()
+
+    override init() {
+        authorized = Self.isAuthorized(manager.authorizationStatus)
+        super.init()
+        manager.delegate = self
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor [weak self] in
+            self?.authorized = Self.isAuthorized(status)
+        }
+    }
+
+    private static func isAuthorized(_ status: CLAuthorizationStatus) -> Bool {
+        status == .authorizedAlways || status == .authorized
+    }
+}
+
 struct IslandHelpPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
     @ObservedObject private var calendarManager = CalendarManager.shared
-    @State private var locationAuthorized = IslandHelpPage.currentLocationAuthorized()
+    @StateObject private var locationStatus = IslandLocationStatusObserver()
     @State private var copiedFeedback = false
     @State private var showsPrivacySheet = false
 
@@ -871,7 +895,7 @@ struct IslandHelpPage: View {
                     statusRow("屏幕录制", subtitle: "截图录屏时隐藏灵动岛要它", granted: CGPreflightScreenCaptureAccess())
                     statusRow("日历", subtitle: "日程倒计时、日程卡片要它", granted: calendarManager.hasCalendarAccess)
                     statusRow("提醒事项", subtitle: "提醒事项到期卡片要它", granted: calendarManager.hasReminderAccess)
-                    statusRow("定位", subtitle: "天气与天气提醒要它", granted: locationAuthorized)
+                    statusRow("定位", subtitle: "天气与天气提醒要它", granted: locationStatus.authorized)
                     IslandNavRow(tile: IslandTile("lock.shield.fill", tint: .green, size: 26, radius: 7), title: "权限管理", subtitle: "辅助功能、屏幕录制、日历、提醒事项、定位等") {
                         ModuleSettingsShortcut.open(moduleID: "imac.permissions")
                     }
@@ -928,11 +952,9 @@ struct IslandHelpPage: View {
         }
         .onAppear {
             Task { await calendarManager.refreshAuthorizationIfChanged() }
-            refreshStatuses()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await calendarManager.refreshAuthorizationIfChanged() }
-            refreshStatuses()
         }
         .sheet(isPresented: $showsPrivacySheet) {
             IslandPrivacySheet()
@@ -958,17 +980,6 @@ struct IslandHelpPage: View {
         .islandRowAnchor(alwaysSeparatedBelow: true)
         .islandSearchable(title)
         .help(subtitle)
-    }
-
-    private static func currentLocationAuthorized() -> Bool {
-        switch CLLocationManager().authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse: return true
-        default: return false
-        }
-    }
-
-    private func refreshStatuses() {
-        locationAuthorized = Self.currentLocationAuthorized()
     }
 
     private func copyFeedbackInfo() {
@@ -1007,6 +1018,7 @@ private struct IslandPrivacySheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     section("本机数据", "iMac 不收集、不上传你的数据。灵动岛的设置、待办、番茄钟记录、喝水记录、天气提醒记录都只保存在这台 Mac 上。")
+                    section("AI 与联网", "智能协作默认关闭；配置并发送消息时，对话内容会发往你自己填写的 AI 服务商；打开「联网搜索」时，搜索词会发给 DuckDuckGo。API 密钥只存在这台 Mac 上。")
                     section("天气数据", "天气与天气提醒使用 Open-Meteo（open-meteo.com）的预报数据；取不到时回落到 wttr.in。定位只用于取当地天气，不会上传到 iMac 自己的服务器（iMac 没有服务器）。")
                     section("在线更新", "正式版通过 GitHub Releases 的 Sparkle 更新源检查新版本；开发构建不参与在线更新。")
                     section("开源许可", "灵动岛内核来自 Atoll（GPL-3.0）；iMac 以 GPL-3.0 开源，源码在 github.com/iTophua/i-mac。")
