@@ -27,6 +27,9 @@ import Defaults
 ///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
 ///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
+///   notch.theme + name=selftest|state|set:<id>|seasonal:<0|1> + file=<文件>   岛体主题：selftest 只跑随时令 / 时间分段 / 每日一色规则（写 /tmp/imac_debug_theme_selftest.txt）；state 配 file 写状态 JSON；set:<id> 手动选主题并关随时令；seasonal:<0|1> 开关随时令
+///   notch.ai + name=selftest|state|clear + file=<文件>                  智能协作：selftest 跑对话仓库自测（写 /tmp/imac_debug_ai_selftest.txt）；state 配 file 写状态 JSON；clear 清空对话
+///   notch.agent + name=selftest|state|simulate|clear + file=<文件>      AI Agent：selftest 跑会话 / 翅膀规则自测（写 /tmp/imac_debug_agent_selftest.txt）；state 配 file 写状态 JSON；simulate 模拟一条运行中会话；clear 清空会话
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
@@ -535,6 +538,94 @@ final class DebugCommandBridge {
         }
     }
 
+    /// 自测 AI Agent：selftest 跑会话 / 翅膀规则；state 写状态；simulate 模拟运行中会话；clear 清空
+    private func debugAgent(_ object: [String: String]) {
+        switch object["name"] ?? "state" {
+        case "selftest":
+            let failures = IslandAgentBridge.debugSelfTest()
+            let report = (failures.isEmpty ? "AI Agent 自测全过" : "AI Agent 自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_agent_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "simulate":
+            IslandAgentBridge.shared.debugSimulateRunning()
+        case "clear":
+            IslandAgentBridge.shared.clearSessions()
+        case "state":
+            let bridge = IslandAgentBridge.shared
+            if let path = object["file"] {
+                if let data = try? JSONSerialization.data(withJSONObject: bridge.debugState, options: [.prettyPrinted, .sortedKeys]) {
+                    Self.writeDebugOutput(data, to: path)
+                }
+            } else {
+                NSLog("[iMac][debugcmd] AI Agent：运行=%d 端口=%d 会话=%d", bridge.isRunning ? 1 : 0, bridge.port, bridge.sessions.count)
+            }
+        default:
+            break
+        }
+    }
+
+    /// 自测智能协作：selftest 跑对话仓库自测；state 写状态；clear 清空对话
+    private func debugAI(_ object: [String: String]) {
+        switch object["name"] ?? "state" {
+        case "selftest":
+            let failures = IslandAIChatStore.debugSelfTest()
+            let report = (failures.isEmpty ? "智能协作自测全过" : "智能协作自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_ai_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "clear":
+            IslandAIChatStore.shared.clearAll()
+        case "state":
+            let store = IslandAIChatStore.shared
+            let state: [String: Any] = [
+                "conversations": store.conversations.count,
+                "currentTitle": store.currentConversation?.title ?? "",
+                "messages": store.currentConversation?.messages.count ?? 0,
+                "streaming": store.isStreaming,
+                "configured": store.isConfigured,
+            ]
+            if let path = object["file"] {
+                if let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) {
+                    Self.writeDebugOutput(data, to: path)
+                }
+            } else {
+                NSLog("[iMac][debugcmd] 智能协作：对话=%d 当前=%@", store.conversations.count, store.currentConversation?.title ?? "无")
+            }
+        default:
+            break
+        }
+    }
+
+    /// 自测岛体主题：selftest 只跑纯规则；state 把状态写进文件；set:<id> / seasonal:<0|1> 改主题
+    private func debugTheme(_ object: [String: String]) {
+        switch object["name"] ?? "state" {
+        case "selftest":
+            let failures = IslandThemeManager.debugSelfTest()
+            let report = (failures.isEmpty ? "岛体主题自测全过" : "岛体主题自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_theme_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "state":
+            let manager = IslandThemeManager.shared
+            guard let path = object["file"] else {
+                NSLog("[iMac][debugcmd] 岛体主题：当前=%@ 随时令=%d", manager.activeTheme.name, Defaults[.islandThemeFollowSeason] ? 1 : 0)
+                return
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: manager.debugState, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            }
+        default:
+            guard let name = object["name"] else { return }
+            if name.hasPrefix("set:") {
+                Defaults[.islandThemeID] = String(name.dropFirst(4))
+                Defaults[.islandThemeFollowSeason] = false
+                Defaults[.islandThemeEnabled] = true
+                IslandThemeManager.shared.refresh()
+            } else if name.hasPrefix("seasonal:") {
+                Defaults[.islandThemeFollowSeason] = name.hasSuffix("1")
+                IslandThemeManager.shared.refresh()
+            }
+        }
+    }
+
     /// 自测日程与提醒：selftest 只跑纯规则；state 把状态写进文件；quiet / endquiet 模拟加入会议 / 结束
     private func debugSchedule(_ object: [String: String]) {
         let monitor = IslandScheduleMonitor.shared
@@ -885,6 +976,12 @@ final class DebugCommandBridge {
             }
         case "notch.weather":
             debugWeather(object)
+        case "notch.theme":
+            debugTheme(object)
+        case "notch.ai":
+            debugAI(object)
+        case "notch.agent":
+            debugAgent(object)
         case "notch.notify":
             // name=capsule|card|actions|repeat|timer|clear：往统一通知中心发一条样例（或清空），
             // 用来核对通知面板的位置、样式、计时与免打扰

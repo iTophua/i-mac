@@ -695,6 +695,10 @@ struct ContentView: View {
             // wider than both the root view and its NSWindow, clipping both sides.
             .padding(.horizontal, isConnectivityHUDVisible ? 0 : notchHorizontalPadding)
             .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
+            // iMac：展开态主题背景（岛体主题）。挂在裁剪之前，跟着刘海形状一起裁；收起时透明，露出纯黑岛体
+            .background {
+                IslandThemeBackdrop(isOpen: vm.notchState == .open)
+            }
             .clipShape(resolvedClipShape)
             // Keep the anti-gap fill outside the clipped notch. The window sits
             // this far above screen.maxY, so placing the spacer after clipShape

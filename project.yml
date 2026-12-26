@@ -152,7 +152,8 @@ targets:
         NSCalendarsFullAccessUsageDescription: "用于在灵动岛日历标签读取今日日程。"
         NSCameraUsageDescription: "灵动岛 Mirror 模式需要使用摄像头显示画面。"
         # 录屏可同时录麦克风；缺这个键时系统会在申请麦克风权限时直接终止 app（上游 #728）
-        NSMicrophoneUsageDescription: "用于在录屏时录制麦克风声音。"
+        NSMicrophoneUsageDescription: "用于在录屏时录制麦克风声音，以及智能协作的语音听写。"
+        NSSpeechRecognitionUsageDescription: "用于智能协作的语音听写，把说的话转成文字。"
         NSAppleMusicUsageDescription: "用于在锁屏组件获取音乐动态封面。"
         NSAudioCaptureUsageDescription: "用于显示实时音乐波形可视化。"
         NSScreenCaptureUsageDescription: "用于截图、录屏与滚动截屏功能。"

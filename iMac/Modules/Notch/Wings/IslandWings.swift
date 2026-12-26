@@ -7,7 +7,7 @@ import SwiftUI
 /// 和呈现方式是「刘海两侧」的那条通知。
 ///
 /// 这里只决定「此刻左右两侧各显示什么」；画到刘海上、给菜单让位是
-/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 日程倒计时 / 会议 > 番茄钟 > 实时活动 > 天气（日落倒计时）> 歌词 > 常驻图标。
+/// `IslandClosedWingLayout` 和 ContentView 的事。同一个优先级：通知 > 日程倒计时 / 会议 > AI Agent > 番茄钟 > 实时活动 > 天气（日落倒计时）> 歌词 > 常驻图标。
 /// 通知一次只放一条，默认长在左侧；它只管画，计时、重复提醒、收走都在通知中心
 ///（见 `IslandNotificationCenter`）。
 ///
@@ -20,6 +20,9 @@ import SwiftUI
 ///
 /// 天气的日落倒计时（见 `IslandWeatherMonitor`）占两侧：左边日落图标 + 「日落」，右边 `m:ss`。
 /// 只在日落前半小时到日落这一刻之间出；排在实时活动之后、歌词和常驻图标之前
+///
+/// AI Agent 的会话状态（见 `IslandAgentBridge`）占两侧：左边 Agent 图标 + 会话标题，右边「待审批 / 运行中」。
+/// 待审批优先于运行中；排在日程 / 会议之后、番茄钟之前
 ///
 /// 番茄钟排在歌词前面、常驻图标后面都说不通，所以放在两者之间：
 /// - 它是用户主动开的一段专注，还剩多久是这段时间里最要紧的一个数，不能被常驻图标（电量、网速）挤掉；
@@ -70,6 +73,8 @@ final class IslandWings: ObservableObject {
     private var scheduleWingSignature: String?
     /// 上一次看到的天气翅膀签名（日落）：变了才走完整的 `refresh`，每秒只换文字
     private var weatherWingSignature: String?
+    /// 上一次看到的 Agent 翅膀签名（会话标识 + 状态）：变了才走完整的 `refresh`
+    private var agentWingSignature: String?
 
     /// 自测用的临时覆盖（不写偏好，进程退出即失效）
     private(set) var debugLeadingIcon: IslandResidentIcon?
@@ -149,6 +154,8 @@ final class IslandWings: ObservableObject {
             || IslandScheduleMonitor.shared.wing != nil
             // 天气（日落倒计时）：在日落前半小时里要两侧的地方，到点收走后缩回去
             || IslandWeatherMonitor.shared.wing != nil
+            // AI Agent：有运行中 / 待审批的会话要两侧的地方，会话结束 / 清空后缩回去
+            || IslandAgentBridge.shared.wing != nil
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -235,6 +242,20 @@ final class IslandWings: ObservableObject {
                 let signature = newWing.map { "\($0.phase)" }
                 if signature != self.weatherWingSignature {
                     self.weatherWingSignature = signature
+                    self.refresh()
+                } else if self.windowSettleTask == nil {
+                    self.refreshContents()
+                }
+            }
+            .store(in: &cancellables)
+        // AI Agent：会话出现 / 状态变化 / 收起才走完整的 refresh（窗口留宽）
+        IslandAgentBridge.shared.$wing
+            .receive(on: RunLoop.main)
+            .sink { [weak self] newWing in
+                guard let self else { return }
+                let signature = newWing.map { "\($0.sessionID)|\($0.status.rawValue)" }
+                if signature != self.agentWingSignature {
+                    self.agentWingSignature = signature
                     self.refresh()
                 } else if self.windowSettleTask == nil {
                     self.refreshContents()
@@ -363,6 +384,14 @@ final class IslandWings: ObservableObject {
             publish(leading: left, trailing: right)
             return
         }
+        // AI Agent：排在日程 / 会议之后、番茄钟之前
+        if let wings = agentContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
         // 番茄钟进行中：两侧都归它，常驻图标、前台应用联动、歌词都先让开（理由见类注释）
         if let wings = pomodoroContents() {
             left = wings.label
@@ -470,6 +499,31 @@ final class IslandWings: ObservableObject {
         let trailing = IslandWingContent(
             kind: kind,
             symbolName: "clock",
+            text: wing.trailingText,
+            detail: wing.detail,
+            tint: wing.tint,
+            reserveText: wing.reserveText
+        )
+        return (leading, trailing)
+    }
+
+    // MARK: AI Agent
+
+    /// AI Agent 的两只翅膀：左边 Agent 图标 + 会话标题，右边「待审批 / 运行中」
+    private func agentContents() -> (leading: IslandWingContent, trailing: IslandWingContent?)? {
+        guard let wing = IslandAgentBridge.shared.wing else { return nil }
+        let kind = IslandWingContent.Kind.agent(sessionID: wing.sessionID, status: wing.status)
+        let leading = IslandWingContent(
+            kind: kind,
+            symbolName: wing.symbolName,
+            text: wing.title,
+            detail: wing.detail,
+            tint: wing.tint,
+            reserveText: nil
+        )
+        let trailing = IslandWingContent(
+            kind: kind,
+            symbolName: wing.status == .needsApproval ? "exclamationmark.circle" : "ellipsis",
             text: wing.trailingText,
             detail: wing.detail,
             tint: wing.tint,

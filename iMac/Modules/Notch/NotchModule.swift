@@ -27,6 +27,10 @@ final class NotchModule: AppModule {
         if let delegate = NSApp.delegate as? AppDelegate {
             delegate.notchSuppressed = false
             delegate.startIslandEngine()
+            // 岛体主题（展开态背景）：先起，翅膀 / 内容起来时主题已经就位
+            IslandThemeManager.shared.start()
+            // AI Agent 本机桥接（127.0.0.1）：跟着引擎启停
+            IslandAgentBridge.shared.start()
             // 收起态的翅膀（常驻图标 / 当前歌词）：先起，窗口才知道要不要给翅膀留宽度
             IslandWings.shared.start()
             // 番茄钟的会话跟着引擎：引擎起来之前开不了，停了就放弃
@@ -111,6 +115,8 @@ final class NotchModule: AppModule {
         CareReminderScheduler.shared.stop()
         IslandScheduleMonitor.shared.stop()
         IslandWeatherMonitor.shared.stop()
+        IslandThemeManager.shared.stop()
+        IslandAgentBridge.shared.stop()
         IslandWings.shared.stop()
         PomodoroManager.shared.stop()
         // 开放接口塞进来的实时活动只在内存里：灵动岛一关就清掉，重新打开不会冒出来旧条目

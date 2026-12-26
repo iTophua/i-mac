@@ -467,6 +467,8 @@ struct IslandWingFace: View {
     static let schedulePlaceholder = "日程"
     /// 天气（日落倒计时）的翅膀：左翼按这两个字估，右翼倒计时垫 88:88
     static let weatherPlaceholder = "日落"
+    /// AI Agent 的翅膀：没有固定数字占位时按这个估
+    static let agentPlaceholder = "Agent"
 
     let content: IslandWingContent
     /// 悬停时换成详情行
@@ -486,6 +488,8 @@ struct IslandWingFace: View {
         case .schedule: return content.reserveText ?? schedulePlaceholder
         // 天气：左边「日落」按两个字估，右边倒计时垫 88:88
         case .weather: return content.reserveText ?? weatherPlaceholder
+        // Agent：左边标题按内容宽、最窄按 Agent 估；右边状态垫「待审批」
+        case .agent: return content.reserveText ?? agentPlaceholder
         }
     }
 

@@ -247,6 +247,9 @@ struct IslandWingContent: Equatable {
         /// 天气（`IslandWeatherMonitor`）：日落倒计时。倒计时每秒变不换位子，出现 / 收起才带
         /// 动画长出来 / 收回去
         case weather(IslandWeatherWingPhase)
+        /// AI Agent（`IslandAgentBridge`）：运行中 / 待审批的会话。带会话标识和状态：
+        /// 同一会话状态变了才换槽
+        case agent(sessionID: String, status: IslandAgentSessionStatus)
     }
 
     let kind: Kind
@@ -297,6 +300,9 @@ extension Optional where Wrapped == IslandWingContent {
         // 天气：日落倒计时每秒在变不换位子
         case (.weather(let a), .weather(let b)):
             return a == b
+        // Agent：同一会话状态变了才换槽
+        case (.agent(let aID, let aStatus), .agent(let bID, let bStatus)):
+            return aID == bID && aStatus == bStatus
         default: return false
         }
     }

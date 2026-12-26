@@ -2,7 +2,7 @@ import Foundation
 
 /// OpenAI 兼容 API 客户端（GLM 等）：流式 SSE 聊天补全。
 /// 翻译模块与终端 LLM 助手共用。
-final class LLMClient {
+final class LLMClient: @unchecked Sendable {
     struct Config: Codable, Equatable {
         var baseURL: String = "https://open.bigmodel.cn/api/paas/v4"
         var apiKey: String = ""
@@ -13,6 +13,8 @@ final class LLMClient {
     struct Message: Codable {
         var role: String
         var content: String
+        /// 随消息一起发的图片（JPEG / PNG 原始数据）；OpenAI 兼容接口按 image_url data URL 发
+        var images: [Data]? = nil
     }
 
     var config: Config
@@ -77,7 +79,7 @@ final class LLMClient {
 
                     let body: [String: Any] = [
                         "model": config.model,
-                        "messages": allMessages.map { ["role": $0.role, "content": $0.content] },
+                        "messages": allMessages.map { Self.encodedMessage($0) },
                         "stream": true,
                     ]
                     request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -116,6 +118,23 @@ final class LLMClient {
             // 消费方取消（超时 / 用户点停止）时把请求一并掐掉，否则这次请求会一直跑到结束
             continuation.onTermination = { _ in producer.cancel() }
         }
+    }
+
+    /// 一条消息编码成 OpenAI 兼容格式：没图就是字符串 content，有图就是 text + image_url 数组
+    private static func encodedMessage(_ message: Message) -> [String: Any] {
+        guard let images = message.images, !images.isEmpty else {
+            return ["role": message.role, "content": message.content]
+        }
+        var parts: [[String: Any]] = []
+        if !message.content.isEmpty {
+            parts.append(["type": "text", "text": message.content])
+        }
+        for data in images {
+            let mime = data.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "image/png" : "image/jpeg"
+            let url = "data:\(mime);base64,\(data.base64EncodedString())"
+            parts.append(["type": "image_url", "image_url": ["url": url]])
+        }
+        return ["role": message.role, "content": parts]
     }
 
     /// 非流式（拼接全部）

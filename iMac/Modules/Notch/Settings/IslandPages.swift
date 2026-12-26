@@ -1,4 +1,5 @@
 import AppKit
+import CoreLocation
 import Defaults
 import KeyboardShortcuts
 import SwiftUI
@@ -15,16 +16,8 @@ struct IslandPageContent: View {
         case .theme: IslandThemePage()
         case .appLauncher: IslandLauncherPage()
         case .fileShelf: IslandShelfPage()
-        case .smartAI:
-            IslandUnavailablePage(
-                symbol: "globe", tint: .pink, title: "iMac 还没有接入 AI",
-                message: "「智能协作」是和 AI 对话、划词处理文字的地方。iMac 的翻译模块现在走的是系统翻译，还没有接大模型；接上以后这一页才有内容。"
-            )
-        case .agents:
-            IslandUnavailablePage(
-                symbol: "cpu", tint: .sky, title: "iMac 还没有接入 AI",
-                message: "「AI Agent」是让编程助手把等待处理的请求投到灵动岛上的地方。它要和大模型服务一起做，现在还没有。"
-            )
+        case .smartAI: IslandSmartAIPage()
+        case .agents: IslandAgentPage()
         case .soundDevices: IslandSoundDevicesPage()
         case .flowSound: IslandFlowSoundPage()
         case .todo: IslandTodoPage()
@@ -57,8 +50,14 @@ struct IslandPageActions: View {
                 LauncherModule.shared.show()
             }
         case .page(.help):
-            IslandPillButton(title: "问题反馈", systemImage: "questionmark.bubble", style: .chrome) {
-                IslandLinks.open(IslandLinks.issues)
+            HStack(spacing: 7) {
+                IslandPillButton(title: "灵动岛速览", systemImage: "play.rectangle", style: .chrome) {
+                    IslandSettingsRouter.shared.go(to: .page(.guide))
+                }
+                Rectangle().fill(IslandTheme.Palette.dotted).frame(width: 1.2, height: 16)
+                IslandPillButton(title: "问题反馈", systemImage: "questionmark.bubble", style: .chrome) {
+                    IslandLinks.open(IslandLinks.issues)
+                }
             }
         case .page(.guide):
             HStack(spacing: 7) {
@@ -133,21 +132,11 @@ struct IslandUnavailablePage: View {
 
 // MARK: - 主题 / 应用启动台
 
-/// 主题页：岛体的主题（四季 / 节日 / 随时令）还在制作中，先把「外形与尺寸」（上游外观页一行行搬来的）放在这里；
-/// 页头一段说明讲清楚哪些有了、哪些没有
+/// 主题页：岛体主题（展开态背景，对标 NookX 的主题页）+「外形与尺寸」（上游外观页一行行搬来的）
 struct IslandThemePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            IslandCard {
-                IslandIconRow(
-                    tile: IslandTile("paintpalette.fill", tint: .purple, size: 26, radius: 7),
-                    title: "岛体主题还在制作中",
-                    subtitle: "计划做四季、节日、随时令和跟随时间变化的岛体主题。下面是现在已经有的：形状、圆角、阴影、大小、页签栏、玻璃材质、媒体配色、空闲动画"
-                ) {
-                    EmptyView()
-                }
-            }
-            .padding(.horizontal, -IslandTheme.Metric.cardBleed)
+            IslandThemeSections()
             IslandAppearanceSections()
         }
     }
@@ -864,6 +853,10 @@ struct IslandGeneralPage: View {
 
 struct IslandHelpPage: View {
     @ObservedObject private var router = IslandSettingsRouter.shared
+    @ObservedObject private var calendarManager = CalendarManager.shared
+    @State private var locationAuthorized = IslandHelpPage.currentLocationAuthorized()
+    @State private var copiedFeedback = false
+    @State private var showsPrivacySheet = false
 
     private static let versionText: String = {
         let info = Bundle.main.infoDictionary
@@ -876,10 +869,12 @@ struct IslandHelpPage: View {
                 IslandCard {
                     statusRow("辅助功能", subtitle: "量菜单栏给翅膀让位、手势要它", granted: AXIsProcessTrusted())
                     statusRow("屏幕录制", subtitle: "截图录屏时隐藏灵动岛要它", granted: CGPreflightScreenCaptureAccess())
-                    IslandNavRow(tile: IslandTile("lock.shield.fill", tint: .green, size: 26, radius: 7), title: "权限管理", subtitle: "辅助功能、屏幕录制、通知、日历与提醒事项") {
+                    statusRow("日历", subtitle: "日程倒计时、日程卡片要它", granted: calendarManager.hasCalendarAccess)
+                    statusRow("提醒事项", subtitle: "提醒事项到期卡片要它", granted: calendarManager.hasReminderAccess)
+                    statusRow("定位", subtitle: "天气与天气提醒要它", granted: locationAuthorized)
+                    IslandNavRow(tile: IslandTile("lock.shield.fill", tint: .green, size: 26, radius: 7), title: "权限管理", subtitle: "辅助功能、屏幕录制、日历、提醒事项、定位等") {
                         ModuleSettingsShortcut.open(moduleID: "imac.permissions")
                     }
-
                 }
             }
             IslandLabeledSection("bubble.left.and.bubble.right", "反馈与支持") {
@@ -887,11 +882,24 @@ struct IslandHelpPage: View {
                     IslandNavRow(tile: IslandTile("questionmark.bubble.fill", tint: .sky, size: 26, radius: 7), title: "问题反馈", subtitle: "告诉我们问题或建议") {
                         IslandLinks.open(IslandLinks.issues)
                     }
-
+                    IslandInlineRow(
+                        title: "复制反馈信息",
+                        info: "把版本号、系统版本和灵动岛模块状态复制到剪贴板，方便贴到反馈里"
+                    ) {
+                        IslandPillButton(title: copiedFeedback ? "已复制" : "复制", style: .gray) {
+                            copyFeedbackInfo()
+                        }
+                    }
                     IslandNavRow(tile: IslandTile("book.fill", tint: .mint, size: 26, radius: 7), title: "重新查看引导", subtitle: "灵动岛能做什么，一步一步看") {
                         router.go(to: .page(.guide))
                     }
-
+                }
+            }
+            IslandLabeledSection("hand.raised.fill", "隐私与数据") {
+                IslandCard {
+                    IslandNavRow(tile: IslandTile("lock.doc.fill", tint: .teal, size: 26, radius: 7), title: "隐私与数据来源", subtitle: "本机数据、天气数据来源与开源许可") {
+                        showsPrivacySheet = true
+                    }
                 }
             }
             IslandLabeledSection("info.circle", "关于") {
@@ -899,21 +907,35 @@ struct IslandHelpPage: View {
                     IslandIconRow(tile: IslandTile("house.fill", tint: .blue, size: 26, radius: 7), title: "iMac", subtitle: "\(Self.versionText) · 为 Mac 刘海打造的灵动岛") {
                         EmptyView()
                     }
-
+                    IslandNavRow(tile: IslandTile("arrow.triangle.2.circlepath", tint: .green, size: 26, radius: 7), title: "检查更新", subtitle: "通过 Sparkle 检查新版本") {
+                        UpdateCoordinator.shared.checkOrShow()
+                    }
                     IslandNavRow(tile: IslandTile("curlybraces.square.fill", tint: .purple, size: 26, radius: 7), title: "开源许可", subtitle: "灵动岛的内核来自开源的 Atoll（GPL-3.0）") {
                         IslandLinks.open(IslandLinks.atoll)
                     }
-
                     IslandNavRow(tile: IslandTile("chevron.left.forwardslash.chevron.right", tint: .gray, size: 26, radius: 7), title: "iMac 的源码", subtitle: "github.com/iTophua/i-mac") {
                         IslandLinks.open(IslandLinks.repository)
                     }
-
+                    IslandNavRow(tile: IslandTile("star.fill", tint: .amber, size: 26, radius: 7), title: "在 GitHub 上 Star", subtitle: "喜欢的话给个 Star") {
+                        IslandLinks.open(IslandLinks.repository)
+                    }
                 }
             }
             Text("灵动岛内核 © Atoll Contributors，按 GPL-3.0 使用。")
                 .font(IslandTheme.Typography.subtitle)
                 .foregroundStyle(IslandTheme.Palette.secondaryText)
                 .padding(.leading, 6)
+        }
+        .onAppear {
+            Task { await calendarManager.refreshAuthorizationIfChanged() }
+            refreshStatuses()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await calendarManager.refreshAuthorizationIfChanged() }
+            refreshStatuses()
+        }
+        .sheet(isPresented: $showsPrivacySheet) {
+            IslandPrivacySheet()
         }
     }
 
@@ -934,7 +956,79 @@ struct IslandHelpPage: View {
         .padding(.leading, 1)
         .frame(minHeight: IslandTheme.Metric.iconRowHeight)
         .islandRowAnchor(alwaysSeparatedBelow: true)
+        .islandSearchable(title)
         .help(subtitle)
+    }
+
+    private static func currentLocationAuthorized() -> Bool {
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: return true
+        default: return false
+        }
+    }
+
+    private func refreshStatuses() {
+        locationAuthorized = Self.currentLocationAuthorized()
+    }
+
+    private func copyFeedbackInfo() {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        let module = ModuleRegistry.shared.isEnabled(NotchModule.shared.id) ? "开" : "关"
+        let text = """
+        iMac v\(version) (\(build))
+        macOS \(os)
+        灵动岛模块：\(module)
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedFeedback = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            copiedFeedback = false
+        }
+    }
+}
+
+/// 帮助 › 隐私与数据来源：一页说明本机数据、天气来源、更新与开源许可
+private struct IslandPrivacySheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("隐私与数据来源")
+                    .font(IslandTheme.Typography.pageTitle)
+                    .foregroundStyle(IslandTheme.Palette.text)
+                Spacer()
+                IslandPillButton(title: "完成", style: .gray) { dismiss() }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    section("本机数据", "iMac 不收集、不上传你的数据。灵动岛的设置、待办、番茄钟记录、喝水记录、天气提醒记录都只保存在这台 Mac 上。")
+                    section("天气数据", "天气与天气提醒使用 Open-Meteo（open-meteo.com）的预报数据；取不到时回落到 wttr.in。定位只用于取当地天气，不会上传到 iMac 自己的服务器（iMac 没有服务器）。")
+                    section("在线更新", "正式版通过 GitHub Releases 的 Sparkle 更新源检查新版本；开发构建不参与在线更新。")
+                    section("开源许可", "灵动岛内核来自 Atoll（GPL-3.0）；iMac 以 GPL-3.0 开源，源码在 github.com/iTophua/i-mac。")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(22)
+        .frame(width: 520, height: 420)
+        .background(IslandTheme.Palette.panel)
+    }
+
+    private func section(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(IslandTheme.Typography.rowStrong)
+                .foregroundStyle(IslandTheme.Palette.text)
+            Text(text)
+                .font(IslandTheme.Typography.row)
+                .foregroundStyle(IslandTheme.Palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -1180,7 +1274,56 @@ enum IslandPageSearchEntries {
         .init(owner: .general, title: "截图与录屏时隐藏", keywords: ["截图", "录屏", "隐藏", "隐私"]),
         .init(owner: .general, title: "岛跟着主屏走", keywords: ["多屏", "主屏", "换屏", "鼠标"]),
         .init(owner: .general, title: "极简界面", keywords: ["极简", "界面", "minimalistic"]),
+        // 智能协作
+        .init(owner: .smartAI, title: "API 地址", keywords: ["AI", "模型", "接口", "地址", "OpenAI", "baseURL"]),
+        .init(owner: .smartAI, title: "API 密钥", keywords: ["AI", "模型", "密钥", "Key", "API"]),
+        .init(owner: .smartAI, title: "模型", keywords: ["AI", "模型", "model", "glm", "对话"]),
+        .init(owner: .smartAI, title: "联网搜索", keywords: ["AI", "联网", "搜索", "DuckDuckGo", "web"]),
+        .init(owner: .smartAI, title: "连接状态", keywords: ["AI", "连接", "测试", "状态", "模型"]),
+        // AI Agent
+        .init(owner: .agents, title: "启用 AI Agent", keywords: ["Agent", "AI", "启用", "桥接", "cpu"]),
+        .init(owner: .agents, title: "在灵动岛上显示 Agent 状态", keywords: ["Agent", "灵动岛", "翅膀", "状态"]),
+        .init(owner: .agents, title: "需要审批时自动展开灵动岛", keywords: ["Agent", "审批", "展开", "允许", "拒绝"]),
+        .init(owner: .agents, title: "Agent 提示音", keywords: ["Agent", "提示音", "声音"]),
+        .init(owner: .agents, title: "桥接服务", keywords: ["Agent", "桥接", "端口", "127.0.0.1", "HTTP"]),
+        .init(owner: .agents, title: "复制 Hook 命令", keywords: ["Agent", "Hook", "命令", "复制"]),
+        .init(owner: .agents, title: "Claude Code", keywords: ["Agent", "Claude", "Hook", "安装"]),
+        .init(owner: .agents, title: "Codex", keywords: ["Agent", "Codex", "Hook"]),
+        .init(owner: .agents, title: "ZCode", keywords: ["Agent", "ZCode", "Hook"]),
+        .init(owner: .agents, title: "当前会话", keywords: ["Agent", "会话", "状态", "用量"]),
+        .init(owner: .agents, title: "清空会话", keywords: ["Agent", "会话", "清空"]),
+        // 帮助与排查
+        .init(owner: .help, title: "辅助功能", keywords: ["权限", "辅助功能", "accessibility"]),
+        .init(owner: .help, title: "屏幕录制", keywords: ["权限", "屏幕录制", "录屏"]),
+        .init(owner: .help, title: "日历", keywords: ["权限", "日历", "日程"]),
+        .init(owner: .help, title: "提醒事项", keywords: ["权限", "提醒事项"]),
+        .init(owner: .help, title: "定位", keywords: ["权限", "定位", "天气"]),
+        .init(owner: .help, title: "权限管理", keywords: ["权限", "授权", "辅助功能", "屏幕录制"]),
+        .init(owner: .help, title: "问题反馈", keywords: ["反馈", "问题", "issue", "github"]),
+        .init(owner: .help, title: "复制反馈信息", keywords: ["反馈", "复制", "版本", "系统"]),
+        .init(owner: .help, title: "重新查看引导", keywords: ["引导", "新手", "教程"]),
+        .init(owner: .help, title: "隐私与数据来源", keywords: ["隐私", "数据", "天气", "来源", "许可"]),
+        .init(owner: .help, title: "iMac", keywords: ["关于", "版本", "iMac"]),
+        .init(owner: .help, title: "检查更新", keywords: ["更新", "版本", "sparkle"]),
+        .init(owner: .help, title: "开源许可", keywords: ["开源", "许可", "GPL", "Atoll"]),
+        .init(owner: .help, title: "iMac 的源码", keywords: ["源码", "github", "仓库"]),
+        .init(owner: .help, title: "在 GitHub 上 Star", keywords: ["star", "github", "好评"]),
+        // 主题
+        .init(owner: .theme, title: "灵动岛主题", keywords: ["主题", "背景", "展开", "theme"]),
+        .init(owner: .theme, title: "随时令", keywords: ["主题", "随时令", "季节", "节日", "节气", "自动"]),
+        .init(owner: .theme, title: "当前主题", keywords: ["主题", "当前", "当令"]),
+        .init(owner: .theme, title: "跟随时间", keywords: ["主题", "时间", "晨", "昼", "暮", "夜", "调光"]),
+        .init(owner: .theme, title: "浓度", keywords: ["主题", "浓度", "浓淡", "粒子"]),
+        .init(owner: .theme, title: "指针互动", keywords: ["主题", "指针", "互动", "光晕"]),
+        .init(owner: .theme, title: "边缘装饰", keywords: ["主题", "边缘", "装饰", "雪花", "花瓣"]),
     ] + IslandWidgetEntry.searchEntries
+    + IslandThemeCatalog.themes.map { theme in
+        IslandSearchEntry(
+            owner: .theme,
+            title: theme.name,
+            keywords: ["主题", "主题库", theme.category.title, theme.subtitle]
+        )
+    }
     // 上面拼上去的几条是主页「展开态组件」的：先是这一段自己的条目（落在左卡的标题行「岛内」上，
     // 搜「小组件」「组件」靠它），再是各个组件的行（流光声域 / 日历天气 / …）。
     // 名字和行上的字都出自 IslandWidgetEntry，那边改了这边跟着改

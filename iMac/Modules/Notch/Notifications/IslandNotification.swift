@@ -23,6 +23,7 @@ struct IslandNotification: Identifiable {
         case download
         case system
         case timer
+        case agent
 
         var id: String { rawValue }
 
@@ -36,6 +37,7 @@ struct IslandNotification: Identifiable {
             case .download: return "下载"
             case .system: return "系统"
             case .timer: return "计时"
+            case .agent: return "Agent"
             }
         }
 
@@ -50,6 +52,7 @@ struct IslandNotification: Identifiable {
             case .download: return Color(red: 0.40, green: 0.82, blue: 0.92)
             case .system: return Color(white: 0.75)
             case .timer: return Color(red: 1.0, green: 0.56, blue: 0.46)
+            case .agent: return Color(red: 0.72, green: 0.62, blue: 1.0)
             }
         }
 
@@ -63,6 +66,7 @@ struct IslandNotification: Identifiable {
             case .download: return "arrow.down.circle"
             case .system: return "bell"
             case .timer: return "timer"
+            case .agent: return "cpu"
             }
         }
     }
