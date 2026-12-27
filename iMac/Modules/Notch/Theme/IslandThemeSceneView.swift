@@ -1663,29 +1663,49 @@ enum IslandThemeRenderer {
                 )
             )
         }
-        // 一点朱红：右上角小印
-        let seal = CGRect(x: w - 26, y: 14, width: 11, height: 11)
+        // 一点朱红：右上角小印（离右边 23pt 起，给设置页预览卡的选中勾留位置）
+        let seal = CGRect(x: w - 34, y: 14, width: 11, height: 11)
         context.fill(Path(roundedRect: seal, cornerRadius: 2),
                      with: .color(Color(red: 0.78, green: 0.22, blue: 0.18, opacity: 0.9)))
         context.stroke(Path(roundedRect: seal.insetBy(dx: 2, dy: 2), cornerRadius: 1),
                        with: .color(Color(red: 0.97, green: 0.91, blue: 0.84, opacity: 0.7)), lineWidth: 0.8)
     }
 
+    /// 点阵蒙版按画布尺寸缓存：画面每帧重绘时不用把上千个椭圆 Path 重新拼一遍
+    private final class DotMaskBox {
+        let path: Path
+        init(_ path: Path) { self.path = path }
+    }
+    private static let dotMaskCache: NSCache<NSString, DotMaskBox> = {
+        let cache = NSCache<NSString, DotMaskBox>()
+        cache.countLimit = 12
+        return cache
+    }()
+
     /// 点阵画风：把画面按对齐的网格裁成一粒粒圆点（网格外纯黑，像点阵屏）
     private static func applyDotMatrix(_ context: inout GraphicsContext, w: CGFloat, h: CGFloat) {
-        let columns: CGFloat = 68
-        let spacing = max(w / columns, 5.5)
-        let radius = spacing * 0.34
-        var mask = Path()
-        mask.addRect(CGRect(x: 0, y: 0, width: w, height: h))
-        var y = spacing * 0.5
-        while y < h {
-            var x = spacing * 0.5
-            while x < w {
-                mask.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-                x += spacing
+        // 半像素一档做键：画布尺寸稳定时一直命中同一份蒙版
+        let key = "\(Int((w * 2).rounded()))x\(Int((h * 2).rounded()))" as NSString
+        let mask: Path
+        if let cached = dotMaskCache.object(forKey: key) {
+            mask = cached.path
+        } else {
+            // 网格密度跟画布宽成比例（岛展开 68 列）；小预览卡设 3pt 下限，点才看得清
+            let spacing = max(w / 68, 3.0)
+            let radius = spacing * 0.34
+            var path = Path()
+            path.addRect(CGRect(x: 0, y: 0, width: w, height: h))
+            var y = spacing * 0.5
+            while y < h {
+                var x = spacing * 0.5
+                while x < w {
+                    path.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+                    x += spacing
+                }
+                y += spacing
             }
-            y += spacing
+            mask = path
+            dotMaskCache.setObject(DotMaskBox(path), forKey: key)
         }
         context.fill(mask, with: .color(.black), style: FillStyle(eoFill: true))
     }

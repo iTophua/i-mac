@@ -1,10 +1,10 @@
 import Defaults
 import SwiftUI
 
-/// 主题页：主题开关 / 随时令 / 跟随时间 / 浓度 / 指针互动 / 边缘装饰 + 分类胶囊 + 两列主题卡。
-/// 对标 NookX 的主题页；场景全部是程序化画的（见 `IslandThemeSceneView`），不抄它的插画
+/// 主题页：主题开关 / 随时令 / 跟随时间 / 浓度 / 指针互动 / 边缘装饰 + 分类胶囊 + 两列主题卡 + 天光 / 画风。
+/// 对标 NookX 的主题页；场景全部是程序化画的（见 `IslandThemeSceneView`），不抄它的插画。
+/// 预览一律读本页的绑定（不读 `IslandThemeManager` 的缓存值），模块关着时排版和选中态也准
 struct IslandThemeSections: View {
-    @ObservedObject private var manager = IslandThemeManager.shared
     @Default(.islandThemeEnabled) private var enabled
     @Default(.islandThemeID) private var manualThemeID
     @Default(.islandThemeFollowSeason) private var followSeason
@@ -236,7 +236,7 @@ struct IslandThemeSections: View {
                     theme: previewTheme,
                     palette: previewTheme.palette,
                     timeOfDay: option.period,
-                    style: manager.artStyle,
+                    style: artStyle,
                     active: active
                 ) {
                     Text(option.title)
@@ -327,7 +327,7 @@ struct IslandThemeSections: View {
                 theme: theme,
                 palette: palette,
                 timeOfDay: timeOfDay,
-                density: manager.density,
+                density: IslandThemeManager.densityValue(density),
                 pointer: nil,
                 edgeDecorations: false,
                 time: Self.previewDate,
@@ -373,13 +373,13 @@ struct IslandThemeSections: View {
                 IslandThemeSceneView(
                     theme: theme,
                     palette: palette,
-                    timeOfDay: manager.timeOfDay,
-                    density: manager.density,
+                    timeOfDay: currentPeriod,
+                    density: IslandThemeManager.densityValue(density),
                     pointer: nil,
                     edgeDecorations: true,
                     time: Self.previewDate,
                     animated: false,
-                    artStyle: manager.artStyle
+                    artStyle: artStyle
                 )
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.72)],

@@ -281,13 +281,17 @@ struct IslandThemePalette: Equatable {
                 glow: IslandThemeRGB(r: 0.96, g: 0.97, b: 1.0)
             )
         case .ink:
+            // 墨纸的底、墨白和纸色保持拓墨的样子，但留一点原配色的色温：
+            // 天光四档（晨 / 昼 / 暮 / 夜）会透出暖 / 亮 / 橙 / 冷，每日一色也会跟着日期换色相
+            let paper = IslandThemeRGB(hex: 0xEDE4D2)
+            let ink = IslandThemeRGB(hex: 0x8C8478)
             return IslandThemePalette(
-                skyTop: IslandThemeRGB(hex: 0x2A2622),
-                skyBottom: IslandThemeRGB(hex: 0x181512),
-                accent: IslandThemeRGB(hex: 0xEDE4D2),
-                accent2: IslandThemeRGB(hex: 0x8C8478),
-                ground: IslandThemeRGB(hex: 0x100E0B),
-                glow: IslandThemeRGB(hex: 0xD9CFBC)
+                skyTop: IslandThemeRGB(hex: 0x2A2622).mixed(with: skyTop, amount: 0.5),
+                skyBottom: IslandThemeRGB(hex: 0x181512).mixed(with: skyBottom, amount: 0.45),
+                accent: paper.mixed(with: accent, amount: 0.15),
+                accent2: ink.mixed(with: accent2, amount: 0.22),
+                ground: IslandThemeRGB(hex: 0x100E0B).mixed(with: ground, amount: 0.3),
+                glow: IslandThemeRGB(hex: 0xD9CFBC).mixed(with: glow, amount: 0.12)
             )
         case .dotMatrix:
             func lifted(_ c: IslandThemeRGB) -> IslandThemeRGB {
@@ -1208,6 +1212,11 @@ extension IslandThemeManager {
         check(abs(mono.accent.r - mono.accent.g) < 0.12 && abs(mono.accent.g - mono.accent.b) < 0.12,
               "素夜应该转成银白单色")
         check(basePalette.styled(.ink).accent != basePalette.accent, "拓墨应该换成墨色纸白")
+        check(basePalette.adjusted(for: .dawn).styled(.ink) != basePalette.adjusted(for: .night).styled(.ink),
+              "拓墨也要跟着天光变")
+        let dailyInk1 = IslandThemeCatalog.palette(for: daily, date: date(2027, 1, 1), calendar: calendar).styled(.ink)
+        let dailyInk2 = IslandThemeCatalog.palette(for: daily, date: date(2027, 7, 1), calendar: calendar).styled(.ink)
+        check(dailyInk1 != dailyInk2, "拓墨也要跟着每日一色变")
         check(basePalette.styled(.cinematic) == basePalette, "电影不应该改配色")
         check(IslandThemeManager.densityValue(0) < IslandThemeManager.densityValue(2), "浓度档位递增")
         return failures
