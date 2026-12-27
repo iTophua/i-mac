@@ -315,18 +315,20 @@ final class DebugCommandBridge {
             .islandWingLyrics, .islandResidentIconsEnabled, .islandClickToExpand, .islandFrontAppLink,
             .islandPomodoroAutoStartNext, .islandPomodoroSoundEnabled, .islandPomodoroWingEnabled,
             .islandExpandWidthFollowsContent,
+            .islandThemeEnabled, .islandThemeFollowSeason, .islandThemePointerInteraction,
+            .islandThemeEdgeDecorations,
         ]
         let int: [Defaults.Keys.Key<Int>] = [
             .careWaterInterval, .careWaterStart, .careWaterEnd, .careSedentaryMinutes, .careSleepTime,
             .careOffWorkTime, .islandDoNotDisturbStart, .islandDoNotDisturbEnd,
             .islandPomodoroFocusMinutes, .islandPomodoroShortBreakMinutes, .islandPomodoroLongBreakMinutes,
-            .islandPomodoroLongBreakInterval,
+            .islandPomodoroLongBreakInterval, .islandThemeDensity,
         ]
         let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed]
         let cgFloat: [Defaults.Keys.Key<CGFloat>] = [.openNotchWidth, .closedNotchWidth]
         let string: [Defaults.Keys.Key<String>] = [
             .islandNotificationSound, .islandSettingsRoute, .islandResidentIconLeading,
-            .islandResidentIconTrailing, .islandWingLyricSide,
+            .islandResidentIconTrailing, .islandWingLyricSide, .islandThemeID,
         ]
         if let value = decoded(Bool.self), bool.contains(where: { set($0, value) }) { return }
         if let value = decoded(Int.self), int.contains(where: { set($0, value) }) { return }
@@ -336,6 +338,16 @@ final class DebugCommandBridge {
         if let value = decoded(String.self), Defaults.Keys.islandNotchBounce.name == key,
            let bounce = IslandNotchBounce(rawValue: value) {
             Defaults[.islandNotchBounce] = bounce
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandThemeArtStyle.name == key,
+           let style = IslandThemeArtStyle(rawValue: value) {
+            Defaults[.islandThemeArtStyle] = style
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandThemeDaylight.name == key,
+           let daylight = IslandThemeDaylight(rawValue: value) {
+            Defaults[.islandThemeDaylight] = daylight
             return
         }
         NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)

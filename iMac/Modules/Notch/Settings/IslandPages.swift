@@ -1328,6 +1328,8 @@ enum IslandPageSearchEntries {
         .init(owner: .theme, title: "浓度", keywords: ["主题", "浓度", "浓淡", "粒子"]),
         .init(owner: .theme, title: "指针互动", keywords: ["主题", "指针", "互动", "光晕"]),
         .init(owner: .theme, title: "边缘装饰", keywords: ["主题", "边缘", "装饰", "雪花", "花瓣"]),
+        .init(owner: .theme, title: "天光", keywords: ["主题", "天光", "跟随时间", "晨", "昼", "暮", "夜", "调光"]),
+        .init(owner: .theme, title: "画风", keywords: ["主题", "画风", "电影", "素夜", "拓墨", "点阵", "风格"]),
     ] + IslandWidgetEntry.searchEntries
     + IslandThemeCatalog.themes.map { theme in
         IslandSearchEntry(
