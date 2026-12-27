@@ -14,6 +14,7 @@ struct IslandQuickMenu: View {
     /// 菜单内容不跟着岛的状态刷新：子菜单是岛第一次搭出来时算好的，之后谁变了它都不重算。
     /// 计时器得自己盯着——不然计时正走着时再右键，「新建计时」里还是那一列时长（点了会把原计时顶掉）
     @StateObject private var timerState = TimerMenuStateModel()
+    @Default(.islandBackgroundStyle) private var backgroundStyle
 
     var body: some View {
         Button("灵动岛设置…") {
@@ -46,6 +47,20 @@ struct IslandQuickMenu: View {
             ))
         }
         Toggle("全屏 app 下隐藏", isOn: IslandSettingBindings.hidesInFullscreen)
+        // 对标 NookX 右键的「灵动岛外观 ▸」：纯黑色 / 毛玻璃 / 液态玻璃 / 仿液态
+        Menu("灵动岛外观") {
+            ForEach(IslandBackgroundStyle.allCases) { style in
+                Button {
+                    backgroundStyle = style
+                } label: {
+                    if backgroundStyle == style {
+                        Label(style.title, systemImage: "checkmark")
+                    } else {
+                        Text(style.title)
+                    }
+                }
+            }
+        }
         Toggle("勿扰（通知不弹出）", isOn: doNotDisturb)
         Menu("关怀提醒") {
             Toggle("喝水提醒", isOn: careSetting(.careWaterEnabled))

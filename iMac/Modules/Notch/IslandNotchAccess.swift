@@ -1,4 +1,27 @@
 import AppKit
+import Defaults
+
+// MARK: - 灵动岛尺寸编辑器的偏好键
+
+extension Defaults.Keys {
+    /// 尺寸编辑器：展开宽度 / 高度的增量（0 = 默认；宽度负数会缩到内容所需最小宽为止；高度只加不减）
+    static let islandSizeWidthOffset = Key<Int>("islandSizeWidthOffset", default: 0)
+    static let islandSizeHeightOffset = Key<Int>("islandSizeHeightOffset", default: 0)
+}
+
+/// 尺寸编辑器的取值范围与钳位
+enum IslandSizeLimits {
+    static let widthOffset = -180...240
+    static let heightOffset = 0...160
+
+    static func clampWidth(_ value: Int) -> Int {
+        min(max(value, widthOffset.lowerBound), widthOffset.upperBound)
+    }
+
+    static func clampHeight(_ value: Int) -> Int {
+        min(max(value, heightOffset.lowerBound), heightOffset.upperBound)
+    }
+}
 
 /// 灵动岛「该操作哪块屏的视图模型」的统一入口。
 ///

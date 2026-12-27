@@ -39,6 +39,11 @@ struct ContentView: View {
     @Default(.pinnedLyricContext) private var pinnedLyricContext
     @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
     @Default(.enableLyrics) private var enableLyrics
+    @Default(.islandBackgroundStyle) private var islandBackgroundStyle
+    // 尺寸编辑器的增量：这里只用来让 body 随拖宽 / 拖高重算 `dynamicNotchSize`
+    // （它读 `notchTabContentSize`，那处才是真正加偏移的地方）
+    @Default(.islandSizeWidthOffset) private var islandSizeWidthOffset
+    @Default(.islandSizeHeightOffset) private var islandSizeHeightOffset
     @EnvironmentObject var vm: DynamicIslandViewModel
     @EnvironmentObject var webcamManager: WebcamManager
 
@@ -667,9 +672,9 @@ struct ContentView: View {
 
     /// The notch's opaque black surface (plus the anti-gap fill above it) with
     /// the notch shadow. Laid out in the same frame as the clipped content.
+    /// iMac：底色跟 `islandBackgroundStyle` 走（纯黑 / 毛玻璃 / 液态玻璃 / 仿液态）
     private var notchSilhouette: some View {
-        resolvedClipShape
-            .fill(.black)
+        IslandBackgroundSurface(shape: resolvedClipShape, style: islandBackgroundStyle)
             .padding(.top, isIslandMode ? 0 : notchTopScreenBleedAmount)
             .overlay(alignment: .top) {
                 if !isIslandMode {

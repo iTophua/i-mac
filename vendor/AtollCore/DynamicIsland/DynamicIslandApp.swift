@@ -1001,6 +1001,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
 
+        // iMac：尺寸编辑器拖宽 / 拖高，窗口跟着重算
+        Defaults.publisher(.islandSizeWidthOffset, options: []).sink { [weak self] _ in
+            self?.debouncedUpdateWindowSize()
+        }.store(in: &cancellables)
+        Defaults.publisher(.islandSizeHeightOffset, options: []).sink { [weak self] _ in
+            self?.debouncedUpdateWindowSize()
+        }.store(in: &cancellables)
+
         // The island's top margin is part of the window height on non-notch displays.
         Defaults.publisher(.dynamicIslandTopMargin, options: []).sink { [weak self] _ in
             // iMac：顶边距是布局直接跳的（SwiftUI 侧没有过渡），窗口也立刻到位

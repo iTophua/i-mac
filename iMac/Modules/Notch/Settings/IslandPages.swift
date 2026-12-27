@@ -1206,6 +1206,8 @@ enum IslandPageSearchEntries {
     static let entries: [IslandSearchEntry] = [
         // 主页
         .init(owner: .dashboard, title: "灵动岛形态", keywords: ["形态", "刘海", "胶囊", "悬浮", "外接屏", "shape"]),
+        .init(owner: .dashboard, title: "背景样式", keywords: ["背景", "外观", "纯黑", "毛玻璃", "液态玻璃", "仿液态", "玻璃", "材质", "glass", "background"]),
+        .init(owner: .dashboard, title: "灵动岛尺寸", keywords: ["尺寸", "大小", "宽度", "高度", "拖拽", "方向键", "size"]),
         .init(owner: .dashboard, title: "更多外形设置", keywords: ["外形", "圆角", "阴影", "尺寸", "外观"]),
         .init(owner: .dashboard, title: "灵动岛显示策略", keywords: ["多屏", "所有屏幕", "显示器", "外接屏", "display"]),
         .init(owner: .dashboard, title: "全屏时隐藏", keywords: ["全屏", "隐藏", "fullscreen", "视频"]),

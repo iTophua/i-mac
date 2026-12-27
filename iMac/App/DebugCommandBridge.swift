@@ -323,6 +323,7 @@ final class DebugCommandBridge {
             .careOffWorkTime, .islandDoNotDisturbStart, .islandDoNotDisturbEnd,
             .islandPomodoroFocusMinutes, .islandPomodoroShortBreakMinutes, .islandPomodoroLongBreakMinutes,
             .islandPomodoroLongBreakInterval, .islandThemeDensity,
+            .islandSizeWidthOffset, .islandSizeHeightOffset,
         ]
         let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed]
         let cgFloat: [Defaults.Keys.Key<CGFloat>] = [.openNotchWidth, .closedNotchWidth]
@@ -348,6 +349,11 @@ final class DebugCommandBridge {
         if let value = decoded(String.self), Defaults.Keys.islandThemeDaylight.name == key,
            let daylight = IslandThemeDaylight(rawValue: value) {
             Defaults[.islandThemeDaylight] = daylight
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandBackgroundStyle.name == key,
+           let style = IslandBackgroundStyle(rawValue: value) {
+            Defaults[.islandBackgroundStyle] = style
             return
         }
         NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)

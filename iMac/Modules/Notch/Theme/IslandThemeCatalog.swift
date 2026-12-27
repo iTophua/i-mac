@@ -22,6 +22,85 @@ extension Defaults.Keys {
     static let islandThemeEdgeDecorations = Key<Bool>("islandThemeEdgeDecorations", default: true)
     /// 画风：所有主题共用（电影 / 素夜 / 拓墨 / 点阵）
     static let islandThemeArtStyle = Key<IslandThemeArtStyle>("islandThemeArtStyle", default: .cinematic)
+    /// 岛体背景样式：纯黑 / 毛玻璃 / 液态玻璃 / 仿液态（对标 NookX 主页「外形 › 背景样式」与右键「灵动岛外观」）
+    static let islandBackgroundStyle = Key<IslandBackgroundStyle>("islandBackgroundStyle", default: .solidBlack)
+}
+
+// MARK: - 岛体背景样式
+
+/// 岛体的底色材质（对标 NookX 的四种背景样式）。键名不带点（`islandBackgroundStyle`）
+enum IslandBackgroundStyle: String, CaseIterable, Identifiable, Defaults.Serializable {
+    case solidBlack
+    case frostedGlass
+    case liquidGlass
+    case fauxLiquid
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .solidBlack: return "纯黑色"
+        case .frostedGlass: return "毛玻璃"
+        case .liquidGlass: return "液态玻璃"
+        case .fauxLiquid: return "仿液态"
+        }
+    }
+}
+
+/// 岛体底色层：画在岛形（`resolvedClipShape`）之后、内容之下。
+/// 纯黑就是原来那层黑；毛玻璃走超薄材质再压一层暗色保白字可读；液态玻璃走 macOS 26 的
+/// `glassEffect`（带黑色染色）；仿液态用材质 + 高光 / 渐变近似液态玻璃的光泽。
+/// 设置页「背景样式」卡也用它，选什么看到什么
+struct IslandBackgroundSurface: View {
+    let shape: AnyShape
+    let style: IslandBackgroundStyle
+
+    var body: some View {
+        switch style {
+        case .solidBlack:
+            shape.fill(Color.black)
+        case .frostedGlass:
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(Color.black.opacity(0.72))
+            }
+        case .liquidGlass:
+            ZStack {
+                shape.fill(Color.white.opacity(0.001))
+                    .glassEffect(.regular.tint(Color.black.opacity(0.75)), in: shape)
+                shape.fill(Color.black.opacity(0.42))
+                shape.fill(LinearGradient(
+                    colors: [Color.white.opacity(0.14), .clear, Color.black.opacity(0.15)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+                shape.stroke(LinearGradient(
+                    colors: [Color.white.opacity(0.55), Color.white.opacity(0.10), Color.white.opacity(0.22)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ), lineWidth: 1.2)
+            }
+        case .fauxLiquid:
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(Color.black.opacity(0.70))
+                shape.fill(LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.18),
+                        Color.white.opacity(0.04),
+                        Color.black.opacity(0.22),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+                shape.stroke(LinearGradient(
+                    colors: [Color.white.opacity(0.48), Color.white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ), lineWidth: 1)
+            }
+        }
+    }
 }
 
 /// 「跟随时间」的选项：自动按钟点，或固定晨 / 昼 / 暮 / 夜

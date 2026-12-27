@@ -362,6 +362,32 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             }
             .store(in: &cancellables)
 
+        // iMac：尺寸编辑器拖宽 / 拖高（`islandSizeWidthOffset` / `islandSizeHeightOffset`）：
+        // 展开着就立刻按新尺寸重排面板和窗口，不等下次开关
+        Publishers.Merge(
+            Defaults.publisher(.islandSizeWidthOffset, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandSizeHeightOffset, options: []).map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
+            guard let self else { return }
+            guard self.notchState == .open else { return }
+            guard !Defaults[.enableMinimalisticUI] else { return }
+            let updatedTarget = self.calculateDynamicNotchSize()
+            guard self.notchSize != updatedTarget else { return }
+            withAnimation(IslandPanelMotion.resizeAnimation) {
+                self.notchSize = updatedTarget
+            }
+            if let delegate = AppDelegate.shared {
+                delegate.ensureWindowSize(
+                    addShadowPadding(to: updatedTarget, isMinimalistic: false),
+                    animated: true,
+                    force: false
+                )
+            }
+        }
+        .store(in: &cancellables)
+
         Publishers.MergeMany(
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.showCalendar, options: []).map { _ in () }.eraseToAnyPublisher(),

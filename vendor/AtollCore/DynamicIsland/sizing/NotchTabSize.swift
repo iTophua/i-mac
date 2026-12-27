@@ -129,6 +129,30 @@ func notchTabContentSize(
         isMinimalistic: Defaults[.enableMinimalisticUI]
     )
 
+    // iMac：尺寸编辑器的偏移只对非极简界面生效（极简用固定尺寸）；上下限和编辑器共用
+    // `IslandSizeLimits`，调试通道或旧值写进来越界也按同一套钳回来。
+    // 宽度收缩不低于页签推荐宽与主页内容 / 暂存大厅所需宽；高度只加不减，缩下去会裁掉已经排好的内容
+    if !Defaults[.enableMinimalisticUI] {
+        let widthOffset = CGFloat(IslandSizeLimits.clampWidth(Defaults[.islandSizeWidthOffset]))
+        if widthOffset != 0 {
+            var floor = currentRecommendedMinimumNotchWidth()
+            if view == .home {
+                let homeRequired = homeContentRequiredNotchWidth()
+                if homeRequired > 0 {
+                    floor = max(floor, homeRequired + (isNotchOpen && isLeadingTabRailActive() ? tabRailWidth : 0))
+                }
+            } else if view == .shelf, IslandDropLobby.shared.isActive {
+                let lobbyRequired = IslandLobbyStyle.requiredNotchWidth(showsQuickActions: IslandDropLobby.shared.showsQuickActions)
+                floor = max(floor, min(lobbyRequired, maxAllowedNotchWidth()))
+            }
+            size.width = min(max(size.width + widthOffset, floor), maxAllowedNotchWidth())
+        }
+        let heightOffset = CGFloat(IslandSizeLimits.clampHeight(Defaults[.islandSizeHeightOffset]))
+        if heightOffset > 0 {
+            size.height += heightOffset
+        }
+    }
+
     return size
 }
 

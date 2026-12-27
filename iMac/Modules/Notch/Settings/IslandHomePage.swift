@@ -1,3 +1,4 @@
+import AppKit
 import Defaults
 import KeyboardShortcuts
 import SwiftUI
@@ -15,6 +16,7 @@ struct IslandHomePage: View {
     @Default(.islandResidentIconLeading) private var leadingRaw
     @Default(.islandResidentIconTrailing) private var trailingRaw
     @Default(.externalDisplayStyle) private var displayStyle
+    @Default(.islandBackgroundStyle) private var backgroundStyle
     // 这三个键的行绑的是带连带动作的 Binding，视图自己也得观察它们，分段控件才会跟着重绘
     @Default(.showOnAllDisplays) private var showOnAllDisplays
     @Default(.openNotchOnHover) private var openOnHover
@@ -99,6 +101,9 @@ struct IslandHomePage: View {
     private var shapeSection: some View {
         IslandSection("外形", icon: "rectangle.topthird.inset.filled", reset: IslandReset([
             .init(.externalDisplayStyle, afterReset: Self.notifyWindowsResized),
+            .init(.islandBackgroundStyle),
+            .init(.islandSizeWidthOffset),
+            .init(.islandSizeHeightOffset),
         ])) {
             IslandStackedRow(title: "灵动岛形态", info: "没有刘海的外接屏上，岛是贴着菜单栏顶边还是悬在下面。内建屏有真刘海，始终是贴顶的") {
                 HStack(spacing: 4) {
@@ -106,10 +111,75 @@ struct IslandHomePage: View {
                     shapeCard(.dynamicIsland, "悬浮胶囊")
                 }
             }
+            IslandStackedRow(title: "背景样式", info: "岛体的底色：纯黑最稳；毛玻璃和液态玻璃透出后面的桌面；仿液态用高光与渐变近似液态玻璃的光泽") {
+                HStack(spacing: 6) {
+                    ForEach(IslandBackgroundStyle.allCases) { style in
+                        backgroundStyleCard(style)
+                    }
+                }
+            }
+            IslandSizeEditorRow()
             IslandNavRow(tile: IslandTile("slider.horizontal.3", tint: .purple, size: 26, radius: 7), title: "更多外形设置", subtitle: "圆角、阴影、岛体颜色、尺寸与空闲动画") {
                 router.go(to: .page(.theme))
             }
         }
+    }
+
+    /// 背景样式卡：壁纸底 + 一块按该样式画的迷你岛体 + 名字；选中的描蓝边
+    private func backgroundStyleCard(_ style: IslandBackgroundStyle) -> some View {
+        let selected = backgroundStyle == style
+        return Button {
+            backgroundStyle = style
+        } label: {
+            ZStack(alignment: .bottom) {
+                ZStack {
+                    IslandWallpaper()
+                    IslandBackgroundSurface(
+                        shape: AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous)),
+                        style: style
+                    )
+                    .frame(width: 84, height: 36)
+                    .overlay {
+                        VStack(spacing: 4) {
+                            Capsule().fill(Color.white.opacity(0.72)).frame(width: 34, height: 4)
+                            Capsule().fill(Color.white.opacity(0.32)).frame(width: 52, height: 4)
+                        }
+                    }
+                }
+                LinearGradient(colors: [.clear, .black.opacity(0.58)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 36)
+                Text(style.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.45), radius: 1.5, y: 0.5)
+                    .padding(.bottom, 5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .frame(height: 64)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        selected ? IslandTheme.Palette.accent : Color.white.opacity(0.10),
+                        lineWidth: selected ? 2 : 1
+                    )
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, IslandTheme.Palette.accent)
+                        .padding(4)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(IslandPressStyle())
+        .accessibilityLabel(Text(style.title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// 形态变了窗口的尺寸要跟着变：窗口层只认这个通知
@@ -382,5 +452,212 @@ private struct ShapeThumbnail: View {
                     }
                 }
             }
+    }
+}
+
+// MARK: - 灵动岛尺寸编辑器
+
+/// 对标 NookX 主页「外形 › 灵动岛尺寸」：壁纸上一只小岛，拖左右边改宽度、拖下边改高度，
+/// 双击复位；聚焦后方向键微调（按住 ⇧ 每次 10 点）。读写的是 `islandSizeWidthOffset` /
+/// `islandSizeHeightOffset` 两个增量（0 = 默认），实际尺寸在 `notchTabContentSize` 里统一生效。
+private struct IslandSizeEditorRow: View {
+    @Default(.islandSizeWidthOffset) private var widthOffset
+    @Default(.islandSizeHeightOffset) private var heightOffset
+    @Default(.enableMinimalisticUI) private var minimalisticUI
+    @FocusState private var focused: Bool
+    @State private var widthDragStart: Int?
+    @State private var heightDragStart: Int?
+    /// 拖把手过程中先改这里的临时值，松手才写偏好（避免每个鼠标事件都触发一次窗口过渡）
+    @State private var dragWidth: Int?
+    @State private var dragHeight: Int?
+
+    private static let basePreviewWidth: CGFloat = 280
+    private static let widthScale: CGFloat = 0.5
+    private static let basePreviewHeight: CGFloat = 46
+    private static let heightScale: CGFloat = 0.26
+    private static let editorHeight: CGFloat = 100
+    private static let baseInfo = "拖左右边改宽度，拖下边改高度，双击复位；聚焦后用方向键微调，按住 ⇧ 每次 10 点。宽度会缩到内容所需最小宽为止，高度只加不减"
+
+    private var shownWidth: Int {
+        dragWidth ?? IslandSizeLimits.clampWidth(widthOffset)
+    }
+
+    private var shownHeight: Int {
+        dragHeight ?? IslandSizeLimits.clampHeight(heightOffset)
+    }
+
+    private var sizeInfo: String {
+        minimalisticUI ? Self.baseInfo + "。极简界面下尺寸固定，关掉「极简界面」才能调" : Self.baseInfo
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                IslandRowLabel(title: "灵动岛尺寸", info: sizeInfo)
+                Spacer(minLength: 8)
+                Text("宽 \(shownWidth)　高 \(shownHeight)")
+                    .font(IslandTheme.Typography.subtitle.monospacedDigit())
+                    .foregroundStyle(IslandTheme.Palette.secondaryText)
+                    .lineLimit(1)
+                IslandSmallButton(
+                    title: "恢复默认",
+                    systemImage: nil,
+                    enabled: !minimalisticUI && (shownWidth != 0 || shownHeight != 0)
+                ) {
+                    reset()
+                }
+            }
+            .frame(height: IslandTheme.Metric.labelHeight)
+            editor
+            HStack(spacing: 12) {
+                Text(minimalisticUI ? "极简界面下尺寸固定，关掉「极简界面」才能调" : "拖左右边改宽度，拖下边改高度，双击复位")
+                Spacer(minLength: 8)
+                Text("聚焦后用方向键微调，按住 ⇧ 每次 10 点")
+                    .opacity(minimalisticUI ? 0 : 1)
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(IslandTheme.Palette.secondaryText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .padding(.top, IslandTheme.Metric.rowPadding)
+        .padding(.bottom, IslandTheme.Metric.stackedBottom)
+        .islandRowAnchor()
+        .islandSearchable("灵动岛尺寸")
+    }
+
+    private var editor: some View {
+        GeometryReader { proxy in
+            let gw = proxy.size.width
+            let baseW = min(Self.basePreviewWidth, max(150, gw - 96))
+            let minW = max(130, baseW - 90)
+            let maxW = max(minW, gw - 28)
+            let pillW = min(maxW, max(minW, baseW + CGFloat(shownWidth) * Self.widthScale))
+            let pillH = min(Self.editorHeight - 12, Self.basePreviewHeight + CGFloat(shownHeight) * Self.heightScale)
+            ZStack {
+                IslandWallpaper()
+                pill(width: pillW, height: pillH)
+            }
+            .frame(width: gw, height: Self.editorHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(focused ? IslandTheme.Palette.accent : Color.white.opacity(0.10), lineWidth: focused ? 2 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress { press in handleKey(press) }
+            .onTapGesture(count: 2) { reset() }
+            .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("灵动岛尺寸"))
+            .accessibilityValue(Text("宽 \(shownWidth) 高 \(shownHeight)"))
+        }
+        .frame(height: Self.editorHeight)
+        .opacity(minimalisticUI ? 0.55 : 1)
+        .disabled(minimalisticUI)
+    }
+
+    private func pill(width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 15, style: .continuous)
+            .fill(Color.black.opacity(0.82))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            )
+            .frame(width: width, height: height)
+            .overlay(alignment: .leading) {
+                handle(vertical: true)
+                    .offset(x: -7)
+                    .gesture(widthDrag(edge: -1))
+            }
+            .overlay(alignment: .trailing) {
+                handle(vertical: true)
+                    .offset(x: 7)
+                    .gesture(widthDrag(edge: 1))
+            }
+            .overlay(alignment: .bottom) {
+                handle(vertical: false)
+                    .offset(y: 7)
+                    .gesture(heightDrag)
+            }
+    }
+
+    private func handle(vertical: Bool) -> some View {
+        Capsule()
+            .fill(Color.white.opacity(0.92))
+            .frame(width: vertical ? 4 : 24, height: vertical ? 22 : 4)
+            .shadow(color: .black.opacity(0.4), radius: 1.5, y: 0.5)
+            .padding(6)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    (vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
+    }
+
+    private func widthDrag(edge: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if widthDragStart == nil { widthDragStart = shownWidth }
+                let start = widthDragStart ?? shownWidth
+                let delta = Int((value.translation.width * edge / Self.widthScale).rounded())
+                let next = IslandSizeLimits.clampWidth(start + delta)
+                if dragWidth != next { dragWidth = next }
+            }
+            .onEnded { _ in
+                if let dragWidth { widthOffset = dragWidth }
+                widthDragStart = nil
+                dragWidth = nil
+            }
+    }
+
+    private var heightDrag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if heightDragStart == nil { heightDragStart = shownHeight }
+                let start = heightDragStart ?? shownHeight
+                let delta = Int((value.translation.height / Self.heightScale).rounded())
+                let next = IslandSizeLimits.clampHeight(start + delta)
+                if dragHeight != next { dragHeight = next }
+            }
+            .onEnded { _ in
+                if let dragHeight { heightOffset = dragHeight }
+                heightDragStart = nil
+                dragHeight = nil
+            }
+    }
+
+    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        guard !minimalisticUI else { return .ignored }
+        let step = press.modifiers.contains(.shift) ? 10 : 1
+        switch press.key {
+        case .leftArrow:
+            widthOffset = IslandSizeLimits.clampWidth(widthOffset - step)
+            return .handled
+        case .rightArrow:
+            widthOffset = IslandSizeLimits.clampWidth(widthOffset + step)
+            return .handled
+        case .downArrow:
+            heightOffset = IslandSizeLimits.clampHeight(heightOffset + step)
+            return .handled
+        case .upArrow:
+            heightOffset = IslandSizeLimits.clampHeight(heightOffset - step)
+            return .handled
+        default:
+            return .ignored
+        }
+    }
+
+    private func reset() {
+        widthOffset = 0
+        heightOffset = 0
+        dragWidth = nil
+        dragHeight = nil
     }
 }
