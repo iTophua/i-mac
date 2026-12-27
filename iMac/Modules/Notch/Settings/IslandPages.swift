@@ -759,8 +759,7 @@ struct IslandKeysGesturesPage: View {
                 recorderRow("调高键盘背光", .increaseBacklight)
                 IslandStackedRow(
                     title: "数字键切页签",
-                    info: "展开灵动岛后，指针停在岛上时按「修饰键 + 数字」直达对应页签（主页是 1）；按住修饰键时页签右上角会显示数字。在任何 app 里都能用，前台 app 也会收到这个组合键",
-                    enabled: enableShortcuts
+                    info: "展开灵动岛后，指针停在岛上时按「修饰键 + 数字」直达对应页签（主页是 1）；按住修饰键时页签右上角会显示数字。在任何 app 里都能用，前台 app 也会收到这个组合键；选「关」停用"
                 ) {
                     IslandSegmented(selection: $tabShortcutModifiers, options: IslandTabShortcuts.choices, fillsWidth: false, height: 28) { carbon in
                         Text(IslandTabShortcuts.title(carbon))
@@ -1276,6 +1275,7 @@ enum IslandPageSearchEntries {
         .init(owner: .shortcuts, title: "第一个快捷指令", keywords: ["快捷指令", "shortcut", "运行", "自动化"]),
         .init(owner: .shortcuts, title: "第二个快捷指令", keywords: ["快捷指令", "shortcut", "运行", "自动化"]),
         .init(owner: .shortcuts, title: "快捷指令列表", keywords: ["快捷指令", "shortcut", "刷新", "列表"]),
+        .init(owner: .shortcuts, title: "搜索快捷指令", keywords: ["快捷指令", "搜索", "库", "shortcut"]),
         // 实时活动（整页从旧式页搬来的，搜索条目在 IslandRealtimeSections.searchEntries 里）
         // 快捷键与手势
         .init(owner: .keysGestures, title: "切换刘海展开", keywords: ["快捷键", "展开", "收起", "hotkey", "toggle"]),

@@ -472,9 +472,13 @@ final class IslandAgentBridge: ObservableObject {
     }
 
     private func expandIslandIfClosed() {
-        guard let delegate = NSApp.delegate as? AppDelegate, delegate.vm.notchState == .closed else { return }
+        // 不能拿 delegate.vm：开了「在所有显示器上显示」时窗口挂在 viewModels[screen] 上，
+        // vm 没绑窗口，调它是空操作；审批时岛不会展开（实屏验证抓到）。
+        // 取通知面板挂靠的那块屏（NSScreen.main 那套）真正展开
+        guard let viewModel = IslandNotchAccess.primaryViewModel(),
+              viewModel.notchState == .closed else { return }
         // 注意不是 togglePopover：那个只是 orderOut / orderFront 窗口，收起态窗口本来就可见，会反过来把岛藏掉
-        delegate.vm.open()
+        viewModel.open()
     }
 
     /// 清掉设置页里的会话列表（不影响 Agent 本身）

@@ -153,7 +153,14 @@ final class NotchModule: AppModule {
     }
 
     private func toggleExpansion() {
-        (NSApp.delegate as? AppDelegate)?.togglePopover(nil)
+        // 不能直接 togglePopover：它只是 orderOut / orderFront 窗口，不是开合状态；多屏时
+        // delegate.window 还是 nil。取指针所在那块屏的视图模型真正开 / 合
+        guard let viewModel = IslandNotchAccess.pointerViewModel() else { return }
+        if viewModel.notchState == .open {
+            viewModel.close()
+        } else {
+            viewModel.open()
+        }
     }
 
     @objc private func toggleFromMenu() {
@@ -165,8 +172,7 @@ final class NotchModule: AppModule {
     /// 当前可用的页签来——功能没开的页签切过去是一片空白）。每块屏各有一套视图模型，
     /// 一起切；配合按窗口 ID 截图核对各页渲染。收起用 debugClose()。入口见 DebugCommandBridge
     func debugOpenTab(named raw: String) {
-        guard let destination = NotchOpenDestination(rawValue: raw),
-              let delegate = NSApp.delegate as? AppDelegate else { return }
+        guard let destination = NotchOpenDestination(rawValue: raw) else { return }
         let available = DynamicIslandViewCoordinator.shared.availableStandardTabs
         let tab: NotchViews
         switch destination.resolved(available: available) {
@@ -178,19 +184,16 @@ final class NotchModule: AppModule {
         case .sound: tab = .sound
         case .automatic, .lastUsed, nil: return
         }
-        for viewModel in delegate.viewModels.values {
+        for viewModel in IslandNotchAccess.allViewModels() {
             viewModel.open(target: tab)
         }
-        delegate.vm.open(target: tab)
     }
 
     /// 自测：收起所有屏上的灵动岛
     func debugClose() {
-        guard let delegate = NSApp.delegate as? AppDelegate else { return }
-        for viewModel in delegate.viewModels.values {
+        for viewModel in IslandNotchAccess.allViewModels() {
             viewModel.close()
         }
-        delegate.vm.close()
     }
     #endif
 }

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// 主页「展开态组件」的行和左栏的搜索条目共用这一份，两边的字不会走样。
 /// 只管设置这一处：岛上的组件板和「添加组件」栏还读 `IslandWidgetDescriptor.title`，不去动它
 enum IslandWidgetEntry: CaseIterable, Identifiable {
-    case music, calendar, weather, notes, timer, pomodoro, todo, shortcuts, mirror
+    case music, calendar, weather, notes, timer, pomodoro, todo, shortcuts, systemPanel, photo, flowLyrics, mirror
 
     /// 组件的 id（就是 `IslandWidgetDescriptor.id`）
     var id: String {
@@ -22,6 +22,9 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .pomodoro: "pomodoro"
         case .todo: "todo"
         case .shortcuts: "shortcuts"
+        case .systemPanel: "systemPanel"
+        case .photo: "photo"
+        case .flowLyrics: "flowLyrics"
         case .mirror: "mirror"
         }
     }
@@ -37,6 +40,9 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .pomodoro: "番茄钟"
         case .todo: "待办"
         case .shortcuts: "快捷指令"
+        case .systemPanel: "系统面板"
+        case .photo: "照片"
+        case .flowLyrics: "流光歌词"
         case .mirror: "镜子"
         }
     }
@@ -53,6 +59,9 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .pomodoro: .tomato
         case .todo: .amber
         case .shortcuts: .indigo
+        case .systemPanel: .green
+        case .photo: .pink
+        case .flowLyrics: .lavender
         case .mirror: .teal
         }
     }
@@ -82,6 +91,9 @@ enum IslandWidgetEntry: CaseIterable, Identifiable {
         case .pomodoro: ["专注", "休息", "focus", "循环"]
         case .todo: ["清单", "任务", "todo", "checklist", "今天"]
         case .shortcuts: ["shortcut", "自动化", "运行", "快捷指令"]
+        case .systemPanel: ["CPU", "内存", "磁盘", "存储", "监控", "system", "读数"]
+        case .photo: ["照片", "图片", "相册", "轮播", "photo"]
+        case .flowLyrics: ["歌词", "lyric", "lyrics", "逐句", "滚动"]
         case .mirror: ["摄像头", "镜像"]
         }
     }

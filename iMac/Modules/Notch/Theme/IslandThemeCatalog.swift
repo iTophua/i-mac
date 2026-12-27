@@ -721,10 +721,15 @@ extension IslandThemeManager {
         check(IslandThemeCatalog.autoThemeID(for: date(2028, 5, 28), calendar: calendar) == "dragonBoat",
               "2028-05-28 正五月初五才是端午")
         // 节气跨年浮动：2025 立春 2/3、2028 谷雨 4/19 / 白露 9/7 / 大雪 12/6
-        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 3), calendar: calendar) == "lichun",
-              "2025 立春是 2 月 3 日")
-        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 2), calendar: calendar) == "firstSnow",
-              "2025-02-02 还没到立春")
+        // 2025 春节从 1/29（正月初一）起 7 天，正好盖住 2/2–2/4：春节优先于立春
+        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 2), calendar: calendar) == "newYear",
+              "2025-02-02 还在春节里，春节优先")
+        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 3), calendar: calendar) == "newYear",
+              "2025 立春是 2 月 3 日，但当天还是春节")
+        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 5), calendar: calendar) == "lichun",
+              "2025-02-05 春节过后仍在立春 5 天内")
+        check(IslandThemeCatalog.autoThemeID(for: date(2025, 2, 8), calendar: calendar) == "firstSnow",
+              "2025-02-08 立春 5 天后回冬季")
         check(IslandThemeCatalog.autoThemeID(for: date(2028, 4, 19), calendar: calendar) == "guyu",
               "2028 谷雨是 4 月 19 日")
         check(IslandThemeCatalog.autoThemeID(for: date(2028, 4, 18), calendar: calendar) == "springBreeze",

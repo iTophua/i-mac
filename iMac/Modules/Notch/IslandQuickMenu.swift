@@ -8,6 +8,9 @@ import SwiftUI
 /// 改设置带来的连带动作（重建窗口、重排位置）都写在各自的 Binding 的 set 里——菜单里没有
 /// `onChange` 可用。菜单内容只在搭出来时算一遍，要跟着状态变的地方得自己订阅（见「新建计时」）
 struct IslandQuickMenu: View {
+    /// 这张右键菜单挂在哪块屏的 ContentView 上，就用那块的视图模型（多屏时每屏一套）
+    let viewModel: DynamicIslandViewModel
+
     /// 菜单内容不跟着岛的状态刷新：子菜单是岛第一次搭出来时算好的，之后谁变了它都不重算。
     /// 计时器得自己盯着——不然计时正走着时再右键，「新建计时」里还是那一列时长（点了会把原计时顶掉）
     @StateObject private var timerState = TimerMenuStateModel()
@@ -132,7 +135,7 @@ struct IslandQuickMenu: View {
         let manager = TimerManager.shared
         manager.startTimer(duration: TimeInterval(minutes * 60))
         if Defaults[.enableTimerFeature], Defaults[.timerDisplayMode] == .tab {
-            (NSApp.delegate as? AppDelegate)?.vm.open(target: .timer)
+            viewModel.open(target: .timer)
         }
     }
 

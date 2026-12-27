@@ -16,6 +16,9 @@ enum IslandWidgets {
             pomodoro,
             todo,
             shortcuts,
+            systemPanel,
+            photo,
+            flowLyrics,
             mirror,
         ]
     }
@@ -209,6 +212,56 @@ enum IslandWidgets {
             AnyView(IslandShortcutsCard())
         },
         settingsRoute: .page(.shortcuts)
+    )
+
+    /// 系统面板：CPU / 内存 / 磁盘三列读数 + 存储容量卡（对标 NookX 的系统面板卡）。
+    /// 自己轻量采样，不依赖监控模块是否启用；岛展开时每 2 秒采一次
+    @MainActor static let systemPanel = IslandWidgetDescriptor(
+        id: "systemPanel",
+        title: "系统面板",
+        symbolName: "cpu",
+        width: 184,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(IslandSystemPanelCard())
+        },
+        settingsRoute: .page(.dashboard)
+    )
+
+    /// 照片：轮播一个文件夹（含子文件夹）里的照片，新的在前；空的时候点卡片 / 右键选文件夹。
+    /// 没有功能开关，由用户在「添加组件」里自己加
+    @MainActor static let photo = IslandWidgetDescriptor(
+        id: "photo",
+        title: "照片",
+        symbolName: "photo.on.rectangle",
+        width: 120,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(IslandPhotoCard())
+        },
+        settingsRoute: .page(.dashboard)
+    )
+
+    /// 流光歌词：在播时显示歌名 / 歌手和当前一句歌词，上下各带一句邻句；跟着播放逐句滚
+    @MainActor static let flowLyrics = IslandWidgetDescriptor(
+        id: "flowLyrics",
+        title: "流光歌词",
+        symbolName: "music.note.list",
+        width: 264,
+        enabledByDefault: false,
+        featureKey: nil,
+        keepsHomeTab: true,
+        isAvailable: { true },
+        makeView: { _ in
+            AnyView(IslandFlowLyricsCard())
+        },
+        settingsRoute: .page(.flowSound)
     )
 
     /// 镜子：摄像头预览。宽度按正方形算：内容区多高，卡就多宽

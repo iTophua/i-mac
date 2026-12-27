@@ -13,6 +13,9 @@ extension Defaults.Keys {
 ///（NookX 也一样）；iMac 自己是前台时走本地监听，事件被吞掉，不会再去触发 app 菜单里的同名项。
 /// iMac 别的模块要是把同一个组合键注册成了全局热键（比如截图），两边会一起触发——这里不查重，
 /// 由用户在设置里把修饰键错开
+///
+/// 不跟 Atoll 的 `enableShortcuts` 总闸走：iMac 启动时为了关停 Atoll 自带的 KeyboardShortcuts 热键
+/// 会把那个键写成 false（见 iMacApp），数字键切页签是 iMac 自己的全局监听，只认「修饰键」是不是设成「关」
 @MainActor
 enum IslandTabShortcuts {
     /// 可选的修饰键：关放在最后
@@ -20,11 +23,11 @@ enum IslandTabShortcuts {
 
     static var carbonModifiers: Int { Defaults[.islandTabNumberShortcutModifiers] }
 
-    /// 此刻生效没有：「启用全局快捷键」开着，并且没设成「关」
-    static var isEnabled: Bool { Defaults[.enableShortcuts] && carbonModifiers != 0 }
+    /// 此刻生效没有：修饰键没设成「关」（0）就生效
+    static var isEnabled: Bool { carbonModifiers != 0 }
 
     /// 所选修饰键此刻按着没有（大写锁定、功能键这类系统总会带上的位不算）。
-    /// 功能关着（总开关关了、或设成「关」）永远是假——不然「关」的时候不按任何键数字提示也会出来
+    /// 设成「关」时永远是假——不然不按任何键数字提示也会出来
     static var isModifierHeld: Bool {
         guard isEnabled else { return false }
         return NSEvent.modifierFlags.intersection([.command, .option, .control, .shift]) == eventModifiers(carbonModifiers)

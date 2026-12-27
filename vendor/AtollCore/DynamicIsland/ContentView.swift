@@ -882,7 +882,7 @@ struct ContentView: View {
             // iMac：右键快切菜单（设置入口、展开方式、多屏、外接屏形态、外观…）。
             // 上游这里只有一项「设置」和一段注释掉的「编辑」（作者标了不管用）
             .contextMenu {
-                IslandQuickMenu()
+                IslandQuickMenu(viewModel: vm)
             }
             // 菜单是另一个窗口：鼠标移到菜单项上不能当成「移出刘海」把岛收了，否则展开态下
             // 菜单一出来岛就没了。NSMenu 开始 / 结束跟踪时各发一次通知（按文档是主菜单各发
