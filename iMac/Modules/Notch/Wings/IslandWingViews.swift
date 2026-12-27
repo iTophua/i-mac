@@ -115,6 +115,8 @@ struct IslandWingSurfaceShape: Shape {
     /// 上游给形状左右各留的边（形状的框比内容宽出这么多）
     let horizontalPadding: CGFloat
     let placement: ClosedActivityPlacement
+    /// 「两侧宽度」设成两侧对称：黑面以刘海为中心，两侧按较宽的那只留位；按内容时只盖实际长着的两侧
+    var symmetricWings = false
 
     func path(in rect: CGRect) -> Path {
         // 收起（给菜单让位让到头了）：和上游一样只剩中间那一块，翅膀不画
@@ -122,17 +124,25 @@ struct IslandWingSurfaceShape: Shape {
         let pad = horizontalPadding
         // 布局按左右对称报宽：两侧各按较宽的那只留槽（见 `IslandClosedWingLayout.sizeThatFits`）
         let reach = max(leadingWing, trailingWing)
-        let barWidth = coreWidth + pad * 2 + leadingWing + trailingWing
+        let barWidth: CGFloat
         let barMinX: CGFloat
         switch placement {
         case .centered, .retracted:
-            barMinX = rect.midX - coreWidth / 2 - pad - leadingWing
+            if symmetricWings {
+                barWidth = coreWidth + pad * 2 + reach * 2
+                barMinX = rect.midX - coreWidth / 2 - pad - reach
+            } else {
+                barWidth = coreWidth + pad * 2 + leadingWing + trailingWing
+                barMinX = rect.midX - coreWidth / 2 - pad - leadingWing
+            }
         case .trailing:
             // 两只都在右侧：[中间][右翅膀][左翅膀]。布局把中间那块摆在框的左端，
             // 它的中心在框正中往左 reach 的地方。按 midX 算，留边在开合动画里变的时候也不跑偏
+            barWidth = coreWidth + pad * 2 + leadingWing + trailingWing
             barMinX = rect.midX - coreWidth / 2 - pad - reach
         case .leading:
             // 两只都在左侧：[左翅膀][右翅膀][中间]，中间那块在框的右端
+            barWidth = coreWidth + pad * 2 + leadingWing + trailingWing
             barMinX = rect.midX + coreWidth / 2 + pad + reach - barWidth
         }
         return base.path(in: CGRect(x: barMinX, y: rect.minY, width: barWidth, height: rect.height))
@@ -270,11 +280,23 @@ struct IslandWingView: View {
     @State private var measuredKey: String?
     /// 极简界面把翅膀关了：承载通知时要靠它分清「先等等」和「画不了」（见 `notificationReport`）
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    /// 「内容留白」：两侧内容之外多留的宽度（合计；左右各一半）。被挤窄时先减掉这一段再裁内容
+    @Default(.islandWidthSlack) private var widthSlack
     /// 向 `IslandWings` 回报翅膀通知的处境时认的身份（每块屏左右各一只）
     @State private var presenceID = UUID()
 
     private var model: IslandWingContent? {
         isLeading ? wings.leading : wings.trailing
+    }
+
+    /// 每侧的内边距：留白按两侧分；钳到 0…40 防旧值 / 调试写坏
+    private var wingPadding: CGFloat {
+        IslandWingPadding.base(slack: widthSlack)
+    }
+
+    /// 侧边空间不够时先把留白减掉，内容还放不下才裁字（「把灵动岛调窄时先减掉这一段」）
+    private func effectivePadding() -> CGFloat {
+        IslandWingPadding.effective(base: wingPadding, naturalWidth: naturalWidth, cap: widthCap)
     }
 
     /// 最窄宽度只取决于图标和占位字
@@ -342,8 +364,9 @@ struct IslandWingView: View {
         }
         .background {
             if let model {
-                ruler(model) { idleLabel(model) } measure: { naturalWidth = $0 }
-                ruler(model) { minimumLabel(model) } measure: { width in
+                ruler(model, padding: wingPadding) { idleLabel(model) } measure: { naturalWidth = $0 }
+                // 最窄的样子按「没有留白」量：被挤窄时留白先减到 0，再剩不下才不长
+                ruler(model, padding: 0) { minimumLabel(model) } measure: { width in
                     minimumWidth = width
                     measuredKey = Self.minimumKey(of: model)
                 }
@@ -398,7 +421,7 @@ struct IslandWingView: View {
     }
 
     private func wing(_ content: IslandWingContent) -> some View {
-        IslandWingFace(content: content, showsDetail: isHovering)
+        IslandWingFace(content: content, showsDetail: isHovering, padding: effectivePadding())
             .frame(height: height)
             .overlay {
                 IslandWingTapLayer(isActive: content.isNotification) {
@@ -422,10 +445,11 @@ struct IslandWingView: View {
     /// 量尺：和翅膀同样的排版，不限宽、看不见、不占地方。宽一变就报给 `measure`
     private func ruler<Label: View>(
         _ content: IslandWingContent,
+        padding: CGFloat,
         @ViewBuilder label: () -> Label,
         measure: @escaping (CGFloat) -> Void
     ) -> some View {
-        IslandWingFace.chrome(content, label: label)
+        IslandWingFace.chrome(content, padding: padding, label: label)
             .fixedSize()
             .hidden()
             .background {
@@ -473,6 +497,8 @@ struct IslandWingFace: View {
     let content: IslandWingContent
     /// 悬停时换成详情行
     var showsDetail = false
+    /// 左右内边距（内容留白每侧一半）
+    var padding: CGFloat = 12
 
     /// 最窄的样子那一行按什么量（`IslandWingView` 的量尺用）：常驻图标垫自己的占位字
     ///（前台应用的名字没有占位字，按歌词那样两个字估），歌词、通知各按自己的占位字
@@ -490,11 +516,13 @@ struct IslandWingFace: View {
         case .weather: return content.reserveText ?? weatherPlaceholder
         // Agent：左边标题按内容宽、最窄按 Agent 估；右边状态垫「待审批」
         case .agent: return content.reserveText ?? agentPlaceholder
+        // 前台应用联动右侧信息：应用名按三个字估，占用内存垫 888.8G
+        case .frontAppInfo: return content.reserveText ?? "应用名"
         }
     }
 
     var body: some View {
-        Self.chrome(content) {
+        Self.chrome(content, padding: padding) {
             if showsDetail {
                 Text(content.detail)
                     .lineLimit(1)
@@ -509,7 +537,7 @@ struct IslandWingFace: View {
     }
 
     /// 翅膀的骨架：图标 + 一行字 + 左右内边距。带了图（前台应用的图标）就画图，不然画 SF Symbol
-    static func chrome<Label: View>(_ content: IslandWingContent, @ViewBuilder label: () -> Label) -> some View {
+    static func chrome<Label: View>(_ content: IslandWingContent, padding: CGFloat = 12, @ViewBuilder label: () -> Label) -> some View {
         HStack(spacing: 5) {
             if let appIcon = content.appIcon {
                 Image(nsImage: appIcon)
@@ -523,7 +551,7 @@ struct IslandWingFace: View {
             }
             label()
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, padding)
     }
 
     @ViewBuilder

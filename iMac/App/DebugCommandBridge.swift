@@ -28,6 +28,7 @@ import Defaults
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
 ///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
 ///   notch.theme + name=selftest|state|set:<id>|seasonal:<0|1> + file=<文件>   岛体主题：selftest 只跑随时令 / 时间分段 / 每日一色规则（写 /tmp/imac_debug_theme_selftest.txt）；state 配 file 写状态 JSON；set:<id> 手动选主题并关随时令；seasonal:<0|1> 开关随时令
+///   notch.home + name=selftest                                        主页细分设置：selftest 只跑纯规则（显示策略 / 教学引导 / 联动信息 / 内容留白，写 /tmp/imac_debug_home_selftest.txt）
 ///   notch.ai + name=selftest|state|clear + file=<文件>                  智能协作：selftest 跑对话仓库自测（写 /tmp/imac_debug_ai_selftest.txt）；state 配 file 写状态 JSON；clear 清空对话
 ///   notch.agent + name=selftest|state|simulate|clear + file=<文件>      AI Agent：selftest 跑会话 / 翅膀规则自测（写 /tmp/imac_debug_agent_selftest.txt）；state 配 file 写状态 JSON；simulate 模拟一条运行中会话；clear 清空会话
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
@@ -315,6 +316,7 @@ final class DebugCommandBridge {
             .islandWingLyrics, .islandResidentIconsEnabled, .islandClickToExpand, .islandFrontAppLink,
             .islandPomodoroAutoStartNext, .islandPomodoroSoundEnabled, .islandPomodoroWingEnabled,
             .islandExpandWidthFollowsContent,
+            .islandWidthSymmetricWings, .islandWeatherCloudAnimation, .islandDisplayBuiltInOnly,
             .islandThemeEnabled, .islandThemeFollowSeason, .islandThemePointerInteraction,
             .islandThemeEdgeDecorations,
         ]
@@ -325,7 +327,10 @@ final class DebugCommandBridge {
             .islandPomodoroLongBreakInterval, .islandThemeDensity,
             .islandSizeWidthOffset, .islandSizeHeightOffset,
         ]
-        let double: [Defaults.Keys.Key<Double>] = [.islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed]
+        let double: [Defaults.Keys.Key<Double>] = [
+            .islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed,
+            .islandWidthSlack, .islandFrontAppInfoDuration,
+        ]
         let cgFloat: [Defaults.Keys.Key<CGFloat>] = [.openNotchWidth, .closedNotchWidth]
         let string: [Defaults.Keys.Key<String>] = [
             .islandNotificationSound, .islandSettingsRoute, .islandResidentIconLeading,
@@ -354,6 +359,16 @@ final class DebugCommandBridge {
         if let value = decoded(String.self), Defaults.Keys.islandBackgroundStyle.name == key,
            let style = IslandBackgroundStyle(rawValue: value) {
             Defaults[.islandBackgroundStyle] = style
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandTeachingHintMode.name == key,
+           let mode = IslandTeachingHintMode(rawValue: value) {
+            Defaults[.islandTeachingHintMode] = mode
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandFrontAppInfoKind.name == key,
+           let kind = IslandFrontAppInfoKind(rawValue: value) {
+            Defaults[.islandFrontAppInfoKind] = kind
             return
         }
         NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)
@@ -641,6 +656,20 @@ final class DebugCommandBridge {
                 Defaults[.islandThemeFollowSeason] = name.hasSuffix("1")
                 IslandThemeManager.shared.refresh()
             }
+        }
+    }
+
+    /// 自测主页细分设置（纯规则）：selftest 跑显示策略 / 教学引导 / 联动信息 / 内容留白算式
+    ///（结果写 /tmp/imac_debug_home_selftest.txt，不碰真实偏好）
+    private func debugHome(_ object: [String: String]) {
+        switch object["name"] ?? "selftest" {
+        case "selftest":
+            let failures = IslandHomeSettingsSelfTest.run()
+            let report = (failures.isEmpty ? "主页细分设置自测全过" : "主页细分设置自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_home_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        default:
+            NSLog("[iMac][debugcmd] 主页：未知动作（可写 selftest）")
         }
     }
 
@@ -996,6 +1025,8 @@ final class DebugCommandBridge {
             debugWeather(object)
         case "notch.theme":
             debugTheme(object)
+        case "notch.home":
+            debugHome(object)
         case "notch.ai":
             debugAI(object)
         case "notch.agent":

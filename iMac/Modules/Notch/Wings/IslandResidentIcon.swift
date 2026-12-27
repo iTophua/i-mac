@@ -250,6 +250,9 @@ struct IslandWingContent: Equatable {
         /// AI Agent（`IslandAgentBridge`）：运行中 / 待审批的会话。带会话标识和状态：
         /// 同一会话状态变了才换槽
         case agent(sessionID: String, status: IslandAgentSessionStatus)
+        /// 前台应用联动的右侧信息（应用名 / 占用内存）。换前台应用时出现，常驻时间到点收走；
+        /// 带应用标识和显示哪一项：换应用 / 换信息种类才带着动画换槽
+        case frontAppInfo(id: String, kind: IslandFrontAppInfoKind)
     }
 
     let kind: Kind
@@ -303,6 +306,9 @@ extension Optional where Wrapped == IslandWingContent {
         // Agent：同一会话状态变了才换槽
         case (.agent(let aID, let aStatus), .agent(let bID, let bStatus)):
             return aID == bID && aStatus == bStatus
+        // 前台应用联动右侧信息：同一个应用、同一种信息不换槽
+        case (.frontAppInfo(let aID, let aKind), .frontAppInfo(let bID, let bKind)):
+            return aID == bID && aKind == bKind
         default: return false
         }
     }

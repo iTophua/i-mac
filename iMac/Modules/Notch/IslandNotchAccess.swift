@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import Defaults
+import SwiftUI
 
 // MARK: - 灵动岛尺寸编辑器的偏好键
 
@@ -7,6 +9,27 @@ extension Defaults.Keys {
     /// 尺寸编辑器：展开宽度 / 高度的增量（0 = 默认；宽度负数会缩到内容所需最小宽为止；高度只加不减）
     static let islandSizeWidthOffset = Key<Int>("islandSizeWidthOffset", default: 0)
     static let islandSizeHeightOffset = Key<Int>("islandSizeHeightOffset", default: 0)
+
+    // MARK: 主页其余细分设置（对标 NookX 主页 外形 / 显示 / 展开与动画 / 实时交互）
+
+    /// 两侧宽度：true = 两侧对称（黑面以刘海为中心、两侧按较宽的一侧留位）；
+    /// false = 按内容（更窄，岛随内容偏一侧）
+    static let islandWidthSymmetricWings = Key<Bool>("islandWidthSymmetricWings", default: false)
+    /// 两侧内容之外多留的宽度（合计；左右各一半）。把岛挤窄时先减掉这一段，再裁内容
+    static let islandWidthSlack = Key<Double>("islandWidthSlack", default: 20)
+    /// 显示策略里「仅内建屏」单独存一格：`showOnAllDisplays` 仍是窗口层的引擎开关
+    ///（所有屏幕 = true；仅主屏 / 仅内建屏 = false，再由这个键把单窗口钉在内建屏上）
+    static let islandDisplayBuiltInOnly = Key<Bool>("islandDisplayBuiltInOnly", default: false)
+    /// 教学引导提示：一次 / 持续 / 关闭
+    static let islandTeachingHintMode = Key<IslandTeachingHintMode>("islandTeachingHintMode", default: .once)
+    /// 「一次」模式下已经提示过（或用户已经会了）的种类（`IslandTeachingTip.rawValue`）
+    static let islandTeachingHintsSeen = Key<[String]>("islandTeachingHintsSeen", default: [])
+    /// 前台应用联动时右侧显示的信息：应用名 / 占用内存
+    static let islandFrontAppInfoKind = Key<IslandFrontAppInfoKind>("islandFrontAppInfoKind", default: .appName)
+    /// 右侧联动信息常驻多少秒：换前台应用时出现，到点退回其它内容
+    static let islandFrontAppInfoDuration = Key<Double>("islandFrontAppInfoDuration", default: 1.0)
+    /// 天气小云动画：天气卡片里那只随天气换装的像素小云
+    static let islandWeatherCloudAnimation = Key<Bool>("islandWeatherCloudAnimation", default: true)
 }
 
 /// 尺寸编辑器的取值范围与钳位
@@ -64,5 +87,390 @@ enum IslandNotchAccess {
             return viewModel
         }
         return delegate.viewModels.values.first
+    }
+}
+
+// MARK: - 显示策略（仅内建屏 / 仅主屏 / 所有屏幕）
+
+/// 对标 NookX 主页「显示 › 灵动岛显示策略」三档。窗口层仍只认 `showOnAllDisplays`（多窗口开关）：
+/// 「所有屏幕」= 多窗口（true）；「仅主屏」= 单窗口，按指定屏幕 / 跟随主屏；
+/// 「仅内建屏」= 单窗口，无视指定屏幕，钉在内建屏上
+enum IslandDisplayMode: String, CaseIterable, Identifiable {
+    case builtInOnly
+    case mainOnly
+    case allScreens
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .builtInOnly: return "仅内建屏"
+        case .mainOnly: return "仅主屏"
+        case .allScreens: return "所有屏幕"
+        }
+    }
+
+    static var current: IslandDisplayMode {
+        if Defaults[.islandDisplayBuiltInOnly] { return .builtInOnly }
+        return Defaults[.showOnAllDisplays] ? .allScreens : .mainOnly
+    }
+
+    static var builtInScreen: NSScreen? {
+        NSScreen.screens.first(where: \.isBuiltInDisplay)
+    }
+
+    /// 切到某一档，返回要不要让窗口层重建多屏 / 单屏窗口（只有跨过「所有屏幕」边界才要）
+    @discardableResult
+    static func apply(_ mode: IslandDisplayMode) -> Bool {
+        let old = current
+        Defaults[.islandDisplayBuiltInOnly] = mode == .builtInOnly
+        Defaults[.showOnAllDisplays] = mode == .allScreens
+        return (old == .allScreens) != (mode == .allScreens)
+    }
+
+    /// 单窗口模式下窗口该落在哪块屏：仅内建屏强制内建屏（没有内建屏就照旧退回主屏）
+    static func singleWindowPreferredScreen(_ preferred: NSScreen?) -> NSScreen? {
+        if current == .builtInOnly, let builtIn = builtInScreen { return builtIn }
+        return preferred
+    }
+}
+
+// MARK: - 教学引导提示
+
+/// 对标 NookX 主页「展开与动画 › 教学引导提示」三档
+enum IslandTeachingHintMode: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case once
+    case always
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .once: return "一次"
+        case .always: return "持续"
+        case .off: return "关闭"
+        }
+    }
+}
+
+/// 两条功能提示：收起时教怎么展开、展开时教小锁
+enum IslandTeachingTip: String, Hashable {
+    case expand
+    case lock
+
+    var text: String {
+        switch self {
+        case .expand: return "点一下刘海，展开灵动岛"
+        case .lock: return "点小锁，保持展开"
+        }
+    }
+}
+
+/// 「灵动岛下方的功能提示」的调度：收起一段时间教展开；展开后教小锁。
+/// 一次 = 每类只在头一回（或用户还没会之前）出现一次；持续 = 每次场景出现都提示，带冷却不刷屏；关闭 = 不出。
+@MainActor
+final class IslandTeachingTips: ObservableObject {
+    static let shared = IslandTeachingTips()
+
+    @Published private(set) var tip: IslandTeachingTip?
+
+    private var showTask: Task<Void, Never>?
+    private var hideTask: Task<Void, Never>?
+    private var lastShown: [IslandTeachingTip: Date] = [:]
+    private var isOpen = false
+    private var cancellables = Set<AnyCancellable>()
+
+    private static let expandDelay: Duration = .milliseconds(1400)
+    private static let lockDelay: Duration = .milliseconds(650)
+    private static let expandVisible: Duration = .seconds(6)
+    private static let lockVisible: Duration = .seconds(4.5)
+    /// 持续模式下同一类提示的最短间隔，岛快速开合时不至于一直闪
+    static let cooldown: TimeInterval = 30
+
+    private init() {
+        Defaults.publisher(.islandTeachingHintMode, options: [])
+            .sink { [weak self] _ in self?.modeChanged() }
+            .store(in: &cancellables)
+        Defaults.publisher(.islandKeepExpanded, options: [])
+            .sink { [weak self] change in
+                guard change.newValue else { return }
+                self?.markSeen(.lock)
+                if self?.tip == .lock { self?.hide() }
+            }
+            .store(in: &cancellables)
+    }
+
+    func islandStateChanged(open: Bool) {
+        isOpen = open
+        showTask?.cancel()
+        showTask = nil
+        if tip != nil { hide() }
+        if open {
+            // 用户已经会展开了：一次模式下不必再教（提示关着时不记，回头打开还能看到）
+            if Defaults[.islandTeachingHintMode] != .off {
+                markSeen(.expand)
+            }
+            guard shouldShow(.lock) else { return }
+            showTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.lockDelay)
+                guard !Task.isCancelled, let self, self.isOpen else { return }
+                self.show(.lock, duration: Self.lockVisible)
+            }
+        } else {
+            guard shouldShow(.expand) else { return }
+            showTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.expandDelay)
+                guard !Task.isCancelled, let self, !self.isOpen else { return }
+                self.show(.expand, duration: Self.expandVisible)
+            }
+        }
+    }
+
+    private func shouldShow(_ kind: IslandTeachingTip) -> Bool {
+        Self.shouldShow(
+            kind,
+            mode: Defaults[.islandTeachingHintMode],
+            seen: Defaults[.islandTeachingHintsSeen],
+            lastShown: lastShown[kind],
+            now: Date(),
+            minimalistic: Defaults[.enableMinimalisticUI],
+            showsLockButton: Defaults[.islandShowsLockButton],
+            keepExpanded: Defaults[.islandKeepExpanded]
+        )
+    }
+
+    /// 纯规则：这一刻该不该出某一类提示（自测直接调它，不碰真实偏好）
+    nonisolated static func shouldShow(
+        _ kind: IslandTeachingTip,
+        mode: IslandTeachingHintMode,
+        seen: [String],
+        lastShown: Date?,
+        now: Date,
+        minimalistic: Bool,
+        showsLockButton: Bool,
+        keepExpanded: Bool
+    ) -> Bool {
+        guard mode != .off else { return false }
+        if kind == .lock {
+            guard !minimalistic, showsLockButton, !keepExpanded else { return false }
+        }
+        if mode == .once, seen.contains(kind.rawValue) { return false }
+        if mode == .always, let lastShown, now.timeIntervalSince(lastShown) < cooldown { return false }
+        return true
+    }
+
+    private func show(_ kind: IslandTeachingTip, duration: Duration) {
+        hideTask?.cancel()
+        withAnimation(.smooth(duration: 0.25)) { tip = kind }
+        lastShown[kind] = Date()
+        markSeen(kind)
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self, self.tip == kind else { return }
+            self.hide()
+        }
+    }
+
+    private func hide() {
+        hideTask?.cancel()
+        hideTask = nil
+        withAnimation(.smooth(duration: 0.2)) { tip = nil }
+    }
+
+    private func markSeen(_ kind: IslandTeachingTip) {
+        var seen = Defaults[.islandTeachingHintsSeen]
+        guard !seen.contains(kind.rawValue) else { return }
+        seen.append(kind.rawValue)
+        Defaults[.islandTeachingHintsSeen] = seen
+    }
+
+    private func modeChanged() {
+        showTask?.cancel()
+        showTask = nil
+        if Defaults[.islandTeachingHintMode] == .off {
+            hide()
+            return
+        }
+        islandStateChanged(open: isOpen)
+    }
+}
+
+/// 挂在根内容视图上的那行小字：收起时在刘海下方，展开时在面板最底下那溜阴影留白里
+struct IslandTeachingTipOverlay: View {
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var tips = IslandTeachingTips.shared
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let tip = tips.tip, isShowing(tip) {
+                Text(tip.text)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .shadow(color: .black.opacity(0.55), radius: 2, y: 0.5)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .position(x: proxy.size.width / 2, y: y(for: tip, in: proxy.size))
+                    .transition(.opacity.combined(with: .offset(y: -2)))
+            }
+        }
+        .allowsHitTesting(false)
+        .onChange(of: vm.notchState, initial: true) { _, state in
+            IslandTeachingTips.shared.islandStateChanged(open: state == .open)
+        }
+    }
+
+    /// 多屏时每块屏各挂一份：展开的提示只跟着这张展开的面板，收起的提示只跟在收起的刘海上
+    private func isShowing(_ tip: IslandTeachingTip) -> Bool {
+        switch tip {
+        case .expand: return vm.notchState == .closed
+        case .lock: return vm.notchState == .open
+        }
+    }
+
+    private func y(for tip: IslandTeachingTip, in size: CGSize) -> CGFloat {
+        if vm.notchState == .open {
+            // 展开态窗口最底下是 18pt 阴影留白：贴着底边居中，正好落在面板下方
+            return size.height - 9
+        }
+        let islandTop = shouldUseDynamicIslandMode(for: vm.screen) ? dynamicIslandTopOffset : 0
+        return islandTop + vm.effectiveClosedNotchHeight + 11
+    }
+}
+
+// MARK: - 前台应用联动的右侧信息
+
+/// 对标 NookX 主页「实时交互 › 联动显示信息（右侧）」
+enum IslandFrontAppInfoKind: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case appName
+    case memory
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appName: return "应用名"
+        case .memory: return "占用内存"
+        }
+    }
+}
+
+/// 联动信息的「常驻时间」范围：0～3 秒（NookX 滑杆默认 1.0s）
+enum IslandFrontAppInfoLimits {
+    static let duration = 0.0...3.0
+
+    static func clampDuration(_ value: Double) -> Double {
+        min(max(value, duration.lowerBound), duration.upperBound)
+    }
+}
+
+// MARK: - 收起态翅膀的内容留白
+
+/// 翅膀左右内边距的算式：`islandWidthSlack` 是两侧合计的留白，每侧分一半；
+/// 被菜单 / 窗口挤窄时先把留白减掉，内容还放不下才裁字
+enum IslandWingPadding {
+    /// 每侧的基础留白（0…40）
+    static func base(slack: Double) -> CGFloat {
+        min(max(CGFloat(slack), 0), 80) / 2
+    }
+
+    static func effective(base: CGFloat, naturalWidth: CGFloat, cap: CGFloat?) -> CGFloat {
+        guard let cap, naturalWidth > 0, cap < naturalWidth else { return base }
+        let contentWidth = max(0, naturalWidth - base * 2)
+        return max(0, min(base, (cap - contentWidth) / 2))
+    }
+}
+
+// MARK: - 主页细分设置自测
+
+/// `notch.home name=selftest`：只跑纯规则（不改真实偏好），结果写 /tmp/imac_debug_home_selftest.txt
+enum IslandHomeSettingsSelfTest {
+    static func run() -> [String] {
+        var failures: [String] = []
+        func expect(_ condition: Bool, _ message: String) {
+            if !condition { failures.append(message) }
+        }
+
+        // 显示策略三档
+        expect(IslandDisplayMode.allCases.map(\.title) == ["仅内建屏", "仅主屏", "所有屏幕"], "显示策略三档标题不对")
+        expect(IslandDisplayMode(rawValue: "builtInOnly") == .builtInOnly, "显示策略 rawValue 回读失败")
+
+        // 教学引导提示
+        expect(IslandTeachingHintMode.allCases.map(\.title) == ["一次", "持续", "关闭"], "教学引导提示三档标题不对")
+        let now = Date()
+        expect(
+            !IslandTeachingTips.shouldShow(
+                .expand, mode: .off, seen: [], lastShown: nil, now: now,
+                minimalistic: false, showsLockButton: true, keepExpanded: false
+            ),
+            "关闭时不应出提示"
+        )
+        expect(
+            !IslandTeachingTips.shouldShow(
+                .expand, mode: .once, seen: ["expand"], lastShown: nil, now: now,
+                minimalistic: false, showsLockButton: true, keepExpanded: false
+            ),
+            "一次模式下看过的提示不应再出"
+        )
+        expect(
+            IslandTeachingTips.shouldShow(
+                .expand, mode: .once, seen: ["lock"], lastShown: nil, now: now,
+                minimalistic: false, showsLockButton: true, keepExpanded: false
+            ),
+            "一次模式下没看过的提示应出"
+        )
+        expect(
+            !IslandTeachingTips.shouldShow(
+                .expand, mode: .always, seen: [], lastShown: now.addingTimeInterval(-10), now: now,
+                minimalistic: false, showsLockButton: true, keepExpanded: false
+            ),
+            "持续模式冷却中不应出提示"
+        )
+        expect(
+            IslandTeachingTips.shouldShow(
+                .expand, mode: .always, seen: [], lastShown: now.addingTimeInterval(-40), now: now,
+                minimalistic: false, showsLockButton: true, keepExpanded: false
+            ),
+            "持续模式冷却过了应出提示"
+        )
+        expect(
+            !IslandTeachingTips.shouldShow(
+                .lock, mode: .always, seen: [], lastShown: nil, now: now,
+                minimalistic: false, showsLockButton: true, keepExpanded: true
+            ),
+            "已保持展开时不应出小锁提示"
+        )
+        expect(
+            !IslandTeachingTips.shouldShow(
+                .lock, mode: .always, seen: [], lastShown: nil, now: now,
+                minimalistic: false, showsLockButton: false, keepExpanded: false
+            ),
+            "小锁按钮关着时不应出小锁提示"
+        )
+        expect(
+            !IslandTeachingTips.shouldShow(
+                .lock, mode: .always, seen: [], lastShown: nil, now: now,
+                minimalistic: true, showsLockButton: true, keepExpanded: false
+            ),
+            "极简界面不应出小锁提示"
+        )
+
+        // 联动显示信息
+        expect(IslandFrontAppInfoKind.allCases.map(\.title) == ["应用名", "占用内存"], "联动显示信息标题不对")
+        expect(IslandFrontAppInfoLimits.clampDuration(-1) == 0, "常驻时间负数未钳到 0")
+        expect(IslandFrontAppInfoLimits.clampDuration(1.0) == 1.0, "常驻时间 1.0 不应被改")
+        expect(IslandFrontAppInfoLimits.clampDuration(99) == 3.0, "常驻时间超上限未钳到 3")
+
+        // 内容留白
+        expect(IslandWingPadding.base(slack: 20) == 10, "留白 20 应每侧 10")
+        expect(IslandWingPadding.base(slack: -5) == 0, "留白负数应钳到 0")
+        expect(IslandWingPadding.base(slack: 500) == 40, "留白上限应钳到每侧 40")
+        expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: nil) == 10, "不限宽时应保留下全留白")
+        expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 120) == 10, "有余量时应保留下全留白")
+        expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 90) == 5, "挤窄 10 应先减一半留白")
+        expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 80) == 0, "挤到内容宽应把留白减完")
+        expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 60) == 0, "比内容还窄时留白为 0（交给裁字）")
+
+        return failures
     }
 }

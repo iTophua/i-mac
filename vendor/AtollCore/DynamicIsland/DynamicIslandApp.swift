@@ -1142,7 +1142,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if !Defaults[.showOnAllDisplays] {
                 let viewModel = self.vm
                 let window = self.createDynamicIslandWindow(
-                    for: NSScreen.main ?? NSScreen.screens.first!, with: viewModel)
+                    for: IslandDisplayMode.singleWindowPreferredScreen(nil) ?? NSScreen.main ?? NSScreen.screens.first!, with: viewModel)
                 self.window = window
                 self.adjustWindowPosition(changeAlpha: true)
             } else {
@@ -1213,7 +1213,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !Defaults[.showOnAllDisplays] {
             let viewModel = self.vm
             let window = createDynamicIslandWindow(
-                for: NSScreen.main ?? NSScreen.screens.first!, with: viewModel)
+                for: IslandDisplayMode.singleWindowPreferredScreen(nil) ?? NSScreen.main ?? NSScreen.screens.first!, with: viewModel)
             self.window = window
             adjustWindowPosition(changeAlpha: true)
         } else {
@@ -1720,7 +1720,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             guard let selectedScreen = NSScreen.notchHostScreen(
-                preferred: coordinator.preferredNSScreen(),
+                preferred: IslandDisplayMode.singleWindowPreferredScreen(coordinator.preferredNSScreen()),
                 automaticallySwitch: Defaults[.automaticallySwitchDisplay]
             ) else {
                 return

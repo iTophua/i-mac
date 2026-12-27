@@ -17,6 +17,13 @@ struct IslandHomePage: View {
     @Default(.islandResidentIconTrailing) private var trailingRaw
     @Default(.externalDisplayStyle) private var displayStyle
     @Default(.islandBackgroundStyle) private var backgroundStyle
+    @Default(.islandWidthSymmetricWings) private var symmetricWings
+    @Default(.islandWidthSlack) private var widthSlack
+    @Default(.islandDisplayBuiltInOnly) private var displayBuiltInOnly
+    @Default(.islandTeachingHintMode) private var teachingHintMode
+    @Default(.islandWeatherCloudAnimation) private var weatherCloudAnimation
+    @Default(.islandFrontAppInfoKind) private var frontAppInfoKind
+    @Default(.islandFrontAppInfoDuration) private var frontAppInfoDuration
     // 这三个键的行绑的是带连带动作的 Binding，视图自己也得观察它们，分段控件才会跟着重绘
     @Default(.showOnAllDisplays) private var showOnAllDisplays
     @Default(.openNotchOnHover) private var openOnHover
@@ -104,6 +111,8 @@ struct IslandHomePage: View {
             .init(.islandBackgroundStyle),
             .init(.islandSizeWidthOffset),
             .init(.islandSizeHeightOffset),
+            .init(.islandWidthSymmetricWings),
+            .init(.islandWidthSlack),
         ])) {
             IslandStackedRow(title: "灵动岛形态", info: "没有刘海的外接屏上，岛是贴着菜单栏顶边还是悬在下面。内建屏有真刘海，始终是贴顶的") {
                 HStack(spacing: 4) {
@@ -119,6 +128,20 @@ struct IslandHomePage: View {
                 }
             }
             IslandSizeEditorRow()
+            IslandSegmentRow(
+                title: "两侧宽度",
+                info: "对称时以刘海为中心，两侧按较宽的一侧留位；按内容时更窄，灵动岛会随内容略微偏向一侧",
+                selection: $symmetricWings,
+                options: [true, false],
+                titles: { $0 ? "两侧对称" : "按内容" }
+            )
+            IslandSliderRow(
+                title: "内容留白",
+                info: "两侧内容之外多留的宽度；把灵动岛调窄时先减掉这一段，内容总放得下",
+                value: $widthSlack,
+                range: 0...60,
+                step: 1
+            ) { "\(Int($0.rounded())) pt" }
             IslandNavRow(tile: IslandTile("slider.horizontal.3", tint: .purple, size: 26, radius: 7), title: "更多外形设置", subtitle: "圆角、阴影、岛体颜色、尺寸与空闲动画") {
                 router.go(to: .page(.theme))
             }
@@ -234,19 +257,29 @@ struct IslandHomePage: View {
 
     private var displaySection: some View {
         IslandSection("显示", icon: "display", reset: IslandReset([
-            .init(.showOnAllDisplays) {
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
+            .init(
+                name: "islandDisplayPolicy",
+                isDefault: { !showOnAllDisplays && !displayBuiltInOnly },
+                reset: {
+                    let wasAll = Defaults[.showOnAllDisplays]
+                    Defaults[.islandDisplayBuiltInOnly] = false
+                    Defaults[.showOnAllDisplays] = false
+                    // 从多屏回到单屏要重建窗口；本来就在单屏（仅内建屏 → 仅主屏）只需重新选屏，
+                    // 不能再发 showOnAllDisplaysChanged（窗口层会再建一个单窗口）
+                    DispatchQueue.main.async {
+                        let name = wasAll ? Notification.Name.showOnAllDisplaysChanged : Notification.Name.selectedScreenChanged
+                        NotificationCenter.default.post(name: name, object: nil)
+                    }
                 }
-            },
+            ),
             .init(.hideNotchOption),
             .init(.enableFullscreenMediaDetection),
         ])) {
             IslandSegmentRow(
-                title: "灵动岛显示策略", info: "外接屏上要不要也长一个岛",
-                selection: IslandSettingBindings.showsOnAllDisplays,
-                options: [false, true],
-                titles: { $0 ? "所有屏幕" : "仅主屏" }
+                title: "灵动岛显示策略", info: "仅内建屏：只挂在带刘海的内建屏上；仅主屏：只在主屏；所有屏幕：每块屏都长一个",
+                selection: IslandSettingBindings.displayMode,
+                options: IslandDisplayMode.allCases,
+                titles: \.title
             )
             IslandSegmentRow(title: "全屏时隐藏", selection: hideOptionBinding, options: [.always, .nowPlayingOnly, .never], titles: { $0.title })
             IslandNavRow(tile: IslandTile("gearshape", tint: .steel, size: 26, radius: 7), title: "更多显示设置", subtitle: "指定屏幕、跟随主屏、截图录屏时隐藏") {
@@ -275,6 +308,8 @@ struct IslandHomePage: View {
             .init(.islandKeepExpanded) { IslandBoardState.shared.keepExpanded = false },
             .init(.islandShowsLockButton),
             .init(.islandExpandWidthFollowsContent),
+            .init(.islandTeachingHintMode),
+            .init(.islandWeatherCloudAnimation),
         ])) {
             IslandSegmentRow(
                 title: "灵动岛展开模式", selection: IslandSettingBindings.expandsOnHoverOrClick,
@@ -304,7 +339,15 @@ struct IslandHomePage: View {
                 titles: { $0 ? "随组件撑开" : "固定宽度" },
                 enabled: !enableMinimalisticUI
             )
+            IslandSegmentRow(
+                title: "教学引导提示",
+                info: "灵动岛下方的功能提示：一次（每类只提示一次）/ 持续（每次遇到都提示）/ 关闭",
+                selection: $teachingHintMode,
+                options: IslandTeachingHintMode.allCases,
+                titles: \.title
+            )
             IslandToggleRow(title: "显示固定展开按钮", info: "展开后面板右下角的外沿有一颗小锁；保持展开开着时它一定显示", isOn: $showsLockButton, enabled: !enableMinimalisticUI)
+            IslandToggleRow(title: "天气小云动画", info: "天气卡片里那只随天况换装的像素小云；关掉退回原来的天气图标", isOn: $weatherCloudAnimation)
             IslandNavRow(tile: IslandTile("cursorarrow.click", tint: .blue, size: 26, radius: 7), title: "展开方式的更多设置", subtitle: "悬停区外扩、记住上一个页签、悬浮胶囊的顶边距、没有刘海的屏幕上藏到悬停") {
                 router.go(to: .detail(.behaviourDetails))
             }
@@ -374,8 +417,24 @@ struct IslandHomePage: View {
     }
 
     private var frontAppSection: some View {
-        IslandSection("实时交互", icon: "cursorarrow.motionlines", reset: IslandReset([.init(.islandFrontAppLink)])) {
+        IslandSection("实时交互", icon: "cursorarrow.motionlines", reset: IslandReset([
+            .init(.islandFrontAppLink), .init(.islandFrontAppInfoKind), .init(.islandFrontAppInfoDuration),
+        ])) {
             IslandToggleRow(title: "前台应用联动", info: "左侧翅膀换成前台应用的名字和图标，换了应用跟着换；iMac 自己在前台时退回选的图标", isOn: $frontAppLink, enabled: !enableMinimalisticUI && residentIconsEnabled)
+            IslandSegmentRow(
+                title: "联动显示信息（右侧）",
+                info: "换前台应用时，右侧翅膀短暂显示应用名或它的占用内存",
+                selection: $frontAppInfoKind,
+                options: IslandFrontAppInfoKind.allCases,
+                titles: \.title
+            )
+            IslandSliderRow(
+                title: "常驻时间",
+                info: "联动信息在右侧停留多久；到点退回歌词或常驻图标",
+                value: $frontAppInfoDuration,
+                range: IslandFrontAppInfoLimits.duration,
+                step: 0.1
+            ) { String(format: "%.1fs", $0) }
         }
     }
 

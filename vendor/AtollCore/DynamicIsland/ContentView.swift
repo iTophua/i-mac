@@ -40,6 +40,8 @@ struct ContentView: View {
     @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
     @Default(.enableLyrics) private var enableLyrics
     @Default(.islandBackgroundStyle) private var islandBackgroundStyle
+    // 两侧宽度：对称 / 按内容。@Default 让 body 跟着重算表面形状和悬停区
+    @Default(.islandWidthSymmetricWings) private var islandWidthSymmetricWings
     // 尺寸编辑器的增量：这里只用来让 body 随拖宽 / 拖高重算 `dynamicNotchSize`
     // （它读 `notchTabContentSize`，那处才是真正加偏移的地方）
     @Default(.islandSizeWidthOffset) private var islandSizeWidthOffset
@@ -644,7 +646,8 @@ struct ContentView: View {
             leadingWing: islandWingMetrics.leading.rendered,
             trailingWing: islandWingMetrics.trailing.rendered,
             horizontalPadding: notchHorizontalPadding,
-            placement: closedActivityPlacement
+            placement: closedActivityPlacement,
+            symmetricWings: islandWidthSymmetricWings
         ))
     }
 
@@ -937,6 +940,10 @@ struct ContentView: View {
         .background(dragDetector)
         .environmentObject(vm)
         .environmentObject(webcamManager)
+        // iMac：「教学引导提示」那行小字：收起时在刘海下方，展开时在面板最底下
+        .overlay {
+            IslandTeachingTipOverlay()
+        }
     }
 
     /// iMac：小锁这一颗圆在 `mainLayoutBase` 那一层里的位置（见那儿的 overlay）。
@@ -3109,8 +3116,14 @@ struct ContentView: View {
             var barMaxX = centreX + half
             switch placement {
             case .centered, .retracted:
-                barMinX -= leading
-                barMaxX += trailing
+                if islandWidthSymmetricWings {
+                    let reach = max(leading, trailing)
+                    barMinX -= reach
+                    barMaxX += reach
+                } else {
+                    barMinX -= leading
+                    barMaxX += trailing
+                }
             case .trailing:
                 barMaxX += trailing + leading
             case .leading:

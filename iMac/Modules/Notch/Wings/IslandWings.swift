@@ -76,6 +76,18 @@ final class IslandWings: ObservableObject {
     /// 上一次看到的 Agent 翅膀签名（会话标识 + 状态）：变了才走完整的 `refresh`
     private var agentWingSignature: String?
 
+    /// 前台应用联动右侧信息的临时状态：换前台应用时出现，常驻时间到了收走
+    private struct FrontAppInfoState {
+        let id: String
+        let appName: String
+        let bundleID: String?
+        let pid: pid_t
+        let icon: NSImage?
+        let expiresAt: Date
+    }
+    private var frontAppInfo: FrontAppInfoState?
+    private var frontAppInfoClearTask: Task<Void, Never>?
+
     /// 自测用的临时覆盖（不写偏好，进程退出即失效）
     private(set) var debugLeadingIcon: IslandResidentIcon?
     private(set) var debugTrailingIcon: IslandResidentIcon?
@@ -140,6 +152,73 @@ final class IslandWings: ObservableObject {
         return residentContent(.frontmostApp)
     }
 
+    // MARK: 前台应用联动右侧信息
+
+    /// 换到新的前台应用：记下这一次的联动信息并排一个「常驻时间」后收走的闹钟
+    private func frontAppDidActivate() {
+        updateFrontAppInfo()
+        refreshContents()
+    }
+
+    private func updateFrontAppInfo() {
+        frontAppInfoClearTask?.cancel()
+        frontAppInfoClearTask = nil
+        guard debugLeadingIcon == nil, debugTrailingIcon == nil,
+              Defaults[.islandFrontAppLink], Defaults[.islandResidentIconsEnabled], !Defaults[.enableMinimalisticUI],
+              let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else {
+            frontAppInfo = nil
+            return
+        }
+        let duration = IslandFrontAppInfoLimits.clampDuration(Defaults[.islandFrontAppInfoDuration])
+        guard duration > 0 else {
+            frontAppInfo = nil
+            return
+        }
+        let name = app.localizedName ?? app.bundleIdentifier ?? "应用"
+        let id = "\(app.bundleIdentifier ?? "")|\(app.processIdentifier)"
+        frontAppInfo = FrontAppInfoState(
+            id: id, appName: name, bundleID: app.bundleIdentifier, pid: app.processIdentifier,
+            icon: Self.appIcon(for: app), expiresAt: Date().addingTimeInterval(duration)
+        )
+        frontAppInfoClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self, let info = self.frontAppInfo, info.id == id else { return }
+            self.frontAppInfo = nil
+            guard self.windowSettleTask == nil else { return }
+            self.refreshContents()
+        }
+    }
+
+    /// 右侧那只「联动显示信息」：常驻时间内有效，按设置显示应用名或占用内存
+    private func frontAppInfoContent() -> IslandWingContent? {
+        guard debugLeadingIcon == nil, debugTrailingIcon == nil,
+              Defaults[.islandFrontAppLink], Defaults[.islandResidentIconsEnabled], !Defaults[.enableMinimalisticUI],
+              let info = frontAppInfo, info.expiresAt > Date()
+        else { return nil }
+        let kind = Defaults[.islandFrontAppInfoKind]
+        switch kind {
+        case .appName:
+            let shortName = info.appName.count > 14 ? String(info.appName.prefix(13)) + "…" : info.appName
+            return IslandWingContent(
+                kind: .frontAppInfo(id: "\(info.id)|name", kind: kind),
+                symbolName: "app", text: shortName,
+                detail: info.bundleID ?? info.appName, tint: Color.white.opacity(0.88),
+                reserveText: "应用名", appIcon: info.icon
+            )
+        case .memory:
+            let bytes = LoginItemsReader.memoryBytes(pid: info.pid)
+            return IslandWingContent(
+                kind: .frontAppInfo(id: "\(info.id)|memory", kind: kind),
+                symbolName: "memorychip",
+                text: bytes.map { IslandWingFormat.bytes($0) } ?? "—",
+                detail: bytes.map { "\(info.appName) 占用内存 \(IslandWingFormat.bytesLong($0))" } ?? "\(info.appName) 占用内存读不到",
+                tint: Color.white.opacity(0.88), reserveText: "888.8G"
+            )
+        }
+    }
+
     /// 此刻要不要给翅膀留窗口宽度：设置上可能长的（见 `isEnabled`），设置里的默认呈现方式是「刘海两侧」
     ///（通知随时会来，宽度常留着，来的时候不用现长窗口），加上这会儿正占着翅膀的通知——
     /// 是发通知的一方自己指定要翅膀、窗口本来不宽的话，通知长出来才要地方，收走了再缩回去
@@ -182,6 +261,8 @@ final class IslandWings: ObservableObject {
             Defaults.publisher(.islandWingLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandWingLyricSide, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandFrontAppLink, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandFrontAppInfoKind, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandFrontAppInfoDuration, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableMinimalisticUI, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.careOffWorkTime, options: []).map { _ in () }.eraseToAnyPublisher(),
@@ -262,11 +343,12 @@ final class IslandWings: ObservableObject {
                 }
             }
             .store(in: &cancellables)
-        // 前台应用联动：换了个应用在前台就换显示。单独订阅：它只要重排两侧内容，不用重起采样 / 对表
+        // 前台应用联动：换了个应用在前台就换显示，并让右侧的联动信息出现一会儿（常驻时间）。
+        // 单独订阅：它只要重排两侧内容，不用重起采样 / 对表
         NSWorkspace.shared.notificationCenter
             .publisher(for: NSWorkspace.didActivateApplicationNotification)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.refreshContents() }
+            .sink { [weak self] _ in self?.frontAppDidActivate() }
             .store(in: &cancellables)
         // 睡醒之后整分钟的拍子可能已经偏了：重新对一次表
         NSWorkspace.shared.notificationCenter
@@ -290,6 +372,9 @@ final class IslandWings: ObservableObject {
         windowShrinkTask = nil
         windowSettleTask?.cancel()
         windowSettleTask = nil
+        frontAppInfoClearTask?.cancel()
+        frontAppInfoClearTask = nil
+        frontAppInfo = nil
         metrics = nil
         // 翅膀视图随窗口一起拆了，它们的回报一并作废（拆窗口时 onDisappear 不一定送得到）
         presenceReports.removeAll()
@@ -437,6 +522,11 @@ final class IslandWings: ObservableObject {
                     right = lyric
                 }
             }
+        }
+        // 联动显示信息（右侧）：换应用后出现「应用名 / 占用内存」一会儿，压过歌词 / 常驻图标；
+        // 通知优先于它（下面 overlayNotification）
+        if let info = frontAppInfoContent() {
+            right = info
         }
         // 翅膀通知：通知 > 歌词 > 常驻图标。默认长在左侧（歌词默认在右侧）；左侧有东西而右侧空着时
         // 改到右侧，谁的位子都不用让。两侧都有东西时还是左侧——它顶掉左侧的，和歌词顶掉右侧的对称。

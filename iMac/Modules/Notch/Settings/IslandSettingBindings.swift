@@ -45,9 +45,28 @@ enum IslandSettingBindings {
         Binding(
             get: { Defaults[.showOnAllDisplays] },
             set: { value in
+                Defaults[.islandDisplayBuiltInOnly] = false
                 Defaults[.showOnAllDisplays] = value
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
+                }
+            }
+        )
+    }
+
+    /// 「灵动岛显示策略」三档（仅内建屏 / 仅主屏 / 所有屏幕）。跨过「所有屏幕」边界要窗口层重建 / 拆多屏窗口；
+    /// 「仅主屏 ↔ 仅内建屏」都在单窗口里，让窗口层重新选屏搬过去就行
+    static var displayMode: Binding<IslandDisplayMode> {
+        Binding(
+            get: { IslandDisplayMode.current },
+            set: { mode in
+                let crossesMultiScreen = IslandDisplayMode.apply(mode)
+                DispatchQueue.main.async {
+                    if crossesMultiScreen {
+                        NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
+                    } else {
+                        NotificationCenter.default.post(name: Notification.Name.selectedScreenChanged, object: nil)
+                    }
                 }
             }
         )
