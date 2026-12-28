@@ -804,7 +804,7 @@ struct IslandTodoFullView: View {
 }
 
 /// 完整页里的一行待办：方框 + 标题 + 重要圆点（+ 日期）；右键标重要 / 删除
-private struct IslandTodoFullRow: View {
+struct IslandTodoFullRow: View {
     @ObservedObject private var store = IslandTodoStore.shared
     let item: IslandTodoItem
     var showsDate = false

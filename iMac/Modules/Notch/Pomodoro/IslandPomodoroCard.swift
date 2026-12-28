@@ -89,60 +89,120 @@ struct IslandPomodoroCard: View {
 /// 圆环里的字是剩下的时间，换了数字滚动一下
 struct IslandPomodoroBigRing: View {
     @ObservedObject private var pomodoro = PomodoroManager.shared
+    @ObservedObject private var todoStore = IslandTodoStore.shared
     @Default(.islandPomodoroSoundEnabled) private var soundEnabled
     private static let ringDiameter: CGFloat = 104
     private static let buttonDiameter: CGFloat = 26
 
+    /// 完整页左边大计时器、右边任务表（今天 + 已过期的未完成待办）
     var body: some View {
         let tint = IslandPomodoroStyle.tint(for: pomodoro.phase)
-        VStack(spacing: 8) {
-            ZStack {
-                // 背景里那几个模糊的大字
-                Text(pomodoro.phase?.statusWord ?? "番茄钟")
-                    .font(.system(size: 64, weight: .bold))
-                    .foregroundStyle(tint.opacity(0.32))
-                    .blur(radius: 14)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .allowsHitTesting(false)
-                IslandPomodoroRing(
-                    progress: progress,
-                    diameter: Self.ringDiameter,
-                    lineWidth: 7,
-                    tint: tint
-                ) {
-                    VStack(spacing: 1) {
-                        Text(pomodoro.remainingText)
-                            .font(.system(size: 28, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(pomodoro.isPaused ? .white.opacity(0.55) : .white)
-                            .lineLimit(1)
-                            .contentTransition(.numericText())
-                        Text(caption)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.5))
-                            .lineLimit(1)
+        HStack(spacing: 22) {
+            VStack(spacing: 8) {
+                ZStack {
+                    // 背景里那几个模糊的大字
+                    Text(pomodoro.phase?.statusWord ?? "番茄钟")
+                        .font(.system(size: 64, weight: .bold))
+                        .foregroundStyle(tint.opacity(0.32))
+                        .blur(radius: 14)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                    IslandPomodoroRing(
+                        progress: progress,
+                        diameter: Self.ringDiameter,
+                        lineWidth: 7,
+                        tint: tint
+                    ) {
+                        VStack(spacing: 1) {
+                            Text(pomodoro.remainingText)
+                                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(pomodoro.isPaused ? .white.opacity(0.55) : .white)
+                                .lineLimit(1)
+                                .contentTransition(.numericText())
+                            Text(caption)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.5))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                HStack(spacing: 10) {
+                    IslandPomodoroControlButton(symbol: "forward.end", diameter: Self.buttonDiameter, pointSize: 10,
+                                                enabled: true, prominent: false, help: "跳过这一段") { pomodoro.skip() }
+                    IslandPomodoroControlButton(symbol: "stop.fill", diameter: Self.buttonDiameter, pointSize: 10,
+                                                enabled: true, prominent: false, help: "停止，放弃这一轮") { pomodoro.abandon() }
+                    IslandPomodoroControlButton(symbol: pomodoro.isRunning ? "pause.fill" : "play.fill",
+                                                diameter: Self.buttonDiameter, pointSize: 10,
+                                                enabled: true, prominent: true,
+                                                help: pomodoro.isRunning ? "暂停" : "继续") { pomodoro.togglePause() }
+                    IslandPomodoroControlButton(symbol: soundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                                                diameter: Self.buttonDiameter, pointSize: 10,
+                                                enabled: true, prominent: false,
+                                                help: soundEnabled ? "提示音开着，点了静音" : "已静音，点了恢复提示音") {
+                        pomodoro.toggleMuted()
                     }
                 }
             }
-            HStack(spacing: 10) {
-                IslandPomodoroControlButton(symbol: "forward.end", diameter: Self.buttonDiameter, pointSize: 10,
-                                            enabled: true, prominent: false, help: "跳过这一段") { pomodoro.skip() }
-                IslandPomodoroControlButton(symbol: "stop.fill", diameter: Self.buttonDiameter, pointSize: 10,
-                                            enabled: true, prominent: false, help: "停止，放弃这一轮") { pomodoro.abandon() }
-                IslandPomodoroControlButton(symbol: pomodoro.isRunning ? "pause.fill" : "play.fill",
-                                            diameter: Self.buttonDiameter, pointSize: 10,
-                                            enabled: true, prominent: true,
-                                            help: pomodoro.isRunning ? "暂停" : "继续") { pomodoro.togglePause() }
-                IslandPomodoroControlButton(symbol: soundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                                            diameter: Self.buttonDiameter, pointSize: 10,
-                                            enabled: true, prominent: false,
-                                            help: soundEnabled ? "提示音开着，点了静音" : "已静音，点了恢复提示音") {
-                    pomodoro.toggleMuted()
-                }
-            }
+            .frame(width: 232)
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(width: 1)
+            taskTable
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var focusTasks: [IslandTodoItem] {
+        let now = Date()
+        let calendar = Calendar.current
+        let due = todoStore.items.filter {
+            !$0.isDone && IslandTodoBoard.dayOffset(of: $0.dueDate, from: now, calendar: calendar) <= 0
+        }
+        return due.sorted { lhs, rhs in
+            let leftOffset = IslandTodoBoard.dayOffset(of: lhs.dueDate, from: now, calendar: calendar)
+            let rightOffset = IslandTodoBoard.dayOffset(of: rhs.dueDate, from: now, calendar: calendar)
+            if leftOffset != rightOffset { return leftOffset < rightOffset }
+            if lhs.isImportant != rhs.isImportant { return lhs.isImportant }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
+    private var taskTable: some View {
+        let tasks = focusTasks
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Text("任务表")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                Text("\(tasks.count) 项")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.4))
+                Spacer(minLength: 0)
+            }
+            .frame(height: 16)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if tasks.isEmpty {
+                        Text("今天没有待办")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.32))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    } else {
+                        ForEach(tasks) { item in
+                            IslandTodoFullRow(item: item, showsDate: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var progress: Double {
