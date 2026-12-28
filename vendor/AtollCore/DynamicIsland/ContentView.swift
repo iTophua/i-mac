@@ -736,6 +736,11 @@ struct ContentView: View {
             .background {
                 IslandThemeBackdrop(isOpen: vm.notchState == .open)
             }
+            // iMac：展开态散步吉祥物。挂在这一层（坐标 = 面板本身，含 12pt 内边距），
+            // 跟着后面的 clipShape 一起裁，不会沿窗口宽度走出岛外
+            .overlay {
+                IslandMascotStrollHost()
+            }
             .clipShape(resolvedClipShape)
             // Keep the anti-gap fill outside the clipped notch. The window sits
             // this far above screen.maxY, so placing the spacer after clipShape

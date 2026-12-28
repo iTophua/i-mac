@@ -1762,7 +1762,8 @@ struct IslandMascotStrollOverlay: View {
     private func strollView(character: IslandMascotCharacter, now: TimeInterval) -> some View {
         let elapsed = hovering ? (hoverSince ?? now) : now
         var pose = IslandMascotStroll.pose(elapsed: elapsed, speed: speed)
-        let x = IslandMascotStroll.x(for: CGFloat(pose.progress), in: max(size.width - 24, mascotWidth + 40)) + 12
+        // 坐标是面板本身（含 12pt 内边距）：左右各留 margin，脚踩面板底边往上 2pt
+        let x = IslandMascotStroll.x(for: CGFloat(pose.progress), in: max(size.width - mascotWidth, 0)) + mascotWidth / 2
         if hovering {
             pose.moving = false
             pose.bob = 0
@@ -1778,23 +1779,34 @@ struct IslandMascotStrollOverlay: View {
                 jumpLift = CGFloat(sin(raw * .pi)) * 15
             }
         }
-        let centerY = size.height - 18 - mascotHeight / 2
+        let centerY = size.height - mascotHeight / 2 - 2
+        // 手势和悬停挂在 28×28 的吉祥物本体上再 `.position`：`.position` 之后的视图占满整块面板，
+        // 挂在那上面会变成整块面板都在接悬停 / 点击（悬停会半路把人定住、按钮被抢）
         return IslandMascotPixelView(character: character, pixel: pixel, facingRight: pose.facingRight)
             .rotation3DEffect(.degrees(jumpProgress * 360), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
             .offset(y: pose.bob - jumpLift)
             .frame(width: mascotWidth + 10, height: mascotHeight + 10)
             .contentShape(Rectangle())
-            .position(x: x, y: centerY)
             .onHover { inside in
                 hovering = inside
                 hoverSince = inside ? now : nil
             }
-            .onTapGesture { triggerJump(now: now) }
+            // 和吊绳吉祥物一样用 minimumDistance 0 的 DragGesture（onTapGesture 和 onHover 叠在一起时不稳）
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        let moved = hypot(value.translation.width, value.translation.height)
+                        if moved <= 4 { triggerJump() }
+                    }
+            )
+            .position(x: x, y: centerY)
     }
 
-    private func triggerJump(now: TimeInterval) {
+    private func triggerJump() {
         guard jumpStart == nil else { return }
-        jumpStart = now
+        // 用当前时刻，不用渲染闭包里捕获的 now：静止档（速度 0）下 body 可能很久没重算，
+        // 捕获的 now 已经过期，减出来 raw ≥ 1 就看不见翻跟头
+        jumpStart = Date().timeIntervalSinceReferenceDate
         jumpTask?.cancel()
         jumpTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(0.66))
@@ -1846,7 +1858,6 @@ struct IslandMascotRopeOverlay: View {
                         .rotationEffect(.radians(controller.angle))
                         .frame(width: mascotWidth + 12, height: mascotHeight + 12)
                         .contentShape(Rectangle())
-                        .position(end)
                         .onContinuousHover { phase in
                             switch phase {
                             case .active(let point):
@@ -1882,6 +1893,7 @@ struct IslandMascotRopeOverlay: View {
                                     }
                                 }
                         )
+                        .position(end)
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
@@ -1895,24 +1907,36 @@ struct IslandMascotRopeOverlay: View {
     }
 }
 
-/// 吉祥物覆盖层：展开态画散步，收起态画吊绳（挂在 rootBodyView 上，和主岛同一窗口）
-struct IslandMascotOverlay: View {
+/// 展开态散步吉祥物的入口：挂在面板那一层（mainLayoutBase，裁剪之前），坐标就是面板本身，
+/// 跟着面板形状一起被裁——不能挂在 rootBodyView 上，那里的坐标系是整扇窗口（1017 宽），
+/// 面板（约 838 宽）居中在里面，按窗口宽走会从两侧走出去。
+struct IslandMascotStrollHost: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
     @Default(.islandMascotStrollEnabled) private var strollEnabled
     @Default(.islandMascotStrollCharacter) private var strollCharacter
+    @Default(.enableMinimalisticUI) private var minimalistic
+
+    var body: some View {
+        if vm.notchState == .open, strollEnabled, !minimalistic, coordinator.currentView == .home {
+            GeometryReader { proxy in
+                IslandMascotStrollOverlay(size: proxy.size)
+                    .id(strollCharacter)
+            }
+        }
+    }
+}
+
+/// 吉祥物覆盖层：收起态画吊绳（挂在 rootBodyView 上，和主岛同一窗口；展开态散步见 IslandMascotStrollHost）
+struct IslandMascotOverlay: View {
+    @EnvironmentObject private var vm: DynamicIslandViewModel
     @Default(.islandMascotRopeEnabled) private var ropeEnabled
     @Default(.enableMinimalisticUI) private var minimalistic
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
-                if vm.notchState == .open {
-                    if strollEnabled, !minimalistic, coordinator.currentView == .home {
-                        IslandMascotStrollOverlay(size: proxy.size)
-                            .id(strollCharacter)
-                    }
-                } else if ropeEnabled, !minimalistic {
+                if vm.notchState != .open, ropeEnabled, !minimalistic {
                     IslandMascotRopeOverlay(size: proxy.size)
                 }
             }
