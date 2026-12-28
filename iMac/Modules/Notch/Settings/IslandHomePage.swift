@@ -39,6 +39,13 @@ struct IslandHomePage: View {
     // 小组件样式
     @Default(.islandPhotoStyle) private var photoStyle
     @Default(.islandSystemPanelStyle) private var systemPanelStyle
+    // 吉祥物
+    @Default(.islandMascotStrollEnabled) private var mascotStrollEnabled
+    @Default(.islandMascotStrollCharacter) private var mascotStrollCharacter
+    @Default(.islandMascotRopeEnabled) private var mascotRopeEnabled
+    @Default(.islandMascotRopeCharacter) private var mascotRopeCharacter
+    @Default(.islandMascotRopeFrequency) private var mascotRopeFrequency
+    @Default(.islandMascotAnimationSpeed) private var mascotAnimationSpeed
     // 这三个键的行绑的是带连带动作的 Binding，视图自己也得观察它们，分段控件才会跟着重绘
     @Default(.showOnAllDisplays) private var showOnAllDisplays
     @Default(.openNotchOnHover) private var openOnHover
@@ -342,6 +349,9 @@ struct IslandHomePage: View {
             .init(.islandExpandWidthFollowsContent),
             .init(.islandTeachingHintMode),
             .init(.islandWeatherCloudAnimation),
+            .init(.islandMascotStrollEnabled), .init(.islandMascotStrollCharacter),
+            .init(.islandMascotRopeEnabled), .init(.islandMascotRopeCharacter),
+            .init(.islandMascotRopeFrequency), .init(.islandMascotAnimationSpeed),
         ])) {
             IslandSegmentRow(
                 title: "灵动岛展开模式", selection: IslandSettingBindings.expandsOnHoverOrClick,
@@ -380,6 +390,49 @@ struct IslandHomePage: View {
             )
             IslandToggleRow(title: "显示固定展开按钮", info: "展开后面板右下角的外沿有一颗小锁；保持展开开着时它一定显示", isOn: $showsLockButton, enabled: !enableMinimalisticUI)
             IslandToggleRow(title: "天气小云动画", info: "天气卡片里那只随天况换装的像素小云；关掉退回原来的天气图标", isOn: $weatherCloudAnimation)
+            IslandToggleRow(title: "吉祥物散步", info: "展开后，像素角色沿着岛内底边走走停停（主页；Agent 与智能协作页除外）；悬停时停下来看着你，单击它会跳起来翻个跟头。「吉祥物动画速度」设为 0% 时静止", isOn: $mascotStrollEnabled)
+            if mascotStrollEnabled {
+                IslandPopupRow(
+                    title: "散步角色",
+                    info: "在岛内底边散步的那只像素角色",
+                    selection: Binding(
+                        get: { IslandMascotCharacter.named(mascotStrollCharacter) },
+                        set: { mascotStrollCharacter = $0.rawValue }
+                    ),
+                    options: IslandMascotCharacter.allCases,
+                    titles: \.title,
+                    width: 110
+                )
+            }
+            IslandToggleRow(title: "吊绳吉祥物", info: "收起时吉祥物顺绳垂到岛下，关闭后留在岛内；划过拨开、按住拖甩、单击让它缩回去探个头。「吉祥物动画速度」设为 0% 时不出现", isOn: $mascotRopeEnabled)
+            if mascotRopeEnabled {
+                IslandPopupRow(
+                    title: "出场角色",
+                    info: "顺绳垂下来的那只像素角色",
+                    selection: Binding(
+                        get: { IslandMascotCharacter.named(mascotRopeCharacter) },
+                        set: { mascotRopeCharacter = $0.rawValue }
+                    ),
+                    options: IslandMascotCharacter.allCases,
+                    titles: \.title,
+                    width: 110
+                )
+                IslandPopupRow(
+                    title: "出现频率",
+                    info: "收起时多久垂下来一次",
+                    selection: $mascotRopeFrequency,
+                    options: IslandMascotRopeFrequency.allCases,
+                    titles: \.title,
+                    width: 100
+                )
+            }
+            IslandSliderRow(
+                title: "吉祥物动画速度",
+                info: "0% 时散步吉祥物静止、吊绳吉祥物不出现；100% 最快",
+                value: $mascotAnimationSpeed,
+                range: 0...1,
+                step: 0.05
+            ) { "\(Int(($0 * 100).rounded()))%" }
             IslandNavRow(tile: IslandTile("cursorarrow.click", tint: .blue, size: 26, radius: 7), title: "展开方式的更多设置", subtitle: "悬停区外扩、记住上一个页签、悬浮胶囊的顶边距、没有刘海的屏幕上藏到悬停") {
                 router.go(to: .detail(.behaviourDetails))
             }

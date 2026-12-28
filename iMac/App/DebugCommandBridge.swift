@@ -26,6 +26,7 @@ import Defaults
 ///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
 ///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
+///   notch.mascot + name=selftest|state|rope|hide|tap|nudge + file=<文件>   吉祥物：selftest 跑像素画 / 散步轨迹 / 频率规则（写 /tmp/imac_debug_mascot_selftest.txt）；state 配 file 写状态 JSON；rope 立刻垂一次吊绳吉祥物；hide 收起；tap 单击让它缩回去探头；nudge 拨一下
 ///   notch.device + name=selftest|state|low|full|storage|offline|online|thermal|cpu|input|offlineTimer|offlineDone|batteryLife|batteryLifeOff + file=<文件>   设备状态：selftest 只跑纯规则（写 /tmp/imac_debug_device_selftest.txt）；state 配 file 写监控状态 JSON；low…cpu 发一条样例通知；input 闪一下输入法；offlineTimer / offlineDone 模拟断网计时（默认从 10 秒前断起）/ 结束并出恢复通知；batteryLife 摆一个电池续航状态 / batteryLifeOff 清掉
 ///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
 ///   notch.theme + name=selftest|state|set:<id>|seasonal:<0|1> + file=<文件>   岛体主题：selftest 只跑随时令 / 时间分段 / 每日一色规则（写 /tmp/imac_debug_theme_selftest.txt）；state 配 file 写状态 JSON；set:<id> 手动选主题并关随时令；seasonal:<0|1> 开关随时令
@@ -328,6 +329,7 @@ final class DebugCommandBridge {
             .islandDeviceStatusThermalEnabled, .islandDeviceStatusCPUEnabled,
             .islandDeviceStatusOfflineTimerEnabled, .islandDeviceStatusBatteryLifeEnabled,
             .islandDeviceStatusInputSourceEnabled,
+            .islandMascotStrollEnabled, .islandMascotRopeEnabled,
         ]
         let int: [Defaults.Keys.Key<Int>] = [
             .careWaterInterval, .careWaterStart, .careWaterEnd, .careSedentaryMinutes, .careSleepTime,
@@ -342,12 +344,13 @@ final class DebugCommandBridge {
         let double: [Defaults.Keys.Key<Double>] = [
             .islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed,
             .islandWidthSlack, .islandFrontAppInfoDuration,
-            .islandCompactCoexistHold,
+            .islandCompactCoexistHold, .islandMascotAnimationSpeed,
         ]
         let cgFloat: [Defaults.Keys.Key<CGFloat>] = [.openNotchWidth, .closedNotchWidth]
         let string: [Defaults.Keys.Key<String>] = [
             .islandNotificationSound, .islandSettingsRoute, .islandResidentIconLeading,
             .islandResidentIconTrailing, .islandWingLyricSide, .islandThemeID,
+            .islandMascotStrollCharacter, .islandMascotRopeCharacter,
         ]
         if let value = decoded(Bool.self), bool.contains(where: { set($0, value) }) { return }
         if let value = decoded(Int.self), int.contains(where: { set($0, value) }) { return }
@@ -386,6 +389,11 @@ final class DebugCommandBridge {
         if let value = decoded(String.self), Defaults.Keys.islandFrontAppInfoKind.name == key,
            let kind = IslandFrontAppInfoKind(rawValue: value) {
             Defaults[.islandFrontAppInfoKind] = kind
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandMascotRopeFrequency.name == key,
+           let frequency = IslandMascotRopeFrequency(rawValue: value) {
+            Defaults[.islandMascotRopeFrequency] = frequency
             return
         }
         if let value = decoded(String.self), Defaults.Keys.islandDeviceStatusPresentation.name == key,
@@ -587,6 +595,44 @@ final class DebugCommandBridge {
 
     /// 设备状态通知：selftest 只跑纯规则；state 把监控状态写进文件；
     /// 其余 name=low|full|storage|offline|online|thermal 立刻发一条对应状态的样例
+
+    /// 吉祥物：selftest 跑像素画 / 散步轨迹 / 频率规则；state 配 file 写状态；
+    /// rope 立刻垂一次吊绳吉祥物；hide 收起
+    private func debugMascot(_ object: [String: String]) {
+        switch object["name"] ?? "state" {
+        case "selftest":
+            let failures = IslandMascotSelfTest.run()
+            let report = (failures.isEmpty ? "吉祥物自测全过" : "吉祥物自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_mascot_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "rope":
+            IslandMascotRopeController.shared.triggerNow()
+        case "hide":
+            IslandMascotRopeController.shared.cancel()
+        case "tap":
+            IslandMascotRopeController.shared.tapHide()
+        case "nudge":
+            IslandMascotRopeController.shared.nudge(1)
+        case "state":
+            var state: [String: Any] = [
+                "strollEnabled": Defaults[.islandMascotStrollEnabled],
+                "strollCharacter": Defaults[.islandMascotStrollCharacter],
+                "ropeEnabled": Defaults[.islandMascotRopeEnabled],
+                "ropeCharacter": Defaults[.islandMascotRopeCharacter],
+                "frequency": Defaults[.islandMascotRopeFrequency].rawValue,
+                "speed": Defaults[.islandMascotAnimationSpeed],
+            ]
+            state["rope"] = IslandMascotRopeController.shared.debugState
+            if let path = object["file"], let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            } else {
+                NSLog("[iMac][debugcmd] 吉祥物：%@", String(describing: state))
+            }
+        default:
+            break
+        }
+    }
+
     private func debugDevice(_ object: [String: String]) {
         let monitor = IslandDeviceStatusMonitor.shared
         switch object["name"] {
@@ -1153,6 +1199,8 @@ final class DebugCommandBridge {
             debugWeather(object)
         case "notch.device":
             debugDevice(object)
+        case "notch.mascot":
+            debugMascot(object)
         case "notch.theme":
             debugTheme(object)
         case "notch.home":

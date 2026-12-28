@@ -438,14 +438,14 @@ enum IslandDeviceStatusRules {
         usage <= Double(threshold) / 100 - 0.10
     }
 
-    /// 「网络已恢复（断网 2 分 5 秒）」
+    /// 恢复通知的正文（标题已经是「网络已恢复」，正文只写断了多久）：断网 2 分 5 秒
     static func restoredBody(offlineSeconds: TimeInterval) -> String {
         let total = Int(max(offlineSeconds, 0).rounded())
-        if total < 60 { return "网络已恢复（断网 \(max(total, 1)) 秒）" }
+        if total < 60 { return "断网 \(max(total, 1)) 秒" }
         let minutes = total / 60
         let seconds = total % 60
-        if seconds == 0 { return "网络已恢复（断网 \(minutes) 分钟）" }
-        return "网络已恢复（断网 \(minutes) 分 \(seconds) 秒）"
+        if seconds == 0 { return "断网 \(minutes) 分钟" }
+        return "断网 \(minutes) 分 \(seconds) 秒"
     }
 
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
@@ -1044,9 +1044,9 @@ extension IslandDeviceStatusMonitor {
         expect(IslandDeviceStatusRules.thermalAlert(state: .serious), "serious 应提醒")
         expect(IslandDeviceStatusRules.thermalAlert(state: .critical), "critical 应提醒")
         expect(!IslandDeviceStatusRules.thermalAlert(state: .nominal) && !IslandDeviceStatusRules.thermalAlert(state: .fair), "正常温度不提醒")
-        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 45) == "网络已恢复（断网 45 秒）", "断网时长秒")
-        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 125) == "网络已恢复（断网 2 分 5 秒）", "断网时长分秒")
-        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 120) == "网络已恢复（断网 2 分钟）", "断网时长整分")
+        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 45) == "断网 45 秒", "断网时长秒")
+        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 125) == "断网 2 分 5 秒", "断网时长分秒")
+        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 120) == "断网 2 分钟", "断网时长整分")
         expect(IslandDeviceStatusPresentation.allCases.map(\.title) == ["跟随通知设置", "下拉卡片", "刘海两侧", "文字胶囊"], "显示方式标题")
         expect(IslandDeviceStatusPresentation.card.notificationPresentation == .card, "显示方式映射卡片")
         expect(IslandDeviceStatusPresentation.follow.notificationPresentation == nil, "显示方式跟随为空")
@@ -1077,7 +1077,7 @@ extension IslandDeviceStatusMonitor {
         case "offline":
             _ = post(kind: "offline", title: "网络已断开", body: "当前没有网络连接。", symbol: "wifi.slash")
         case "online":
-            _ = post(kind: "online", title: "网络已恢复", body: "网络已恢复（断网 1 分 15 秒）", symbol: "wifi")
+            _ = post(kind: "online", title: "网络已恢复", body: "断网 1 分 15 秒", symbol: "wifi")
         case "thermal":
             _ = post(kind: "thermal", title: "设备温度偏高", body: "系统提示温度较高，留意散热。", symbol: "thermometer.sun.fill")
         case "cpu":

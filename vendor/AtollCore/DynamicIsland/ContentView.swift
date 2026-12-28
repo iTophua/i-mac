@@ -999,6 +999,10 @@ struct ContentView: View {
         .overlay {
             IslandTeachingTipOverlay()
         }
+        // iMac：吉祥物（展开态在岛内底边散步 / 收起态顺绳垂下）
+        .overlay {
+            IslandMascotOverlay()
+        }
         .onChange(of: isIslandIdleHidden, initial: true) { _, hidden in
             IslandIdleVisibility.shared.setHidden(hidden, for: currentScreenName)
         }

@@ -1240,6 +1240,12 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, title: "切歌提醒", keywords: ["切歌", "提醒", "新歌", "主岛", "coexist"]),
         .init(owner: .dashboard, title: "系统面板样式", keywords: ["系统面板", "样式", "条形", "环形", "简洁", "CPU", "内存", "磁盘", "widget"]),
         .init(owner: .dashboard, title: "照片样式", keywords: ["照片", "样式", "圆角", "拍立得", "胶片", "明信片", "widget", "photo"]),
+        .init(owner: .dashboard, title: "吉祥物散步", keywords: ["吉祥物", "散步", "像素", "mascot"]),
+        .init(owner: .dashboard, title: "散步角色", keywords: ["吉祥物", "散步", "角色", "mascot"]),
+        .init(owner: .dashboard, title: "吊绳吉祥物", keywords: ["吉祥物", "吊绳", "收起", "垂下", "mascot", "rope"]),
+        .init(owner: .dashboard, title: "出场角色", keywords: ["吉祥物", "吊绳", "角色", "mascot"]),
+        .init(owner: .dashboard, title: "出现频率", keywords: ["吉祥物", "吊绳", "频率", "mascot"]),
+        .init(owner: .dashboard, title: "吉祥物动画速度", keywords: ["吉祥物", "动画", "速度", "mascot"]),
         // 文件暂存（权限那两行没权限时才出来；「拖出后移除」的名字照 NookX）
         .init(owner: .fileShelf, title: "共享服务", keywords: ["文件暂存", "暂存", "共享", "分享", "隔空投送", "AirDrop", "LocalSend"]),
         .init(owner: .fileShelf, title: "需要「文稿」和「下载」文件夹的访问权限", keywords: ["文件暂存", "暂存", "权限", "文件夹", "文稿", "下载"]),

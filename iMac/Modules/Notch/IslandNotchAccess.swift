@@ -1148,3 +1148,829 @@ enum IslandHomeSettingsSelfTest {
         return failures
     }
 }
+
+// MARK: - 灵动岛吉祥物（散步 / 吊绳）
+
+extension Defaults.Keys {
+    /// 吉祥物散步：展开后像素角色沿岛内底边走走停停（主页；Agent / 智能协作页除外）
+    static let islandMascotStrollEnabled = Key<Bool>("islandMascotStrollEnabled", default: false)
+    /// 散步角色（IslandMascotCharacter 的 rawValue）
+    static let islandMascotStrollCharacter = Key<String>("islandMascotStrollCharacter", default: IslandMascotCharacter.dango.rawValue)
+    /// 吊绳吉祥物：收起时像素角色顺绳垂到岛下；关掉就留在岛内（不垂绳）
+    static let islandMascotRopeEnabled = Key<Bool>("islandMascotRopeEnabled", default: false)
+    /// 吊绳出场角色
+    static let islandMascotRopeCharacter = Key<String>("islandMascotRopeCharacter", default: IslandMascotCharacter.dango.rawValue)
+    /// 吊绳出现频率
+    static let islandMascotRopeFrequency = Key<IslandMascotRopeFrequency>("islandMascotRopeFrequency", default: .normal)
+    /// 吉祥物动画速度 0…1（0 = 散步静止、吊绳不出现）
+    static let islandMascotAnimationSpeed = Key<Double>("islandMascotAnimationSpeed", default: 1.0)
+}
+
+/// 吊绳吉祥物的出现频率
+enum IslandMascotRopeFrequency: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case occasional
+    case normal
+    case frequent
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .occasional: return "偶尔"
+        case .normal: return "有时"
+        case .frequent: return "经常"
+        }
+    }
+
+    /// 两次出场之间等多久（秒）
+    var interval: ClosedRange<TimeInterval> {
+        switch self {
+        case .occasional: return 45...85
+        case .normal: return 22...48
+        case .frequent: return 9...22
+        }
+    }
+
+    /// 垂在下面停多久（秒）
+    var hang: ClosedRange<TimeInterval> {
+        switch self {
+        case .occasional: return 2.8...4.4
+        case .normal: return 3.0...4.8
+        case .frequent: return 3.4...5.4
+        }
+    }
+}
+
+/// 吉祥物角色：原创像素小角色（不照搬 NookX 的美术）
+enum IslandMascotCharacter: String, CaseIterable, Identifiable {
+    case dango
+    case cat
+    case shiba
+    case penguin
+    case dino
+    case ghost
+
+    static let gridWidth = 9
+    static let gridHeight = 9
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dango: return "团子"
+        case .cat: return "小猫"
+        case .shiba: return "柴犬"
+        case .penguin: return "企鹅"
+        case .dino: return "小恐龙"
+        case .ghost: return "小幽灵"
+        }
+    }
+
+    /// 偏好里的 rawValue 对应的角色（空 / 不认识都落到团子）
+    static func named(_ raw: String) -> IslandMascotCharacter {
+        IslandMascotCharacter(rawValue: raw) ?? .dango
+    }
+
+    /// 像素画：9×9，每行 9 个字符。`o` 描边 / `b` 主色 / `l` 亮色 / `p` 腮红 /
+    /// `e` 眼睛 / `w` 白 / `s` 点缀 / `.` 透明
+    var pixels: [String] {
+        switch self {
+        case .dango:
+            return [
+                "..ooooo..",
+                ".obbbbbo.",
+                "oblllllbo",
+                "obebbbebo",
+                "obpblbpbo",
+                "obblllbbo",
+                "obbbbbbbo",
+                ".obbbbbo.",
+                "..ooooo..",
+            ]
+        case .cat:
+            return [
+                "ob.....bo",
+                "obb...bbo",
+                ".obbbbbo.",
+                "oblllllbo",
+                "obebbbebo",
+                "obpbbbpbo",
+                "obbbbbbbo",
+                ".obbbbbo.",
+                "..oo.oo..",
+            ]
+        case .shiba:
+            return [
+                "ob.....bo",
+                "obb...bbo",
+                ".obbbbbo.",
+                "oblllllbo",
+                "obebbbebo",
+                "owwbbbwwo",
+                "obbwwwbbo",
+                ".obbbbbo.",
+                "..oo.oo..",
+            ]
+        case .penguin:
+            return [
+                "..ooooo..",
+                ".obbbbbo.",
+                "obbbbbbbo",
+                "obebbbebo",
+                "obpbsbpbo",
+                "obblllbbo",
+                "obblllbbo",
+                ".oblllbo.",
+                "..ooooo..",
+            ]
+        case .dino:
+            return [
+                "..ooooo..",
+                ".obbbbbo.",
+                "oblllllbo",
+                "obebbbebo",
+                "obpblbpbo",
+                "obblllbbo",
+                "obbbbbbbo",
+                ".obbbbbo.",
+                "..oo.oo..",
+            ]
+        case .ghost:
+            return [
+                "..ooooo..",
+                ".obbbbbo.",
+                "obbbbbbbo",
+                "obebbbebo",
+                "obpbbbpbo",
+                "obbbbbbbo",
+                "obbbbbbbo",
+                "obobobobo",
+                ".o.o.o.o.",
+            ]
+        }
+    }
+
+    var palette: (outline: Color, body: Color, light: Color, cheek: Color, eye: Color, white: Color, accent: Color) {
+        switch self {
+        case .dango:
+            return (Color(islandHex: 0x3F3338), Color(islandHex: 0xFAECD3), Color(islandHex: 0xFFFBF2),
+                    Color(islandHex: 0xFF9AA8), Color(islandHex: 0x2C2226), Color(islandHex: 0xFFFFFF), Color(islandHex: 0xF4C97A))
+        case .cat:
+            return (Color(islandHex: 0x3A2A22), Color(islandHex: 0xEFA457), Color(islandHex: 0xF8CD92),
+                    Color(islandHex: 0xFF8F9C), Color(islandHex: 0x2B1E19), Color(islandHex: 0xFFF6EA), Color(islandHex: 0xF6B56B))
+        case .shiba:
+            return (Color(islandHex: 0x3A2A22), Color(islandHex: 0xD8965A), Color(islandHex: 0xF3DCB8),
+                    Color(islandHex: 0xF28F8B), Color(islandHex: 0x2B1D16), Color(islandHex: 0xFFF8EC), Color(islandHex: 0xC8783B))
+        case .penguin:
+            return (Color(islandHex: 0x111A24), Color(islandHex: 0x2C3B4E), Color(islandHex: 0xDCE8F2),
+                    Color(islandHex: 0xFF9AA8), Color(islandHex: 0xF4FAFF), Color(islandHex: 0xF4FAFF), Color(islandHex: 0xFFB454))
+        case .dino:
+            return (Color(islandHex: 0x1F3528), Color(islandHex: 0x7CCB74), Color(islandHex: 0xC7F0B4),
+                    Color(islandHex: 0xFF9AA8), Color(islandHex: 0x1B2A20), Color(islandHex: 0xFFFFFF), Color(islandHex: 0xF6D365))
+        case .ghost:
+            return (Color(islandHex: 0x3D345B), Color(islandHex: 0xC6B4F0), Color(islandHex: 0xE8DFFF),
+                    Color(islandHex: 0xFF9AA8), Color(islandHex: 0x2B2445), Color(islandHex: 0xFFFFFF), Color(islandHex: 0x9F8BE0))
+        }
+    }
+
+    func color(for token: Character) -> Color? {
+        let p = palette
+        switch token {
+        case "o": return p.outline
+        case "b": return p.body
+        case "l": return p.light
+        case "p": return p.cheek
+        case "e": return p.eye
+        case "w": return p.white
+        case "s": return p.accent
+        default: return nil
+        }
+    }
+}
+
+/// 吉祥物像素画（Canvas 逐格画；每个角色 9×9）
+struct IslandMascotPixelView: View {
+    let character: IslandMascotCharacter
+    var pixel: CGFloat = 2
+    var facingRight = true
+
+    var body: some View {
+        Canvas { context, _ in
+            let grid = character.pixels
+            for (row, line) in grid.enumerated() {
+                for (col, token) in line.enumerated() {
+                    guard let color = character.color(for: token) else { continue }
+                    let rect = CGRect(
+                        x: CGFloat(col) * pixel, y: CGFloat(row) * pixel,
+                        width: pixel + 0.25, height: pixel + 0.25
+                    )
+                    context.fill(Path(rect), with: .color(color))
+                }
+            }
+        }
+        .frame(
+            width: CGFloat(IslandMascotCharacter.gridWidth) * pixel,
+            height: CGFloat(IslandMascotCharacter.gridHeight) * pixel
+        )
+        .scaleEffect(x: facingRight ? 1 : -1, y: 1)
+    }
+}
+
+/// 散步轨迹：沿底边走来走去，中间和两头都停一停（纯函数，自测直接调）
+enum IslandMascotStroll {
+    struct Pose: Equatable {
+        var progress: Double
+        var facingRight: Bool
+        var moving: Bool
+        var bob: CGFloat
+    }
+
+    static let margin: CGFloat = 16
+
+    struct Segment {
+        let duration: TimeInterval
+        let from: Double
+        let to: Double
+        let moving: Bool
+        let facingRight: Bool
+    }
+
+    /// 0…1 的速度对应的节奏；0 是不走（静止）
+    static func segments(speed: Double) -> [Segment] {
+        let s = min(max(speed, 0), 1)
+        guard s > 0.001 else { return [] }
+        let pace = 0.35 + 0.65 * s
+        let walk = 3.8 / pace
+        let half = walk / 2
+        let midPause: TimeInterval = 0.32
+        let endPause: TimeInterval = 1.5 - 0.5 * s
+        return [
+            Segment(duration: half, from: 0, to: 0.5, moving: true, facingRight: true),
+            Segment(duration: midPause, from: 0.5, to: 0.5, moving: false, facingRight: true),
+            Segment(duration: half, from: 0.5, to: 1, moving: true, facingRight: true),
+            Segment(duration: endPause, from: 1, to: 1, moving: false, facingRight: true),
+            Segment(duration: half, from: 1, to: 0.5, moving: true, facingRight: false),
+            Segment(duration: midPause, from: 0.5, to: 0.5, moving: false, facingRight: false),
+            Segment(duration: half, from: 0.5, to: 0, moving: true, facingRight: false),
+            Segment(duration: endPause, from: 0, to: 0, moving: false, facingRight: false),
+        ]
+    }
+
+    static func cycleDuration(speed: Double) -> TimeInterval {
+        segments(speed: speed).reduce(0) { $0 + $1.duration }
+    }
+
+    static func pose(elapsed: TimeInterval, speed: Double) -> Pose {
+        let s = min(max(speed, 0), 1)
+        guard s > 0.001 else { return Pose(progress: 0.5, facingRight: true, moving: false, bob: 0) }
+        let segs = segments(speed: s)
+        let total = segs.reduce(0) { $0 + $1.duration }
+        guard total > 0 else { return Pose(progress: 0.5, facingRight: true, moving: false, bob: 0) }
+        var t = elapsed.truncatingRemainder(dividingBy: total)
+        if t < 0 { t += total }
+        for seg in segs {
+            if t < seg.duration {
+                let u = seg.duration > 0 ? max(0, min(1, t / seg.duration)) : 1
+                let eased = seg.moving ? smoothstep(u) : 0
+                let progress = seg.from + (seg.to - seg.from) * eased
+                let bob: CGFloat = seg.moving ? CGFloat(sin(u * .pi * 6)) * 1.3 : 0
+                return Pose(progress: progress, facingRight: seg.facingRight, moving: seg.moving, bob: bob)
+            }
+            t -= seg.duration
+        }
+        return Pose(progress: 0, facingRight: false, moving: false, bob: 0)
+    }
+
+    static func x(for progress: Double, in width: CGFloat) -> CGFloat {
+        let usable = max(width - margin * 2, 0)
+        return margin + usable * CGFloat(min(max(progress, 0), 1))
+    }
+
+    private static func smoothstep(_ u: Double) -> Double {
+        let c = min(max(u, 0), 1)
+        return c * c * (3 - 2 * c)
+    }
+}
+
+/// 吊绳吉祥物的状态机与摆动（30fps；只在垂着的时候跑 Timer）
+@MainActor
+final class IslandMascotRopeController: ObservableObject {
+    static let shared = IslandMascotRopeController()
+
+    enum Phase: Equatable {
+        case hidden
+        case dropping
+        case hanging
+        case climbing
+    }
+
+    @Published private(set) var phase: Phase = .hidden
+    /// 吊点落在主岛核心宽度里的位置（0…1）
+    @Published private(set) var pivot: Double = 0.5
+    /// 绳长（到角色头顶，pt）
+    @Published private(set) var length: CGFloat = 0
+    /// 摆角（弧度，正 = 往右）
+    @Published private(set) var angle: Double = 0
+    @Published private(set) var character: IslandMascotCharacter = .dango
+
+    private var angleVelocity: Double = 0
+    private var targetLength: CGFloat = 46
+    private var fromLength: CGFloat = 0
+    private var toLength: CGFloat = 0
+    private var phaseStart = Date()
+    private var phaseDuration: TimeInterval = 0.5
+    private var hangRemaining: TimeInterval = 0
+    private var peekHold: TimeInterval = 0
+    private var isPeek = false
+    private var quickClimb = false
+    private var dragging = false
+    private var timer: Timer?
+    private var lastTick = Date()
+    private var scheduleTask: Task<Void, Never>?
+    private var peekTask: Task<Void, Never>?
+    private var enabled = false
+    private var speed: Double = 1
+
+    private init() {}
+
+    private var timeScale: Double { 0.35 + 0.65 * min(max(speed, 0), 1) }
+
+    /// 由岛上的覆盖层按「此刻能不能垂绳」调（收起 + 开关 + 速度 > 0）；不满足就收起并停表
+    func update(enabled: Bool, speed: Double) {
+        let wasEnabled = self.enabled
+        self.enabled = enabled
+        self.speed = min(max(speed, 0), 1)
+        if !enabled {
+            cancel()
+        } else if !wasEnabled || (phase == .hidden && scheduleTask == nil && peekTask == nil) {
+            scheduleNext(initial: true)
+        }
+    }
+
+    /// 调试：立刻垂下来
+    func triggerNow() {
+        guard phase == .hidden else { return }
+        scheduleTask?.cancel()
+        scheduleTask = nil
+        peekTask?.cancel()
+        peekTask = nil
+        beginDrop()
+    }
+
+    /// 调试 / 关开关：立刻收起并停表
+    func cancel() {
+        scheduleTask?.cancel()
+        scheduleTask = nil
+        peekTask?.cancel()
+        peekTask = nil
+        stopTimer()
+        phaseStart = Date()
+        phase = .hidden
+        length = 0
+        angle = 0
+        angleVelocity = 0
+        dragging = false
+        isPeek = false
+        quickClimb = false
+    }
+
+    private func scheduleNext(initial: Bool = false) {
+        scheduleTask?.cancel()
+        guard enabled, speed > 0.001 else { return }
+        let range = Defaults[.islandMascotRopeFrequency].interval
+        let delay: TimeInterval = initial ? TimeInterval.random(in: 5...12) : TimeInterval.random(in: range)
+        scheduleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.enabled, self.speed > 0.001 else { return }
+            self.scheduleTask = nil
+            self.beginDrop()
+        }
+    }
+
+    private func beginDrop() {
+        guard enabled, speed > 0.001 else { return }
+        character = IslandMascotCharacter.named(Defaults[.islandMascotRopeCharacter])
+        pivot = Double.random(in: 0.18...0.82)
+        targetLength = CGFloat.random(in: 32...50)
+        angle = 0
+        angleVelocity = 0
+        fromLength = 0
+        toLength = targetLength
+        isPeek = false
+        quickClimb = false
+        startPhase(.dropping, duration: 0.55 / timeScale)
+    }
+
+    private func startPhase(_ next: Phase, duration: TimeInterval) {
+        phase = next
+        phaseStart = Date()
+        phaseDuration = max(duration, 0.05)
+        ensureTimer()
+    }
+
+    private func ensureTimer() {
+        guard timer == nil else { return }
+        lastTick = Date()
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func tick() {
+        guard phase != .hidden else {
+            stopTimer()
+            return
+        }
+        let now = Date()
+        let dt = min(max(now.timeIntervalSince(lastTick), 0), 0.05)
+        lastTick = now
+        let elapsed = now.timeIntervalSince(phaseStart)
+        let p = min(max(elapsed / phaseDuration, 0), 1)
+
+        switch phase {
+        case .hidden:
+            break
+        case .dropping:
+            // 垂下来：先快后慢
+            length = toLength * CGFloat(1 - pow(1 - p, 3))
+            if p >= 1 {
+                length = toLength
+                if isPeek {
+                    hangRemaining = peekHold
+                } else {
+                    let hangRange = Defaults[.islandMascotRopeFrequency].hang
+                    hangRemaining = TimeInterval.random(in: hangRange) / timeScale
+                }
+                phase = .hanging
+                phaseStart = now
+            }
+        case .hanging:
+            length = toLength
+            hangRemaining -= dt
+            if hangRemaining <= 0 {
+                fromLength = length
+                toLength = 0
+                if isPeek {
+                    isPeek = false
+                    startPhase(.climbing, duration: 0.35 / timeScale)
+                } else {
+                    startPhase(.climbing, duration: 0.5 / timeScale)
+                }
+            }
+        case .climbing:
+            let eased = p * p * (3 - 2 * p)
+            length = fromLength * CGFloat(1 - eased)
+            if p >= 1 {
+                length = 0
+                if quickClimb {
+                    quickClimb = false
+                    stopTimer()
+                    phase = .hidden
+                    angle = 0
+                    angleVelocity = 0
+                    schedulePeek()
+                } else {
+                    endAppearance()
+                }
+            }
+        }
+
+        // 摆动：单摆 + 阻尼（按住拖动时不走物理）
+        if phase != .hidden, !dragging {
+            let pivotLength = max(Double(length), 14)
+            angleVelocity += -(150.0 / pivotLength) * sin(angle) * dt
+            angleVelocity *= exp(-1.7 * dt)
+            angle += angleVelocity * dt
+            angle = min(max(angle, -1.15), 1.15)
+        }
+    }
+
+    private func endAppearance() {
+        stopTimer()
+        phase = .hidden
+        length = 0
+        angle = 0
+        angleVelocity = 0
+        isPeek = false
+        quickClimb = false
+        scheduleNext()
+    }
+
+    // MARK: 交互
+
+    /// 划过拨开：给一个角速度冲量
+    func nudge(_ direction: Double) {
+        guard phase == .hanging || phase == .dropping else { return }
+        angleVelocity += (direction >= 0 ? 1 : -1) * 2.6
+    }
+
+    /// 按住拖动：角度跟着横向位移走
+    func dragChanged(translationX: CGFloat) {
+        guard phase != .hidden else { return }
+        dragging = true
+        let pivotLength = max(Double(length), 20)
+        angle = min(max(Double(translationX) / pivotLength, -1.0), 1.0)
+        angleVelocity = 0
+    }
+
+    /// 松手甩出去：按预测落点算角速度
+    func dragEnded(translationX: CGFloat, predictedEndX: CGFloat) {
+        guard phase != .hidden else { return }
+        dragging = false
+        let pivotLength = max(Double(length), 20)
+        let v = Double(predictedEndX - translationX) / 0.16
+        angleVelocity = min(max(v / pivotLength, -7.0), 7.0)
+        angle = min(max(Double(translationX) / pivotLength, -1.0), 1.0)
+    }
+
+    /// 单击：缩回去探个头（缩上去 → 停一下 → 探头 → 再缩回去）
+    func tapHide() {
+        guard phase == .hanging, !isPeek, !quickClimb else { return }
+        quickClimb = true
+        fromLength = length
+        toLength = 0
+        startPhase(.climbing, duration: 0.18 / timeScale)
+    }
+
+    private func schedulePeek() {
+        peekTask?.cancel()
+        peekTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(0.45 / max(self?.timeScale ?? 1, 0.2)))
+            guard !Task.isCancelled, let self, self.enabled, self.speed > 0.001, self.phase == .hidden else { return }
+            self.peekTask = nil
+            self.isPeek = true
+            self.peekHold = 0.55 / self.timeScale
+            self.fromLength = 0
+            self.toLength = min(10, self.targetLength)
+            self.angle = 0
+            self.angleVelocity = 0
+            self.startPhase(.dropping, duration: 0.22 / self.timeScale)
+        }
+    }
+
+    #if DEBUG
+    var debugState: [String: Any] {
+        [
+            "phase": "\(phase)", "pivot": pivot, "length": Double(length), "angle": angle,
+            "character": character.rawValue, "enabled": enabled, "speed": speed,
+            "scheduled": scheduleTask != nil, "peeking": isPeek,
+        ]
+    }
+    #endif
+}
+
+/// 展开态：吉祥物沿岛内底边散步（只在主页、非极简、开关开着时）
+struct IslandMascotStrollOverlay: View {
+    let size: CGSize
+    @Default(.islandMascotAnimationSpeed) private var speed
+    @Default(.islandMascotStrollCharacter) private var characterRaw
+    @State private var hovering = false
+    @State private var hoverSince: TimeInterval?
+    @State private var jumpStart: TimeInterval?
+    @State private var jumpTask: Task<Void, Never>?
+
+    private let pixel: CGFloat = 2.0
+    private var mascotWidth: CGFloat { CGFloat(IslandMascotCharacter.gridWidth) * pixel }
+    private var mascotHeight: CGFloat { CGFloat(IslandMascotCharacter.gridHeight) * pixel }
+
+    var body: some View {
+        let character = IslandMascotCharacter.named(characterRaw)
+        Group {
+            if speed <= 0.001, jumpStart == nil {
+                // 0%：静止，不用 30fps 定时刷新
+                strollView(character: character, now: Date().timeIntervalSinceReferenceDate)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    strollView(character: character, now: timeline.date.timeIntervalSinceReferenceDate)
+                }
+            }
+        }
+        .onDisappear {
+            jumpTask?.cancel()
+            jumpTask = nil
+            jumpStart = nil
+        }
+    }
+
+    private func strollView(character: IslandMascotCharacter, now: TimeInterval) -> some View {
+        let elapsed = hovering ? (hoverSince ?? now) : now
+        var pose = IslandMascotStroll.pose(elapsed: elapsed, speed: speed)
+        let x = IslandMascotStroll.x(for: CGFloat(pose.progress), in: max(size.width - 24, mascotWidth + 40)) + 12
+        if hovering {
+            pose.moving = false
+            pose.bob = 0
+            // 停下来看着你：面朝岛中间
+            pose.facingRight = x < size.width / 2
+        }
+        var jumpLift: CGFloat = 0
+        var jumpProgress: Double = 0
+        if let jumpStart {
+            let raw = (now - jumpStart) / 0.62
+            if raw >= 0, raw < 1 {
+                jumpProgress = raw
+                jumpLift = CGFloat(sin(raw * .pi)) * 15
+            }
+        }
+        let centerY = size.height - 18 - mascotHeight / 2
+        return IslandMascotPixelView(character: character, pixel: pixel, facingRight: pose.facingRight)
+            .rotation3DEffect(.degrees(jumpProgress * 360), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
+            .offset(y: pose.bob - jumpLift)
+            .frame(width: mascotWidth + 10, height: mascotHeight + 10)
+            .contentShape(Rectangle())
+            .position(x: x, y: centerY)
+            .onHover { inside in
+                hovering = inside
+                hoverSince = inside ? now : nil
+            }
+            .onTapGesture { triggerJump(now: now) }
+    }
+
+    private func triggerJump(now: TimeInterval) {
+        guard jumpStart == nil else { return }
+        jumpStart = now
+        jumpTask?.cancel()
+        jumpTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.66))
+            guard !Task.isCancelled else { return }
+            jumpStart = nil
+        }
+    }
+}
+
+/// 收起态：吊绳吉祥物（顺绳垂到岛下、停一会儿再爬上去；划过拨开、按住拖甩、单击缩回去探头）
+struct IslandMascotRopeOverlay: View {
+    let size: CGSize
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var controller = IslandMascotRopeController.shared
+    @Default(.islandMascotRopeEnabled) private var ropeEnabled
+    @Default(.islandMascotAnimationSpeed) private var speed
+    @Default(.enableMinimalisticUI) private var minimalistic
+    @State private var hoverAccum: CGFloat = 0
+    @State private var lastHoverX: CGFloat?
+
+    private let pixel: CGFloat = 2.0
+    private var mascotWidth: CGFloat { CGFloat(IslandMascotCharacter.gridWidth) * pixel }
+    private var mascotHeight: CGFloat { CGFloat(IslandMascotCharacter.gridHeight) * pixel }
+
+    private var active: Bool {
+        vm.notchState == .closed && ropeEnabled && speed > 0.001 && !minimalistic
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let islandTop: CGFloat = shouldUseDynamicIslandMode(for: vm.screen) ? dynamicIslandTopOffset : 0
+            let anchorY = islandTop + vm.effectiveClosedNotchHeight - 1
+            let coreWidth = max(vm.closedNotchSize.width, 96)
+            let pivotX = proxy.size.width / 2 + (CGFloat(controller.pivot) - 0.5) * (coreWidth - 30)
+            let anchor = CGPoint(x: pivotX, y: anchorY)
+            let ropeLength = controller.length + mascotHeight / 2
+            let end = CGPoint(
+                x: anchor.x + CGFloat(sin(controller.angle)) * ropeLength,
+                y: anchor.y + CGFloat(cos(controller.angle)) * ropeLength
+            )
+            if controller.phase != .hidden {
+                ZStack(alignment: .topLeading) {
+                    Path { path in
+                        path.move(to: anchor)
+                        path.addLine(to: end)
+                    }
+                    .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    IslandMascotPixelView(character: controller.character, pixel: pixel)
+                        .rotationEffect(.radians(controller.angle))
+                        .frame(width: mascotWidth + 12, height: mascotHeight + 12)
+                        .contentShape(Rectangle())
+                        .position(end)
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let point):
+                                if let last = lastHoverX {
+                                    hoverAccum += point.x - last
+                                    if abs(hoverAccum) > 8 {
+                                        controller.nudge(hoverAccum > 0 ? 1 : -1)
+                                        hoverAccum = 0
+                                    }
+                                }
+                                lastHoverX = point.x
+                            case .ended:
+                                lastHoverX = nil
+                                hoverAccum = 0
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    if hypot(value.translation.width, value.translation.height) > 3 {
+                                        controller.dragChanged(translationX: value.translation.width)
+                                    }
+                                }
+                                .onEnded { value in
+                                    let moved = hypot(value.translation.width, value.translation.height)
+                                    if moved <= 3 {
+                                        controller.tapHide()
+                                    } else {
+                                        controller.dragEnded(
+                                            translationX: value.translation.width,
+                                            predictedEndX: value.predictedEndTranslation.width
+                                        )
+                                    }
+                                }
+                        )
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+        }
+        .allowsHitTesting(true)
+        .onAppear { controller.update(enabled: active, speed: speed) }
+        .onDisappear { controller.update(enabled: false, speed: speed) }
+        .onChange(of: active) { _, on in controller.update(enabled: on, speed: speed) }
+        .onChange(of: speed) { _, s in controller.update(enabled: active, speed: s) }
+        .onChange(of: vm.notchState) { _, _ in controller.update(enabled: active, speed: speed) }
+    }
+}
+
+/// 吉祥物覆盖层：展开态画散步，收起态画吊绳（挂在 rootBodyView 上，和主岛同一窗口）
+struct IslandMascotOverlay: View {
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+    @Default(.islandMascotStrollEnabled) private var strollEnabled
+    @Default(.islandMascotStrollCharacter) private var strollCharacter
+    @Default(.islandMascotRopeEnabled) private var ropeEnabled
+    @Default(.enableMinimalisticUI) private var minimalistic
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                if vm.notchState == .open {
+                    if strollEnabled, !minimalistic, coordinator.currentView == .home {
+                        IslandMascotStrollOverlay(size: proxy.size)
+                            .id(strollCharacter)
+                    }
+                } else if ropeEnabled, !minimalistic {
+                    IslandMascotRopeOverlay(size: proxy.size)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+    }
+}
+
+
+/// `notch.mascot name=selftest`：吉祥物的像素画 / 散步轨迹 / 频率规则纯自测
+enum IslandMascotSelfTest {
+    static func run() -> [String] {
+        var failures: [String] = []
+        func expect(_ condition: Bool, _ message: String) {
+            if !condition { failures.append(message) }
+        }
+        expect(IslandMascotCharacter.allCases.count == 6, "角色数应为 6")
+        expect(IslandMascotCharacter.allCases.map(\.title) == ["团子", "小猫", "柴犬", "企鹅", "小恐龙", "小幽灵"], "角色标题不对")
+        for character in IslandMascotCharacter.allCases {
+            let rows = character.pixels
+            expect(rows.count == IslandMascotCharacter.gridHeight, "\(character.title) 像素行数不对")
+            expect(rows.allSatisfy { $0.count == IslandMascotCharacter.gridWidth }, "\(character.title) 像素列数不对")
+            expect(rows.contains { $0.contains("e") }, "\(character.title) 缺眼睛像素")
+            expect(rows.allSatisfy { row in row.allSatisfy { ".oblpews".contains($0) } }, "\(character.title) 有未定义像素字符")
+            expect(IslandMascotCharacter.named(character.rawValue) == character, "\(character.title) rawValue 回读失败")
+        }
+        expect(IslandMascotCharacter.named("nope") == .dango, "未知角色应回退团子")
+
+        let still = IslandMascotStroll.pose(elapsed: 12, speed: 0)
+        expect(!still.moving && still.progress == 0.5, "速度 0 应静止在中间")
+        expect(IslandMascotStroll.segments(speed: 0).isEmpty, "速度 0 不应有散步段")
+        let cycle = IslandMascotStroll.cycleDuration(speed: 1)
+        expect(cycle > 4, "100% 周期应大于 4 秒")
+        expect(IslandMascotStroll.cycleDuration(speed: 0.2) > cycle, "慢速周期应更长")
+        var sawMoving = false
+        var sawPaused = false
+        var sawRight = false
+        var sawLeft = false
+        for i in 0..<Int(cycle * 40) {
+            let pose = IslandMascotStroll.pose(elapsed: Double(i) / 40, speed: 1)
+            expect(pose.progress >= 0 && pose.progress <= 1, "progress 越界")
+            if pose.moving { sawMoving = true } else { sawPaused = true }
+            if pose.facingRight { sawRight = true } else { sawLeft = true }
+        }
+        expect(sawMoving && sawPaused, "散步应有走有停")
+        expect(sawRight && sawLeft, "散步应来回走、朝向两边都有")
+        let p0 = IslandMascotStroll.pose(elapsed: 0.01, speed: 1)
+        let p1 = IslandMascotStroll.pose(elapsed: 0.4, speed: 1)
+        expect(p1.progress >= p0.progress, "起步应往右走")
+        expect(abs(IslandMascotStroll.x(for: 0, in: 400) - IslandMascotStroll.margin) < 0.01, "x(0) 应贴左边距")
+        expect(abs(IslandMascotStroll.x(for: 1, in: 400) - (400 - IslandMascotStroll.margin)) < 0.01, "x(1) 应贴右边距")
+
+        let titles = IslandMascotRopeFrequency.allCases.map(\.title)
+        expect(titles == ["偶尔", "有时", "经常"], "出现频率标题不对")
+        expect(IslandMascotRopeFrequency.occasional.interval.lowerBound > IslandMascotRopeFrequency.normal.interval.lowerBound, "偶尔应比有时间隔长")
+        expect(IslandMascotRopeFrequency.normal.interval.lowerBound > IslandMascotRopeFrequency.frequent.interval.lowerBound, "有时应比经常间隔长")
+        expect(IslandMascotRopeFrequency.normal.interval.lowerBound < IslandMascotRopeFrequency.normal.interval.upperBound, "间隔区间上下界不对")
+        expect(IslandMascotRopeFrequency.normal.hang.lowerBound < IslandMascotRopeFrequency.normal.hang.upperBound, "停留区间上下界不对")
+        return failures
+    }
+}
