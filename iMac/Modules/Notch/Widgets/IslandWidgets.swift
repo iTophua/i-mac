@@ -188,6 +188,7 @@ enum IslandWidgets {
         title: "待办",
         symbolName: "checklist",
         width: 236,
+        prefersFullWidth: true,
         enabledByDefault: false,
         featureKey: nil,
         keepsHomeTab: true,
