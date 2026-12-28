@@ -36,6 +36,9 @@ struct IslandHomePage: View {
     @Default(.islandCompactCoexistPausedYields) private var coexistPausedYields
     @Default(.islandCompactCoexistHidePausedMusic) private var coexistHidePausedMusic
     @Default(.islandCompactCoexistSongChangeAlert) private var coexistSongChangeAlert
+    // 小组件样式
+    @Default(.islandPhotoStyle) private var photoStyle
+    @Default(.islandSystemPanelStyle) private var systemPanelStyle
     // 这三个键的行绑的是带连带动作的 Binding，视图自己也得观察它们，分段控件才会跟着重绘
     @Default(.showOnAllDisplays) private var showOnAllDisplays
     @Default(.openNotchOnHover) private var openOnHover
@@ -86,6 +89,7 @@ struct IslandHomePage: View {
             residentSection
             coexistSection
             frontAppSection
+            widgetStyleSection
         }
         // 组件的顺序和开关两态都要报给页头。展开态那一段自己也报，汇合时按名字去重；
         // 只在展开态报的话，紧凑态点页头的「重置」不动组件，切到展开态页头的「重置」又亮起来
@@ -531,6 +535,31 @@ struct IslandHomePage: View {
                 range: IslandFrontAppInfoLimits.duration,
                 step: 0.1
             ) { String(format: "%.1fs", $0) }
+        }
+    }
+
+    // MARK: 小组件样式
+
+    private var widgetStyleSection: some View {
+        IslandSection("小组件样式", icon: "paintpalette", reset: IslandReset([
+            .init(.islandSystemPanelStyle), .init(.islandPhotoStyle),
+        ])) {
+            IslandPopupRow(
+                title: "系统面板样式",
+                info: "条形：读数加进度条；环形：三个环形仪表；简洁：只显示百分比和容量",
+                selection: $systemPanelStyle,
+                options: IslandSystemPanelStyle.allCases,
+                titles: { $0.title },
+                width: 100
+            )
+            IslandPopupRow(
+                title: "照片样式",
+                info: "圆角：直接铺满卡片；拍立得：白边相纸；胶片：黑边齿孔；明信片：米白纸边",
+                selection: $photoStyle,
+                options: IslandPhotoStyle.allCases,
+                titles: { $0.title },
+                width: 100
+            )
         }
     }
 

@@ -380,6 +380,16 @@ final class DebugCommandBridge {
             Defaults[.islandFrontAppInfoKind] = kind
             return
         }
+        if let value = decoded(String.self), Defaults.Keys.islandPhotoStyle.name == key,
+           let style = IslandPhotoStyle(rawValue: value) {
+            Defaults[.islandPhotoStyle] = style
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandSystemPanelStyle.name == key,
+           let style = IslandSystemPanelStyle(rawValue: value) {
+            Defaults[.islandSystemPanelStyle] = style
+            return
+        }
         if let value = decoded(String.self), Defaults.Keys.islandCompactCoexistPolicy.name == key,
            let policy = IslandCompactCoexistPolicy(rawValue: value) {
             Defaults[.islandCompactCoexistPolicy] = policy

@@ -7,6 +7,27 @@ import SwiftUI
 extension Defaults.Keys {
     /// 轮播哪里的照片（用户选的文件夹路径；空串 = 还没选）
     static let islandPhotoFolderPath = Key<String>("islandPhotoFolderPath", default: "")
+    /// 照片卡片的样式（圆角 / 拍立得 / 胶片 / 明信片）
+    static let islandPhotoStyle = Key<IslandPhotoStyle>("islandPhotoStyle", default: .rounded)
+}
+
+/// 照片卡的样式（对标 NookX 照片卡的样式库；画框是自己画的）
+enum IslandPhotoStyle: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case rounded
+    case polaroid
+    case film
+    case postcard
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rounded: return "圆角"
+        case .polaroid: return "拍立得"
+        case .film: return "胶片"
+        case .postcard: return "明信片"
+        }
+    }
 }
 
 // MARK: - 照片卡片
@@ -17,6 +38,7 @@ extension Defaults.Keys {
 struct IslandPhotoCard: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
     @ObservedObject private var store = IslandPhotoStore.shared
+    @Default(.islandPhotoStyle) private var photoStyle
 
     var body: some View {
         content
@@ -37,34 +59,86 @@ struct IslandPhotoCard: View {
     @ViewBuilder
     private var content: some View {
         if let image = store.currentImage {
-            ZStack(alignment: .bottomTrailing) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if store.photos.count > 1 {
-                    Text("\(store.currentIndex + 1)/\(store.photos.count)")
-                        .font(.system(size: 8, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.black.opacity(0.45)))
-                        .padding(4)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-            )
-            .help("右键可以换文件夹、下一张或清除")
+            styledPhoto(image)
+                .help("右键可以换文件夹、下一张或清除")
         } else if store.isLoading {
             ProgressView()
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             placeholder
+        }
+    }
+
+    // MARK: 照片样式
+
+    @ViewBuilder
+    private func styledPhoto(_ image: NSImage) -> some View {
+        switch photoStyle {
+        case .rounded:
+            photoBody(image, cornerRadius: 12)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                )
+        case .polaroid:
+            VStack(spacing: 0) {
+                photoBody(image, cornerRadius: 2)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 4)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 12)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.94)))
+        case .film:
+            VStack(spacing: 2) {
+                filmPerforations
+                photoBody(image, cornerRadius: 1)
+                filmPerforations
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.black.opacity(0.94)))
+        case .postcard:
+            photoBody(image, cornerRadius: 1)
+                .padding(7)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(islandHex: 0xF4EFE4)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(Color.black.opacity(0.14), lineWidth: 0.5)
+                )
+        }
+    }
+
+    private func photoBody(_ image: NSImage, cornerRadius: CGFloat) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.photos.count > 1 {
+                Text("\(store.currentIndex + 1)/\(store.photos.count)")
+                    .font(.system(size: 8, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .padding(4)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    private var filmPerforations: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<12, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                    .fill(Color.white.opacity(0.5))
+                    .frame(width: 4, height: 2.2)
+                if index < 11 { Spacer(minLength: 2) }
+            }
         }
     }
 

@@ -1,8 +1,32 @@
 import AppKit
 import Combine
 import Darwin
+import Defaults
 import Foundation
 import SwiftUI
+
+// 系统面板的样式（键名一律不带点）
+extension Defaults.Keys {
+    /// 系统面板的样式（条形 / 环形 / 简洁）
+    static let islandSystemPanelStyle = Key<IslandSystemPanelStyle>("islandSystemPanelStyle", default: .bars)
+}
+
+/// 系统面板的样式（对标 NookX 系统面板的样式库）
+enum IslandSystemPanelStyle: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case bars
+    case rings
+    case minimal
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .bars: return "条形"
+        case .rings: return "环形"
+        case .minimal: return "简洁"
+        }
+    }
+}
 
 // MARK: - 系统面板卡片
 
@@ -13,14 +37,30 @@ import SwiftUI
 struct IslandSystemPanelCard: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
     @StateObject private var metrics = IslandSystemMetricsModel()
+    @Default(.islandSystemPanelStyle) private var panelStyle
 
     private static let barTint = Color(islandHex: 0xF2604F)
     private static let cardFill = Color.black.opacity(0.30)
 
     var body: some View {
-        VStack(spacing: 5) {
-            metricsRow
-            storageRow
+        Group {
+            switch panelStyle {
+            case .bars:
+                VStack(spacing: 5) {
+                    metricsRow
+                    storageRow
+                }
+            case .rings:
+                VStack(spacing: 5) {
+                    ringsRow
+                    storageRow
+                }
+            case .minimal:
+                VStack(spacing: 5) {
+                    minimalRow
+                    minimalStorageRow
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { metrics.setActive(vm.notchState == .open) }
@@ -40,7 +80,7 @@ struct IslandSystemPanelCard: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.cardFill))
     }
 
-    private func metricColumn(_ title: String, value: Double?) -> some View {
+    private func metricColumn(_ title: String, value: Double?, showsBar: Bool = true) -> some View {
         VStack(spacing: 2) {
             Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? "--%")
                 .font(.system(size: 15, weight: .semibold))
@@ -52,18 +92,89 @@ struct IslandSystemPanelCard: View {
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.white.opacity(0.55))
                 .lineLimit(1)
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.16))
-                    Capsule()
-                        .fill(Self.barTint)
-                        .frame(width: max(1.5, proxy.size.width * CGFloat(min(max(value ?? 0, 0), 1))))
+            if showsBar {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.16))
+                        Capsule()
+                            .fill(Self.barTint)
+                            .frame(width: max(1.5, proxy.size.width * CGFloat(min(max(value ?? 0, 0), 1))))
+                    }
                 }
+                .frame(height: 2.5)
+                .padding(.horizontal, 3)
             }
-            .frame(height: 2.5)
-            .padding(.horizontal, 3)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var ringsRow: some View {
+        HStack(spacing: 0) {
+            ringColumn("CPU", value: metrics.cpu)
+            ringColumn("RAM", value: metrics.memory)
+            ringColumn("DISK", value: metrics.disk)
+        }
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity)
+        .frame(height: 42)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.cardFill))
+    }
+
+    private func ringColumn(_ title: String, value: Double?) -> some View {
+        let clamped = CGFloat(min(max(value ?? 0, 0), 1))
+        return VStack(spacing: 1) {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.16), lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: clamped)
+                    .stroke(Self.barTint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? "--")
+                    .font(.system(size: 8, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
+            .frame(width: 26, height: 26)
+            Text(title)
+                .font(.system(size: 8, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var minimalRow: some View {
+        HStack(spacing: 0) {
+            metricColumn("CPU", value: metrics.cpu, showsBar: false)
+            metricColumn("RAM", value: metrics.memory, showsBar: false)
+            metricColumn("DISK", value: metrics.disk, showsBar: false)
+        }
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity)
+        .frame(height: 38)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.cardFill))
+    }
+
+    private var minimalStorageRow: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "internaldrive.fill")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.7))
+            Text(storageText)
+                .font(.system(size: 11, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Self.cardFill))
     }
 
     private var storageRow: some View {

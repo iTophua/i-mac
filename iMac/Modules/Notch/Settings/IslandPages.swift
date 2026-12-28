@@ -1238,6 +1238,8 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, title: "暂停音乐时让位", keywords: ["暂停", "音乐", "让位", "Agent", "主岛", "coexist"]),
         .init(owner: .dashboard, title: "暂停时隐藏音乐", keywords: ["暂停", "隐藏", "音乐", "小岛", "徽标", "coexist"]),
         .init(owner: .dashboard, title: "切歌提醒", keywords: ["切歌", "提醒", "新歌", "主岛", "coexist"]),
+        .init(owner: .dashboard, title: "系统面板样式", keywords: ["系统面板", "样式", "条形", "环形", "简洁", "CPU", "内存", "磁盘", "widget"]),
+        .init(owner: .dashboard, title: "照片样式", keywords: ["照片", "样式", "圆角", "拍立得", "胶片", "明信片", "widget", "photo"]),
         // 文件暂存（权限那两行没权限时才出来；「拖出后移除」的名字照 NookX）
         .init(owner: .fileShelf, title: "共享服务", keywords: ["文件暂存", "暂存", "共享", "分享", "隔空投送", "AirDrop", "LocalSend"]),
         .init(owner: .fileShelf, title: "需要「文稿」和「下载」文件夹的访问权限", keywords: ["文件暂存", "暂存", "权限", "文件夹", "文稿", "下载"]),
