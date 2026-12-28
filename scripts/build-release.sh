@@ -8,6 +8,10 @@
 #   版本号 / 构建号来自 scripts/version.sh（tag + 提交数）
 #   环境变量 DERIVED_DATA=<路径>：指定构建目录（CI 用）；不设就和 Xcode 共享 DerivedData
 #            DRY_RUN=1：ad-hoc 签名、不核对身份（CI 手动演练用，产物不能发布）
+#   本机跑默认限流（别把整机 CPU / 内存顶满；CI 上自动放开）：
+#            BUILD_JOBS=<n>          并发编译任务数上限，本机默认 2（0 = 不加 -jobs）
+#            ONLY_ACTIVE_ARCH=0      本机默认只编当前架构；设 0 恢复双架构
+#            LOW_PRIORITY=0          本机关掉 nice -n 19 和跳过 dSYM / 索引库
 set -e
 cd "$(dirname "$0")/.."
 
@@ -42,7 +46,30 @@ fi
 if [ -n "${DRY_RUN:-}" ]; then
     XCODEBUILD_ARGS+=("CODE_SIGN_IDENTITY=-")
 fi
-xcodebuild "${XCODEBUILD_ARGS[@]}"
+
+# 本机限流：默认压到 2 个并发编译任务 + nice -n 19 + 只编当前架构，并跳过 dSYM 和索引库。
+# xcodebuild 默认并发数 = CPU 核数，Release 默认双架构（arm64 + x86_64）且要生成 dSYM，
+# 全量编译时会把 CPU / 内存顶满、整机卡顿。CI 免费构建器上不需要这层限制（自动放开）。
+LOCAL_RUN=1
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+    LOCAL_RUN=0
+fi
+JOBS="${BUILD_JOBS:-}"
+if [ -z "$JOBS" ] && [ "$LOCAL_RUN" = 1 ]; then
+    JOBS=2
+fi
+if [ -n "$JOBS" ] && [ "$JOBS" != "0" ]; then
+    XCODEBUILD_ARGS+=(-jobs "$JOBS")
+fi
+if [ "$LOCAL_RUN" = 1 ] && [ "${ONLY_ACTIVE_ARCH:-1}" != "0" ]; then
+    XCODEBUILD_ARGS+=(ONLY_ACTIVE_ARCH=YES)
+fi
+XCODEBUILD_CMD=(xcodebuild)
+if [ "$LOCAL_RUN" = 1 ] && [ "${LOW_PRIORITY:-1}" != "0" ]; then
+    XCODEBUILD_ARGS+=(DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO)
+    XCODEBUILD_CMD=(nice -n 19 xcodebuild)
+fi
+"${XCODEBUILD_CMD[@]}" "${XCODEBUILD_ARGS[@]}"
 
 if [ -n "${DERIVED_DATA:-}" ]; then
     APP="$DERIVED_DATA/Build/Products/$CONFIGURATION/$APP_NAME"
