@@ -510,7 +510,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let centerX = screenFrame.origin.x + (screenFrame.width / 2)
         let roundedWidth = window.frame.width.rounded()
         let roundedHeight = window.frame.height.rounded()
-        let newX = (centerX - (roundedWidth / 2)).rounded()
+        // iMac：收起态允许水平拖动后按这块屏记的位移摆窗口（没拖过就是居中）
+        let horizontalOffset = IslandHorizontalOffset.clampedOffset(for: screen, windowWidth: roundedWidth)
+        let newX = (centerX - (roundedWidth / 2) + horizontalOffset).rounded()
         let newY = (screenFrame.maxY + topBleed - roundedHeight).rounded()
 
         window.setFrame(NSRect(
@@ -717,6 +719,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateWindowSizeIfNeeded()
     }
 
+    /// iMac：水平拖动收起态灵动岛时实时挪窗口（不写偏好、不走过渡）；松手后由岛视图把位移写进偏好
+    func moveIslandHorizontally(for screen: NSScreen, offset: CGFloat) {
+        let targetWindow: NSWindow?
+        if Defaults[.showOnAllDisplays] {
+            targetWindow = windows[screen]
+        } else {
+            targetWindow = window
+        }
+        guard let targetWindow else { return }
+        let frame = targetWindow.frame
+        let clamped = IslandHorizontalOffset.clamp(offset, screenWidth: screen.frame.width, windowWidth: frame.width)
+        let newX = (screen.frame.midX - frame.width / 2 + clamped).rounded()
+        guard abs(frame.origin.x - newX) > 0.01 else { return }
+        var newFrame = frame
+        newFrame.origin.x = newX
+        targetWindow.setFrame(newFrame, display: true)
+    }
+
     /// iMac：窗口平时按展开态的页签留大小，收起态的翅膀（常驻图标 / 当前歌词）可能长得比主页还宽。
     /// 这里按翅膀最长能长到多少兜一个底。窗口是透明的，宽出来的部分不吃点击。
     /// 刘海宽要取这一块屏的视图模型的：实体刘海屏和外接屏的收起态宽度不一样，
@@ -763,7 +783,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let maxHeight = screenFrame.height + topBleed
         let clampedHeight = min(size.height, maxHeight).rounded()
         let centerX = screenFrame.midX
-        let newX = (centerX - (clampedWidth / 2)).rounded()
+        // iMac：水平拖动后的位移；窗口变宽时整条仍留在屏幕内（被挤回去一点，缩回来自动回来）
+        let horizontalOffset = IslandHorizontalOffset.clampedOffset(for: screen, windowWidth: clampedWidth)
+        let newX = (centerX - (clampedWidth / 2) + horizontalOffset).rounded()
         let newY = (screenFrame.maxY + topBleed - clampedHeight).rounded()
         let targetFrame = NSRect(x: newX, y: newY, width: clampedWidth, height: clampedHeight)
 

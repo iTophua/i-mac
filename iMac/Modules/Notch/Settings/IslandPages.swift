@@ -1212,6 +1212,8 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, title: "内容留白", keywords: ["留白", "内边距", "间距", "宽度", "padding", "slack"]),
         .init(owner: .dashboard, title: "更多外形设置", keywords: ["外形", "圆角", "阴影", "尺寸", "外观"]),
         .init(owner: .dashboard, title: "灵动岛显示策略", keywords: ["多屏", "所有屏幕", "仅主屏", "仅内建屏", "内建屏", "显示器", "外接屏", "display"]),
+        .init(owner: .dashboard, title: "允许水平拖动", keywords: ["水平", "拖动", "拖拽", "移动", "位置", "偏移", "drag", "horizontal"]),
+        .init(owner: .dashboard, title: "空闲时隐藏", keywords: ["空闲", "隐藏", "自动隐藏", "空着", "idle", "hide"]),
         .init(owner: .dashboard, title: "全屏时隐藏", keywords: ["全屏", "隐藏", "fullscreen", "视频"]),
         .init(owner: .dashboard, title: "灵动岛展开模式", keywords: ["悬停", "悬浮", "点击", "展开", "hover", "click"]),
         .init(owner: .dashboard, title: "悬停触发延迟", keywords: ["延迟", "悬停", "hover", "秒"]),

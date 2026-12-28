@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 import Defaults
 import SwiftUI
 
@@ -30,6 +31,82 @@ extension Defaults.Keys {
     static let islandFrontAppInfoDuration = Key<Double>("islandFrontAppInfoDuration", default: 1.0)
     /// 天气小云动画：天气卡片里那只随天气换装的像素小云
     static let islandWeatherCloudAnimation = Key<Bool>("islandWeatherCloudAnimation", default: true)
+    /// 允许水平拖动：按住收起态的灵动岛左右拖，位置按屏幕分别记住
+    static let islandAllowHorizontalDrag = Key<Bool>("islandAllowHorizontalDrag", default: false)
+    /// 空闲时隐藏：收起态没有内容（空刘海）时隐去岛体，悬停或来内容再出现
+    static let islandHideWhenIdle = Key<Bool>("islandHideWhenIdle", default: false)
+    /// 每块屏的水平拖动位置：键是屏幕标识（内建屏 `builtin`，外接屏 `display-厂商-型号-序列号`），值是相对屏幕中线的点数
+    static let islandHorizontalOffsets = Key<[String: Double]>("islandHorizontalOffsets", default: [:])
+}
+
+/// 水平拖动：每块屏存一个相对屏幕中线的水平位移，窗口整体留在屏幕内
+enum IslandHorizontalOffset {
+    /// 屏幕标识：内建屏固定 `builtin`，外接屏按厂商-型号-序列号（和 NookX 的 `DynamicIslandScreenLayouts` 同口径）
+    static func screenKey(_ screen: NSScreen) -> String {
+        if screen.isBuiltInDisplay { return "builtin" }
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        if displayID != 0 {
+            let serial = CGDisplaySerialNumber(displayID)
+            let vendor = CGDisplayVendorNumber(displayID)
+            let model = CGDisplayModelNumber(displayID)
+            if serial != 0 || vendor != 0 || model != 0 {
+                return "display-\(vendor)-\(model)-\(serial)"
+            }
+            return "display-\(displayID)"
+        }
+        return "name-\(screen.localizedName)"
+    }
+
+    /// 这块屏记着的位移（还没按当前窗口宽钳过）
+    static func storedOffset(for screen: NSScreen) -> CGFloat {
+        CGFloat(Defaults[.islandHorizontalOffsets][screenKey(screen)] ?? 0)
+    }
+
+    static func maxAbsoluteOffset(screenWidth: CGFloat, windowWidth: CGFloat) -> CGFloat {
+        max(0, (screenWidth - windowWidth) / 2)
+    }
+
+    static func clamp(_ offset: CGFloat, screenWidth: CGFloat, windowWidth: CGFloat) -> CGFloat {
+        let limit = maxAbsoluteOffset(screenWidth: screenWidth, windowWidth: windowWidth)
+        return min(max(offset, -limit), limit)
+    }
+
+    static func clampedOffset(for screen: NSScreen, windowWidth: CGFloat) -> CGFloat {
+        clamp(storedOffset(for: screen), screenWidth: screen.frame.width, windowWidth: windowWidth)
+    }
+
+    static func setOffset(_ offset: CGFloat, for screen: NSScreen) {
+        var offsets = Defaults[.islandHorizontalOffsets]
+        let key = screenKey(screen)
+        if abs(offset) < 0.5 {
+            offsets.removeValue(forKey: key)
+        } else {
+            offsets[key] = Double(offset.rounded())
+        }
+        Defaults[.islandHorizontalOffsets] = offsets
+    }
+
+    static func clearAll() {
+        Defaults[.islandHorizontalOffsets] = [:]
+    }
+}
+
+/// 空闲时隐藏的判定（纯函数，自测直接调）
+enum IslandIdleHide {
+    static func shouldHide(
+        enabled: Bool,
+        closed: Bool,
+        notchIdle: Bool,
+        hovering: Bool,
+        locked: Bool,
+        hasWingContent: Bool,
+        hasOverlay: Bool,
+        pinnedLyrics: Bool,
+        dropLobby: Bool
+    ) -> Bool {
+        enabled && closed && notchIdle && !hovering && !locked
+            && !hasWingContent && !hasOverlay && !pinnedLyrics && !dropLobby
+    }
 }
 
 /// 尺寸编辑器的取值范围与钳位
@@ -151,6 +228,30 @@ enum IslandTeachingHintMode: String, CaseIterable, Defaults.Serializable, Identi
         case .always: return "持续"
         case .off: return "关闭"
         }
+    }
+}
+
+/// 各块屏此刻是不是因为「空闲时隐藏」把岛体隐去了（岛视图报，教学提示据此不在看不见的岛下面出字）
+@MainActor
+final class IslandIdleVisibility: ObservableObject {
+    static let shared = IslandIdleVisibility()
+
+    @Published private(set) var hiddenScreens: Set<String> = []
+
+    func setHidden(_ hidden: Bool, for screen: String) {
+        if hidden {
+            hiddenScreens.insert(screen)
+        } else {
+            hiddenScreens.remove(screen)
+        }
+    }
+
+    func clear(_ screen: String) {
+        hiddenScreens.remove(screen)
+    }
+
+    func isHidden(_ screen: String) -> Bool {
+        hiddenScreens.contains(screen)
     }
 }
 
@@ -300,6 +401,8 @@ final class IslandTeachingTips: ObservableObject {
 struct IslandTeachingTipOverlay: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
     @ObservedObject private var tips = IslandTeachingTips.shared
+    @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
+    @ObservedObject private var idleVisibility = IslandIdleVisibility.shared
 
     var body: some View {
         GeometryReader { proxy in
@@ -320,10 +423,13 @@ struct IslandTeachingTipOverlay: View {
         }
     }
 
-    /// 多屏时每块屏各挂一份：展开的提示只跟着这张展开的面板，收起的提示只跟在收起的刘海上
+    /// 多屏时每块屏各挂一份：展开的提示只跟着这张展开的面板，收起的提示只跟在收起的刘海上；
+    /// 空闲时隐藏的岛下面不出字
     private func isShowing(_ tip: IslandTeachingTip) -> Bool {
         switch tip {
-        case .expand: return vm.notchState == .closed
+        case .expand:
+            let screen = vm.screen ?? coordinator.selectedScreen
+            return vm.notchState == .closed && !idleVisibility.isHidden(screen)
         case .lock: return vm.notchState == .open
         }
     }
@@ -470,6 +576,39 @@ enum IslandHomeSettingsSelfTest {
         expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 90) == 5, "挤窄 10 应先减一半留白")
         expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 80) == 0, "挤到内容宽应把留白减完")
         expect(IslandWingPadding.effective(base: 10, naturalWidth: 100, cap: 60) == 0, "比内容还窄时留白为 0（交给裁字）")
+
+        // 水平拖动：钳位
+        expect(IslandHorizontalOffset.clamp(0, screenWidth: 1512, windowWidth: 640) == 0, "水平位移 0 应原样")
+        expect(IslandHorizontalOffset.clamp(500, screenWidth: 1512, windowWidth: 640) == 436, "水平位移超右界应钳到 (屏宽-窗宽)/2")
+        expect(IslandHorizontalOffset.clamp(-500, screenWidth: 1512, windowWidth: 640) == -436, "水平位移超左界应钳到 -(屏宽-窗宽)/2")
+        expect(IslandHorizontalOffset.clamp(120, screenWidth: 1512, windowWidth: 640) == 120, "界内位移不应改")
+        expect(IslandHorizontalOffset.clamp(120, screenWidth: 500, windowWidth: 640) == 0, "窗口比屏幕宽时位移钳到 0")
+
+        // 空闲时隐藏：开启 / 收起 / 空刘海 / 不悬停 / 无翅膀无浮层才隐藏
+        expect(IslandIdleHide.shouldHide(
+            enabled: true, closed: true, notchIdle: true, hovering: false, locked: false,
+            hasWingContent: false, hasOverlay: false, pinnedLyrics: false, dropLobby: false
+        ), "空闲且无内容时应隐藏")
+        expect(!IslandIdleHide.shouldHide(
+            enabled: false, closed: true, notchIdle: true, hovering: false, locked: false,
+            hasWingContent: false, hasOverlay: false, pinnedLyrics: false, dropLobby: false
+        ), "开关关着不应隐藏")
+        expect(!IslandIdleHide.shouldHide(
+            enabled: true, closed: true, notchIdle: true, hovering: true, locked: false,
+            hasWingContent: false, hasOverlay: false, pinnedLyrics: false, dropLobby: false
+        ), "悬停时应显示")
+        expect(!IslandIdleHide.shouldHide(
+            enabled: true, closed: true, notchIdle: true, hovering: false, locked: false,
+            hasWingContent: true, hasOverlay: false, pinnedLyrics: false, dropLobby: false
+        ), "有翅膀内容时不应隐藏")
+        expect(!IslandIdleHide.shouldHide(
+            enabled: true, closed: true, notchIdle: false, hovering: false, locked: false,
+            hasWingContent: false, hasOverlay: false, pinnedLyrics: false, dropLobby: false
+        ), "有实时活动时不应隐藏")
+        expect(!IslandIdleHide.shouldHide(
+            enabled: true, closed: false, notchIdle: true, hovering: false, locked: false,
+            hasWingContent: false, hasOverlay: false, pinnedLyrics: false, dropLobby: false
+        ), "展开态不应隐藏")
 
         return failures
     }

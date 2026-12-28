@@ -34,6 +34,16 @@ import AppKit
 import UIKit
 #endif
 
+/// 水平拖动收起态灵动岛时的过程状态
+private struct IslandHorizontalDragState {
+    let screen: NSScreen
+    /// 按下时的指针 x（屏幕坐标）
+    let startMouseX: CGFloat
+    /// 按下时窗口中心相对屏幕中线的位移
+    let startOffset: CGFloat
+    var moved: Bool
+}
+
 @MainActor
 struct ContentView: View {
     @Default(.pinnedLyricContext) private var pinnedLyricContext
@@ -46,6 +56,10 @@ struct ContentView: View {
     // （它读 `notchTabContentSize`，那处才是真正加偏移的地方）
     @Default(.islandSizeWidthOffset) private var islandSizeWidthOffset
     @Default(.islandSizeHeightOffset) private var islandSizeHeightOffset
+    // 显示组：允许水平拖动 / 空闲时隐藏（每块屏记一个水平位移，dragging 时实时挪窗口）
+    @Default(.islandAllowHorizontalDrag) private var islandAllowHorizontalDrag
+    @Default(.islandHideWhenIdle) private var islandHideWhenIdle
+    @Default(.islandHorizontalOffsets) private var islandHorizontalOffsets
     @EnvironmentObject var vm: DynamicIslandViewModel
     @EnvironmentObject var webcamManager: WebcamManager
 
@@ -210,6 +224,11 @@ struct ContentView: View {
 
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
+    /// 水平拖动收起态灵动岛的过程状态（nil = 没在拖）
+    @State private var islandHorizontalDrag: IslandHorizontalDragState?
+    @State private var isDraggingIslandHorizontally = false
+    /// 刚松手的时间：防止拖完那一下被当成点击展开
+    @State private var lastIslandDragEnd = Date.distantPast
     @State private var lastHapticTime: Date = Date()
     @State private var hoverClickMonitor: Any?
     @State private var hoverClickLocalMonitor: Any?
@@ -450,7 +469,8 @@ struct ContentView: View {
     /// This is only needed when the notch is fully hidden off-screen and
     /// regular `.onHover` hit-testing may not trigger reliably.
     private var shouldUseHiddenEdgeHoverPolling: Bool {
-        shouldHideUntilHover && !lockScreenManager.isLocked
+        // iMac：空闲时隐藏的岛体是透明的，命中测试不可靠——同样用指针位置轮询把悬停找回来
+        (shouldHideUntilHover || isIslandIdleHidden) && !lockScreenManager.isLocked
     }
     
     /// Whether the LocalSend live activity should be shown
@@ -787,6 +807,8 @@ struct ContentView: View {
                         handleHover(hovering)
                     }
                     .onTapGesture {
+                        // iMac：刚拖完松手那一下别当成点击展开
+                        guard Date().timeIntervalSince(lastIslandDragEnd) > 0.35 else { return }
                         guard !isConnectivityHUDVisible else { return }
                         guard !recordingOpenGestureLocked else { return }
                         if handleClosedMusicWaveformTapIfNeeded() {
@@ -819,6 +841,21 @@ struct ContentView: View {
                         handleUpGesture(translation: translation, phase: phase)
                     }
             }
+            // iMac：允许水平拖动——收起态按住左右拖，窗口跟着走，松手才写偏好。
+            // 用高优先级手势压过内层常驻的 panGesture（它 minimumDistance 0，会把外层 simultaneous 吃掉）；
+            // minimumDistance 4 保证普通点击仍然落到 onTapGesture
+            .conditionalModifier(islandAllowHorizontalDrag && interactionsEnabled && vm.notchState == .closed) { view in
+                view
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { value in
+                                handleIslandHorizontalDrag(value)
+                            }
+                            .onEnded { _ in
+                                endIslandHorizontalDrag()
+                            }
+                    )
+            }
             // Shadow bottom padding and hide-until-hover offset applied AFTER
             // interaction modifiers so .contentShape / .onHover only covers
             // the actual notch content, not the shadow clearance below it.
@@ -849,6 +886,8 @@ struct ContentView: View {
                 }
                 if newState != .closed {
                     isHoveringClosedMusicWaveformControl = false
+                    // iMac：拖动途中岛被别的路径展开（拖动手势随状态卸掉）——把当前位置记下来别丢
+                    cancelIslandHorizontalDrag()
                 }
                 if newState == .closed {
                     stopRetainedHoverExitWatchdog()
@@ -920,6 +959,9 @@ struct ContentView: View {
         ZStack(alignment: .top) {
             configuredMainLayout
         }
+        // iMac：空闲时隐藏——收起态空着的时候整块隐去（仍在原处接悬停和点击，鼠标移上来就回来）
+        .opacity(isIslandIdleHidden ? 0 : 1)
+        .animation(.smooth(duration: 0.22), value: isIslandIdleHidden)
         .frame(
             maxWidth: (dynamicNotchSize.width + (vm.notchState == .open ? 24 : 0) + (isDynamicIslandMode ? dynamicIslandShadowInset * 2 : 0)).rounded(),
             maxHeight: (dynamicNotchSize.height + (vm.notchState == .open ? 12 : 0) + (isIslandMode ? 0 : notchTopScreenBleedAmount) + (isDynamicIslandMode ? dynamicIslandTopOffset + dynamicIslandShadowInset * 2 : currentShadowPadding)).rounded(),
@@ -943,6 +985,15 @@ struct ContentView: View {
         // iMac：「教学引导提示」那行小字：收起时在刘海下方，展开时在面板最底下
         .overlay {
             IslandTeachingTipOverlay()
+        }
+        .onChange(of: isIslandIdleHidden, initial: true) { _, hidden in
+            IslandIdleVisibility.shared.setHidden(hidden, for: currentScreenName)
+        }
+        .onChange(of: islandAllowHorizontalDrag) { _, enabled in
+            if !enabled { cancelIslandHorizontalDrag() }
+        }
+        .onDisappear {
+            IslandIdleVisibility.shared.clear(currentScreenName)
         }
     }
 
@@ -1268,12 +1319,112 @@ struct ContentView: View {
 
     /// The physical notch on `screen`, in global x. A screen without one gets
     /// a zero-width line at its centre, where the drawn notch stands in for it.
+    /// iMac：允许水平拖动后，岛的中心是窗口中心（窗口按这块屏记的位移挪过），不是屏幕中线
     private func physicalNotchSpan(on screen: NSScreen) -> ClosedRange<CGFloat> {
+        let centerX = islandWindow?.frame.midX ?? (screen.frame.midX + storedHorizontalOffset(for: screen))
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
            left.maxX <= right.minX {
-            return left.maxX...right.minX
+            let half = (right.minX - left.maxX) / 2
+            return (centerX - half)...(centerX + half)
         }
-        return screen.frame.midX...screen.frame.midX
+        return centerX...centerX
+    }
+
+    /// iMac：这块屏记着的水平位移（钳在窗口还能整条留在屏幕内的范围）
+    private func storedHorizontalOffset(for screen: NSScreen) -> CGFloat {
+        let saved = CGFloat(islandHorizontalOffsets[IslandHorizontalOffset.screenKey(screen)] ?? 0)
+        let width = islandWindow?.frame.width ?? 0
+        guard width > 0 else { return saved }
+        return IslandHorizontalOffset.clamp(saved, screenWidth: screen.frame.width, windowWidth: width)
+    }
+
+    /// iMac：当前这块岛实际的水平位移（拖动过程中读窗口真实位置，松手后和记的一致）
+    private var currentIslandHorizontalOffset: CGFloat {
+        guard let screen = currentScreen else { return 0 }
+        return (islandWindow?.frame.midX ?? screen.frame.midX) - screen.frame.midX
+    }
+
+    /// iMac：空闲时隐藏——收起态、空刘海、没悬停、没有翅膀 / 浮层 / 固定歌词 / 投放大厅
+    private var isIslandIdleHidden: Bool {
+        IslandIdleHide.shouldHide(
+            enabled: islandHideWhenIdle,
+            closed: vm.notchState == .closed,
+            notchIdle: islandNotchIsIdle,
+            hovering: isHovering,
+            locked: lockScreenManager.isLocked,
+            hasWingContent: islandWings.leading != nil || islandWings.trailing != nil,
+            hasOverlay: isSneakPeekVisibleOnCurrentScreen || isConnectivityHUDVisible || isCurrentScreenExpansionVisible,
+            pinnedLyrics: pinnedLyricsVisible,
+            dropLobby: islandDropLobby.isActive
+        )
+    }
+
+    // MARK: 水平拖动
+
+    private func handleIslandHorizontalDrag(_ value: DragGesture.Value) {
+        guard islandAllowHorizontalDrag, interactionsEnabled else { return }
+        if islandHorizontalDrag == nil {
+            guard vm.notchState == .closed, let screen = currentScreen else { return }
+            let startOffset = currentIslandHorizontalOffset
+            let mouseX = NSEvent.mouseLocation.x
+            islandHorizontalDrag = IslandHorizontalDragState(
+                screen: screen,
+                startMouseX: mouseX - value.translation.width,
+                startOffset: startOffset,
+                moved: false
+            )
+        }
+        guard var drag = islandHorizontalDrag else { return }
+        if !drag.moved {
+            // 横向为主才认作拖动；明显的竖向手势（下滑展开等）让给原逻辑
+            if abs(value.translation.width) < 4 || abs(value.translation.width) < abs(value.translation.height) {
+                if abs(value.translation.height) >= 8 { islandHorizontalDrag = nil }
+                return
+            }
+            drag.moved = true
+            islandHorizontalDrag = drag
+            isDraggingIslandHorizontally = true
+            hoverTask?.cancel()
+        }
+        let dx = NSEvent.mouseLocation.x - drag.startMouseX
+        let width = islandWindow?.frame.width ?? 0
+        let offset = IslandHorizontalOffset.clamp(
+            drag.startOffset + dx,
+            screenWidth: drag.screen.frame.width,
+            windowWidth: width
+        )
+        AppDelegate.shared?.moveIslandHorizontally(for: drag.screen, offset: offset)
+    }
+
+    private func endIslandHorizontalDrag() {
+        guard let drag = islandHorizontalDrag else { return }
+        islandHorizontalDrag = nil
+        isDraggingIslandHorizontally = false
+        guard drag.moved else { return }
+        lastIslandDragEnd = Date()
+        let dx = NSEvent.mouseLocation.x - drag.startMouseX
+        let width = islandWindow?.frame.width ?? 0
+        var offset = IslandHorizontalOffset.clamp(
+            drag.startOffset + dx,
+            screenWidth: drag.screen.frame.width,
+            windowWidth: width
+        ).rounded()
+        if abs(offset) < 1 { offset = 0 }
+        IslandHorizontalOffset.setOffset(offset, for: drag.screen)
+        AppDelegate.shared?.moveIslandHorizontally(for: drag.screen, offset: offset)
+    }
+
+    /// 拖动被打断（岛被展开 / 开关被关掉）：结束拖动状态，把窗口此刻的位置记下来
+    private func cancelIslandHorizontalDrag() {
+        guard islandHorizontalDrag != nil || isDraggingIslandHorizontally else { return }
+        let wasMoved = islandHorizontalDrag?.moved ?? false
+        islandHorizontalDrag = nil
+        isDraggingIslandHorizontally = false
+        guard wasMoved, let screen = currentScreen, let window = islandWindow else { return }
+        lastIslandDragEnd = Date()
+        var offset = (window.frame.midX - screen.frame.midX).rounded()
+        if abs(offset) < 1 { offset = 0 }
+        IslandHorizontalOffset.setOffset(offset, for: screen)
     }
 
     /// Where the closed live activity goes so it does not cover the frontmost
@@ -2749,8 +2900,10 @@ struct ContentView: View {
 
         // Centred on the notch whatever the menu-bar placement: every placement
         // keeps the surface's middle there.
+        // iMac：水平拖动后悬停激活区跟着窗口中心
+        let centerX = islandWindow?.frame.midX ?? screen.frame.midX
         let activationRect = CGRect(
-            x: screen.frame.midX - activationWidth / 2,
+            x: centerX - activationWidth / 2,
             y: screen.frame.maxY - activationHeight,
             width: activationWidth,
             height: activationHeight
@@ -2922,6 +3075,11 @@ struct ContentView: View {
     
     /// Handle hover state changes with debouncing
     private func handleHover(_ hovering: Bool) {
+        // iMac：水平拖动过程中窗口跟着指针走，悬停进出会抖；不展开也不收起，松手后再说
+        if isDraggingIslandHorizontally {
+            hoverTask?.cancel()
+            return
+        }
         // Ignore false hover-exit when the cursor is still on the panel: growing
         // the panel swaps its tracking area under a cursor that never moved, and
         // AppKit reports that as an exit without ever reporting the enter again.
@@ -2976,6 +3134,7 @@ struct ContentView: View {
                 await MainActor.run {
                     guard self.vm.notchState == .closed,
                           self.isHovering,
+                          !self.isDraggingIslandHorizontally,
                           !self.recordingManager.isRecording,
                           !self.recordingLiveActivityVisibleOnClosedNotch,
                           !self.isSneakPeekVisibleOnCurrentScreen,
@@ -3103,7 +3262,8 @@ struct ContentView: View {
         let width = max(baseWidth, surfaceWidth)
         // Gathered wings move the whole surface to one side (see
         // `closedSurfaceOffset`); the hit area moves with it.
-        let centreX = screen.frame.midX + closedSurfaceOffset
+        // iMac：水平拖动后的岛心 = 窗口中心（窗口会挪），再加收拢翅膀的整体偏移
+        let centreX = (islandWindow?.frame.midX ?? screen.frame.midX) + closedSurfaceOffset
         var minX = centreX - width / 2
         var maxX = centreX + width / 2
         // iMac：翅膀左右不对称时布局照样按对称报宽（见 `IslandClosedWingLayout`），空出来的那一侧
@@ -3155,7 +3315,8 @@ struct ContentView: View {
         let size = dynamicNotchSize
         let width = size.width + 24 + tolerance * 2
         let height = size.height + 12 + pillTopOffset + tolerance
-        let rect = CGRect(x: screen.frame.midX - width / 2,
+        let centerX = islandWindow?.frame.midX ?? screen.frame.midX
+        let rect = CGRect(x: centerX - width / 2,
                           y: screen.frame.maxY - height,
                           width: width,
                           height: height)
@@ -3233,6 +3394,7 @@ struct ContentView: View {
     }
 
     private func handleScrollGesture(isDownward: Bool, translation: CGFloat, phase: NSEvent.Phase) {
+        guard !isDraggingIslandHorizontally else { return }
         // Reset before any guard: if the notch state, calendar hover or the
         // gesture settings change mid-scroll, the handlers below bail out and
         // would otherwise leave the content blurred until relaunch.
@@ -3347,6 +3509,8 @@ struct ContentView: View {
 
         return enableHorizontalMusicGestures
             && (canSkipInOpenHome || canSkipInClosedMusic)
+            // iMac：开了水平拖动后，收起态的横向拖拽归拖动灵动岛（不然一边挪岛一边切歌）
+            && !(islandAllowHorizontalDrag && vm.notchState == .closed)
             && (!musicManager.isPlayerIdle || musicManager.bundleIdentifier != nil)
             && !lockScreenManager.isLocked
             && !hasAnyActivePopovers()

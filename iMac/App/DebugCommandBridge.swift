@@ -317,6 +317,7 @@ final class DebugCommandBridge {
             .islandPomodoroAutoStartNext, .islandPomodoroSoundEnabled, .islandPomodoroWingEnabled,
             .islandExpandWidthFollowsContent,
             .islandWidthSymmetricWings, .islandWeatherCloudAnimation, .islandDisplayBuiltInOnly,
+            .islandAllowHorizontalDrag, .islandHideWhenIdle,
             .islandThemeEnabled, .islandThemeFollowSeason, .islandThemePointerInteraction,
             .islandThemeEdgeDecorations,
         ]
@@ -338,6 +339,10 @@ final class DebugCommandBridge {
         ]
         if let value = decoded(Bool.self), bool.contains(where: { set($0, value) }) { return }
         if let value = decoded(Int.self), int.contains(where: { set($0, value) }) { return }
+        if let value = decoded([String: Double].self), Defaults.Keys.islandHorizontalOffsets.name == key {
+            Defaults[.islandHorizontalOffsets] = value
+            return
+        }
         if let value = decoded(Double.self), double.contains(where: { set($0, value) }) { return }
         if let value = decoded(Double.self), cgFloat.contains(where: { set($0, CGFloat(value)) }) { return }
         if let value = decoded(String.self), string.contains(where: { set($0, value) }) { return }

@@ -20,6 +20,9 @@ struct IslandHomePage: View {
     @Default(.islandWidthSymmetricWings) private var symmetricWings
     @Default(.islandWidthSlack) private var widthSlack
     @Default(.islandDisplayBuiltInOnly) private var displayBuiltInOnly
+    @Default(.islandAllowHorizontalDrag) private var allowHorizontalDrag
+    @Default(.islandHideWhenIdle) private var hideWhenIdle
+    @Default(.islandHorizontalOffsets) private var horizontalOffsets
     @Default(.islandTeachingHintMode) private var teachingHintMode
     @Default(.islandWeatherCloudAnimation) private var weatherCloudAnimation
     @Default(.islandFrontAppInfoKind) private var frontAppInfoKind
@@ -272,6 +275,19 @@ struct IslandHomePage: View {
                     }
                 }
             ),
+            .init(.islandAllowHorizontalDrag),
+            .init(.islandHideWhenIdle),
+            .init(
+                name: "islandHorizontalOffsets",
+                isDefault: { horizontalOffsets.isEmpty },
+                reset: { Defaults[.islandHorizontalOffsets] = [:] },
+                afterReset: {
+                    // 窗口层按新位移（清空 = 回正中）重新摆一次窗口
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+                    }
+                }
+            ),
             .init(.hideNotchOption),
             .init(.enableFullscreenMediaDetection),
         ])) {
@@ -281,6 +297,8 @@ struct IslandHomePage: View {
                 options: IslandDisplayMode.allCases,
                 titles: \.title
             )
+            IslandToggleRow(title: "允许水平拖动", info: "按住收起态的灵动岛左右拖动；每块屏幕各记各的位置", isOn: $allowHorizontalDrag)
+            IslandToggleRow(title: "空闲时隐藏", info: "收起态的岛空着、没有任何内容时自动隐去；鼠标移上去或来了音乐 / 通知 / 计时再出现", isOn: $hideWhenIdle)
             IslandSegmentRow(title: "全屏时隐藏", selection: hideOptionBinding, options: [.always, .nowPlayingOnly, .never], titles: { $0.title })
             IslandNavRow(tile: IslandTile("gearshape", tint: .steel, size: 26, radius: 7), title: "更多显示设置", subtitle: "指定屏幕、跟随主屏、截图录屏时隐藏") {
                 router.go(to: .page(.general))
