@@ -93,6 +93,11 @@ private struct IslandTodoHelpSection: View {
                               subtitle: "点前面的方框打勾；右键一条能标为重要或删除") {
                     EmptyView()
                 }
+                IslandIconRow(tile: IslandTile("arrow.up.left.and.arrow.down.right", tint: .indigo, size: 26, radius: 7),
+                              title: "打开完整页",
+                              subtitle: "悬停待办卡片点下沿的放大钮：看板按截止日分栏、日历点一天看当天、筛选按状态 / 重要 / 日期筛全部") {
+                    EmptyView()
+                }
             }
         }
     }

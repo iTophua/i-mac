@@ -180,6 +180,7 @@ enum IslandWidgets {
     )
 
     /// 待办：昨天 / 今天 / 明天三颗日期 + 所选那一天的待办，点方框打勾；「…」里新增和排序。
+    /// 放大后是完整页（`IslandTodoFullView`）：看板 / 日历 / 筛选。
     /// 数据是本机自己的待办（`IslandTodoStore`），不和系统「提醒事项」同步；没有功能开关，由用户在「添加组件」里自己加。
     /// 宽度放得下月份、三颗日期、菜单钮和一整行「方框 + 标题 + 重要圆点」
     @MainActor static let todo = IslandWidgetDescriptor(
@@ -193,6 +194,13 @@ enum IslandWidgets {
         isAvailable: { true },
         makeView: { _ in
             AnyView(IslandTodoCard())
+        },
+        // 放大后是完整页：看板 / 日历 / 筛选（对标 NookX）
+        makeExpandedView: { _ in
+            AnyView(IslandTodoFullView())
+        },
+        expandedContentHeight: {
+            openNotchSize.height - openNotchHeaderBaselineHeight - 16
         },
         settingsRoute: .page(.todo)
     )

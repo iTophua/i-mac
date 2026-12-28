@@ -61,6 +61,102 @@ extension IslandTodoItem {
     }
 }
 
+// MARK: - 完整页的看板 / 筛选规则
+
+/// 待办完整页的看板分栏（按截止日分，已完成的统一进最后一栏）
+enum IslandTodoBoardColumn: String, CaseIterable, Identifiable {
+    case overdue, today, tomorrow, thisWeek, later, done
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overdue: "过期"
+        case .today: "今天"
+        case .tomorrow: "明天"
+        case .thisWeek: "本周"
+        case .later: "以后"
+        case .done: "已完成"
+        }
+    }
+}
+
+/// 待办完整页的筛选条
+enum IslandTodoBoardFilter: String, CaseIterable, Identifiable {
+    case all, open, done, important, today, thisWeek, overdue
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: "全部"
+        case .open: "未完成"
+        case .done: "已完成"
+        case .important: "重要"
+        case .today: "今天"
+        case .thisWeek: "本周"
+        case .overdue: "过期"
+        }
+    }
+}
+
+/// 待办完整页（看板 / 日历 / 筛选）共用的纯规则：按本地日历日算，自测直接调
+enum IslandTodoBoard {
+    static func startOfDay(_ date: Date, calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: date)
+    }
+
+    /// 标签日相对今天的天数：昨天 -1、今天 0、明天 1
+    static func dayOffset(of date: Date, from now: Date, calendar: Calendar = .current) -> Int {
+        let a = startOfDay(date, calendar: calendar)
+        let b = startOfDay(now, calendar: calendar)
+        return calendar.dateComponents([.day], from: b, to: a).day ?? 0
+    }
+
+    /// 看板分栏：已完成一律进「已完成」，其余按截止日；「本周」是明天之后到第 7 天
+    static func column(for item: IslandTodoItem, now: Date = Date(), calendar: Calendar = .current) -> IslandTodoBoardColumn {
+        if item.isDone { return .done }
+        let offset = dayOffset(of: item.dueDate, from: now, calendar: calendar)
+        if offset < 0 { return .overdue }
+        if offset == 0 { return .today }
+        if offset == 1 { return .tomorrow }
+        if offset <= 7 { return .thisWeek }
+        return .later
+    }
+
+    /// 筛选条：看的是每条待办自己的日期 / 标记
+    static func matches(
+        _ item: IslandTodoItem,
+        filter: IslandTodoBoardFilter,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        let offset = dayOffset(of: item.dueDate, from: now, calendar: calendar)
+        switch filter {
+        case .all:
+            return true
+        case .open:
+            return !item.isDone
+        case .done:
+            return item.isDone
+        case .important:
+            return item.isImportant
+        case .today:
+            return offset == 0
+        case .thisWeek:
+            return offset >= 0 && offset <= 7
+        case .overdue:
+            return !item.isDone && offset < 0
+        }
+    }
+
+    /// 日历格里某一天有几条（含已完成）
+    static func items(on day: Date, in items: [IslandTodoItem], calendar: Calendar = .current) -> [IslandTodoItem] {
+        let target = startOfDay(day, calendar: calendar)
+        return items.filter { startOfDay($0.dueDate, calendar: calendar) == target }
+    }
+}
+
 /// 岛内待办的数据（对标 NookX 的待办）：本机自己记，不和系统「提醒事项」同步。
 /// 是用户的数据不是设置：直接走 UserDefaults 的裸键（不带点），设置页的「重置」不碰它。
 /// 只在主线程上改（`@MainActor`），每次改动立刻写盘
@@ -268,6 +364,31 @@ extension IslandTodoStore {
             check(reloaded.items(on: tomorrow, sort: .smart, includesDone: true).isEmpty, "删掉后明天应该没有待办")
         }
         check(reloaded.items.count == 1, "删完应该只剩一条")
+
+        // 完整页的看板分栏 / 筛选规则
+        let boardNow = calendar.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+        func dayItem(_ offset: Int, done: Bool = false, important: Bool = false) -> IslandTodoItem {
+            let due = calendar.date(byAdding: .day, value: offset, to: boardNow) ?? boardNow
+            return IslandTodoItem(title: "t\(offset)", dueDate: due, isDone: done, isImportant: important)
+        }
+        check(IslandTodoBoard.column(for: dayItem(-1), now: boardNow) == .overdue, "过期的应该进过期栏")
+        check(IslandTodoBoard.column(for: dayItem(0), now: boardNow) == .today, "今天的应该进今天栏")
+        check(IslandTodoBoard.column(for: dayItem(1), now: boardNow) == .tomorrow, "明天的应该进明天栏")
+        check(IslandTodoBoard.column(for: dayItem(2), now: boardNow) == .thisWeek, "后天应该进本周栏")
+        check(IslandTodoBoard.column(for: dayItem(7), now: boardNow) == .thisWeek, "第 7 天应该还在本周栏")
+        check(IslandTodoBoard.column(for: dayItem(8), now: boardNow) == .later, "第 8 天应该进以后栏")
+        check(IslandTodoBoard.column(for: dayItem(0, done: true), now: boardNow) == .done, "已完成的应统一进已完成栏")
+        check(IslandTodoBoard.matches(dayItem(0), filter: .open, now: boardNow), "未完成的应命中未完成筛选")
+        check(!IslandTodoBoard.matches(dayItem(0, done: true), filter: .open, now: boardNow), "已完成的不要命中未完成筛选")
+        check(IslandTodoBoard.matches(dayItem(0, done: true), filter: .done, now: boardNow), "已完成的应命中已完成筛选")
+        check(IslandTodoBoard.matches(dayItem(4, important: true), filter: .important, now: boardNow), "重要的应命中重要筛选")
+        check(IslandTodoBoard.matches(dayItem(0), filter: .today, now: boardNow), "今天的应命中今天筛选")
+        check(IslandTodoBoard.matches(dayItem(7), filter: .thisWeek, now: boardNow), "第 7 天应命中本周筛选")
+        check(!IslandTodoBoard.matches(dayItem(8), filter: .thisWeek, now: boardNow), "第 8 天不应命中本周筛选")
+        check(IslandTodoBoard.matches(dayItem(-2, done: false), filter: .overdue, now: boardNow), "过期未完成应命中过期筛选")
+        check(!IslandTodoBoard.matches(dayItem(-2, done: true), filter: .overdue, now: boardNow), "过期已完成不应命中过期筛选")
+        check(IslandTodoBoard.items(on: boardNow, in: [dayItem(0), dayItem(1), dayItem(0, done: true)], calendar: calendar).count == 2,
+              "日历格应按日期取当天所有待办")
 
         defaults.removeObject(forKey: storageKey)
         return failures

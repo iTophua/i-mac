@@ -443,3 +443,423 @@ private struct IslandTodoWindowReader: NSViewRepresentable {
         DispatchQueue.main.async { onResolve(window) }
     }
 }
+
+// MARK: - 待办完整页（看板 / 日历 / 筛选）
+
+/// 完整页用的两种强调色（和紧凑卡的蓝 / 重要圆点一致）
+enum IslandTodoFullPalette {
+    static let accent = Color(islandHex: 0x3BA7FF)
+    static let important = Color(islandHex: 0xF5A623)
+}
+
+/// 待办卡片放大后的完整页（对标 NookX 的待办完整页）：顶上一排三档「看板 / 日历 / 筛选」。
+/// - 看板：按截止日分「过期 / 今天 / 明天 / 本周 / 以后 / 已完成」六栏，横着排
+/// - 日历：一个月一格一天，有看办的日子带小点；点一天在右边列出当天的待办
+/// - 筛选：全部 / 未完成 / 已完成 / 重要 / 今天 / 本周 / 过期
+/// 方框可以打勾，右键能标重要 / 删除；新增待办仍走紧凑卡的「…」
+struct IslandTodoFullView: View {
+    @ObservedObject private var store = IslandTodoStore.shared
+    @Default(.islandTodoSort) private var sortMode
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case board, calendar, filter
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .board: "看板"
+            case .calendar: "日历"
+            case .filter: "筛选"
+            }
+        }
+    }
+
+    @State private var mode: Mode = .board
+    @State private var selectedDay = Calendar.current.startOfDay(for: Date())
+    @State private var displayedMonth = IslandTodoFullView.startOfMonth(Date())
+    @State private var filter: IslandTodoBoardFilter = .all
+    private let calendar: Calendar = .current
+
+    /// 页眉下面那块内容区的高度：完整页总高 152（openNotchSize.height 200 − 页眉 32 − 内边距 16），
+    /// 顶上模式条 24 + 间距 6，剩下 122
+    private static let bodyHeight: CGFloat = 122
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            Group {
+                switch mode {
+                case .board: boardView
+                case .calendar: calendarView
+                case .filter: filterView
+                }
+            }
+            .frame(height: Self.bodyHeight, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            ForEach(Mode.allCases) { item in
+                Button {
+                    mode = item
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(mode == item ? Color.white : Color.white.opacity(0.55))
+                        .padding(.horizontal, 10)
+                        .frame(height: 22)
+                        .background(Capsule().fill(mode == item ? IslandTodoFullPalette.accent : Color.white.opacity(0.08)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(mode == item ? .isSelected : [])
+            }
+            Spacer(minLength: 4)
+            Text("\(store.items.count) 项 · 已完成 \(store.completedCount)")
+                .font(.system(size: 9.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.46))
+        }
+        .frame(height: 24)
+    }
+
+    // MARK: 看板
+
+    private var boardView: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 6) {
+                ForEach(IslandTodoBoardColumn.allCases) { column in
+                    let items = items(in: column)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(column.title)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.82))
+                            Text("\(items.count)")
+                                .font(.system(size: 9, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.white.opacity(0.38))
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: 16)
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                if items.isEmpty {
+                                    Text("—")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.white.opacity(0.22))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .frame(height: 16)
+                                } else {
+                                    ForEach(items) { item in
+                                        IslandTodoFullRow(item: item, showsDate: false)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 5)
+                    .padding(.bottom, 4)
+                    .frame(width: 130, height: Self.bodyHeight, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.055)))
+                }
+            }
+        }
+    }
+
+    private func items(in column: IslandTodoBoardColumn) -> [IslandTodoItem] {
+        let now = Date()
+        let matching = store.items.filter { IslandTodoBoard.column(for: $0, now: now, calendar: calendar) == column }
+        return store.sorted(matching, by: sortMode)
+    }
+
+    // MARK: 日历
+
+    private var calendarView: some View {
+        HStack(alignment: .top, spacing: 10) {
+            monthGrid
+                .frame(width: 228)
+            Divider().overlay(Color.white.opacity(0.08))
+            selectedDayList
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(height: Self.bodyHeight, alignment: .topLeading)
+    }
+
+    private var monthGrid: some View {
+        let days = monthCells()
+        let weekdaySymbols = orderedWeekdaySymbols
+        return VStack(spacing: 1) {
+            HStack(spacing: 4) {
+                Button {
+                    shiftMonth(-1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 18, height: 16)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.7))
+                Text(monthTitle(displayedMonth))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(minWidth: 56)
+                Button {
+                    shiftMonth(1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 18, height: 16)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.7))
+                Spacer(minLength: 0)
+                Button("今天") {
+                    selectedDay = calendar.startOfDay(for: Date())
+                    displayedMonth = Self.startOfMonth(Date(), calendar: calendar)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(IslandTodoFullPalette.accent)
+            }
+            .frame(height: 16)
+            HStack(spacing: 0) {
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.38))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 11)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 20), spacing: 0), count: 7), spacing: 0) {
+                ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                    if let day {
+                        dayCell(day)
+                    } else {
+                        Color.clear.frame(height: 15)
+                    }
+                }
+            }
+        }
+    }
+
+    private func dayCell(_ day: Date) -> some View {
+        let isSelected = calendar.isDate(day, inSameDayAs: selectedDay)
+        let isToday = calendar.isDateInToday(day)
+        let dayItems = IslandTodoBoard.items(on: day, in: store.items, calendar: calendar)
+        let hasOpen = dayItems.contains { !$0.isDone }
+        let hasImportant = dayItems.contains(where: \.isImportant)
+        return Button {
+            selectedDay = calendar.startOfDay(for: day)
+        } label: {
+            ZStack {
+                if isSelected {
+                    Circle().fill(IslandTodoFullPalette.accent.opacity(0.9))
+                } else if isToday {
+                    Circle().strokeBorder(IslandTodoFullPalette.accent.opacity(0.8), lineWidth: 1)
+                }
+                Text("\(calendar.component(.day, from: day))")
+                    .font(.system(size: 8.5, weight: isSelected || isToday ? .bold : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? Color.white : (isToday ? IslandTodoFullPalette.accent : Color.white.opacity(hasOpen ? 0.86 : 0.5)))
+                if hasOpen || hasImportant {
+                    Circle()
+                        .fill(hasImportant ? IslandTodoFullPalette.important : IslandTodoFullPalette.accent)
+                        .frame(width: 3, height: 3)
+                        .offset(y: 6)
+                }
+            }
+            .frame(width: 20, height: 15)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(monthTitle(day))\(calendar.component(.day, from: day))日 · \(dayItems.count) 项待办")
+    }
+
+    private var selectedDayList: some View {
+        let dayItems = IslandTodoBoard.items(on: selectedDay, in: store.items, calendar: calendar).sorted { lhs, rhs in
+            if lhs.isDone != rhs.isDone { return !lhs.isDone }
+            if lhs.isImportant != rhs.isImportant { return lhs.isImportant }
+            return lhs.createdAt < rhs.createdAt
+        }
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text("\(calendar.component(.month, from: selectedDay))月\(calendar.component(.day, from: selectedDay))日")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                Text("\(dayItems.count) 项")
+                    .font(.system(size: 9, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.38))
+                Spacer(minLength: 0)
+            }
+            .frame(height: 16)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if dayItems.isEmpty {
+                        Text("这一天没有待办")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.32))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    } else {
+                        ForEach(dayItems) { item in
+                            IslandTodoFullRow(item: item, showsDate: false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var orderedWeekdaySymbols: [String] {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let first = max(1, min(7, calendar.firstWeekday)) - 1
+        guard symbols.count == 7 else { return symbols }
+        return Array(symbols[first...] + symbols[..<first])
+    }
+
+    /// 当月日历格：月初前面补 nil 对齐星期，最多 42 格
+    private func monthCells() -> [Date?] {
+        guard let interval = calendar.dateInterval(of: .month, for: displayedMonth) else { return [] }
+        let firstDay = interval.start
+        let dayCount = calendar.range(of: .day, in: .month, for: displayedMonth)?.count ?? 30
+        let firstWeekday = calendar.component(.weekday, from: firstDay)
+        let leading = (firstWeekday - calendar.firstWeekday + 7) % 7
+        var cells: [Date?] = Array(repeating: nil, count: leading)
+        for offset in 0..<dayCount {
+            if let day = calendar.date(byAdding: .day, value: offset, to: firstDay) {
+                cells.append(day)
+            }
+        }
+        while cells.count % 7 != 0 { cells.append(nil) }
+        return cells
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        guard let next = calendar.date(byAdding: .month, value: delta, to: displayedMonth) else { return }
+        displayedMonth = Self.startOfMonth(next, calendar: calendar)
+    }
+
+    private func monthTitle(_ date: Date) -> String {
+        "\(calendar.component(.year, from: date))年\(calendar.component(.month, from: date))月"
+    }
+
+    private static func startOfMonth(_ date: Date, calendar: Calendar = .current) -> Date {
+        let components = calendar.dateComponents([.year, .month], from: date)
+        return calendar.date(from: components) ?? date
+    }
+
+    // MARK: 筛选
+
+    private var filterView: some View {
+        let filtered = store.sorted(
+            store.items.filter { IslandTodoBoard.matches($0, filter: filter, now: Date(), calendar: calendar) },
+            by: sortMode
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(IslandTodoBoardFilter.allCases) { item in
+                        Button {
+                            filter = item
+                        } label: {
+                            Text(item.title)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(filter == item ? Color.white : Color.white.opacity(0.58))
+                                .padding(.horizontal, 8)
+                                .frame(height: 19)
+                                .background(Capsule().fill(filter == item ? IslandTodoFullPalette.accent.opacity(0.95) : Color.white.opacity(0.08)))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(height: 19)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if filtered.isEmpty {
+                        Text("没有符合条件的待办")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.32))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    } else {
+                        ForEach(filtered) { item in
+                            IslandTodoFullRow(item: item, showsDate: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 完整页里的一行待办：方框 + 标题 + 重要圆点（+ 日期）；右键标重要 / 删除
+private struct IslandTodoFullRow: View {
+    @ObservedObject private var store = IslandTodoStore.shared
+    let item: IslandTodoItem
+    var showsDate = false
+    @State private var hovering = false
+
+    private let calendar = Calendar.current
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button {
+                store.toggleDone(item.id)
+            } label: {
+                Image(systemName: item.isDone ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(item.isDone ? IslandTodoFullPalette.accent : Color.white.opacity(0.52))
+            }
+            .buttonStyle(.plain)
+            .help(item.isDone ? "标为未完成" : "完成")
+            Text(item.title)
+                .font(.system(size: 10.5, weight: item.isDone ? .regular : .medium))
+                .foregroundStyle(Color.white.opacity(item.isDone ? 0.42 : 0.9))
+                .strikethrough(item.isDone, color: Color.white.opacity(0.35))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if item.isImportant {
+                Circle()
+                    .fill(IslandTodoFullPalette.important)
+                    .frame(width: 4, height: 4)
+            }
+            if showsDate {
+                Spacer(minLength: 4)
+                Text(dateLabel)
+                    .font(.system(size: 9, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.4))
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(hovering ? 0.07 : 0)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(item.isImportant ? "取消重要" : "标为重要") {
+                store.setImportant(item.id, !item.isImportant)
+            }
+            Button("删除", role: .destructive) {
+                store.remove(item.id)
+            }
+        }
+        .help(item.title)
+    }
+
+    private var dateLabel: String {
+        "\(calendar.component(.month, from: item.dueDate))月\(calendar.component(.day, from: item.dueDate))日"
+    }
+}

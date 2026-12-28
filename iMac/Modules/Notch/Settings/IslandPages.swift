@@ -1290,6 +1290,7 @@ enum IslandPageSearchEntries {
         .init(owner: .todo, title: "显示已完成的待办", keywords: ["待办", "已完成", "打勾", "todo"]),
         .init(owner: .todo, title: "清空已完成的待办", keywords: ["待办", "清空", "删除", "已完成", "todo"]),
         .init(owner: .todo, title: "今天的待办", keywords: ["待办", "今天", "计数", "todo"]),
+        .init(owner: .todo, title: "打开完整页", keywords: ["待办", "看板", "日历", "筛选", "完整页", "放大", "todo", "board", "calendar"]),
         // 快捷指令
         .init(owner: .shortcuts, title: "第一个快捷指令", keywords: ["快捷指令", "shortcut", "运行", "自动化"]),
         .init(owner: .shortcuts, title: "第二个快捷指令", keywords: ["快捷指令", "shortcut", "运行", "自动化"]),
