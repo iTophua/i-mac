@@ -91,6 +91,8 @@ struct ContentView: View {
     @State private var islandWingMetrics = IslandWingMetrics.zero
     /// 翅膀这一刻有没有内容（不管此刻放没放得下）：菜单要为它一直量着，见 `needsMenuBarTracking`
     @ObservedObject private var islandWings = IslandWings.shared
+    /// iMac：音乐与 Agent 同时进行时谁占主岛（主岛归 Agent 时收起态不画音乐中心）
+    @ObservedObject private var compactCoexist = IslandCompactCoexistence.shared
     /// 上游此刻显示的是不是「空着的刘海」（没有别的实时活动）
     @State private var islandNotchIsIdle = false
     /// 上游内容自己的宽（不含翅膀），见 `recordClosedCoreWidth`
@@ -680,6 +682,13 @@ struct ContentView: View {
         )
     }
 
+    /// iMac：收起态主岛表面（中间 + 两侧翅膀 + 留边）从窗口中心往一侧最远到哪儿；
+    /// 旁边的分离小岛从它外面开始摆，免得压住音乐封面 / 频谱 / 翅膀文字
+    private var closedSurfaceHalfExtent: CGFloat {
+        let layoutHalf = max(closedContentWidth, islandCoreSlotWidth + islandWingMetrics.renderedSpan) / 2
+        return max(layoutHalf, max(vm.closedNotchSize.width, 96) / 2) + notchHorizontalPadding + 4
+    }
+
     var body: some View {
         #if DEBUG
         // iMac 自测：把「鼠标在不在展开的岛上」的两个判定各留一份调用入口给自测通道
@@ -982,6 +991,10 @@ struct ContentView: View {
         .background(dragDetector)
         .environmentObject(vm)
         .environmentObject(webcamManager)
+        // iMac：音乐与 Agent 同时进行——分离小岛 / 封面徽标（收起态才有）
+        .overlay {
+            IslandCompactCoexistOverlay(surfaceHalfWidth: closedSurfaceHalfExtent)
+        }
         // iMac：「教学引导提示」那行小字：收起时在刘海下方，展开时在面板最底下
         .overlay {
             IslandTeachingTipOverlay()
@@ -1744,6 +1757,9 @@ struct ContentView: View {
                           return !musicManager.isPlayerIdle && hasMusicMetadata
                       }()
                       let musicPairingEligible = closedMusicPairingEligible(hasActiveMusicSnapshot: hasActiveMusicSnapshot)
+                      // iMac：音乐和 Agent 同时进行、主岛优先归 Agent 时，收起态的音乐中心让位（只剩 Agent 的翅膀）
+                      let musicSuppressedByCoexist = vm.notchState == .closed
+                          && compactCoexist.snapshot.bothActive && compactCoexist.snapshot.owner == .agent
                       let musicSecondary = resolveMusicSecondaryLiveActivity(isMusicPairingEligible: musicPairingEligible)
                       let extensionSecondaryPayloadID = extensionSecondaryPayloadID(for: musicSecondary)
                       let extensionStandalonePayload = resolvedExtensionStandalonePayload(excluding: extensionSecondaryPayloadID)
@@ -1806,7 +1822,7 @@ struct ContentView: View {
                       } else if vm.notchState == .closed && capsLockManager.isCapsLockActive && Defaults[.enableCapsLockIndicator] && !vm.hideOnClosed && !lockScreenManager.isLocked {
                           InlineHUD(type: .constant(.capsLock), value: .constant(1.0), icon: .constant(""), hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
                               .transition(AnyTransition.move(edge: .trailing).combined(with: .opacity))
-                      } else if canShowMusicDuringExpansion && musicPairingEligible {
+                      } else if canShowMusicDuringExpansion && musicPairingEligible && !musicSuppressedByCoexist {
                           MusicLiveActivity(secondary: musicSecondary)
                               .id("closed-music-live-activity")
                               .transition(closedLiveActivitySwapTransition)

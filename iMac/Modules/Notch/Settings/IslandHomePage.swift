@@ -27,6 +27,15 @@ struct IslandHomePage: View {
     @Default(.islandWeatherCloudAnimation) private var weatherCloudAnimation
     @Default(.islandFrontAppInfoKind) private var frontAppInfoKind
     @Default(.islandFrontAppInfoDuration) private var frontAppInfoDuration
+    // 音乐与 Agent 同时进行
+    @Default(.islandCompactCoexistPolicy) private var coexistPolicy
+    @Default(.islandCompactCoexistStyle) private var coexistStyle
+    @Default(.islandCompactCoexistSide) private var coexistSide
+    @Default(.islandCompactCoexistTap) private var coexistTap
+    @Default(.islandCompactCoexistHold) private var coexistHold
+    @Default(.islandCompactCoexistPausedYields) private var coexistPausedYields
+    @Default(.islandCompactCoexistHidePausedMusic) private var coexistHidePausedMusic
+    @Default(.islandCompactCoexistSongChangeAlert) private var coexistSongChangeAlert
     // 这三个键的行绑的是带连带动作的 Binding，视图自己也得观察它们，分段控件才会跟着重绘
     @Default(.showOnAllDisplays) private var showOnAllDisplays
     @Default(.openNotchOnHover) private var openOnHover
@@ -75,6 +84,7 @@ struct IslandHomePage: View {
             expansionSection
             feedbackSection
             residentSection
+            coexistSection
             frontAppSection
         }
         // 组件的顺序和开关两态都要报给页头。展开态那一段自己也报，汇合时按名字去重；
@@ -431,6 +441,74 @@ struct IslandHomePage: View {
     private var residentSection: some View {
         IslandSection("常驻图标", icon: "pin", reset: IslandReset([.init(.islandResidentIconsEnabled)])) {
             IslandToggleRow(title: "常驻图标显示", info: "收起时刘海两侧长出的翅膀；选哪一枚在最上面的图标格里", isOn: $residentIconsEnabled, enabled: !enableMinimalisticUI)
+        }
+    }
+
+    // MARK: 音乐与 Agent 同时进行
+
+    private var coexistSection: some View {
+        IslandSection("音乐与 Agent 同时进行", icon: "music.note.list", reset: IslandReset([
+            .init(.islandCompactCoexistPolicy),
+            .init(.islandCompactCoexistStyle),
+            .init(.islandCompactCoexistSide),
+            .init(.islandCompactCoexistTap),
+            .init(.islandCompactCoexistHold),
+            .init(.islandCompactCoexistPausedYields),
+            .init(.islandCompactCoexistHidePausedMusic),
+            .init(.islandCompactCoexistSongChangeAlert),
+        ])) {
+            IslandSegmentRow(
+                title: "主岛优先",
+                info: "音乐和 Agent 同时进行时谁占主岛：智能是在需要处理或出错时 Agent 优先，其余时候音乐优先；也可以固定给音乐或 Agent",
+                selection: $coexistPolicy,
+                options: IslandCompactCoexistPolicy.allCases,
+                titles: \.title
+            )
+            IslandSegmentRow(
+                title: "另一方显示为",
+                info: "不占主岛的那一方怎么显示：分离小岛在岛旁单独长一颗；封面徽标缩成主岛角上的小徽标；隐藏则不显示",
+                selection: $coexistStyle,
+                options: IslandCompactCoexistStyle.allCases,
+                titles: \.title
+            )
+            IslandSegmentRow(
+                title: "小岛位置",
+                info: "分离小岛出现在主岛的哪一侧；放左侧更不容易挡住菜单栏图标",
+                selection: $coexistSide,
+                options: IslandCompactCoexistSide.allCases,
+                titles: \.title,
+                enabled: coexistStyle == .separateIsland
+            )
+            IslandSegmentRow(
+                title: "点击分离小岛",
+                info: "点一下小岛：打开详情（音乐回主页播放器，Agent 打开会话页）或与主岛交换位置",
+                selection: $coexistTap,
+                options: IslandCompactCoexistTap.allCases,
+                titles: \.title,
+                enabled: coexistStyle == .separateIsland
+            )
+            IslandSegmentRow(
+                title: "提醒停留",
+                info: "完成任务或切歌时占据主岛的时长；到点交还主岛",
+                selection: $coexistHold,
+                options: IslandCompactCoexistHold.options,
+                titles: IslandCompactCoexistHold.title
+            )
+            IslandToggleRow(
+                title: "暂停音乐时让位",
+                info: "音乐暂停后主岛交给 Agent",
+                isOn: $coexistPausedYields
+            )
+            IslandToggleRow(
+                title: "暂停时隐藏音乐",
+                info: "音乐暂停后不在小岛或徽标里显示",
+                isOn: $coexistHidePausedMusic
+            )
+            IslandToggleRow(
+                title: "切歌提醒",
+                info: "切歌时短暂显示新歌，到点交还主岛",
+                isOn: $coexistSongChangeAlert
+            )
         }
     }
 

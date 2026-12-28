@@ -6,8 +6,7 @@ import SwiftUI
 
 /// 流光声域主页。段和行的顺序对着 NookX 的流光声域页：横幅 → 歌词卡片 → 右侧音频样式 → 音乐来源，
 /// 「音乐来源」段末尾的「更多播放器」通向它的子页（`IslandFlowSoundPlayersPage`）。
-/// NookX 主页上有、这里没有的：卡片上的「显示歌名」（翅膀上只放歌词）、十种「右侧音频样式」和整段
-/// 「歌词弹幕」（都还没做，不做假开关）。NookX 主页没有、上游才有的：速览两行跟在后面，其余收进
+/// NookX 主页上有、这里没有的：十种「右侧音频样式」和整段「歌词弹幕」（都还没做，不做假开关）。NookX 主页没有、上游才有的：速览两行跟在后面，其余收进
 /// 「更多音乐设置」子页（`IslandFlowSoundMorePage`）。每一段是一个独立的 struct，别让整页的泛型嵌得太深
 struct IslandFlowSoundPage: View {
     var body: some View {
@@ -93,12 +92,16 @@ struct IslandFlowSoundPage: View {
 private struct IslandFlowSoundLyricsCard: View {
     @Default(.enableLyrics) private var enableLyrics
     @Default(.islandWingLyrics) private var wingLyrics
-    @Default(.islandWingLyricSide) private var lyricSideRaw
+    @Default(.islandCompactShowSongName) private var showSongName
+    @Default(.islandCompactMusicTextPlacement) private var textPlacement
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
 
     var body: some View {
-        IslandSection("", reset: IslandReset([.init(.enableLyrics), .init(.islandWingLyrics), .init(.islandWingLyricSide)])) {
+        IslandSection("", reset: IslandReset([
+            .init(.enableLyrics), .init(.islandWingLyrics),
+            .init(.islandCompactShowSongName), .init(.islandCompactMusicTextPlacement),
+        ])) {
             IslandIconRow(
                 tile: IslandTile("music.note.list", tint: .indigo, size: 26, radius: 7),
                 title: "显示歌词",
@@ -108,10 +111,18 @@ private struct IslandFlowSoundLyricsCard: View {
                 IslandToggle(isOn: $enableLyrics, label: "显示歌词")
             }
             IslandIconRow(
+                tile: IslandTile("music.note", tint: .pink, size: 26, radius: 7),
+                title: "显示歌名",
+                subtitle: compactMediaSubtitle("收起时在灵动岛显示正在播放的歌名"),
+                enabled: compactMediaAvailable
+            ) {
+                IslandToggle(isOn: $showSongName, label: "显示歌名")
+            }
+            IslandIconRow(
                 tile: IslandTile("music.quarternote.3", tint: .sky, size: 26, radius: 7),
                 title: "收起时翅膀显示当前一句",
                 subtitle: enableLyrics
-                    ? "收起时，当前这一句显示在刘海旁的翅膀上"
+                    ? "收起时显示当前这一句歌词；放主岛两侧还是旁边的小岛由下面的位置决定"
                     : "要先打开上面的「显示歌词」",
                 enabled: enableLyrics
             ) {
@@ -119,22 +130,40 @@ private struct IslandFlowSoundLyricsCard: View {
             }
             IslandIconRow(
                 tile: IslandTile("rectangle.split.2x1", tint: .purple, size: 26, radius: 7),
-                title: "歌词位置",
-                subtitle: wingLyrics && enableLyrics
-                    ? "歌词翅膀长在刘海的哪一侧；「自动」是右侧优先，那里放了图标就让到空着的左侧"
-                    : "要先打开上面的「收起时翅膀显示当前一句」",
-                enabled: wingLyrics && enableLyrics
+                title: "歌名与歌词位置",
+                subtitle: textPlacementEnabled
+                    ? "歌名和歌词显示在灵动岛两侧、主岛左侧 / 右侧，或者藏在旁边的小岛里"
+                    : "要先打开「显示歌名」或「收起时翅膀显示当前一句」",
+                enabled: textPlacementEnabled
             ) {
                 IslandMenuPicker(
-                    title: "歌词位置",
-                    selection: $lyricSideRaw,
-                    options: IslandWingLyricSide.allCases.map(\.rawValue),
-                    label: { IslandWingLyricSide(rawValue: $0)?.title ?? $0 },
-                    width: 96,
-                    enabled: wingLyrics && enableLyrics
+                    title: "歌名与歌词位置",
+                    selection: $textPlacement,
+                    options: IslandCompactMusicTextPlacement.allCases,
+                    label: \.title,
+                    width: 104,
+                    enabled: textPlacementEnabled
                 )
             }
         }
+    }
+
+    private var compactMediaAvailable: Bool {
+        !enableMinimalisticUI && showStandardMediaControls
+    }
+
+    private var textPlacementEnabled: Bool {
+        compactMediaAvailable && (showSongName || (enableLyrics && wingLyrics))
+    }
+
+    private func compactMediaSubtitle(_ on: String) -> String {
+        if enableMinimalisticUI {
+            return "现在用不了：开着极简界面。先去「通用设置 › 灵动岛」关掉极简界面"
+        }
+        if !showStandardMediaControls {
+            return "现在用不了：灵动岛里的媒体控制关着。先去「更多音乐设置 › 播放器」打开「在灵动岛中显示媒体控制」"
+        }
+        return on
     }
 
     /// 「显示歌词」的副标题：能用时说它管什么，用不了时说先去哪儿（两个原因照上游的置灰条件）

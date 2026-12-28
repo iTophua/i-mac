@@ -37,6 +37,212 @@ extension Defaults.Keys {
     static let islandHideWhenIdle = Key<Bool>("islandHideWhenIdle", default: false)
     /// 每块屏的水平拖动位置：键是屏幕标识（内建屏 `builtin`，外接屏 `display-厂商-型号-序列号`），值是相对屏幕中线的点数
     static let islandHorizontalOffsets = Key<[String: Double]>("islandHorizontalOffsets", default: [:])
+
+    // MARK: 音乐与 Agent 同时进行（对标 NookX 主页 / 流光声域）
+
+    /// 主岛优先：智能（需要处理或出错时 Agent 优先）/ 音乐 / Agent
+    static let islandCompactCoexistPolicy = Key<IslandCompactCoexistPolicy>("islandCompactCoexistPolicy", default: .smart)
+    /// 另一方显示为：分离小岛 / 封面徽标 / 隐藏
+    static let islandCompactCoexistStyle = Key<IslandCompactCoexistStyle>("islandCompactCoexistStyle", default: .separateIsland)
+    /// 分离小岛 / 音乐文字小岛出现在哪一侧
+    static let islandCompactCoexistSide = Key<IslandCompactCoexistSide>("islandCompactCoexistSide", default: .leading)
+    /// 点击分离小岛：打开详情 / 交换位置
+    static let islandCompactCoexistTap = Key<IslandCompactCoexistTap>("islandCompactCoexistTap", default: .openDetail)
+    /// 提醒停留：完成任务或切歌时占据主岛的时长（3 / 4 / 6 秒）
+    static let islandCompactCoexistHold = Key<Double>("islandCompactCoexistHold", default: 4)
+    /// 暂停音乐时让位：音乐暂停后主岛交给 Agent
+    static let islandCompactCoexistPausedYields = Key<Bool>("islandCompactCoexistPausedYields", default: true)
+    /// 暂停时隐藏音乐：音乐暂停后不在小岛或徽标里显示
+    static let islandCompactCoexistHidePausedMusic = Key<Bool>("islandCompactCoexistHidePausedMusic", default: false)
+    /// 切歌提醒：切歌时短暂显示新歌（停留秒数见「提醒停留」）
+    static let islandCompactCoexistSongChangeAlert = Key<Bool>("islandCompactCoexistSongChangeAlert", default: true)
+    /// 歌名与歌词位置：主岛两侧 / 主岛左侧 / 主岛右侧 / 左侧小岛 / 右侧小岛
+    static let islandCompactMusicTextPlacement = Key<IslandCompactMusicTextPlacement>("islandCompactMusicTextPlacement", default: .mainSides)
+    /// 收起态显示歌名（歌词由「显示歌词 + 收起时翅膀显示当前一句」管）
+    static let islandCompactShowSongName = Key<Bool>("islandCompactShowSongName", default: false)
+}
+
+// MARK: - 音乐与 Agent 同时进行
+
+enum IslandCompactCoexistPolicy: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case smart
+    case music
+    case agent
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .smart: return "智能"
+        case .music: return "音乐"
+        case .agent: return "Agent"
+        }
+    }
+}
+
+enum IslandCompactCoexistStyle: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case separateIsland
+    case coverBadge
+    case hidden
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .separateIsland: return "分离小岛"
+        case .coverBadge: return "封面徽标"
+        case .hidden: return "隐藏"
+        }
+    }
+}
+
+enum IslandCompactCoexistSide: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case leading
+    case trailing
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .leading: return "左侧"
+        case .trailing: return "右侧"
+        }
+    }
+}
+
+enum IslandCompactCoexistTap: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case openDetail
+    case swap
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .openDetail: return "打开详情"
+        case .swap: return "交换位置"
+        }
+    }
+}
+
+/// 主岛此刻归谁（音乐 / Agent）
+enum IslandCompactOwner: String, Equatable {
+    case music
+    case agent
+
+    var title: String {
+        switch self {
+        case .music: return "音乐"
+        case .agent: return "Agent"
+        }
+    }
+}
+
+/// 歌名与歌词位置（对标 NookX 流光声域「歌名与歌词位置」）
+enum IslandCompactMusicTextPlacement: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case mainSides
+    case mainLeading
+    case mainTrailing
+    case leadingIsland
+    case trailingIsland
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mainSides: return "主岛两侧"
+        case .mainLeading: return "主岛左侧"
+        case .mainTrailing: return "主岛右侧"
+        case .leadingIsland: return "左侧小岛"
+        case .trailingIsland: return "右侧小岛"
+        }
+    }
+
+    /// 文字落在主岛翅膀上的哪一侧（nil = 放在分离小岛，不走翅膀）
+    var wingsSides: (leading: Bool, trailing: Bool)? {
+        switch self {
+        case .mainSides: return (true, true)
+        case .mainLeading: return (true, false)
+        case .mainTrailing: return (false, true)
+        case .leadingIsland, .trailingIsland: return nil
+        }
+    }
+
+    var smallIslandSide: IslandCompactCoexistSide? {
+        switch self {
+        case .leadingIsland: return .leading
+        case .trailingIsland: return .trailing
+        default: return nil
+        }
+    }
+}
+
+/// 提醒停留可选秒数（NookX：3 / 4 / 6 秒）
+enum IslandCompactCoexistHold {
+    static let options: [Double] = [3, 4, 6]
+    static let range = 3.0...6.0
+
+    static func clamp(_ value: Double) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    static func title(_ value: Double) -> String {
+        "\(Int(value.rounded())) 秒"
+    }
+}
+
+/// 「谁占主岛」的纯规则（自测直接调）：两边都在时按优先级 / 暂停让位 / 提醒停留 / 交换位置算出归属
+enum IslandCompactCoexistRules {
+    struct Inputs: Equatable {
+        var musicPresent: Bool
+        var musicPlaying: Bool
+        var agentActive: Bool
+        var agentNeedsAttention: Bool
+        var agentAlertActive: Bool
+        var musicAlertActive: Bool
+        var policy: IslandCompactCoexistPolicy
+        var pausedYields: Bool
+        var songChangeAlert: Bool
+        var swapFlipped: Bool
+    }
+
+    struct Outputs: Equatable {
+        var bothActive: Bool
+        var owner: IslandCompactOwner?
+        var secondary: IslandCompactOwner?
+    }
+
+    static func resolve(_ input: Inputs) -> Outputs {
+        let agentPresent = input.agentActive || input.agentAlertActive
+        guard input.musicPresent, agentPresent else {
+            return Outputs(bothActive: false, owner: nil, secondary: nil)
+        }
+        var owner: IslandCompactOwner
+        switch input.policy {
+        case .music:
+            owner = .music
+        case .agent:
+            owner = .agent
+        case .smart:
+            owner = (input.agentNeedsAttention || input.agentAlertActive) ? .agent : .music
+        }
+        // 音乐暂停时让位给 Agent（Agent 正在等审批时本来也该它占着）
+        if input.pausedYields && !input.musicPlaying {
+            owner = .agent
+        }
+        // 切歌提醒：Agent 占着主岛、且不是等处理 / 出错时，把主岛短暂让给新歌
+        if owner == .agent, input.songChangeAlert, input.musicAlertActive, !input.agentNeedsAttention {
+            owner = .music
+        }
+        // 完成任务 / 出错提醒：音乐占着主岛时，Agent 在停留期内把主岛接过去
+        if owner == .music, input.agentAlertActive {
+            owner = .agent
+        }
+        // 点击「交换位置」：在两个都活跃期间翻转归属
+        if input.swapFlipped {
+            owner = owner == .music ? .agent : .music
+        }
+        return Outputs(bothActive: true, owner: owner, secondary: owner == .music ? .agent : .music)
+    }
 }
 
 /// 水平拖动：每块屏存一个相对屏幕中线的水平位移，窗口整体留在屏幕内
@@ -252,6 +458,296 @@ final class IslandIdleVisibility: ObservableObject {
 
     func isHidden(_ screen: String) -> Bool {
         hiddenScreens.contains(screen)
+    }
+}
+
+/// 音乐与 Agent 同时进行：谁占主岛、另一方怎么显示、完成任务 / 切歌时的提醒停留
+@MainActor
+final class IslandCompactCoexistence: ObservableObject {
+    static let shared = IslandCompactCoexistence()
+
+    struct Snapshot {
+        var bothActive = false
+        var owner: IslandCompactOwner?
+        var secondary: IslandCompactOwner?
+        var style: IslandCompactCoexistStyle = .separateIsland
+        var side: IslandCompactCoexistSide = .leading
+        var tap: IslandCompactCoexistTap = .openDetail
+        var secondaryVisible = false
+        var musicPaused = false
+        var musicTitle = ""
+        var musicArtist = ""
+        var agentTitle = ""
+        var agentStatusText = ""
+        var agentSymbolName = "cpu"
+        var agentDetail = ""
+        var agentTint: Color = .white
+        var agentIsAlert = false
+    }
+
+    @Published private(set) var snapshot = Snapshot()
+
+    private struct AgentAlert {
+        let title: String
+        let statusText: String
+        let symbolName: String
+        let detail: String
+        let tint: Color
+        let until: Date
+    }
+
+    private var cancellables = Set<AnyCancellable>()
+    private var started = false
+    private var lastSessionStatuses: [String: IslandAgentSessionStatus] = [:]
+    private var lastSongTitle = ""
+    private var agentAlert: AgentAlert?
+    private var agentAlertTask: Task<Void, Never>?
+    private var musicAlertUntil: Date?
+    private var musicAlertTask: Task<Void, Never>?
+    private var swapFlipped = false
+    private var lastSignature = ""
+
+    private init() {}
+
+    func start() {
+        guard !started else { return }
+        started = true
+        let music = MusicManager.shared
+        let agent = IslandAgentBridge.shared
+        lastSongTitle = music.songTitle
+        lastSessionStatuses = Dictionary(uniqueKeysWithValues: agent.sessions.map { ($0.id, $0.status) })
+
+        let defaultsPublishers: [AnyPublisher<Void, Never>] = [
+            Defaults.publisher(.islandCompactCoexistPolicy, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistStyle, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistSide, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistTap, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistHold, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistPausedYields, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistHidePausedMusic, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactCoexistSongChangeAlert, options: []).map { _ in () }.eraseToAnyPublisher(),
+        ]
+        Publishers.MergeMany(defaultsPublishers)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.recompute() }
+            .store(in: &cancellables)
+
+        Publishers.MergeMany([
+            music.$isPlaying.map { _ in () }.eraseToAnyPublisher(),
+            music.$isPlayerIdle.map { _ in () }.eraseToAnyPublisher(),
+            music.$songTitle.map { _ in () }.eraseToAnyPublisher(),
+            music.$artistName.map { _ in () }.eraseToAnyPublisher(),
+            agent.$wing.map { _ in () }.eraseToAnyPublisher(),
+        ])
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in self?.recompute() }
+        .store(in: &cancellables)
+
+        // 切歌：歌名一变（而且在播）记一段提醒停留，让新歌能短暂占主岛
+        music.$songTitle
+            .receive(on: RunLoop.main)
+            .sink { [weak self] newTitle in
+                guard let self else { return }
+                let old = self.lastSongTitle
+                self.lastSongTitle = newTitle
+                let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed != old, music.isPlaying,
+                      Defaults[.islandCompactCoexistSongChangeAlert] else { return }
+                let hold = IslandCompactCoexistHold.clamp(Defaults[.islandCompactCoexistHold])
+                self.musicAlertUntil = Date().addingTimeInterval(hold)
+                self.musicAlertTask?.cancel()
+                self.musicAlertTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(hold))
+                    guard !Task.isCancelled, let self else { return }
+                    self.musicAlertUntil = nil
+                    self.recompute()
+                }
+                self.recompute()
+            }
+            .store(in: &cancellables)
+
+        // Agent 完成任务 / 出错：记一段提醒停留，主岛可以短暂让给 Agent，之后交还
+        agent.$sessions
+            .receive(on: RunLoop.main)
+            .sink { [weak self] sessions in
+                guard let self else { return }
+                var next: [String: IslandAgentSessionStatus] = [:]
+                for session in sessions {
+                    next[session.id] = session.status
+                    if let old = self.lastSessionStatuses[session.id], old != session.status,
+                       session.status == .completed || session.status == .failed {
+                        self.noteAgentAlert(session)
+                    }
+                }
+                self.lastSessionStatuses = next
+                self.recompute()
+            }
+            .store(in: &cancellables)
+
+        recompute()
+    }
+
+    func stop() {
+        started = false
+        cancellables.removeAll()
+        agentAlertTask?.cancel()
+        agentAlertTask = nil
+        musicAlertTask?.cancel()
+        musicAlertTask = nil
+        agentAlert = nil
+        musicAlertUntil = nil
+        swapFlipped = false
+        lastSignature = ""
+    }
+
+    /// 点击「分离小岛」且设为交换位置时调用：在两个都活跃期间翻转主岛归属
+    func swapOwners() {
+        guard snapshot.bothActive else { return }
+        swapFlipped.toggle()
+        recompute()
+    }
+
+    private func noteAgentAlert(_ session: IslandAgentSession) {
+        let hold = IslandCompactCoexistHold.clamp(Defaults[.islandCompactCoexistHold])
+        let success = session.status == .completed
+        let alert = AgentAlert(
+            title: session.title.isEmpty ? session.agent.title : session.title,
+            statusText: success ? "已完成" : "出错",
+            symbolName: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+            detail: session.detail,
+            tint: success ? Color(red: 0.36, green: 0.82, blue: 0.52) : Color(red: 1.0, green: 0.56, blue: 0.46),
+            until: Date().addingTimeInterval(hold)
+        )
+        agentAlert = alert
+        agentAlertTask?.cancel()
+        agentAlertTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(hold))
+            guard !Task.isCancelled, let self else { return }
+            if self.agentAlert?.until == alert.until {
+                self.agentAlert = nil
+            }
+            self.recompute()
+        }
+    }
+
+    private func recompute() {
+        guard started else { return }
+        let music = MusicManager.shared
+        let wing = IslandAgentBridge.shared.wing
+        let now = Date()
+        let trimmedTitle = music.songTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedArtist = music.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let musicPresent = music.isPlaying
+            || (!music.isPlayerIdle && (!trimmedTitle.isEmpty || !trimmedArtist.isEmpty))
+        if !musicPresent { musicAlertUntil = nil }
+        let activeAgentAlert = agentAlert.flatMap { $0.until > now ? $0 : nil }
+        if activeAgentAlert == nil, agentAlert != nil { agentAlert = nil }
+        let musicAlertActive = (musicAlertUntil ?? .distantPast) > now
+        let style = Defaults[.islandCompactCoexistStyle]
+        let side = Defaults[.islandCompactCoexistSide]
+        let tap = Defaults[.islandCompactCoexistTap]
+        let hidePausedMusic = Defaults[.islandCompactCoexistHidePausedMusic]
+        let output = IslandCompactCoexistRules.resolve(IslandCompactCoexistRules.Inputs(
+            musicPresent: musicPresent,
+            musicPlaying: music.isPlaying,
+            agentActive: wing != nil,
+            agentNeedsAttention: wing?.status == .needsApproval,
+            agentAlertActive: activeAgentAlert != nil,
+            musicAlertActive: musicAlertActive,
+            policy: Defaults[.islandCompactCoexistPolicy],
+            pausedYields: Defaults[.islandCompactCoexistPausedYields],
+            songChangeAlert: Defaults[.islandCompactCoexistSongChangeAlert],
+            swapFlipped: swapFlipped
+        ))
+        if !output.bothActive { swapFlipped = false }
+        var next = Snapshot()
+        next.bothActive = output.bothActive
+        next.owner = output.owner
+        next.secondary = output.secondary
+        next.style = style
+        next.side = side
+        next.tap = tap
+        next.musicPaused = !music.isPlaying
+        next.musicTitle = trimmedTitle
+        next.musicArtist = trimmedArtist
+        next.secondaryVisible = output.bothActive && output.secondary != nil && style != .hidden
+            && !(output.secondary == .music && !music.isPlaying && hidePausedMusic)
+        if let wing {
+            next.agentTitle = wing.title
+            next.agentStatusText = wing.trailingText
+            next.agentSymbolName = wing.symbolName
+            next.agentDetail = wing.detail
+            next.agentTint = wing.tint
+            next.agentIsAlert = false
+        } else if let alert = activeAgentAlert {
+            next.agentTitle = alert.title
+            next.agentStatusText = alert.statusText
+            next.agentSymbolName = alert.symbolName
+            next.agentDetail = alert.detail
+            next.agentTint = alert.tint
+            next.agentIsAlert = true
+        }
+        let signature = [
+            "both=\(next.bothActive)", "owner=\(next.owner?.rawValue ?? "-")",
+            "secondary=\(next.secondary?.rawValue ?? "-")", "style=\(style.rawValue)",
+            "side=\(side.rawValue)", "tap=\(tap.rawValue)", "visible=\(next.secondaryVisible)",
+            "paused=\(next.musicPaused)", "music=\(next.musicTitle)|\(next.musicArtist)",
+            "agent=\(next.agentTitle)|\(next.agentStatusText)|\(next.agentSymbolName)|\(next.agentIsAlert)",
+        ].joined(separator: "\u{1F}")
+        guard signature != lastSignature else { return }
+        lastSignature = signature
+        snapshot = next
+    }
+}
+
+/// 收起态音乐文字（歌名 / 当前一句歌词）此刻有什么、该放哪儿
+struct IslandCompactMusicTextState {
+    var placement: IslandCompactMusicTextPlacement = .mainSides
+    var songTitle: String?
+    var lyric: String?
+    var artist: String = ""
+
+    var isEmpty: Bool { songTitle == nil && lyric == nil }
+
+    /// 拼在主岛单侧翅膀里的一行（主岛左侧 / 主岛右侧用）
+    var combinedLine: String? {
+        let parts = [songTitle, lyric].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// 小岛里显示的一行
+    var sideIslandLine: String? {
+        combinedLine
+    }
+}
+
+/// 音乐文字内容的统一来源（`IslandWings` 与分离小岛 / 徽标覆盖层共用）
+@MainActor
+enum IslandCompactMusicText {
+    static func current(debugLyric: String? = nil, debugLyricsEnabled: Bool? = nil) -> IslandCompactMusicTextState {
+        let music = MusicManager.shared
+        var state = IslandCompactMusicTextState(placement: Defaults[.islandCompactMusicTextPlacement])
+        state.artist = music.artistName
+
+        if Defaults[.islandCompactShowSongName] {
+            let title = music.songTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty, music.isPlaying || !music.isPlayerIdle {
+                state.songTitle = title
+            }
+        }
+
+        if let debugLyric {
+            let trimmed = debugLyric.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { state.lyric = trimmed }
+        } else {
+            let lyricsEnabled = debugLyricsEnabled ?? Defaults[.islandWingLyrics]
+            if lyricsEnabled, Defaults[.enableLyrics],
+               music.isPlaying, !music.isPlayerIdle, music.lyricsAvailability == .timed {
+                let text = music.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+                if LyricTextSemantics.isLyric(text) { state.lyric = text }
+            }
+        }
+        return state
     }
 }
 
@@ -609,6 +1105,45 @@ enum IslandHomeSettingsSelfTest {
             enabled: true, closed: false, notchIdle: true, hovering: false, locked: false,
             hasWingContent: false, hasOverlay: false, pinnedLyrics: false, dropLobby: false
         ), "展开态不应隐藏")
+
+        // 音乐与 Agent 同时进行
+        expect(IslandCompactCoexistPolicy.allCases.map(\.title) == ["智能", "音乐", "Agent"], "主岛优先标题不对")
+        expect(IslandCompactCoexistStyle.allCases.map(\.title) == ["分离小岛", "封面徽标", "隐藏"], "另一方显示标题不对")
+        expect(IslandCompactCoexistSide.allCases.map(\.title) == ["左侧", "右侧"], "小岛位置标题不对")
+        expect(IslandCompactCoexistTap.allCases.map(\.title) == ["打开详情", "交换位置"], "点击分离小岛标题不对")
+        expect(IslandCompactCoexistHold.options == [3, 4, 6], "提醒停留选项不对")
+        expect(IslandCompactCoexistHold.clamp(1) == 3 && IslandCompactCoexistHold.clamp(9) == 6 && IslandCompactCoexistHold.clamp(4) == 4, "提醒停留钳位不对")
+        expect(IslandCompactMusicTextPlacement.allCases.map(\.title) == ["主岛两侧", "主岛左侧", "主岛右侧", "左侧小岛", "右侧小岛"], "歌名与歌词位置选项不对")
+        expect(IslandCompactMusicTextPlacement.mainSides.wingsSides?.leading == true && IslandCompactMusicTextPlacement.mainSides.wingsSides?.trailing == true, "主岛两侧映射不对")
+        expect(IslandCompactMusicTextPlacement.mainLeading.wingsSides?.leading == true && IslandCompactMusicTextPlacement.mainLeading.wingsSides?.trailing == false, "主岛左侧映射不对")
+        expect(IslandCompactMusicTextPlacement.mainTrailing.wingsSides?.leading == false && IslandCompactMusicTextPlacement.mainTrailing.wingsSides?.trailing == true, "主岛右侧映射不对")
+        expect(IslandCompactMusicTextPlacement.leadingIsland.wingsSides == nil && IslandCompactMusicTextPlacement.leadingIsland.smallIslandSide == .leading, "左侧小岛映射不对")
+        expect(IslandCompactMusicTextPlacement.trailingIsland.wingsSides == nil && IslandCompactMusicTextPlacement.trailingIsland.smallIslandSide == .trailing, "右侧小岛映射不对")
+        func rules(
+            musicPresent: Bool = true, musicPlaying: Bool = true,
+            agentActive: Bool = true, agentNeedsAttention: Bool = false, agentAlertActive: Bool = false,
+            musicAlertActive: Bool = false, policy: IslandCompactCoexistPolicy = .smart,
+            pausedYields: Bool = true, songChangeAlert: Bool = true, swapFlipped: Bool = false
+        ) -> IslandCompactCoexistRules.Outputs {
+            IslandCompactCoexistRules.resolve(.init(
+                musicPresent: musicPresent, musicPlaying: musicPlaying, agentActive: agentActive,
+                agentNeedsAttention: agentNeedsAttention, agentAlertActive: agentAlertActive,
+                musicAlertActive: musicAlertActive, policy: policy, pausedYields: pausedYields,
+                songChangeAlert: songChangeAlert, swapFlipped: swapFlipped
+            ))
+        }
+        expect(rules().owner == .music && rules().secondary == .agent, "智能：普通同时进行应音乐占主岛")
+        expect(rules(agentNeedsAttention: true).owner == .agent, "智能：Agent 待审批应 Agent 优先")
+        expect(rules(agentAlertActive: true).owner == .agent, "智能：Agent 完成提醒期应 Agent 优先")
+        expect(rules(policy: .agent).owner == .agent && rules(policy: .agent).secondary == .music, "固定 Agent 优先")
+        expect(rules(musicPlaying: false, policy: .music, pausedYields: false).owner == .music, "固定音乐且关掉让位仍应音乐")
+        expect(rules(musicPlaying: false).owner == .agent, "暂停音乐时让位应交给 Agent")
+        expect(rules(musicAlertActive: true, policy: .agent).owner == .music, "切歌提醒应短暂把主岛给音乐")
+        expect(rules(musicAlertActive: true, policy: .agent, songChangeAlert: false).owner == .agent, "关掉切歌提醒不应让位")
+        expect(rules(agentNeedsAttention: true, musicAlertActive: true, policy: .agent).owner == .agent, "待审批时不被切歌抢主岛")
+        expect(rules(swapFlipped: true).owner == .agent, "交换位置应翻转主岛归属")
+        expect(!rules(musicPresent: false).bothActive, "只有音乐时不算同时进行")
+        expect(!rules(agentActive: false).bothActive, "只有 Agent 时不算同时进行")
 
         return failures
     }

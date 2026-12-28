@@ -121,13 +121,10 @@ final class IslandWings: ObservableObject {
         debugLyricsEnabled ?? Defaults[.islandWingLyrics]
     }
 
-    private var lyricSide: IslandWingLyricSide {
-        IslandWingLyricSide(rawValue: Defaults[.islandWingLyricSide]) ?? .auto
-    }
-
     /// 有没有哪种翅膀可能长出来。收起态的窗口宽度按它留（见 `windowWidthFloor`）
     var isEnabled: Bool {
         leadingIcon != nil || trailingIcon != nil || debugLyric != nil || (lyricsEnabled && Defaults[.enableLyrics])
+            || Defaults[.islandCompactShowSongName]
             || (Defaults[.islandFrontAppLink] && !Defaults[.enableMinimalisticUI] && Defaults[.islandResidentIconsEnabled])
         // 番茄钟的翅膀不算在这里：它的键默认开着，算上的话没加卡片、没开会话的用户收起态窗口也常年留宽。
         // 有会话时由 `wantsWindowRoom` 自己加上
@@ -235,6 +232,10 @@ final class IslandWings: ObservableObject {
             || IslandWeatherMonitor.shared.wing != nil
             // AI Agent：有运行中 / 待审批的会话要两侧的地方，会话结束 / 清空后缩回去
             || IslandAgentBridge.shared.wing != nil
+            // 音乐与 Agent 同时进行：分离小岛 / 徽标要窗口宽度兜着；
+            // Agent 完成 / 出错后的提醒停留（wing 已空、还显示最后状态）也要两侧地方
+            || IslandCompactCoexistence.shared.snapshot.bothActive
+            || IslandCompactCoexistence.shared.snapshot.agentIsAlert
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -254,6 +255,7 @@ final class IslandWings: ObservableObject {
         isRunning = true
         let music = MusicManager.shared
         let pomodoro = PomodoroManager.shared
+        IslandCompactCoexistence.shared.start()
         Publishers.MergeMany(
             Defaults.publisher(.islandResidentIconLeading, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandResidentIconTrailing, options: []).map { _ in () }.eraseToAnyPublisher(),
@@ -263,6 +265,11 @@ final class IslandWings: ObservableObject {
             Defaults.publisher(.islandFrontAppLink, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandFrontAppInfoKind, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandFrontAppInfoDuration, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactMusicTextPlacement, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandCompactShowSongName, options: []).map { _ in () }.eraseToAnyPublisher(),
+            IslandCompactCoexistence.shared.$snapshot.map { _ in () }.eraseToAnyPublisher(),
+            music.$songTitle.map { _ in () }.eraseToAnyPublisher(),
+            music.$artistName.map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableMinimalisticUI, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.careOffWorkTime, options: []).map { _ in () }.eraseToAnyPublisher(),
@@ -365,6 +372,7 @@ final class IslandWings: ObservableObject {
     func stop() {
         isRunning = false
         cancellables.removeAll()
+        IslandCompactCoexistence.shared.stop()
         stopMetricsSampling()
         stopMinuteTick()
         stopWeatherRefresh()
@@ -469,8 +477,10 @@ final class IslandWings: ObservableObject {
             publish(leading: left, trailing: right)
             return
         }
-        // AI Agent：排在日程 / 会议之后、番茄钟之前
-        if let wings = agentContents() {
+        // AI Agent：排在日程 / 会议之后、番茄钟之前。音乐和 Agent 同时进行、主岛归音乐时，
+        // Agent 退到分离小岛 / 徽标 / 隐藏（见 `IslandCompactCoexistence`），不再占主岛翅膀
+        let coexist = IslandCompactCoexistence.shared.snapshot
+        if !(coexist.bothActive && coexist.owner == .music), let wings = agentContents() {
             left = wings.leading
             right = wings.trailing
             overlayNotification(&left, &right)
@@ -505,24 +515,7 @@ final class IslandWings: ObservableObject {
         if let app = frontAppContent {
             left = app
         }
-        if let lyric = lyricContent() {
-            switch lyricSide {
-            case .leading:
-                // 歌词钉在左侧：左侧选了图标时顶掉它
-                left = lyric
-            case .trailing:
-                right = lyric
-            case .auto:
-                // 右侧优先；右侧选了图标而左侧空着时改到左侧；两侧都有图标时顶掉右侧
-                if right == nil {
-                    right = lyric
-                } else if left == nil {
-                    left = lyric
-                } else {
-                    right = lyric
-                }
-            }
-        }
+        applyCompactMusicText(&left, &right, coexist: coexist)
         // 联动显示信息（右侧）：换应用后出现「应用名 / 占用内存」一会儿，压过歌词 / 常驻图标；
         // 通知优先于它（下面 overlayNotification）
         if let info = frontAppInfoContent() {
@@ -567,7 +560,7 @@ final class IslandWings: ObservableObject {
     /// 文字会换、宽度跟着变的那几种（歌词换句、通知换成另一条）：换了也带着动画
     private static func animatesTextChange(_ content: IslandWingContent?) -> Bool {
         switch content?.kind {
-        case .lyric, .notification: return true
+        case .lyric, .notification, .musicTitle: return true
         default: return false
         }
     }
@@ -599,25 +592,48 @@ final class IslandWings: ObservableObject {
 
     // MARK: AI Agent
 
-    /// AI Agent 的两只翅膀：左边 Agent 图标 + 会话标题，右边「待审批 / 运行中」
+    /// AI Agent 的两只翅膀：左边 Agent 图标 + 会话标题，右边「待审批 / 运行中」。
+    /// 任务刚完成 / 出错时 wing 已经收起，但「提醒停留」期间仍用最后一条状态顶一段（见 `IslandCompactCoexistence`）
     private func agentContents() -> (leading: IslandWingContent, trailing: IslandWingContent?)? {
-        guard let wing = IslandAgentBridge.shared.wing else { return nil }
-        let kind = IslandWingContent.Kind.agent(sessionID: wing.sessionID, status: wing.status)
+        if let wing = IslandAgentBridge.shared.wing {
+            let kind = IslandWingContent.Kind.agent(sessionID: wing.sessionID, status: wing.status)
+            let leading = IslandWingContent(
+                kind: kind,
+                symbolName: wing.symbolName,
+                text: wing.title,
+                detail: wing.detail,
+                tint: wing.tint,
+                reserveText: nil
+            )
+            let trailing = IslandWingContent(
+                kind: kind,
+                symbolName: wing.status == .needsApproval ? "exclamationmark.circle" : "ellipsis",
+                text: wing.trailingText,
+                detail: wing.detail,
+                tint: wing.tint,
+                reserveText: wing.reserveText
+            )
+            return (leading, trailing)
+        }
+        let snap = IslandCompactCoexistence.shared.snapshot
+        guard snap.agentIsAlert, !snap.agentTitle.isEmpty else { return nil }
+        let status: IslandAgentSessionStatus = snap.agentStatusText == "出错" ? .failed : .completed
+        let kind = IslandWingContent.Kind.agent(sessionID: "alert|\(snap.agentTitle)|\(snap.agentStatusText)", status: status)
         let leading = IslandWingContent(
             kind: kind,
-            symbolName: wing.symbolName,
-            text: wing.title,
-            detail: wing.detail,
-            tint: wing.tint,
+            symbolName: snap.agentSymbolName,
+            text: snap.agentTitle,
+            detail: snap.agentDetail,
+            tint: snap.agentTint,
             reserveText: nil
         )
         let trailing = IslandWingContent(
             kind: kind,
-            symbolName: wing.status == .needsApproval ? "exclamationmark.circle" : "ellipsis",
-            text: wing.trailingText,
-            detail: wing.detail,
-            tint: wing.tint,
-            reserveText: wing.reserveText
+            symbolName: snap.agentSymbolName,
+            text: snap.agentStatusText,
+            detail: snap.agentDetail,
+            tint: snap.agentTint,
+            reserveText: "已完成"
         )
         return (leading, trailing)
     }
@@ -805,17 +821,61 @@ final class IslandWings: ObservableObject {
 
     // MARK: 各块内容
 
-    private func lyricContent() -> IslandWingContent? {
-        if let debugLyric {
-            return Self.lyric(debugLyric)
+    /// 歌名 / 歌词按「歌名与歌词位置」放到主岛翅膀上（放在分离小岛时这里不占位）
+    private func applyCompactMusicText(
+        _ left: inout IslandWingContent?,
+        _ right: inout IslandWingContent?,
+        coexist: IslandCompactCoexistence.Snapshot
+    ) {
+        // 两边都在且主岛归 Agent：音乐文字不在主岛上（交给分离小岛 / 徽标 / 隐藏）
+        if coexist.bothActive, coexist.owner == .agent { return }
+        let state = IslandCompactMusicText.current(debugLyric: debugLyric, debugLyricsEnabled: debugLyricsEnabled)
+        guard !state.isEmpty, let sides = state.placement.wingsSides else { return }
+        switch state.placement {
+        case .mainSides:
+            if let title = state.songTitle {
+                left = Self.songName(title, artist: state.artist)
+            }
+            if let lyric = state.lyric {
+                if state.songTitle == nil, sides.leading, left == nil, right != nil {
+                    // 只有歌词、右侧已有常驻图标：和老的「自动」一样让到左侧
+                    left = Self.lyric(lyric)
+                } else {
+                    right = Self.lyric(lyric)
+                }
+            }
+        case .mainLeading:
+            left = Self.combinedMusicText(state)
+        case .mainTrailing:
+            right = Self.combinedMusicText(state)
+        case .leadingIsland, .trailingIsland:
+            break
         }
-        guard lyricsEnabled, Defaults[.enableLyrics] else { return nil }
-        let music = MusicManager.shared
-        guard music.isPlaying, !music.isPlayerIdle, music.lyricsAvailability == .timed else { return nil }
-        let text = music.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 加载中 / 没找到 / 作词作曲那几行都不算
-        guard LyricTextSemantics.isLyric(text) else { return nil }
-        return Self.lyric(text)
+    }
+
+    private static func songName(_ title: String, artist: String) -> IslandWingContent {
+        IslandWingContent(
+            kind: .musicTitle,
+            symbolName: "music.note",
+            text: title,
+            detail: artist.isEmpty ? title : "\(title) — \(artist)",
+            tint: .white.opacity(0.92),
+            reserveText: nil
+        )
+    }
+
+    private static func combinedMusicText(_ state: IslandCompactMusicTextState) -> IslandWingContent? {
+        guard let line = state.combinedLine else { return nil }
+        let hasLyric = state.lyric != nil
+        let parts = [state.songTitle, state.lyric].compactMap { $0 }
+        return IslandWingContent(
+            kind: hasLyric ? .lyric : .musicTitle,
+            symbolName: hasLyric ? "music.quarternote.3" : "music.note",
+            text: line,
+            detail: parts.joined(separator: " — "),
+            tint: .white.opacity(0.92),
+            reserveText: nil
+        )
     }
 
     private static func lyric(_ text: String) -> IslandWingContent {

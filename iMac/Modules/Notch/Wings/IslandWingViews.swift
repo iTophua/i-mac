@@ -518,6 +518,8 @@ struct IslandWingFace: View {
         case .agent: return content.reserveText ?? agentPlaceholder
         // 前台应用联动右侧信息：应用名按三个字估，占用内存垫 888.8G
         case .frontAppInfo: return content.reserveText ?? "应用名"
+        // 音乐歌名：按三个字估
+        case .musicTitle: return content.reserveText ?? "歌名"
         }
     }
 
@@ -571,5 +573,254 @@ struct IslandWingFace: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: IslandWings.maxLyricWidth)
         }
+    }
+}
+
+// MARK: - 音乐与 Agent 同时进行：分离小岛 / 封面徽标
+
+/// 收起态的「分离小岛」与「封面徽标」覆盖层（和主岛同一个窗口，跟着主岛一起挪）：
+/// - 音乐 / Agent 同时进行时按主岛归属把「另一方」画成主岛旁的小胶囊或角上的徽标；
+/// - 「歌名与歌词位置」选左侧小岛 / 右侧小岛时，把歌名和当前一句歌词画成旁边的小岛。
+/// 只在收起态出现；展开、极简界面下不画
+struct IslandCompactCoexistOverlay: View {
+    /// 主岛表面从窗口中心往一侧最远到哪儿（含翅膀）；旁边的小岛从它外面摆
+    var surfaceHalfWidth: CGFloat?
+
+    @EnvironmentObject private var vm: DynamicIslandViewModel
+    @ObservedObject private var coexist = IslandCompactCoexistence.shared
+    @ObservedObject private var wings = IslandWings.shared
+    @ObservedObject private var music = MusicManager.shared
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    // 这两个键变了要重画小岛（文字可能只从主岛翅膀挪到旁边小岛，翅膀本身没变化）
+    @Default(.islandCompactMusicTextPlacement) private var textPlacement
+    @Default(.islandCompactShowSongName) private var showSongName
+
+    private struct Chip: Identifiable {
+        enum Kind: Equatable {
+            case musicText
+            case secondary(IslandCompactOwner)
+        }
+
+        let id: String
+        let kind: Kind
+        let side: IslandCompactCoexistSide
+        let width: CGFloat
+    }
+
+    private struct PositionedChip: Identifiable {
+        let chip: Chip
+        let point: CGPoint
+        var id: String { chip.id }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let snap = coexist.snapshot
+            let chips = chips(for: snap)
+            let badge = badgeOwner(for: snap)
+            if vm.notchState == .closed, !enableMinimalisticUI {
+                ZStack(alignment: .topLeading) {
+                    ForEach(positionedChips(chips, in: proxy.size)) { item in
+                        chipView(item.chip, snap: snap)
+                            .frame(width: item.chip.width, height: 26)
+                            .position(item.point)
+                    }
+                    if let badge {
+                        badgeView(badge, snap: snap)
+                            .position(badgePoint(in: proxy.size))
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+        }
+        .allowsHitTesting(true)
+    }
+
+    // MARK: 该画哪些小岛
+
+    private func chips(for snap: IslandCompactCoexistence.Snapshot) -> [Chip] {
+        _ = (textPlacement, showSongName)
+        var result: [Chip] = []
+        let secondaryIsland = snap.bothActive && snap.secondaryVisible && snap.style == .separateIsland
+        let musicIsSecondary = snap.bothActive && snap.owner == .agent
+        let musicTextState = IslandCompactMusicText.current(
+            debugLyric: wings.debugLyric,
+            debugLyricsEnabled: wings.debugLyricsEnabled
+        )
+        // 歌名与歌词放在左侧 / 右侧小岛：只要音乐文字有内容就画；音乐退成次方（主岛归 Agent）时
+        // 由「另一方显示为」决定（分离小岛 / 徽标 / 隐藏），不再另画一颗音乐文字小岛
+        if let textSide = musicTextState.placement.smallIslandSide, !musicTextState.isEmpty, !musicIsSecondary {
+            result.append(Chip(id: "musicText", kind: .musicText, side: textSide, width: 220))
+        }
+        if secondaryIsland, let secondary = snap.secondary {
+            result.append(Chip(
+                id: "secondary-\(secondary.rawValue)",
+                kind: .secondary(secondary),
+                side: snap.side,
+                width: secondary == .music ? 150 : 144
+            ))
+        }
+        return result
+    }
+
+    private func badgeOwner(for snap: IslandCompactCoexistence.Snapshot) -> IslandCompactOwner? {
+        guard snap.bothActive, snap.secondaryVisible, snap.style == .coverBadge else { return nil }
+        return snap.secondary
+    }
+
+    private func positionedChips(_ chips: [Chip], in size: CGSize) -> [PositionedChip] {
+        let centerX = size.width / 2
+        let coreWidth = max(vm.closedNotchSize.width, 96)
+        let baseHalf = max(surfaceHalfWidth ?? 0, coreWidth / 2)
+        let topInset = shouldUseDynamicIslandMode(for: vm.screen) ? dynamicIslandTopOffset : notchTopScreenBleedAmount
+        let centerY = topInset + vm.effectiveClosedNotchHeight / 2
+        let gap: CGFloat = 8
+        let spacing: CGFloat = 6
+        var usedLeading = baseHalf + gap
+        var usedTrailing = baseHalf + gap
+        var result: [PositionedChip] = []
+        for chip in chips {
+            switch chip.side {
+            case .leading:
+                let x = centerX - usedLeading - chip.width / 2
+                usedLeading += chip.width + spacing
+                result.append(PositionedChip(chip: chip, point: CGPoint(x: max(4 + chip.width / 2, x), y: centerY)))
+            case .trailing:
+                let x = centerX + usedTrailing + chip.width / 2
+                usedTrailing += chip.width + spacing
+                result.append(PositionedChip(chip: chip, point: CGPoint(x: min(size.width - 4 - chip.width / 2, x), y: centerY)))
+            }
+        }
+        return result
+    }
+
+    private func badgePoint(in size: CGSize) -> CGPoint {
+        let centerX = size.width / 2
+        let coreWidth = max(vm.closedNotchSize.width, 96)
+        let topInset = shouldUseDynamicIslandMode(for: vm.screen) ? dynamicIslandTopOffset : notchTopScreenBleedAmount
+        return CGPoint(
+            x: centerX + coreWidth / 2 - 6,
+            y: topInset + vm.effectiveClosedNotchHeight - 4
+        )
+    }
+
+    // MARK: 画法
+
+    @ViewBuilder
+    private func chipView(_ chip: Chip, snap: IslandCompactCoexistence.Snapshot) -> some View {
+        switch chip.kind {
+        case .musicText:
+            let textState = IslandCompactMusicText.current(
+                debugLyric: wings.debugLyric,
+                debugLyricsEnabled: wings.debugLyricsEnabled
+            )
+            Button {
+                openMusicDetail()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: textState.lyric == nil ? "music.note" : "music.quarternote.3")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                    Text(textState.sideIslandLine ?? "")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(Capsule().fill(Color.black.opacity(0.92)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        case .secondary(let owner):
+            Button {
+                handleTap(owner, snap: snap)
+            } label: {
+                Group {
+                    if owner == .music {
+                        HStack(spacing: 6) {
+                            Image(nsImage: music.albumArt)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 18, height: 18)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            Text(snap.musicTitle.isEmpty ? "音乐" : snap.musicTitle)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.leading, 5)
+                        .padding(.trailing, 9)
+                    } else {
+                        HStack(spacing: 5) {
+                            Image(systemName: snap.agentSymbolName)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(snap.agentTint)
+                            Text(snap.agentTitle.isEmpty ? "Agent" : snap.agentTitle)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.horizontal, 9)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(Capsule().fill(Color.black.opacity(0.92)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(owner == .agent ? snap.agentDetail : [snap.musicTitle, snap.musicArtist].filter { !$0.isEmpty }.joined(separator: " · "))
+        }
+    }
+
+    @ViewBuilder
+    private func badgeView(_ owner: IslandCompactOwner, snap: IslandCompactCoexistence.Snapshot) -> some View {
+        ZStack {
+            Circle().fill(Color.black)
+            if owner == .music {
+                Image(nsImage: music.albumArt)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .clipShape(Circle())
+            } else {
+                Image(systemName: snap.agentSymbolName)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(snap.agentTint)
+            }
+        }
+        .frame(width: 16, height: 16)
+        .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.35), radius: 2, y: 0.5)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: 动作
+
+    private func handleTap(_ owner: IslandCompactOwner, snap: IslandCompactCoexistence.Snapshot) {
+        if snap.tap == .swap {
+            IslandCompactCoexistence.shared.swapOwners()
+            return
+        }
+        switch owner {
+        case .music:
+            openMusicDetail()
+        case .agent:
+            openAgentDetail()
+        }
+    }
+
+    /// 音乐详情＝展开主岛回主页（播放器卡片在主页）
+    private func openMusicDetail() {
+        DynamicIslandViewCoordinator.shared.currentView = .home
+        if vm.notchState == .closed { vm.open() }
+    }
+
+    /// Agent 详情＝打开设置中心的 AI Agent 页（会话列表 / 会话状态在那里）
+    private func openAgentDetail() {
+        IslandSettingsRouter.shared.go(to: .page(.agents))
+        ModuleSettingsShortcut.open(moduleID: "notch")
     }
 }

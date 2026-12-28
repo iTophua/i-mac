@@ -1230,6 +1230,14 @@ enum IslandPageSearchEntries {
         .init(owner: .dashboard, title: "前台应用联动", keywords: ["前台应用", "应用名", "frontmost", "联动"]),
         .init(owner: .dashboard, title: "联动显示信息（右侧）", keywords: ["联动", "前台应用", "应用名", "占用内存", "内存", "右侧", "frontmost", "memory"]),
         .init(owner: .dashboard, title: "常驻时间", keywords: ["联动", "停留", "常驻", "时长", "秒", "duration"]),
+        .init(owner: .dashboard, title: "主岛优先", keywords: ["音乐", "Agent", "主岛", "智能", "优先", "coexist", "owner"]),
+        .init(owner: .dashboard, title: "另一方显示为", keywords: ["音乐", "Agent", "分离小岛", "封面徽标", "隐藏", "小岛", "徽标", "coexist"]),
+        .init(owner: .dashboard, title: "小岛位置", keywords: ["分离小岛", "左侧", "右侧", "位置", "小岛", "coexist", "side"]),
+        .init(owner: .dashboard, title: "点击分离小岛", keywords: ["分离小岛", "打开详情", "交换位置", "点击", "小岛", "coexist"]),
+        .init(owner: .dashboard, title: "提醒停留", keywords: ["停留", "时长", "秒", "切歌", "完成", "任务", "主岛", "coexist"]),
+        .init(owner: .dashboard, title: "暂停音乐时让位", keywords: ["暂停", "音乐", "让位", "Agent", "主岛", "coexist"]),
+        .init(owner: .dashboard, title: "暂停时隐藏音乐", keywords: ["暂停", "隐藏", "音乐", "小岛", "徽标", "coexist"]),
+        .init(owner: .dashboard, title: "切歌提醒", keywords: ["切歌", "提醒", "新歌", "主岛", "coexist"]),
         // 文件暂存（权限那两行没权限时才出来；「拖出后移除」的名字照 NookX）
         .init(owner: .fileShelf, title: "共享服务", keywords: ["文件暂存", "暂存", "共享", "分享", "隔空投送", "AirDrop", "LocalSend"]),
         .init(owner: .fileShelf, title: "需要「文稿」和「下载」文件夹的访问权限", keywords: ["文件暂存", "暂存", "权限", "文件夹", "文稿", "下载"]),
@@ -1255,8 +1263,9 @@ enum IslandPageSearchEntries {
         // 流光声域主页（两个子页里的行跟着子页走，在各自的 searchEntries 里）。
         // 音乐来源那几行的标题是上游的本地化名字，和行上用同一个式子取
         .init(owner: .flowSound, title: "显示歌词", keywords: ["歌词", "音乐", "lyrics"]),
+        .init(owner: .flowSound, title: "显示歌名", keywords: ["歌名", "歌曲", "标题", "音乐", "compact", "song"]),
         .init(owner: .flowSound, title: "收起时翅膀显示当前一句", keywords: ["歌词", "翅膀", "收起"]),
-        .init(owner: .flowSound, title: "歌词位置", keywords: ["歌词", "位置", "左侧", "右侧", "lyric"]),
+        .init(owner: .flowSound, title: "歌名与歌词位置", keywords: ["歌词位置", "歌名", "歌词", "位置", "主岛两侧", "左侧小岛", "右侧小岛", "placement"]),
         .init(owner: .flowSound, title: "实时频谱", keywords: ["频谱", "波形", "音乐", "visualizer", "spectrum", "右侧", "音频样式"]),
         .init(owner: .flowSound, title: "可视化柱数", keywords: ["可视化", "柱", "频谱", "跳动", "右侧", "音频样式"]),
         .init(owner: .flowSound, title: MediaControllerType.appleMusic.localizedName, keywords: ["音乐来源", "音乐", "音源", "媒体来源", "apple music", "music"]),

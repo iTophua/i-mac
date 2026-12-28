@@ -657,6 +657,17 @@ final class IslandAgentBridge: ObservableObject {
         refreshWing()
     }
 
+    func debugSimulateFinish(success: Bool) {
+        applyEvent(
+            agent: .claude, sessionID: "debug-session",
+            event: success ? "completed" : "error",
+            title: "i-mac",
+            detail: success ? "模拟完成" : "模拟出错",
+            tool: "", usage: ""
+        )
+        refreshWing()
+    }
+
     func debugClearSessions() {
         clearSessions()
     }

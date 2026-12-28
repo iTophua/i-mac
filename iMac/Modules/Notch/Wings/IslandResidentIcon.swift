@@ -253,6 +253,8 @@ struct IslandWingContent: Equatable {
         /// 前台应用联动的右侧信息（应用名 / 占用内存）。换前台应用时出现，常驻时间到点收走；
         /// 带应用标识和显示哪一项：换应用 / 换信息种类才带着动画换槽
         case frontAppInfo(id: String, kind: IslandFrontAppInfoKind)
+        /// 收起态的音乐歌名（「歌名与歌词位置」放在主岛翅膀上时）。宽度跟着歌名走，同槽不抖动
+        case musicTitle
     }
 
     let kind: Kind
@@ -309,6 +311,8 @@ extension Optional where Wrapped == IslandWingContent {
         // 前台应用联动右侧信息：同一个应用、同一种信息不换槽
         case (.frontAppInfo(let aID, let aKind), .frontAppInfo(let bID, let bKind)):
             return aID == bID && aKind == bKind
+        // 音乐歌名：换歌只换字，槽位不变
+        case (.musicTitle, .musicTitle): return true
         default: return false
         }
     }

@@ -28,9 +28,9 @@ import Defaults
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
 ///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
 ///   notch.theme + name=selftest|state|set:<id>|seasonal:<0|1> + file=<文件>   岛体主题：selftest 只跑随时令 / 时间分段 / 每日一色规则（写 /tmp/imac_debug_theme_selftest.txt）；state 配 file 写状态 JSON；set:<id> 手动选主题并关随时令；seasonal:<0|1> 开关随时令
-///   notch.home + name=selftest                                        主页细分设置：selftest 只跑纯规则（显示策略 / 教学引导 / 联动信息 / 内容留白，写 /tmp/imac_debug_home_selftest.txt）
+///   notch.home + name=selftest|state|swap                              主页细分设置：selftest 只跑纯规则（显示策略 / 教学引导 / 联动信息 / 内容留白 / 水平拖动 / 空闲隐藏 / 音乐与 Agent 同时进行，写 /tmp/imac_debug_home_selftest.txt）；state [file=] 报同时进行归属与翅膀内容；swap 交换主岛归属
 ///   notch.ai + name=selftest|state|clear + file=<文件>                  智能协作：selftest 跑对话仓库自测（写 /tmp/imac_debug_ai_selftest.txt）；state 配 file 写状态 JSON；clear 清空对话
-///   notch.agent + name=selftest|state|simulate|clear + file=<文件>      AI Agent：selftest 跑会话 / 翅膀规则自测（写 /tmp/imac_debug_agent_selftest.txt）；state 配 file 写状态 JSON；simulate 模拟一条运行中会话；clear 清空会话
+///   notch.agent + name=selftest|state|simulate|complete|fail|clear + file=<文件>      AI Agent：selftest 跑会话 / 翅膀规则自测（写 /tmp/imac_debug_agent_selftest.txt）；state 配 file 写状态 JSON；simulate 模拟一条运行中会话；complete / fail 把模拟会话收成完成 / 出错；clear 清空会话
 ///   notch.board + name=<文件>                                             把板子的布局数据（宽度、要的宽高）追加写进文件
 ///   notch.board + name=dragtest|<文件>                                   跑一遍拖动排序的落点 / 让位算法，结果追加写进文件
 ///   notch.notify + name=capsule|card|actions|repeat|timer|clear         往统一通知中心发一条样例通知（clear 清空）
@@ -318,6 +318,8 @@ final class DebugCommandBridge {
             .islandExpandWidthFollowsContent,
             .islandWidthSymmetricWings, .islandWeatherCloudAnimation, .islandDisplayBuiltInOnly,
             .islandAllowHorizontalDrag, .islandHideWhenIdle,
+            .islandCompactCoexistPausedYields, .islandCompactCoexistHidePausedMusic,
+            .islandCompactCoexistSongChangeAlert, .islandCompactShowSongName,
             .islandThemeEnabled, .islandThemeFollowSeason, .islandThemePointerInteraction,
             .islandThemeEdgeDecorations,
         ]
@@ -331,6 +333,7 @@ final class DebugCommandBridge {
         let double: [Defaults.Keys.Key<Double>] = [
             .islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed,
             .islandWidthSlack, .islandFrontAppInfoDuration,
+            .islandCompactCoexistHold,
         ]
         let cgFloat: [Defaults.Keys.Key<CGFloat>] = [.openNotchWidth, .closedNotchWidth]
         let string: [Defaults.Keys.Key<String>] = [
@@ -374,6 +377,31 @@ final class DebugCommandBridge {
         if let value = decoded(String.self), Defaults.Keys.islandFrontAppInfoKind.name == key,
            let kind = IslandFrontAppInfoKind(rawValue: value) {
             Defaults[.islandFrontAppInfoKind] = kind
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandCompactCoexistPolicy.name == key,
+           let policy = IslandCompactCoexistPolicy(rawValue: value) {
+            Defaults[.islandCompactCoexistPolicy] = policy
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandCompactCoexistStyle.name == key,
+           let style = IslandCompactCoexistStyle(rawValue: value) {
+            Defaults[.islandCompactCoexistStyle] = style
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandCompactCoexistSide.name == key,
+           let side = IslandCompactCoexistSide(rawValue: value) {
+            Defaults[.islandCompactCoexistSide] = side
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandCompactCoexistTap.name == key,
+           let tap = IslandCompactCoexistTap(rawValue: value) {
+            Defaults[.islandCompactCoexistTap] = tap
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandCompactMusicTextPlacement.name == key,
+           let placement = IslandCompactMusicTextPlacement(rawValue: value) {
+            Defaults[.islandCompactMusicTextPlacement] = placement
             return
         }
         NSLog("[iMac][debugcmd] notch.prefs set：不认识的键或值类型不对：%@", key)
@@ -586,6 +614,10 @@ final class DebugCommandBridge {
             NSLog("[iMac][debugcmd] %@", report)
         case "simulate":
             IslandAgentBridge.shared.debugSimulateRunning()
+        case "complete":
+            IslandAgentBridge.shared.debugSimulateFinish(success: true)
+        case "fail":
+            IslandAgentBridge.shared.debugSimulateFinish(success: false)
         case "clear":
             IslandAgentBridge.shared.clearSessions()
         case "state":
@@ -673,8 +705,37 @@ final class DebugCommandBridge {
             let report = (failures.isEmpty ? "主页细分设置自测全过" : "主页细分设置自测未通过：" + failures.joined(separator: "；")) + "\n"
             try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_home_selftest.txt"))
             NSLog("[iMac][debugcmd] %@", report)
+        case "state":
+            // 音乐与 Agent 同时进行的当前归属 / 翅膀内容（只读；配 file=<文件> 写 JSON）
+            let snap = IslandCompactCoexistence.shared.snapshot
+            let wings = IslandWings.shared
+            let state: [String: Any] = [
+                "bothActive": snap.bothActive,
+                "owner": snap.owner?.rawValue ?? "",
+                "secondary": snap.secondary?.rawValue ?? "",
+                "secondaryVisible": snap.secondaryVisible,
+                "style": snap.style.rawValue,
+                "side": snap.side.rawValue,
+                "tap": snap.tap.rawValue,
+                "musicPaused": snap.musicPaused,
+                "musicTitle": snap.musicTitle,
+                "agentTitle": snap.agentTitle,
+                "agentStatus": snap.agentStatusText,
+                "agentIsAlert": snap.agentIsAlert,
+                "wingsLeading": wings.leading?.text ?? "",
+                "wingsTrailing": wings.trailing?.text ?? "",
+            ]
+            if let path = object["file"], let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            } else {
+                NSLog("[iMac][debugcmd] 同时进行：both=%d owner=%@ secondary=%@ visible=%d wings=%@ / %@",
+                      snap.bothActive ? 1 : 0, snap.owner?.rawValue ?? "-", snap.secondary?.rawValue ?? "-",
+                      snap.secondaryVisible ? 1 : 0, wings.leading?.text ?? "-", wings.trailing?.text ?? "-")
+            }
+        case "swap":
+            IslandCompactCoexistence.shared.swapOwners()
         default:
-            NSLog("[iMac][debugcmd] 主页：未知动作（可写 selftest）")
+            NSLog("[iMac][debugcmd] 主页：未知动作（可写 selftest / state / swap）")
         }
     }
 
