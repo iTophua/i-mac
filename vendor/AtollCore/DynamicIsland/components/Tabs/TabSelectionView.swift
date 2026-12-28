@@ -105,7 +105,7 @@ struct TabSelectionView: View {
         }
 
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.shelf) {
-            tabsArray.append(TabModel(label: "文件暂存", icon: "tray.fill", view: .shelf))
+            tabsArray.append(TabModel(label: "文件暂存", icon: "tray", view: .shelf))
         }
         
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.timer) {
@@ -125,7 +125,7 @@ struct TabSelectionView: View {
 
         // iMac：「声音与设备」页签（音量 / 输出设备 / 播放器），对标 NookX；label 只用在悬停提示上
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.sound) {
-            tabsArray.append(TabModel(label: "声音与设备", icon: "speaker.wave.2.fill", view: .sound))
+            tabsArray.append(TabModel(label: "声音与设备", icon: "speaker.wave.2", view: .sound))
         }
         if Self.extensionTabsEnabled {
             for payload in Self.extensionTabPayloads {

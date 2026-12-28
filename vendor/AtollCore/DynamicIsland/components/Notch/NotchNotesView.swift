@@ -490,7 +490,7 @@ struct NoteListView: View {
                 if enableAppleNotesSync {
                     Button(action: onSync) {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 13))
+                            .font(.system(size: 14))
                             .frame(width: 16, height: 16)
                             .foregroundStyle(appleNotesSync.isSyncing ? .yellow : .white.opacity(0.6))
                             .padding(5)
@@ -523,7 +523,7 @@ struct NoteListView: View {
                 if enableCreateFromClipboard {
                     Button(action: onCreateFromClipboard) {
                         Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 13))
+                            .font(.system(size: 14))
                             .frame(width: 16, height: 16)
                             .foregroundStyle(.white.opacity(0.6))
                             .padding(5)
@@ -558,7 +558,7 @@ struct NoteListView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
             }
-            .padding(.horizontal, 16) // Reduced from 20
+            .padding(.horizontal, 8) // 与主页 / 声音与设备 / AI 用量页对齐：外框 12 + 8 = 20
             .padding(.top, 8)
             .padding(.bottom, isSearchExpanded ? 4 : 2)
 
@@ -587,7 +587,7 @@ struct NoteListView: View {
                         .padding(.vertical, 4) // Reduced from 6
                         .background(Color.white.opacity(0.05))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 8)
                     }
                     
                     if enableNoteColorFiltering && !notes.isEmpty {
@@ -619,7 +619,7 @@ struct NoteListView: View {
                                         }
                                 }
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 8)
                         }
                     }
                 }
@@ -631,7 +631,7 @@ struct NoteListView: View {
                     Spacer()
                     HStack(spacing: 8) {
                         Image(systemName: searchText.isEmpty ? "note.text" : "magnifyingglass")
-                            .font(.system(size: 16))
+                            .font(.system(size: 20))
                             .foregroundStyle(.secondary.opacity(0.4))
                         Text(searchText.isEmpty ? "No notes yet" : "No results found")
                             .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -661,7 +661,7 @@ struct NoteListView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 8)
                         .padding(.bottom, 20)
                     }
 
@@ -896,7 +896,7 @@ struct NoteEditorView: View {
                         Image(systemName: "chevron.left")
                         Text("Notes")
                     }
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                 }
                 .buttonStyle(PlainButtonStyle())
@@ -905,7 +905,7 @@ struct NoteEditorView: View {
                 
                 Button(action: onSave) {
                     Text("Done")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(NoteItem.colors[colorIndex])
                 }
                 .buttonStyle(PlainButtonStyle())

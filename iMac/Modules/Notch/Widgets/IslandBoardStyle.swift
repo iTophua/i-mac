@@ -317,6 +317,7 @@ struct IslandCircleButton: View {
     let symbol: String
     var diameter: CGFloat = 16
     var pointSize: CGFloat = 8
+    var weight: Font.Weight = .bold
     var fill: Color = IslandBoardStyle.pillFill
     var tint: Color = .white.opacity(0.8)
     var disabled: Bool = false
@@ -328,7 +329,7 @@ struct IslandCircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: pointSize, weight: .bold))
+                .font(.system(size: pointSize, weight: weight))
                 .foregroundStyle(tint.opacity(disabled ? 0.3 : 1))
                 .frame(width: diameter, height: diameter)
                 .background(

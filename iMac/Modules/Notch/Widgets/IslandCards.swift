@@ -344,7 +344,7 @@ private struct IslandMusicControl: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.88))
                 .frame(width: 22, height: 22)
                 .background(

@@ -221,7 +221,7 @@ struct IslandSoundTabView: View {
                 .frame(height: 1)
                 .padding(.vertical, IslandSoundTab.sectionGap)
             Text("输出设备")
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(IslandBoardStyle.hintTint)
                 .lineLimit(1)
                 .frame(height: IslandSoundTab.captionHeight)
@@ -235,7 +235,8 @@ struct IslandSoundTabView: View {
             IslandCircleButton(
                 symbol: speakerSymbol,
                 diameter: IslandSoundTab.volumeRowHeight,
-                pointSize: 12,
+                pointSize: 14,
+                weight: .semibold,
                 help: isMuted ? "取消静音" : "静音"
             ) {
                 volume.toggleMute()

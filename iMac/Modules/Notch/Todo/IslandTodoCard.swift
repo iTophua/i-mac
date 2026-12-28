@@ -600,8 +600,8 @@ struct IslandTodoFullView: View {
                     shiftMonth(-1)
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 18, height: 16)
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 20, height: 18)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white.opacity(0.7))
@@ -613,8 +613,8 @@ struct IslandTodoFullView: View {
                     shiftMonth(1)
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 18, height: 16)
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 20, height: 18)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white.opacity(0.7))

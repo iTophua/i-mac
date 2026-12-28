@@ -129,16 +129,16 @@ struct IslandPomodoroBigRing: View {
                     }
                 }
                 HStack(spacing: 10) {
-                    IslandPomodoroControlButton(symbol: "forward.end", diameter: Self.buttonDiameter, pointSize: 10,
+                    IslandPomodoroControlButton(symbol: "forward.end", diameter: Self.buttonDiameter, pointSize: 11,
                                                 enabled: true, prominent: false, help: "跳过这一段") { pomodoro.skip() }
-                    IslandPomodoroControlButton(symbol: "stop.fill", diameter: Self.buttonDiameter, pointSize: 10,
+                    IslandPomodoroControlButton(symbol: "stop.fill", diameter: Self.buttonDiameter, pointSize: 11,
                                                 enabled: true, prominent: false, help: "停止，放弃这一轮") { pomodoro.abandon() }
                     IslandPomodoroControlButton(symbol: pomodoro.isRunning ? "pause.fill" : "play.fill",
-                                                diameter: Self.buttonDiameter, pointSize: 10,
+                                                diameter: Self.buttonDiameter, pointSize: 11,
                                                 enabled: true, prominent: true,
                                                 help: pomodoro.isRunning ? "暂停" : "继续") { pomodoro.togglePause() }
                     IslandPomodoroControlButton(symbol: soundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                                                diameter: Self.buttonDiameter, pointSize: 10,
+                                                diameter: Self.buttonDiameter, pointSize: 11,
                                                 enabled: true, prominent: false,
                                                 help: soundEnabled ? "提示音开着，点了静音" : "已静音，点了恢复提示音") {
                         pomodoro.toggleMuted()
@@ -176,7 +176,7 @@ struct IslandPomodoroBigRing: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Text("任务表")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.86))
                 Text("\(tasks.count) 项")
                     .font(.system(size: 9.5, weight: .medium))

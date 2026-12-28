@@ -52,8 +52,8 @@ struct DynamicIslandHeader: View {
     /// 菜单是另一个窗口，指针一进去岛就报「移出」：开着期间拿它拦住自动收起（和右键菜单一样的做法）
     @State private var headerMenuToken = UUID()
 
-    /// 右边图标的字号：比页签（16pt）小一号，和 30pt 宽的电池放一行不显得挤
-    private static let controlPointSize: CGFloat = 14
+    /// 右边图标的字号：和页签、启动台统一 16pt（同一排图标一个大小；24pt 点击区不变）
+    private static let controlPointSize: CGFloat = 16
     /// 右边图标之间的间距（上游的数：Apple 给这一档控件留的间隙）
     private static let controlSpacing: CGFloat = 8
 

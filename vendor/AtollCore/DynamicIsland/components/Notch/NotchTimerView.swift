@@ -60,7 +60,7 @@ struct NotchTimerView: View {
                     }
                 }
                 .frame(maxHeight: columnsContentHeight, alignment: .top)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                 .transition(.opacity.combined(with: .blurReplace))
                 .onAppear { syncCustomDuration(with: customTimerDuration) }

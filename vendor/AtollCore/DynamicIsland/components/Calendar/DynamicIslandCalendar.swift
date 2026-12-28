@@ -719,15 +719,15 @@ struct StandaloneCalendarView: View {
                     HStack(spacing: 2) {
                         Button { page(by: -1) } label: {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 20, height: 22)
+                                .font(.system(size: 10, weight: .bold))
+                                .frame(width: 20, height: 18)
                         }
                         .buttonStyle(.plain)
 
                         Button { page(by: 1) } label: {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 20, height: 22)
+                                .font(.system(size: 10, weight: .bold))
+                                .frame(width: 20, height: 18)
                         }
                         .buttonStyle(.plain)
                     }

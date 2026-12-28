@@ -146,7 +146,7 @@ struct IslandPhotoCard: View {
         let copy = Self.placeholderCopy(loadError: store.loadError, currentFailed: store.currentFailed)
         return VStack(spacing: 4) {
             Image(systemName: copy.icon)
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.white.opacity(0.4))
             Text(copy.title)
                 .font(.system(size: 10.5, weight: .semibold))

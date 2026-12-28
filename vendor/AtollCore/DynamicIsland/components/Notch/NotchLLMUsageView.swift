@@ -47,17 +47,17 @@ struct NotchLLMUsageView: View {
             case .loading:
                 ProgressView().controlSize(.small)
             case .failure(let reason):
-                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(reason).font(.caption).foregroundStyle(.white.opacity(0.55)).lineLimit(2)
             case .success(let snap):
                 success(snap, provider: provider)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(12)
         // 让每张卡片撑满面板给的高度，整行高度一致；不再靠写死的
         // 220pt 面板高度兜底（那会让 LLM 页比其他页高、卡片内留白）
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
     }
 
     @ViewBuilder
@@ -69,7 +69,7 @@ struct NotchLLMUsageView: View {
                     window("Week", snap.week)
                     window("Session", snap.session)
                 }
-                Text("quota unavailable").font(.caption2).foregroundStyle(.secondary.opacity(0.7))
+                Text("quota unavailable").font(.caption2).foregroundStyle(.white.opacity(0.42))
             } else {
                 if provider == .cursor {
                     // Cursor 的两个池是「Cursor 模型 / 其他模型」按计费周期百分比，
@@ -94,10 +94,10 @@ struct NotchLLMUsageView: View {
         let leftPct = max(0, 100 - usedPct)
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.55))
                 Spacer()
                 if let resets = resetsIn(limit.resetsAt) {
-                    Text(resets).font(.caption2).foregroundStyle(.secondary)
+                    Text(resets).font(.caption2).foregroundStyle(.white.opacity(0.55))
                 }
             }
             GeometryReader { geo in
@@ -110,7 +110,7 @@ struct NotchLLMUsageView: View {
             HStack {
                 Text("\(usedPct)% used").font(.caption2).monospacedDigit()
                 Spacer()
-                Text("\(leftPct)% left").font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(leftPct)% left").font(.caption2).foregroundStyle(.white.opacity(0.55)).monospacedDigit()
             }
         }
     }
@@ -136,13 +136,13 @@ struct NotchLLMUsageView: View {
 
     private func window(_ label: String, _ totals: UsageTotals, prominent: Bool = false, compact: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(label).font(.caption2).foregroundStyle(.secondary).frame(width: compact ? 34 : 48, alignment: .leading)
+            Text(label).font(.caption2).foregroundStyle(.white.opacity(0.55)).frame(width: compact ? 34 : 48, alignment: .leading)
             Text(tokens(totals.totalTokens))
                 .font(.system(size: compact ? 11 : (prominent ? 17 : 13), weight: prominent ? .bold : .semibold, design: .rounded))
                 .monospacedDigit()
             Spacer(minLength: 4)
             Text(costLabel(totals))
-                .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                .font(.caption2).foregroundStyle(.white.opacity(0.55)).monospacedDigit()
                 .help(costHelp(totals))
         }
     }
