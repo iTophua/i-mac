@@ -565,11 +565,14 @@ private struct ReminderDeviceStatusSection: View {
     @Default(.islandDeviceStatusStorageThresholdGB) private var storageThresholdGB
     @Default(.islandDeviceStatusNetworkEnabled) private var networkEnabled
     @Default(.islandDeviceStatusThermalEnabled) private var thermalEnabled
+    @Default(.islandDeviceStatusCPUEnabled) private var cpuEnabled
+    @Default(.islandDeviceStatusCPUThreshold) private var cpuThreshold
     @Default(.islandDeviceStatusPresentation) private var presentation
 
     private static let lowChoices = [10, 15, 20, 25, 30]
     private static let fullChoices = [80, 90, 95]
     private static let storageChoices = [5, 10, 20, 30]
+    private static let cpuChoices = [70, 80, 90, 95]
 
     var body: some View {
         IslandSection("设备状态", icon: "desktopcomputer", reset: IslandReset([
@@ -577,6 +580,7 @@ private struct ReminderDeviceStatusSection: View {
             .init(.islandDeviceStatusChargeFullEnabled), .init(.islandDeviceStatusChargeFullThreshold),
             .init(.islandDeviceStatusStorageEnabled), .init(.islandDeviceStatusStorageThresholdGB),
             .init(.islandDeviceStatusNetworkEnabled), .init(.islandDeviceStatusThermalEnabled),
+            .init(.islandDeviceStatusCPUEnabled), .init(.islandDeviceStatusCPUThreshold),
             .init(.islandDeviceStatusPresentation),
         ])) {
             IslandIconRow(
@@ -644,6 +648,23 @@ private struct ReminderDeviceStatusSection: View {
             ) {
                 IslandToggle(isOn: $thermalEnabled, label: "设备发热")
             }
+            IslandIconRow(
+                tile: IslandTile("cpu", tint: .indigo, size: 26, radius: 7),
+                title: "CPU 占用过高",
+                subtitle: "系统 CPU 占用连续两次采样都在阈值以上时提醒一次，明显回落后重新计数"
+            ) {
+                IslandToggle(isOn: $cpuEnabled, label: "CPU 占用过高")
+            }
+            if cpuEnabled {
+                IslandPopupRow(
+                    title: "CPU 占用阈值",
+                    info: "全系统 CPU 占用达到这个百分比并持续约 30 秒以上时提醒",
+                    selection: $cpuThreshold,
+                    options: Self.withCurrent(Self.cpuChoices, current: cpuThreshold),
+                    titles: { "\($0)%" },
+                    width: 90
+                )
+            }
             IslandPopupRow(
                 title: "设备状态显示方式",
                 info: "下拉卡片：刘海弹开成卡片；刘海两侧：收起时贴在刘海两侧；文字胶囊：从岛下边缘掉出一句",
@@ -658,6 +679,7 @@ private struct ReminderDeviceStatusSection: View {
                     + "存储空间看家目录所在卷的可用容量，同一天只提醒一次。"
                     + "网络断开与恢复用系统网络状态监测：断网时提醒一次，恢复时如果断了 5 秒以上会带上断网时长。"
                     + "发热跟随系统热状态（偏高 / 过高两档）。"
+                    + "CPU 占用过高每 30 秒差分采一次全系统 CPU 占用，连续两次到线才提醒；回落到比阈值低 10 个百分点以上才重新计数。"
             )
         }
     }
@@ -973,6 +995,8 @@ extension IslandRealtimeSections {
         (title: "剩余空间阈值", keywords: ["设备状态", "存储", "磁盘", "空间", "阈值", "GB"]),
         (title: "网络断开与恢复", keywords: ["设备状态", "网络", "断网", "恢复", "wifi", "network"]),
         (title: "设备发热", keywords: ["设备状态", "发热", "温度", "散热", "thermal"]),
+        (title: "CPU 占用过高", keywords: ["设备状态", "CPU", "占用", "过高", "卡", "进程", "cpu"]),
+        (title: "CPU 占用阈值", keywords: ["设备状态", "CPU", "占用", "阈值", "百分比"]),
         (title: "设备状态显示方式", keywords: ["设备状态", "显示方式", "下拉卡片", "刘海两侧", "文字胶囊", "呈现"]),
         // 日程与计时
         (title: "日程倒计时", keywords: ["日程", "会议", "倒计时", "日历", "会议链接", "开始前"]),

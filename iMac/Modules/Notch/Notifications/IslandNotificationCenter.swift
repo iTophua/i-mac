@@ -355,6 +355,8 @@ extension Defaults.Keys {
     static let islandDeviceStatusStorageThresholdGB = Key<Int>("islandDeviceStatusStorageThresholdGB", default: 10)
     static let islandDeviceStatusNetworkEnabled = Key<Bool>("islandDeviceStatusNetworkEnabled", default: false)
     static let islandDeviceStatusThermalEnabled = Key<Bool>("islandDeviceStatusThermalEnabled", default: false)
+    static let islandDeviceStatusCPUEnabled = Key<Bool>("islandDeviceStatusCPUEnabled", default: false)
+    static let islandDeviceStatusCPUThreshold = Key<Int>("islandDeviceStatusCPUThreshold", default: 90)
     static let islandDeviceStatusPresentation = Key<IslandDeviceStatusPresentation>(
         "islandDeviceStatusPresentation", default: .follow
     )
@@ -418,6 +420,16 @@ enum IslandDeviceStatusRules {
         state == .serious || state == .critical
     }
 
+    /// CPU 占用过线（按百分比阈值）
+    static func cpuHigh(usage: Double, threshold: Int) -> Bool {
+        usage >= Double(threshold) / 100
+    }
+
+    /// 回落到比阈值低 10 个百分点以上才重新上膛，避免在阈值边上反复报
+    static func shouldRearmCPU(usage: Double, threshold: Int) -> Bool {
+        usage <= Double(threshold) / 100 - 0.10
+    }
+
     /// 「网络已恢复（断网 2 分 5 秒）」
     static func restoredBody(offlineSeconds: TimeInterval) -> String {
         let total = Int(max(offlineSeconds, 0).rounded())
@@ -450,6 +462,9 @@ final class IslandDeviceStatusMonitor: ObservableObject {
     private var fullNotified = false
     private var storageNotifiedDay: String?
     private var thermalAlerted = false
+    private var cpuAlerted = false
+    private var cpuHighStreak = 0
+    private var cpuBaseline: (total: UInt64, idle: UInt64)?
     private var offlineSince: Date?
     private var lastNetworkSatisfied: Bool?
 
@@ -457,6 +472,7 @@ final class IslandDeviceStatusMonitor: ObservableObject {
     private(set) var lastBatteryCharging = false
     private(set) var lastFreeBytes: Int64?
     private(set) var lastThermalState: ProcessInfo.ThermalState = .nominal
+    private(set) var lastCPUUsage: Double?
 
     private init() {}
 
@@ -472,7 +488,9 @@ final class IslandDeviceStatusMonitor: ObservableObject {
             Defaults.publisher(.islandDeviceStatusStorageEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandDeviceStatusStorageThresholdGB, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandDeviceStatusNetworkEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
-            Defaults.publisher(.islandDeviceStatusThermalEnabled, options: []).map { _ in () }.eraseToAnyPublisher()
+            Defaults.publisher(.islandDeviceStatusThermalEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusCPUEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusCPUThreshold, options: []).map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.evaluate() }
@@ -496,6 +514,8 @@ final class IslandDeviceStatusMonitor: ObservableObject {
         pathQueue = nil
         lastNetworkSatisfied = nil
         offlineSince = nil
+        cpuBaseline = nil
+        cpuHighStreak = 0
     }
 
     // MARK: 判断
@@ -550,6 +570,38 @@ final class IslandDeviceStatusMonitor: ObservableObject {
                 let text = String(format: "%.1f GB", gb)
                 if post(kind: "storage", title: "存储空间不足", body: "启动磁盘只剩 \(text)，清理一下腾点空间。", symbol: "internaldrive.fill") {
                     storageNotifiedDay = today
+                    saveState()
+                }
+            }
+        }
+        // CPU 占用：用和系统面板同一套 host_cpu_load_info 差分（每 30 秒一次）
+        if let ticks = Self.readCPUTicks() {
+            if let base = cpuBaseline, ticks.total > base.total {
+                let total = ticks.total - base.total
+                let idle = ticks.idle > base.idle ? ticks.idle - base.idle : 0
+                lastCPUUsage = min(1, max(0, Double(total - idle) / Double(total)))
+            }
+            cpuBaseline = ticks
+        }
+        if let usage = lastCPUUsage {
+            let threshold = Defaults[.islandDeviceStatusCPUThreshold]
+            if IslandDeviceStatusRules.cpuHigh(usage: usage, threshold: threshold) {
+                cpuHighStreak += 1
+                if Defaults[.islandDeviceStatusCPUEnabled], !cpuAlerted, cpuHighStreak >= 2 {
+                    let percent = Int((usage * 100).rounded())
+                    if post(
+                        kind: "cpu", title: "CPU 占用过高",
+                        body: "系统 CPU 占用已持续在 \(percent)% 以上，看看是哪个程序在忙。",
+                        symbol: "cpu"
+                    ) {
+                        cpuAlerted = true
+                        saveState()
+                    }
+                }
+            } else {
+                cpuHighStreak = 0
+                if cpuAlerted, IslandDeviceStatusRules.shouldRearmCPU(usage: usage, threshold: threshold) {
+                    cpuAlerted = false
                     saveState()
                 }
             }
@@ -640,6 +692,24 @@ final class IslandDeviceStatusMonitor: ObservableObject {
         return nil
     }
 
+    /// 全系统 CPU 累计节拍：总节拍和空闲节拍（差分算占用；和系统面板同口径）
+    static func readCPUTicks() -> (total: UInt64, idle: UInt64)? {
+        var load = host_cpu_load_info()
+        let count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
+        var size = count
+        let result = withUnsafeMutablePointer(to: &load) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &size)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        let user = UInt64(load.cpu_ticks.0)
+        let system = UInt64(load.cpu_ticks.1)
+        let idle = UInt64(load.cpu_ticks.2)
+        let nice = UInt64(load.cpu_ticks.3)
+        return (user + system + idle + nice, idle)
+    }
+
     /// 启动磁盘（家目录所在卷）剩余可用字节
     static func readFreeDiskBytes() -> Int64? {
         let home = URL(fileURLWithPath: NSHomeDirectory())
@@ -660,6 +730,7 @@ final class IslandDeviceStatusMonitor: ObservableObject {
         fullNotified = state["full"] == "1"
         storageNotifiedDay = state["storageDay"]
         thermalAlerted = state["thermal"] == "1"
+        cpuAlerted = state["cpu"] == "1"
     }
 
     private func saveState() {
@@ -668,6 +739,7 @@ final class IslandDeviceStatusMonitor: ObservableObject {
         if fullNotified { state["full"] = "1" }
         if let storageNotifiedDay { state["storageDay"] = storageNotifiedDay }
         if thermalAlerted { state["thermal"] = "1" }
+        if cpuAlerted { state["cpu"] = "1" }
         if Defaults[.islandDeviceStatusState] != state {
             Defaults[.islandDeviceStatusState] = state
         }
@@ -687,6 +759,10 @@ extension IslandDeviceStatusMonitor {
             "storageThresholdGB": Defaults[.islandDeviceStatusStorageThresholdGB],
             "networkEnabled": Defaults[.islandDeviceStatusNetworkEnabled],
             "thermalEnabled": Defaults[.islandDeviceStatusThermalEnabled],
+            "cpuEnabled": Defaults[.islandDeviceStatusCPUEnabled],
+            "cpuThreshold": Defaults[.islandDeviceStatusCPUThreshold],
+            "cpuUsage": lastCPUUsage ?? -1,
+            "cpuAlerted": cpuAlerted,
             "presentation": Defaults[.islandDeviceStatusPresentation].rawValue,
             "batteryLevel": lastBatteryLevel ?? -1,
             "batteryCharging": lastBatteryCharging,
@@ -734,6 +810,10 @@ extension IslandDeviceStatusMonitor {
         expect(!IslandDeviceStatusRules.storageLow(freeBytes: 5 * gb, thresholdGB: 10, notifiedDay: "2026-12-28", today: "2026-12-28"), "当天不重复提醒")
         expect(IslandDeviceStatusRules.storageLow(freeBytes: 5 * gb, thresholdGB: 10, notifiedDay: "2026-12-27", today: "2026-12-28"), "隔天再提醒")
         expect(!IslandDeviceStatusRules.storageLow(freeBytes: 12 * gb, thresholdGB: 10, notifiedDay: nil, today: "2026-12-28"), "存储够不提醒")
+        expect(IslandDeviceStatusRules.cpuHigh(usage: 0.9, threshold: 90), "CPU 到线应提醒")
+        expect(!IslandDeviceStatusRules.cpuHigh(usage: 0.89, threshold: 90), "CPU 未到线不提醒")
+        expect(IslandDeviceStatusRules.shouldRearmCPU(usage: 0.8, threshold: 90), "回落到阈值 10 点以下重新上膛")
+        expect(!IslandDeviceStatusRules.shouldRearmCPU(usage: 0.85, threshold: 90), "阈值边界不回弹")
         expect(IslandDeviceStatusRules.thermalAlert(state: .serious), "serious 应提醒")
         expect(IslandDeviceStatusRules.thermalAlert(state: .critical), "critical 应提醒")
         expect(!IslandDeviceStatusRules.thermalAlert(state: .nominal) && !IslandDeviceStatusRules.thermalAlert(state: .fair), "正常温度不提醒")
@@ -761,6 +841,8 @@ extension IslandDeviceStatusMonitor {
             _ = post(kind: "online", title: "网络已恢复", body: "网络已恢复（断网 1 分 15 秒）", symbol: "wifi")
         case "thermal":
             _ = post(kind: "thermal", title: "设备温度偏高", body: "系统提示温度较高，留意散热。", symbol: "thermometer.sun.fill")
+        case "cpu":
+            _ = post(kind: "cpu", title: "CPU 占用过高", body: "系统 CPU 占用已持续在 92% 以上，看看是哪个程序在忙。", symbol: "cpu")
         default:
             NSLog("[iMac][debugcmd] 设备状态：未知调试种类 %@", kind)
         }
