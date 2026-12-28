@@ -39,6 +39,8 @@ final class NotchModule: AppModule {
             IslandScheduleMonitor.shared.start()
             // 天气提醒（降雨 / 恶劣天气通知、日落倒计时）也跟着引擎启停
             IslandWeatherMonitor.shared.start()
+            // 设备状态通知（低电量 / 充满前 / 存储不足 / 断网恢复 / 发热）跟着引擎启停
+            IslandDeviceStatusMonitor.shared.start()
             delegate.adjustWindowPosition(changeAlpha: true)
             unhideNotchWindows(on: delegate)
         }
@@ -115,6 +117,7 @@ final class NotchModule: AppModule {
         CareReminderScheduler.shared.stop()
         IslandScheduleMonitor.shared.stop()
         IslandWeatherMonitor.shared.stop()
+        IslandDeviceStatusMonitor.shared.stop()
         IslandThemeManager.shared.stop()
         IslandAgentBridge.shared.stop()
         IslandWings.shared.stop()

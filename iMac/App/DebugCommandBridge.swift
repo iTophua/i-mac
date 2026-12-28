@@ -26,6 +26,7 @@ import Defaults
 ///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
 ///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
+///   notch.device + name=selftest|state|low|full|storage|offline|online|thermal + file=<文件>   设备状态通知：selftest 只跑纯规则（写 /tmp/imac_debug_device_selftest.txt）；state 配 file 写监控状态 JSON；其余 name 立刻发一条对应状态的样例通知
 ///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
 ///   notch.theme + name=selftest|state|set:<id>|seasonal:<0|1> + file=<文件>   岛体主题：selftest 只跑随时令 / 时间分段 / 每日一色规则（写 /tmp/imac_debug_theme_selftest.txt）；state 配 file 写状态 JSON；set:<id> 手动选主题并关随时令；seasonal:<0|1> 开关随时令
 ///   notch.home + name=selftest|state|swap                              主页细分设置：selftest 只跑纯规则（显示策略 / 教学引导 / 联动信息 / 内容留白 / 水平拖动 / 空闲隐藏 / 音乐与 Agent 同时进行，写 /tmp/imac_debug_home_selftest.txt）；state [file=] 报同时进行归属与翅膀内容；swap 交换主岛归属
@@ -560,6 +561,31 @@ final class DebugCommandBridge {
 
     /// 自测天气提醒：selftest 只跑纯规则；state 把状态写进文件；refresh 立刻重取天气；
     /// 其余 `name` 当成文件路径，写天气管理器的请求 / 蓝牙刷新计数（原来的用法）
+
+    /// 设备状态通知：selftest 只跑纯规则；state 把监控状态写进文件；
+    /// 其余 name=low|full|storage|offline|online|thermal 立刻发一条对应状态的样例
+    private func debugDevice(_ object: [String: String]) {
+        let monitor = IslandDeviceStatusMonitor.shared
+        switch object["name"] {
+        case "selftest":
+            let failures = IslandDeviceStatusMonitor.debugSelfTest()
+            let report = (failures.isEmpty ? "设备状态自测全过" : "设备状态自测未通过：" + failures.joined(separator: "；")) + "\n"
+            try? Data(report.utf8).write(to: URL(fileURLWithPath: "/tmp/imac_debug_device_selftest.txt"))
+            NSLog("[iMac][debugcmd] %@", report)
+        case "state":
+            if let path = object["file"],
+               let data = try? JSONSerialization.data(withJSONObject: monitor.debugState, options: [.prettyPrinted, .sortedKeys]) {
+                Self.writeDebugOutput(data, to: path)
+            } else {
+                NSLog("[iMac][debugcmd] 设备状态：%@", String(describing: monitor.debugState))
+            }
+        case let kind?:
+            monitor.debugPost(kind)
+        default:
+            NSLog("[iMac][debugcmd] 设备状态：%@", String(describing: monitor.debugState))
+        }
+    }
+
     private func debugWeather(_ object: [String: String]) {
         switch object["name"] {
         case "selftest":
@@ -1089,6 +1115,8 @@ final class DebugCommandBridge {
             }
         case "notch.weather":
             debugWeather(object)
+        case "notch.device":
+            debugDevice(object)
         case "notch.theme":
             debugTheme(object)
         case "notch.home":

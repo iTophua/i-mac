@@ -14,6 +14,7 @@ struct IslandRealtimeSections: View {
             ReminderNotificationSection()
             ReminderDoNotDisturbSection()
             ReminderWeatherSection()
+            ReminderDeviceStatusSection()
             ReminderScheduleSection()
             ReminderLiveAPISection()
             ReminderMoreSection()
@@ -551,6 +552,122 @@ private struct ReminderWeatherSection: View {
     }
 }
 
+// MARK: - 设备状态
+
+/// 设备状态实时通知：低电量 / 充满前 / 存储不足 / 网络断开与恢复 / 发热。
+/// 对标 NookX 实时通知里的「设备状态」集中区（蓝牙连接、耳机电量在「声音与设备」页，这里不重复）
+private struct ReminderDeviceStatusSection: View {
+    @Default(.islandDeviceStatusLowBatteryEnabled) private var lowBatteryEnabled
+    @Default(.islandDeviceStatusLowBatteryThreshold) private var lowBatteryThreshold
+    @Default(.islandDeviceStatusChargeFullEnabled) private var chargeFullEnabled
+    @Default(.islandDeviceStatusChargeFullThreshold) private var chargeFullThreshold
+    @Default(.islandDeviceStatusStorageEnabled) private var storageEnabled
+    @Default(.islandDeviceStatusStorageThresholdGB) private var storageThresholdGB
+    @Default(.islandDeviceStatusNetworkEnabled) private var networkEnabled
+    @Default(.islandDeviceStatusThermalEnabled) private var thermalEnabled
+    @Default(.islandDeviceStatusPresentation) private var presentation
+
+    private static let lowChoices = [10, 15, 20, 25, 30]
+    private static let fullChoices = [80, 90, 95]
+    private static let storageChoices = [5, 10, 20, 30]
+
+    var body: some View {
+        IslandSection("设备状态", icon: "desktopcomputer", reset: IslandReset([
+            .init(.islandDeviceStatusLowBatteryEnabled), .init(.islandDeviceStatusLowBatteryThreshold),
+            .init(.islandDeviceStatusChargeFullEnabled), .init(.islandDeviceStatusChargeFullThreshold),
+            .init(.islandDeviceStatusStorageEnabled), .init(.islandDeviceStatusStorageThresholdGB),
+            .init(.islandDeviceStatusNetworkEnabled), .init(.islandDeviceStatusThermalEnabled),
+            .init(.islandDeviceStatusPresentation),
+        ])) {
+            IslandIconRow(
+                tile: IslandTile("battery.25percent", tint: .green, size: 26, radius: 7),
+                title: "低电量提醒",
+                subtitle: "电量掉到阈值以下且没在充电时提醒一次，充电或电量回升后重新计数"
+            ) {
+                IslandToggle(isOn: $lowBatteryEnabled, label: "低电量提醒")
+            }
+            if lowBatteryEnabled {
+                IslandPopupRow(
+                    title: "低电量阈值",
+                    info: "剩余电量低于或等于这个值时提醒",
+                    selection: $lowBatteryThreshold,
+                    options: Self.withCurrent(Self.lowChoices, current: lowBatteryThreshold),
+                    titles: { "\($0)%" },
+                    width: 90
+                )
+            }
+            IslandIconRow(
+                tile: IslandTile("battery.100percent", tint: .green, size: 26, radius: 7),
+                title: "充满前提醒",
+                subtitle: "插着电充到阈值时提醒一次，拔电或电量明显掉下去后重新计数"
+            ) {
+                IslandToggle(isOn: $chargeFullEnabled, label: "充满前提醒")
+            }
+            if chargeFullEnabled {
+                IslandPopupRow(
+                    title: "充满前阈值",
+                    info: "电量充到这个百分比时提醒可以拔电源了",
+                    selection: $chargeFullThreshold,
+                    options: Self.withCurrent(Self.fullChoices, current: chargeFullThreshold),
+                    titles: { "\($0)%" },
+                    width: 90
+                )
+            }
+            IslandIconRow(
+                tile: IslandTile("internaldrive.fill", tint: .amber, size: 26, radius: 7),
+                title: "存储空间不足",
+                subtitle: "启动磁盘剩余空间低于阈值时提醒，同一天只提醒一次"
+            ) {
+                IslandToggle(isOn: $storageEnabled, label: "存储空间不足")
+            }
+            if storageEnabled {
+                IslandPopupRow(
+                    title: "剩余空间阈值",
+                    info: "启动磁盘可用空间低于这个值时提醒",
+                    selection: $storageThresholdGB,
+                    options: Self.withCurrent(Self.storageChoices, current: storageThresholdGB),
+                    titles: { "\($0) GB" },
+                    width: 100
+                )
+            }
+            IslandIconRow(
+                tile: IslandTile("wifi.slash", tint: .sky, size: 26, radius: 7),
+                title: "网络断开与恢复",
+                subtitle: "断网时提醒一次，恢复时带上断了多久"
+            ) {
+                IslandToggle(isOn: $networkEnabled, label: "网络断开与恢复")
+            }
+            IslandIconRow(
+                tile: IslandTile("thermometer.sun.fill", tint: .tomato, size: 26, radius: 7),
+                title: "设备发热",
+                subtitle: "系统报告温度偏高或过高时提醒一次，恢复后重新计数"
+            ) {
+                IslandToggle(isOn: $thermalEnabled, label: "设备发热")
+            }
+            IslandPopupRow(
+                title: "设备状态显示方式",
+                info: "下拉卡片：刘海弹开成卡片；刘海两侧：收起时贴在刘海两侧；文字胶囊：从岛下边缘掉出一句",
+                selection: $presentation,
+                options: IslandDeviceStatusPresentation.allCases,
+                titles: { $0.title },
+                width: 120
+            )
+            ReminderFootnote(
+                text: "低电量 / 充满前只在有电池的机器上生效（台式机没有电池，不提醒）；充电中不提醒低电量；"
+                    + "充满前阈值默认 80%，拔电或电量比阈值低 5% 以上才重新计数。"
+                    + "存储空间看家目录所在卷的可用容量，同一天只提醒一次。"
+                    + "网络断开与恢复用系统网络状态监测：断网时提醒一次，恢复时如果断了 5 秒以上会带上断网时长。"
+                    + "发热跟随系统热状态（偏高 / 过高两档）。"
+            )
+        }
+    }
+
+    /// 档位之外把现值也列上（旧值不在档里时还能显示）
+    private static func withCurrent(_ choices: [Int], current: Int) -> [Int] {
+        choices.contains(current) ? choices : (choices + [current]).sorted()
+    }
+}
+
 /// 多选：标签 + 说明在上，下面一排能换行的药丸（选中画实心对勾、垫一档亮底）。
 /// 选中的原始值按 `selection` 里的先后写回（`RainNotificationSelection` 那种字符串数组）
 private struct ReminderMultiSelectRow<Option: Hashable & Identifiable>: View {
@@ -847,6 +964,16 @@ extension IslandRealtimeSections {
         (title: "日落倒计时", keywords: ["天气", "日落", "倒计时", "日落前", "半小时", "sunset"]),
         (title: "天气检查频率", keywords: ["天气", "检查", "频率", "间隔", "刷新", "分钟"]),
         (title: "天气显示方式", keywords: ["天气", "显示方式", "下拉卡片", "刘海两侧", "文字胶囊", "呈现"]),
+        // 设备状态
+        (title: "低电量提醒", keywords: ["设备状态", "电量", "低电量", "电池", "提醒", "battery"]),
+        (title: "低电量阈值", keywords: ["设备状态", "电量", "低电量", "阈值", "百分比", "电池"]),
+        (title: "充满前提醒", keywords: ["设备状态", "电量", "充满", "充电", "电池", "提醒"]),
+        (title: "充满前阈值", keywords: ["设备状态", "电量", "充满", "阈值", "百分比", "电池"]),
+        (title: "存储空间不足", keywords: ["设备状态", "存储", "磁盘", "空间", "硬盘", "disk", "storage"]),
+        (title: "剩余空间阈值", keywords: ["设备状态", "存储", "磁盘", "空间", "阈值", "GB"]),
+        (title: "网络断开与恢复", keywords: ["设备状态", "网络", "断网", "恢复", "wifi", "network"]),
+        (title: "设备发热", keywords: ["设备状态", "发热", "温度", "散热", "thermal"]),
+        (title: "设备状态显示方式", keywords: ["设备状态", "显示方式", "下拉卡片", "刘海两侧", "文字胶囊", "呈现"]),
         // 日程与计时
         (title: "日程倒计时", keywords: ["日程", "会议", "倒计时", "日历", "会议链接", "开始前"]),
         (title: "只为带有视频会议链接的日程倒计时", keywords: ["日程", "会议", "视频会议", "会议链接", "只看"]),

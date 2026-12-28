@@ -2,6 +2,8 @@ import AppKit
 import Combine
 import Defaults
 import Foundation
+import IOKit.ps
+import Network
 import SwiftUI
 
 /// 灵动岛统一通知的中心：收通知、排队、计时、重复提醒，交给 `IslandNotificationPanel` 显示；
@@ -338,6 +340,430 @@ extension IslandNotificationCenter {
     /// 自测用：面板上此刻几条、面板里还排着几条（核对退回胶囊）
     var debugPanelState: (visible: Int, queued: Int) {
         (visible.count, queue.count)
+    }
+}
+#endif
+
+// MARK: - 设备状态实时通知（低电量 / 充满前 / 存储不足 / 断网与恢复 / 发热）
+
+extension Defaults.Keys {
+    static let islandDeviceStatusLowBatteryEnabled = Key<Bool>("islandDeviceStatusLowBatteryEnabled", default: false)
+    static let islandDeviceStatusLowBatteryThreshold = Key<Int>("islandDeviceStatusLowBatteryThreshold", default: 20)
+    static let islandDeviceStatusChargeFullEnabled = Key<Bool>("islandDeviceStatusChargeFullEnabled", default: false)
+    static let islandDeviceStatusChargeFullThreshold = Key<Int>("islandDeviceStatusChargeFullThreshold", default: 80)
+    static let islandDeviceStatusStorageEnabled = Key<Bool>("islandDeviceStatusStorageEnabled", default: false)
+    static let islandDeviceStatusStorageThresholdGB = Key<Int>("islandDeviceStatusStorageThresholdGB", default: 10)
+    static let islandDeviceStatusNetworkEnabled = Key<Bool>("islandDeviceStatusNetworkEnabled", default: false)
+    static let islandDeviceStatusThermalEnabled = Key<Bool>("islandDeviceStatusThermalEnabled", default: false)
+    static let islandDeviceStatusPresentation = Key<IslandDeviceStatusPresentation>(
+        "islandDeviceStatusPresentation", default: .follow
+    )
+    /// 已提醒过的状态：low / full / storageDay / thermal（重启后不重复提醒）
+    static let islandDeviceStatusState = Key<[String: String]>("islandDeviceStatusState", default: [:])
+}
+
+/// 设备状态通知的呈现方式，和天气提醒一套映射
+enum IslandDeviceStatusPresentation: String, CaseIterable, Defaults.Serializable, Identifiable {
+    case follow
+    case card
+    case wings
+    case capsule
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .follow: return "跟随通知设置"
+        case .card: return "下拉卡片"
+        case .wings: return "刘海两侧"
+        case .capsule: return "文字胶囊"
+        }
+    }
+
+    var notificationPresentation: IslandNotification.Presentation? {
+        switch self {
+        case .follow: return nil
+        case .card: return .card
+        case .wings: return .wings
+        case .capsule: return .capsule
+        }
+    }
+}
+
+/// 设备状态的纯判断规则：自测直接调这些，不碰系统接口
+enum IslandDeviceStatusRules {
+    static func lowBattery(level: Int, isCharging: Bool, threshold: Int, notified: Bool) -> Bool {
+        !isCharging && level <= threshold && !notified
+    }
+
+    static func shouldRearmLowBattery(level: Int, isCharging: Bool, threshold: Int) -> Bool {
+        isCharging || level > threshold + 5
+    }
+
+    /// 充满前：插着电、电量到线了还没提醒过
+    static func chargeFull(level: Int, isCharging: Bool, threshold: Int, notified: Bool) -> Bool {
+        isCharging && level >= threshold && !notified
+    }
+
+    static func shouldRearmChargeFull(level: Int, isCharging: Bool, threshold: Int) -> Bool {
+        !isCharging || level < threshold - 5
+    }
+
+    static func storageLow(freeBytes: Int64, thresholdGB: Int, notifiedDay: String?, today: String) -> Bool {
+        let limit = Int64(max(thresholdGB, 0)) * 1024 * 1024 * 1024
+        return freeBytes < limit && notifiedDay != today
+    }
+
+    static func thermalAlert(state: ProcessInfo.ThermalState) -> Bool {
+        state == .serious || state == .critical
+    }
+
+    /// 「网络已恢复（断网 2 分 5 秒）」
+    static func restoredBody(offlineSeconds: TimeInterval) -> String {
+        let total = Int(max(offlineSeconds, 0).rounded())
+        if total < 60 { return "网络已恢复（断网 \(max(total, 1)) 秒）" }
+        let minutes = total / 60
+        let seconds = total % 60
+        if seconds == 0 { return "网络已恢复（断网 \(minutes) 分钟）" }
+        return "网络已恢复（断网 \(minutes) 分 \(seconds) 秒）"
+    }
+
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
+/// 设备状态通知的监控：每 30 秒读一次电池 / 存储 / 温度，网络用 NWPathMonitor 跟状态变化；
+/// 跟着灵动岛引擎启停（`NotchModule.activate` / `teardownNotchWindows`）
+@MainActor
+final class IslandDeviceStatusMonitor: ObservableObject {
+    static let shared = IslandDeviceStatusMonitor()
+
+    private(set) var isRunning = false
+    private var cancellables = Set<AnyCancellable>()
+    private var timer: Timer?
+    private var pathMonitor: NWPathMonitor?
+    private var pathQueue: DispatchQueue?
+
+    private var lowNotified = false
+    private var fullNotified = false
+    private var storageNotifiedDay: String?
+    private var thermalAlerted = false
+    private var offlineSince: Date?
+    private var lastNetworkSatisfied: Bool?
+
+    private(set) var lastBatteryLevel: Int?
+    private(set) var lastBatteryCharging = false
+    private(set) var lastFreeBytes: Int64?
+    private(set) var lastThermalState: ProcessInfo.ThermalState = .nominal
+
+    private init() {}
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        loadState()
+        Publishers.MergeMany(
+            Defaults.publisher(.islandDeviceStatusLowBatteryEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusLowBatteryThreshold, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusChargeFullEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusChargeFullThreshold, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusStorageEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusStorageThresholdGB, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusNetworkEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusThermalEnabled, options: []).map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in self?.evaluate() }
+        .store(in: &cancellables)
+        let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.evaluate() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        startNetworkMonitor()
+        evaluate()
+    }
+
+    func stop() {
+        isRunning = false
+        timer?.invalidate()
+        timer = nil
+        cancellables.removeAll()
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        pathQueue = nil
+        lastNetworkSatisfied = nil
+        offlineSince = nil
+    }
+
+    // MARK: 判断
+
+    private func evaluate() {
+        guard isRunning else { return }
+        let now = Date()
+        if let battery = Self.readBattery() {
+            lastBatteryLevel = battery.level
+            lastBatteryCharging = battery.isCharging
+            let lowThreshold = Defaults[.islandDeviceStatusLowBatteryThreshold]
+            if IslandDeviceStatusRules.shouldRearmLowBattery(
+                level: battery.level, isCharging: battery.isCharging, threshold: lowThreshold
+            ), lowNotified {
+                lowNotified = false
+                saveState()
+            }
+            if Defaults[.islandDeviceStatusLowBatteryEnabled],
+               IslandDeviceStatusRules.lowBattery(
+                   level: battery.level, isCharging: battery.isCharging,
+                   threshold: lowThreshold, notified: lowNotified
+               ),
+               post(kind: "low", title: "电量不足", body: "剩余电量 \(battery.level)%，插上电源或开启低电量模式。", symbol: "battery.25percent") {
+                lowNotified = true
+                saveState()
+            }
+            let fullThreshold = Defaults[.islandDeviceStatusChargeFullThreshold]
+            if IslandDeviceStatusRules.shouldRearmChargeFull(
+                level: battery.level, isCharging: battery.isCharging, threshold: fullThreshold
+            ), fullNotified {
+                fullNotified = false
+                saveState()
+            }
+            if Defaults[.islandDeviceStatusChargeFullEnabled],
+               IslandDeviceStatusRules.chargeFull(
+                   level: battery.level, isCharging: battery.isCharging,
+                   threshold: fullThreshold, notified: fullNotified
+               ),
+               post(kind: "full", title: "即将充满", body: "电量已充到 \(battery.level)%，充满前可以拔掉电源。", symbol: "battery.100percent") {
+                fullNotified = true
+                saveState()
+            }
+        }
+        lastFreeBytes = Self.readFreeDiskBytes()
+        if Defaults[.islandDeviceStatusStorageEnabled], let free = lastFreeBytes {
+            let today = IslandDeviceStatusRules.dayKey(now)
+            let threshold = Defaults[.islandDeviceStatusStorageThresholdGB]
+            if IslandDeviceStatusRules.storageLow(
+                freeBytes: free, thresholdGB: threshold, notifiedDay: storageNotifiedDay, today: today
+            ) {
+                let gb = Double(free) / 1_073_741_824
+                let text = String(format: "%.1f GB", gb)
+                if post(kind: "storage", title: "存储空间不足", body: "启动磁盘只剩 \(text)，清理一下腾点空间。", symbol: "internaldrive.fill") {
+                    storageNotifiedDay = today
+                    saveState()
+                }
+            }
+        }
+        let thermal = ProcessInfo.processInfo.thermalState
+        lastThermalState = thermal
+        if !IslandDeviceStatusRules.thermalAlert(state: thermal) {
+            if thermalAlerted {
+                thermalAlerted = false
+                saveState()
+            }
+        } else if Defaults[.islandDeviceStatusThermalEnabled], !thermalAlerted {
+            let body = thermal == .critical ? "系统温度过高，建议立刻暂停重负载任务。" : "系统提示温度较高，留意散热。"
+            if post(kind: "thermal", title: "设备温度偏高", body: body, symbol: "thermometer.sun.fill") {
+                thermalAlerted = true
+                saveState()
+            }
+        }
+    }
+
+    private func startNetworkMonitor() {
+        let monitor = NWPathMonitor()
+        let queue = DispatchQueue(label: "com.itophua.imac.device-status-network")
+        pathQueue = queue
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            Task { @MainActor [weak self] in self?.handleNetwork(satisfied: satisfied) }
+        }
+        monitor.start(queue: queue)
+        pathMonitor = monitor
+    }
+
+    private func handleNetwork(satisfied: Bool) {
+        guard isRunning else { return }
+        let now = Date()
+        defer { lastNetworkSatisfied = satisfied }
+        guard Defaults[.islandDeviceStatusNetworkEnabled] else {
+            // 没开：只记当前网络状态，不记断网起点（免得刚打开开关就报一段没在看的断网时长）
+            offlineSince = nil
+            return
+        }
+        if !satisfied {
+            if lastNetworkSatisfied != false {
+                offlineSince = now
+                _ = post(kind: "offline", title: "网络已断开", body: "当前没有网络连接。", symbol: "wifi.slash")
+            }
+        } else if let since = offlineSince {
+            let seconds = now.timeIntervalSince(since)
+            offlineSince = nil
+            if seconds >= 5 {
+                _ = post(
+                    kind: "online", title: "网络已恢复",
+                    body: IslandDeviceStatusRules.restoredBody(offlineSeconds: seconds), symbol: "wifi"
+                )
+            }
+        }
+    }
+
+    @discardableResult
+    private func post(kind: String, title: String, body: String, symbol: String) -> Bool {
+        let notification = IslandNotification(
+            id: "device-\(kind)-\(Int(Date().timeIntervalSince1970))",
+            category: .device,
+            title: title,
+            body: body,
+            symbolName: symbol,
+            presentation: Defaults[.islandDeviceStatusPresentation].notificationPresentation,
+            duration: max(8, Defaults[.islandNotificationDuration])
+        )
+        return IslandNotificationCenter.shared.post(notification)
+    }
+
+    // MARK: 系统读数
+
+    /// 电池电量（0–100）和在不在充电；没有电池的机器（台式机）返回 nil
+    static func readBattery() -> (level: Int, isCharging: Bool)? {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for source in sources {
+            guard let info = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any] else { continue }
+            guard (info[kIOPSIsPresentKey] as? Bool) ?? true else { continue }
+            guard let current = info[kIOPSCurrentCapacityKey] as? Int,
+                  let maxCapacity = info[kIOPSMaxCapacityKey] as? Int, maxCapacity > 0 else { continue }
+            let percent = Int((Double(current) / Double(maxCapacity) * 100).rounded())
+            let charging = (info[kIOPSIsChargingKey] as? Bool) ?? false
+            return (min(max(percent, 0), 100), charging)
+        }
+        return nil
+    }
+
+    /// 启动磁盘（家目录所在卷）剩余可用字节
+    static func readFreeDiskBytes() -> Int64? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        if let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
+           let free = values.volumeAvailableCapacity {
+            return Int64(free)
+        }
+        guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
+              let free = attrs[.systemFreeSize] as? NSNumber else { return nil }
+        return free.int64Value
+    }
+
+    // MARK: 状态持久化
+
+    private func loadState() {
+        let state = Defaults[.islandDeviceStatusState]
+        lowNotified = state["low"] == "1"
+        fullNotified = state["full"] == "1"
+        storageNotifiedDay = state["storageDay"]
+        thermalAlerted = state["thermal"] == "1"
+    }
+
+    private func saveState() {
+        var state: [String: String] = [:]
+        if lowNotified { state["low"] = "1" }
+        if fullNotified { state["full"] = "1" }
+        if let storageNotifiedDay { state["storageDay"] = storageNotifiedDay }
+        if thermalAlerted { state["thermal"] = "1" }
+        if Defaults[.islandDeviceStatusState] != state {
+            Defaults[.islandDeviceStatusState] = state
+        }
+    }
+}
+
+#if DEBUG
+extension IslandDeviceStatusMonitor {
+    var debugState: [String: Any] {
+        [
+            "running": isRunning,
+            "lowEnabled": Defaults[.islandDeviceStatusLowBatteryEnabled],
+            "lowThreshold": Defaults[.islandDeviceStatusLowBatteryThreshold],
+            "chargeFullEnabled": Defaults[.islandDeviceStatusChargeFullEnabled],
+            "chargeFullThreshold": Defaults[.islandDeviceStatusChargeFullThreshold],
+            "storageEnabled": Defaults[.islandDeviceStatusStorageEnabled],
+            "storageThresholdGB": Defaults[.islandDeviceStatusStorageThresholdGB],
+            "networkEnabled": Defaults[.islandDeviceStatusNetworkEnabled],
+            "thermalEnabled": Defaults[.islandDeviceStatusThermalEnabled],
+            "presentation": Defaults[.islandDeviceStatusPresentation].rawValue,
+            "batteryLevel": lastBatteryLevel ?? -1,
+            "batteryCharging": lastBatteryCharging,
+            "freeBytes": lastFreeBytes ?? -1,
+            "thermalState": Self.thermalName(lastThermalState),
+            "lowNotified": lowNotified,
+            "fullNotified": fullNotified,
+            "storageNotifiedDay": storageNotifiedDay ?? "",
+            "thermalAlerted": thermalAlerted,
+            "offlineSeconds": offlineSince.map { Date().timeIntervalSince($0) } ?? -1,
+        ]
+    }
+
+    static func thermalName(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
+        }
+    }
+
+    static func debugSelfTest() -> [String] {
+        var failures: [String] = []
+        func expect(_ condition: Bool, _ message: String) {
+            if !condition { failures.append(message) }
+        }
+        expect(IslandDeviceStatusRules.lowBattery(level: 20, isCharging: false, threshold: 20, notified: false), "低电量到线应提醒")
+        expect(!IslandDeviceStatusRules.lowBattery(level: 21, isCharging: false, threshold: 20, notified: false), "低电量未到线不提醒")
+        expect(!IslandDeviceStatusRules.lowBattery(level: 10, isCharging: true, threshold: 20, notified: false), "充电中不提醒")
+        expect(!IslandDeviceStatusRules.lowBattery(level: 10, isCharging: false, threshold: 20, notified: true), "低电量不重复提醒")
+        expect(IslandDeviceStatusRules.shouldRearmLowBattery(level: 26, isCharging: false, threshold: 20), "高于阈值 5 以上重新上膛")
+        expect(!IslandDeviceStatusRules.shouldRearmLowBattery(level: 25, isCharging: false, threshold: 20 + 5), "阈值边界不回弹")
+        expect(IslandDeviceStatusRules.shouldRearmLowBattery(level: 10, isCharging: true, threshold: 20), "插电重新上膛")
+        expect(IslandDeviceStatusRules.chargeFull(level: 80, isCharging: true, threshold: 80, notified: false), "充满前到线应提醒")
+        expect(!IslandDeviceStatusRules.chargeFull(level: 79, isCharging: true, threshold: 80, notified: false), "充满前未到线不提醒")
+        expect(!IslandDeviceStatusRules.chargeFull(level: 90, isCharging: false, threshold: 80, notified: false), "没插电不提醒")
+        expect(!IslandDeviceStatusRules.chargeFull(level: 90, isCharging: true, threshold: 80, notified: true), "充满前不重复提醒")
+        expect(IslandDeviceStatusRules.shouldRearmChargeFull(level: 90, isCharging: false, threshold: 80), "拔电重新上膛")
+        expect(IslandDeviceStatusRules.shouldRearmChargeFull(level: 74, isCharging: true, threshold: 80), "低于阈值 5 重新上膛")
+        expect(!IslandDeviceStatusRules.shouldRearmChargeFull(level: 76, isCharging: true, threshold: 80), "阈值边界不回弹")
+        let gb: Int64 = 1024 * 1024 * 1024
+        expect(IslandDeviceStatusRules.storageLow(freeBytes: 5 * gb, thresholdGB: 10, notifiedDay: nil, today: "2026-12-28"), "存储不足应提醒")
+        expect(!IslandDeviceStatusRules.storageLow(freeBytes: 5 * gb, thresholdGB: 10, notifiedDay: "2026-12-28", today: "2026-12-28"), "当天不重复提醒")
+        expect(IslandDeviceStatusRules.storageLow(freeBytes: 5 * gb, thresholdGB: 10, notifiedDay: "2026-12-27", today: "2026-12-28"), "隔天再提醒")
+        expect(!IslandDeviceStatusRules.storageLow(freeBytes: 12 * gb, thresholdGB: 10, notifiedDay: nil, today: "2026-12-28"), "存储够不提醒")
+        expect(IslandDeviceStatusRules.thermalAlert(state: .serious), "serious 应提醒")
+        expect(IslandDeviceStatusRules.thermalAlert(state: .critical), "critical 应提醒")
+        expect(!IslandDeviceStatusRules.thermalAlert(state: .nominal) && !IslandDeviceStatusRules.thermalAlert(state: .fair), "正常温度不提醒")
+        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 45) == "网络已恢复（断网 45 秒）", "断网时长秒")
+        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 125) == "网络已恢复（断网 2 分 5 秒）", "断网时长分秒")
+        expect(IslandDeviceStatusRules.restoredBody(offlineSeconds: 120) == "网络已恢复（断网 2 分钟）", "断网时长整分")
+        expect(IslandDeviceStatusPresentation.allCases.map(\.title) == ["跟随通知设置", "下拉卡片", "刘海两侧", "文字胶囊"], "显示方式标题")
+        expect(IslandDeviceStatusPresentation.card.notificationPresentation == .card, "显示方式映射卡片")
+        expect(IslandDeviceStatusPresentation.follow.notificationPresentation == nil, "显示方式跟随为空")
+        return failures
+    }
+
+    /// 调试用：直接发一条对应状态的通知（不读真实系统状态）
+    func debugPost(_ kind: String) {
+        switch kind {
+        case "low":
+            _ = post(kind: "low", title: "电量不足", body: "剩余电量 15%，插上电源或开启低电量模式。", symbol: "battery.25percent")
+        case "full":
+            _ = post(kind: "full", title: "即将充满", body: "电量已充到 80%，充满前可以拔掉电源。", symbol: "battery.100percent")
+        case "storage":
+            _ = post(kind: "storage", title: "存储空间不足", body: "启动磁盘只剩 6.2 GB，清理一下腾点空间。", symbol: "internaldrive.fill")
+        case "offline":
+            _ = post(kind: "offline", title: "网络已断开", body: "当前没有网络连接。", symbol: "wifi.slash")
+        case "online":
+            _ = post(kind: "online", title: "网络已恢复", body: "网络已恢复（断网 1 分 15 秒）", symbol: "wifi")
+        case "thermal":
+            _ = post(kind: "thermal", title: "设备温度偏高", body: "系统提示温度较高，留意散热。", symbol: "thermometer.sun.fill")
+        default:
+            NSLog("[iMac][debugcmd] 设备状态：未知调试种类 %@", kind)
+        }
     }
 }
 #endif
