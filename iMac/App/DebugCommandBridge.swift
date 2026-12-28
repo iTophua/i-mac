@@ -26,7 +26,7 @@ import Defaults
 ///   notch.board + name=menu | menu:<root|volume|timer>                    弹出页眉的 ⋯ 菜单（或直接弹到那一页）
 ///   notch.board + name=events                                            走一遍放大 → 编辑 → 完成的状态流转，结果写进日志
 ///   notch.board + name=lockcheck|<文件>                                   小锁圆钮在不在岛的悬停判定里，结果写进文件
-///   notch.device + name=selftest|state|low|full|storage|offline|online|thermal|cpu + file=<文件>   设备状态通知：selftest 只跑纯规则（写 /tmp/imac_debug_device_selftest.txt）；state 配 file 写监控状态 JSON；其余 name 立刻发一条对应状态的样例通知
+///   notch.device + name=selftest|state|low|full|storage|offline|online|thermal|cpu|input|offlineTimer|offlineDone|batteryLife|batteryLifeOff + file=<文件>   设备状态：selftest 只跑纯规则（写 /tmp/imac_debug_device_selftest.txt）；state 配 file 写监控状态 JSON；low…cpu 发一条样例通知；input 闪一下输入法；offlineTimer / offlineDone 模拟断网计时（默认从 10 秒前断起）/ 结束并出恢复通知；batteryLife 摆一个电池续航状态 / batteryLifeOff 清掉
 ///   notch.weather + name=selftest|refresh|state|<文件>                 天气：selftest 只跑纯判断规则（写 /tmp/imac_debug_weather_selftest.txt）；refresh 立刻重取天气；state 配 file=<文件> 把天气提醒状态写成 JSON；name=<文件> 写天气管理器的请求 / 蓝牙刷新计数
 ///   notch.theme + name=selftest|state|set:<id>|seasonal:<0|1> + file=<文件>   岛体主题：selftest 只跑随时令 / 时间分段 / 每日一色规则（写 /tmp/imac_debug_theme_selftest.txt）；state 配 file 写状态 JSON；set:<id> 手动选主题并关随时令；seasonal:<0|1> 开关随时令
 ///   notch.home + name=selftest|state|swap                              主页细分设置：selftest 只跑纯规则（显示策略 / 教学引导 / 联动信息 / 内容留白 / 水平拖动 / 空闲隐藏 / 音乐与 Agent 同时进行，写 /tmp/imac_debug_home_selftest.txt）；state [file=] 报同时进行归属与翅膀内容；swap 交换主岛归属
@@ -323,6 +323,11 @@ final class DebugCommandBridge {
             .islandCompactCoexistSongChangeAlert, .islandCompactShowSongName,
             .islandThemeEnabled, .islandThemeFollowSeason, .islandThemePointerInteraction,
             .islandThemeEdgeDecorations,
+            .islandDeviceStatusLowBatteryEnabled, .islandDeviceStatusChargeFullEnabled,
+            .islandDeviceStatusStorageEnabled, .islandDeviceStatusNetworkEnabled,
+            .islandDeviceStatusThermalEnabled, .islandDeviceStatusCPUEnabled,
+            .islandDeviceStatusOfflineTimerEnabled, .islandDeviceStatusBatteryLifeEnabled,
+            .islandDeviceStatusInputSourceEnabled,
         ]
         let int: [Defaults.Keys.Key<Int>] = [
             .careWaterInterval, .careWaterStart, .careWaterEnd, .careSedentaryMinutes, .careSleepTime,
@@ -330,6 +335,9 @@ final class DebugCommandBridge {
             .islandPomodoroFocusMinutes, .islandPomodoroShortBreakMinutes, .islandPomodoroLongBreakMinutes,
             .islandPomodoroLongBreakInterval, .islandThemeDensity,
             .islandSizeWidthOffset, .islandSizeHeightOffset,
+            .islandDeviceStatusLowBatteryThreshold, .islandDeviceStatusChargeFullThreshold,
+            .islandDeviceStatusStorageThresholdGB, .islandDeviceStatusCPUThreshold,
+            .islandDeviceStatusBatteryLifeThreshold,
         ]
         let double: [Defaults.Keys.Key<Double>] = [
             .islandNotificationDuration, .islandNotificationVolume, .notchAnimationSpeed,
@@ -378,6 +386,11 @@ final class DebugCommandBridge {
         if let value = decoded(String.self), Defaults.Keys.islandFrontAppInfoKind.name == key,
            let kind = IslandFrontAppInfoKind(rawValue: value) {
             Defaults[.islandFrontAppInfoKind] = kind
+            return
+        }
+        if let value = decoded(String.self), Defaults.Keys.islandDeviceStatusPresentation.name == key,
+           let style = IslandDeviceStatusPresentation(rawValue: value) {
+            Defaults[.islandDeviceStatusPresentation] = style
             return
         }
         if let value = decoded(String.self), Defaults.Keys.islandPhotoStyle.name == key,
@@ -589,6 +602,19 @@ final class DebugCommandBridge {
             } else {
                 NSLog("[iMac][debugcmd] 设备状态：%@", String(describing: monitor.debugState))
             }
+        case "input":
+            monitor.debugFlashInputSource(name: object["title"] ?? "拼音", language: object["detail"] ?? "简体中文")
+        case "offlineTimer":
+            let seconds = object["seconds"].flatMap(Double.init) ?? 10
+            monitor.debugStartOffline(secondsAgo: seconds)
+        case "offlineDone":
+            monitor.debugEndOffline()
+        case "batteryLife":
+            let minutes = object["minutes"].flatMap(Int.init) ?? 135
+            let level = object["level"].flatMap(Int.init) ?? 32
+            monitor.debugSetBatteryLife(minutes: minutes, level: level, lowPowerMode: object["lowPower"] == "1")
+        case "batteryLifeOff":
+            monitor.debugClearBatteryLife()
         case let kind?:
             monitor.debugPost(kind)
         default:

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Combine
 import Defaults
 import Foundation
@@ -357,6 +358,13 @@ extension Defaults.Keys {
     static let islandDeviceStatusThermalEnabled = Key<Bool>("islandDeviceStatusThermalEnabled", default: false)
     static let islandDeviceStatusCPUEnabled = Key<Bool>("islandDeviceStatusCPUEnabled", default: false)
     static let islandDeviceStatusCPUThreshold = Key<Int>("islandDeviceStatusCPUThreshold", default: 90)
+    /// 断网计时：断网 4 秒以上在两侧计时，恢复时告诉你断了多久
+    static let islandDeviceStatusOfflineTimerEnabled = Key<Bool>("islandDeviceStatusOfflineTimerEnabled", default: false)
+    /// 电池续航：用电池且电量不高于阈值，或开着低电量模式时在两侧显示还能用多久；插电收起
+    static let islandDeviceStatusBatteryLifeEnabled = Key<Bool>("islandDeviceStatusBatteryLifeEnabled", default: false)
+    static let islandDeviceStatusBatteryLifeThreshold = Key<Int>("islandDeviceStatusBatteryLifeThreshold", default: 30)
+    /// 输入法闪现：换输入法时在两侧闪一下输入法名和语言
+    static let islandDeviceStatusInputSourceEnabled = Key<Bool>("islandDeviceStatusInputSourceEnabled", default: false)
     static let islandDeviceStatusPresentation = Key<IslandDeviceStatusPresentation>(
         "islandDeviceStatusPresentation", default: .follow
     )
@@ -444,6 +452,61 @@ enum IslandDeviceStatusRules {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
+
+    /// 断网计时：断网 4 秒以上才在两侧计时
+    static let offlineTimerDelay: TimeInterval = 4
+
+    static func offlineTimerVisible(elapsed: TimeInterval) -> Bool {
+        elapsed >= offlineTimerDelay
+    }
+
+    /// 断网计时的计时文字：0:12 / 1:02:03（不足 1 小时 m:ss，超过 1 小时 h:mm:ss）
+    static func offlineElapsedText(seconds: TimeInterval) -> String {
+        let total = Int(max(seconds, 0))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, secs) }
+        return String(format: "%d:%02d", minutes, secs)
+    }
+
+    /// 电池续航：没插电，而且（开着低电量模式 或 电量不高于阈值）时显示还能用多久
+    static func batteryLifeVisible(level: Int, onExternalPower: Bool, lowPowerMode: Bool, threshold: Int) -> Bool {
+        !onExternalPower && (lowPowerMode || level <= threshold)
+    }
+
+    /// 输入法语言的显示名（碳 TIS 给的是语言代码）
+    static func languageDisplayName(_ code: String) -> String {
+        switch code {
+        case "zh-Hans": return "简体中文"
+        case "zh-Hant": return "繁體中文"
+        case "en": return "English"
+        case "ja": return "日本語"
+        case "ko": return "한국어"
+        default: return Locale.current.localizedString(forIdentifier: code) ?? code
+        }
+    }
+}
+
+/// 断网计时的状态：从哪一刻开始断、已经断了多少秒（每秒刷新）
+struct IslandOfflineState: Equatable {
+    var since: Date
+    var elapsed: TimeInterval
+}
+
+/// 电池续航的状态：还剩多少分钟、当前电量、是否低电量模式
+struct IslandBatteryLifeState: Equatable {
+    var minutes: Int
+    var level: Int
+    var lowPowerMode: Bool
+}
+
+/// 输入法闪现：换了输入法时两侧闪一下名称和语言，到时自己消失
+struct IslandInputSourceFlash: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let language: String
+    let until: Date
 }
 
 /// 设备状态通知的监控：每 30 秒读一次电池 / 存储 / 温度，网络用 NWPathMonitor 跟状态变化；
@@ -465,8 +528,22 @@ final class IslandDeviceStatusMonitor: ObservableObject {
     private var cpuAlerted = false
     private var cpuHighStreak = 0
     private var cpuBaseline: (total: UInt64, idle: UInt64)?
-    private var offlineSince: Date?
+    private var offlineTimer: Timer?
+    private var inputFlashTask: Task<Void, Never>?
     private var lastNetworkSatisfied: Bool?
+    /// 输入法闪现停留多久
+    static let inputFlashDuration: TimeInterval = 1.8
+
+    /// 断网计时（每秒更新；显不显示看开关和 elapsed >= 4）
+    @Published private(set) var offline: IslandOfflineState?
+    /// 电池续航（开关开着且条件满足时非空）
+    @Published private(set) var batteryLife: IslandBatteryLifeState?
+    /// 输入法闪现（短暂非空）
+    @Published private(set) var inputSourceFlash: IslandInputSourceFlash?
+    #if DEBUG
+    private var debugOfflineHold = false
+    private var debugBatteryLifeHold = false
+    #endif
 
     private(set) var lastBatteryLevel: Int?
     private(set) var lastBatteryCharging = false
@@ -490,11 +567,26 @@ final class IslandDeviceStatusMonitor: ObservableObject {
             Defaults.publisher(.islandDeviceStatusNetworkEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandDeviceStatusThermalEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandDeviceStatusCPUEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
-            Defaults.publisher(.islandDeviceStatusCPUThreshold, options: []).map { _ in () }.eraseToAnyPublisher()
+            Defaults.publisher(.islandDeviceStatusCPUThreshold, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusOfflineTimerEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusBatteryLifeEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusBatteryLifeThreshold, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusInputSourceEnabled, options: []).map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in self?.evaluate() }
         .store(in: &cancellables)
+        // 低电量模式开关（电池续航的条件之一）变了马上重判
+        NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.evaluate() }
+            .store(in: &cancellables)
+        // 系统输入法切换
+        DistributedNotificationCenter.default()
+            .publisher(for: Notification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.handleInputSourceChange() }
+            .store(in: &cancellables)
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.evaluate() }
         }
@@ -513,7 +605,12 @@ final class IslandDeviceStatusMonitor: ObservableObject {
         pathMonitor = nil
         pathQueue = nil
         lastNetworkSatisfied = nil
-        offlineSince = nil
+        stopOfflineTimer()
+        inputFlashTask?.cancel()
+        inputFlashTask = nil
+        offline = nil
+        batteryLife = nil
+        inputSourceFlash = nil
         cpuBaseline = nil
         cpuHighStreak = 0
     }
@@ -620,6 +717,47 @@ final class IslandDeviceStatusMonitor: ObservableObject {
                 saveState()
             }
         }
+        evaluateBatteryLife()
+        reconcileNetworkSettings()
+        // 断网状态原本没在跟（两个网络开关都关着）、用户刚打开其中一个：从此刻起开始记断网时长
+        if lastNetworkSatisfied == false, offline == nil,
+           Defaults[.islandDeviceStatusNetworkEnabled] || Defaults[.islandDeviceStatusOfflineTimerEnabled] {
+            startOfflineTimer(since: now)
+        }
+    }
+
+    /// 电池续航：用电池且电量不高于阈值，或开着低电量模式时非空；插电 / 高于阈值 / 拿不到剩余时间时清空
+    private func evaluateBatteryLife() {
+        #if DEBUG
+        if debugBatteryLifeHold { return }
+        #endif
+        guard Defaults[.islandDeviceStatusBatteryLifeEnabled],
+              let battery = Self.readBattery(), !battery.onExternalPower,
+              let minutes = battery.minutesToEmpty, minutes > 0,
+              IslandDeviceStatusRules.batteryLifeVisible(
+                  level: battery.level, onExternalPower: battery.onExternalPower,
+                  lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  threshold: Defaults[.islandDeviceStatusBatteryLifeThreshold]
+              ) else {
+            if batteryLife != nil { batteryLife = nil }
+            return
+        }
+        let next = IslandBatteryLifeState(
+            minutes: minutes, level: battery.level,
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+        if batteryLife != next { batteryLife = next }
+    }
+
+    /// 两个网络开关都关了：不再收集断网状态，收起计时
+    private func reconcileNetworkSettings() {
+        guard !Defaults[.islandDeviceStatusNetworkEnabled],
+              !Defaults[.islandDeviceStatusOfflineTimerEnabled] else { return }
+        #if DEBUG
+        if debugOfflineHold { return }
+        #endif
+        stopOfflineTimer()
+        if offline != nil { offline = nil }
     }
 
     private func startNetworkMonitor() {
@@ -638,26 +776,103 @@ final class IslandDeviceStatusMonitor: ObservableObject {
         guard isRunning else { return }
         let now = Date()
         defer { lastNetworkSatisfied = satisfied }
-        guard Defaults[.islandDeviceStatusNetworkEnabled] else {
-            // 没开：只记当前网络状态，不记断网起点（免得刚打开开关就报一段没在看的断网时长）
-            offlineSince = nil
+        #if DEBUG
+        if debugOfflineHold { return }
+        #endif
+        let notifyEnabled = Defaults[.islandDeviceStatusNetworkEnabled]
+        let timerEnabled = Defaults[.islandDeviceStatusOfflineTimerEnabled]
+        guard notifyEnabled || timerEnabled else {
+            // 两个都没开：只记当前网络状态，不记断网起点（免得刚打开开关就报一段没在看的断网时长）
+            stopOfflineTimer()
+            if offline != nil { offline = nil }
             return
         }
         if !satisfied {
             if lastNetworkSatisfied != false {
-                offlineSince = now
-                _ = post(kind: "offline", title: "网络已断开", body: "当前没有网络连接。", symbol: "wifi.slash")
+                // 刚断开：开始计时（开关只影响显示和恢复提醒，计时本身给断网计时和恢复时长用）
+                startOfflineTimer(since: now)
+                if notifyEnabled {
+                    _ = post(kind: "offline", title: "网络已断开", body: "当前没有网络连接。", symbol: "wifi.slash")
+                }
+            } else if offline == nil {
+                startOfflineTimer(since: now)
             }
-        } else if let since = offlineSince {
-            let seconds = now.timeIntervalSince(since)
-            offlineSince = nil
-            if seconds >= 5 {
+        } else {
+            let seconds = offline.map { now.timeIntervalSince($0.since) }
+            stopOfflineTimer()
+            if offline != nil { offline = nil }
+            guard let seconds else { return }
+            let recoveryByNotify = notifyEnabled
+            let recoveryByTimer = timerEnabled && IslandDeviceStatusRules.offlineTimerVisible(elapsed: seconds)
+            if recoveryByNotify || recoveryByTimer {
                 _ = post(
                     kind: "online", title: "网络已恢复",
                     body: IslandDeviceStatusRules.restoredBody(offlineSeconds: seconds), symbol: "wifi"
                 )
             }
         }
+    }
+
+    private func startOfflineTimer(since: Date) {
+        offlineTimer?.invalidate()
+        offline = IslandOfflineState(since: since, elapsed: max(0, Date().timeIntervalSince(since)))
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, let current = self.offline else { return }
+                self.offline = IslandOfflineState(since: current.since, elapsed: max(0, Date().timeIntervalSince(current.since)))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        offlineTimer = timer
+    }
+
+    private func stopOfflineTimer() {
+        offlineTimer?.invalidate()
+        offlineTimer = nil
+    }
+
+    /// 断网计时翅膀此刻该不该显示（开关开着、断了 4 秒以上）
+    var offlineWing: IslandOfflineState? {
+        guard Defaults[.islandDeviceStatusOfflineTimerEnabled], let offline,
+              IslandDeviceStatusRules.offlineTimerVisible(elapsed: offline.elapsed) else { return nil }
+        return offline
+    }
+
+    // MARK: 输入法闪现
+
+    private func handleInputSourceChange() {
+        guard isRunning, Defaults[.islandDeviceStatusInputSourceEnabled] else { return }
+        guard let source = Self.currentInputSource() else { return }
+        publishInputFlash(name: source.name, language: source.language)
+    }
+
+    private func publishInputFlash(name: String, language: String) {
+        let flash = IslandInputSourceFlash(
+            id: UUID().uuidString, name: name, language: language,
+            until: Date().addingTimeInterval(Self.inputFlashDuration)
+        )
+        inputSourceFlash = flash
+        inputFlashTask?.cancel()
+        inputFlashTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.inputFlashDuration))
+            guard !Task.isCancelled, let self else { return }
+            if self.inputSourceFlash?.id == flash.id { self.inputSourceFlash = nil }
+        }
+    }
+
+    /// 当前键盘输入法的名称和语言（只读名称 / 语言，不读按键）
+    static func currentInputSource() -> (name: String, language: String)? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
+        guard let namePtr = TISGetInputSourceProperty(source, kTISPropertyLocalizedName) else { return nil }
+        let name = Unmanaged<CFString>.fromOpaque(namePtr).takeUnretainedValue() as String
+        var language = ""
+        if let langPtr = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages) {
+            let languages = Unmanaged<CFArray>.fromOpaque(langPtr).takeUnretainedValue() as? [String] ?? []
+            if let code = languages.first {
+                language = IslandDeviceStatusRules.languageDisplayName(code)
+            }
+        }
+        return (name, language)
     }
 
     @discardableResult
@@ -676,8 +891,8 @@ final class IslandDeviceStatusMonitor: ObservableObject {
 
     // MARK: 系统读数
 
-    /// 电池电量（0–100）和在不在充电；没有电池的机器（台式机）返回 nil
-    static func readBattery() -> (level: Int, isCharging: Bool)? {
+    /// 电池电量（0–100）、在不在充电、接没接外接电源、还能用多少分钟；没有电池的机器（台式机）返回 nil
+    static func readBattery() -> (level: Int, isCharging: Bool, onExternalPower: Bool, minutesToEmpty: Int?)? {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in sources {
@@ -687,7 +902,9 @@ final class IslandDeviceStatusMonitor: ObservableObject {
                   let maxCapacity = info[kIOPSMaxCapacityKey] as? Int, maxCapacity > 0 else { continue }
             let percent = Int((Double(current) / Double(maxCapacity) * 100).rounded())
             let charging = (info[kIOPSIsChargingKey] as? Bool) ?? false
-            return (min(max(percent, 0), 100), charging)
+            let external = (info[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+            let minutes = (info[kIOPSTimeToEmptyKey] as? Int).flatMap { $0 > 0 ? $0 : nil }
+            return (min(max(percent, 0), 100), charging, external, minutes)
         }
         return nil
     }
@@ -761,6 +978,10 @@ extension IslandDeviceStatusMonitor {
             "thermalEnabled": Defaults[.islandDeviceStatusThermalEnabled],
             "cpuEnabled": Defaults[.islandDeviceStatusCPUEnabled],
             "cpuThreshold": Defaults[.islandDeviceStatusCPUThreshold],
+            "offlineTimerEnabled": Defaults[.islandDeviceStatusOfflineTimerEnabled],
+            "batteryLifeEnabled": Defaults[.islandDeviceStatusBatteryLifeEnabled],
+            "batteryLifeThreshold": Defaults[.islandDeviceStatusBatteryLifeThreshold],
+            "inputSourceEnabled": Defaults[.islandDeviceStatusInputSourceEnabled],
             "cpuUsage": lastCPUUsage ?? -1,
             "cpuAlerted": cpuAlerted,
             "presentation": Defaults[.islandDeviceStatusPresentation].rawValue,
@@ -772,7 +993,13 @@ extension IslandDeviceStatusMonitor {
             "fullNotified": fullNotified,
             "storageNotifiedDay": storageNotifiedDay ?? "",
             "thermalAlerted": thermalAlerted,
-            "offlineSeconds": offlineSince.map { Date().timeIntervalSince($0) } ?? -1,
+            "offlineSeconds": offline?.elapsed ?? -1,
+            "offlineWing": offlineWing != nil,
+            "batteryLifeMinutes": batteryLife?.minutes ?? -1,
+            "batteryLifeLevel": batteryLife?.level ?? -1,
+            "batteryLifeLowPower": batteryLife?.lowPowerMode ?? false,
+            "inputFlashName": inputSourceFlash?.name ?? "",
+            "inputFlashLanguage": inputSourceFlash?.language ?? "",
         ]
     }
 
@@ -823,6 +1050,18 @@ extension IslandDeviceStatusMonitor {
         expect(IslandDeviceStatusPresentation.allCases.map(\.title) == ["跟随通知设置", "下拉卡片", "刘海两侧", "文字胶囊"], "显示方式标题")
         expect(IslandDeviceStatusPresentation.card.notificationPresentation == .card, "显示方式映射卡片")
         expect(IslandDeviceStatusPresentation.follow.notificationPresentation == nil, "显示方式跟随为空")
+        expect(!IslandDeviceStatusRules.offlineTimerVisible(elapsed: 3.9), "断网不足 4 秒不计时")
+        expect(IslandDeviceStatusRules.offlineTimerVisible(elapsed: 4), "断网满 4 秒计时")
+        expect(IslandDeviceStatusRules.offlineElapsedText(seconds: 0) == "0:00", "断网计时 0 秒")
+        expect(IslandDeviceStatusRules.offlineElapsedText(seconds: 65) == "1:05", "断网计时 1 分 5 秒")
+        expect(IslandDeviceStatusRules.offlineElapsedText(seconds: 3725) == "1:02:05", "断网计时 1 小时 2 分 5 秒")
+        expect(IslandDeviceStatusRules.batteryLifeVisible(level: 25, onExternalPower: false, lowPowerMode: false, threshold: 30), "电池续航到阈值显示")
+        expect(!IslandDeviceStatusRules.batteryLifeVisible(level: 31, onExternalPower: false, lowPowerMode: false, threshold: 30), "电池续航高于阈值不显示")
+        expect(!IslandDeviceStatusRules.batteryLifeVisible(level: 20, onExternalPower: true, lowPowerMode: false, threshold: 30), "插电不显示电池续航")
+        expect(IslandDeviceStatusRules.batteryLifeVisible(level: 80, onExternalPower: false, lowPowerMode: true, threshold: 30), "低电量模式也显示")
+        expect(IslandDeviceStatusRules.languageDisplayName("zh-Hans") == "简体中文", "语言名 简中")
+        expect(IslandDeviceStatusRules.languageDisplayName("en") == "English", "语言名 英文")
+        expect(IslandDeviceStatusRules.languageDisplayName("xx-YY") == "xx-YY", "未知语言代码原样")
         return failures
     }
 
@@ -846,6 +1085,52 @@ extension IslandDeviceStatusMonitor {
         default:
             NSLog("[iMac][debugcmd] 设备状态：未知调试种类 %@", kind)
         }
+    }
+
+    /// 调试用：模拟断了多少秒（验证断网计时翅膀；不真的改网络）
+    func debugStartOffline(secondsAgo: Double = 10) {
+        #if DEBUG
+        debugOfflineHold = true
+        #endif
+        startOfflineTimer(since: Date().addingTimeInterval(-secondsAgo))
+    }
+
+    /// 调试用：结束模拟断网，按恢复路径收尾（发不含通知中心的恢复样例）
+    func debugEndOffline() {
+        #if DEBUG
+        debugOfflineHold = true
+        #endif
+        let seconds = offline.map { Date().timeIntervalSince($0.since) } ?? 0
+        stopOfflineTimer()
+        offline = nil
+        if Defaults[.islandDeviceStatusNetworkEnabled] || Defaults[.islandDeviceStatusOfflineTimerEnabled] {
+            if Defaults[.islandDeviceStatusNetworkEnabled] || IslandDeviceStatusRules.offlineTimerVisible(elapsed: seconds) {
+                _ = post(
+                    kind: "online", title: "网络已恢复",
+                    body: IslandDeviceStatusRules.restoredBody(offlineSeconds: seconds), symbol: "wifi"
+                )
+            }
+        }
+    }
+
+    /// 调试用：摆一个电池续航状态（用电池 32%、还剩 2 小时 15 分），不依赖真拔电源
+    func debugSetBatteryLife(minutes: Int = 135, level: Int = 32, lowPowerMode: Bool = false) {
+        #if DEBUG
+        debugBatteryLifeHold = true
+        #endif
+        batteryLife = IslandBatteryLifeState(minutes: minutes, level: level, lowPowerMode: lowPowerMode)
+    }
+
+    func debugClearBatteryLife() {
+        #if DEBUG
+        debugBatteryLifeHold = false
+        #endif
+        batteryLife = nil
+    }
+
+    /// 调试用：模拟切换输入法（闪一下名字和语言）
+    func debugFlashInputSource(name: String = "拼音", language: String = "简体中文") {
+        publishInputFlash(name: name, language: language)
     }
 }
 #endif

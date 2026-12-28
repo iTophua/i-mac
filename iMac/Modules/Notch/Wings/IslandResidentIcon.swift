@@ -255,6 +255,12 @@ struct IslandWingContent: Equatable {
         case frontAppInfo(id: String, kind: IslandFrontAppInfoKind)
         /// 收起态的音乐歌名（「歌名与歌词位置」放在主岛翅膀上时）。宽度跟着歌名走，同槽不抖动
         case musicTitle
+        /// 断网计时的两只翅膀（左「断网」、右已断时长）。每秒只换字，槽位不变
+        case offlineTimer
+        /// 电池续航的两只翅膀（左「续航」、右还能用多久）
+        case batteryLife
+        /// 输入法闪现的两只翅膀（左输入法名、右语言名），短暂闪一下
+        case inputSource
     }
 
     let kind: Kind
@@ -313,6 +319,10 @@ extension Optional where Wrapped == IslandWingContent {
             return aID == bID && aKind == bKind
         // 音乐歌名：换歌只换字，槽位不变
         case (.musicTitle, .musicTitle): return true
+        // 断网计时 / 电池续航 / 输入法闪现：字变了槽位不变
+        case (.offlineTimer, .offlineTimer): return true
+        case (.batteryLife, .batteryLife): return true
+        case (.inputSource, .inputSource): return true
         default: return false
         }
     }

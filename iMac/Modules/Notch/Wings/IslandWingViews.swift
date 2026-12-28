@@ -520,6 +520,10 @@ struct IslandWingFace: View {
         case .frontAppInfo: return content.reserveText ?? "应用名"
         // 音乐歌名：按三个字估
         case .musicTitle: return content.reserveText ?? "歌名"
+        // 设备状态：断网计时左「断网」/ 右垫 0:00；电池续航左「续航」/ 右垫占位；输入法闪现按名字
+        case .offlineTimer: return content.reserveText ?? "断网"
+        case .batteryLife: return content.reserveText ?? "续航"
+        case .inputSource: return content.reserveText ?? content.text
         }
     }
 

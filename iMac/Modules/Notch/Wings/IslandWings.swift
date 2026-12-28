@@ -75,6 +75,9 @@ final class IslandWings: ObservableObject {
     private var weatherWingSignature: String?
     /// 上一次看到的 Agent 翅膀签名（会话标识 + 状态）：变了才走完整的 `refresh`
     private var agentWingSignature: String?
+    /// 断网计时翅膀 / 电池续航翅膀此刻在不在（变了才走完整的 `refresh`；数字变了只重排两侧）
+    private var offlineWingVisible = false
+    private var batteryLifePresent = false
 
     /// 前台应用联动右侧信息的临时状态：换前台应用时出现，常驻时间到了收走
     private struct FrontAppInfoState {
@@ -236,6 +239,10 @@ final class IslandWings: ObservableObject {
             // Agent 完成 / 出错后的提醒停留（wing 已空、还显示最后状态）也要两侧地方
             || IslandCompactCoexistence.shared.snapshot.bothActive
             || IslandCompactCoexistence.shared.snapshot.agentIsAlert
+            // 设备状态：断网计时 / 电池续航 / 输入法闪现要两侧地方
+            || IslandDeviceStatusMonitor.shared.offlineWing != nil
+            || (Defaults[.islandDeviceStatusBatteryLifeEnabled] && IslandDeviceStatusMonitor.shared.batteryLife != nil)
+            || IslandDeviceStatusMonitor.shared.inputSourceFlash != nil
     }
 
     /// 窗口至少这么宽才装得下翅膀：刘海居中，两侧各留「上游的封面 / 频谱 + 最长的那只翅膀」。
@@ -267,6 +274,10 @@ final class IslandWings: ObservableObject {
             Defaults.publisher(.islandFrontAppInfoDuration, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandCompactMusicTextPlacement, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.islandCompactShowSongName, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusOfflineTimerEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusBatteryLifeEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusBatteryLifeThreshold, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.islandDeviceStatusInputSourceEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
             IslandCompactCoexistence.shared.$snapshot.map { _ in () }.eraseToAnyPublisher(),
             music.$songTitle.map { _ in () }.eraseToAnyPublisher(),
             music.$artistName.map { _ in () }.eraseToAnyPublisher(),
@@ -330,6 +341,39 @@ final class IslandWings: ObservableObject {
                 let signature = newWing.map { "\($0.phase)" }
                 if signature != self.weatherWingSignature {
                     self.weatherWingSignature = signature
+                    self.refresh()
+                } else if self.windowSettleTask == nil {
+                    self.refreshContents()
+                }
+            }
+            .store(in: &cancellables)
+        // 设备状态：输入法闪现出现 / 消失要走完整 refresh；断网计时出现 / 收起走完整 refresh，
+        // 计时数字每秒变时只重排两侧；电池续航出现 / 收起走完整 refresh，数字变了只重排两侧
+        let deviceStatus = IslandDeviceStatusMonitor.shared
+        deviceStatus.$inputSourceFlash
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+        deviceStatus.$offline
+            .receive(on: RunLoop.main)
+            .sink { [weak self] state in
+                guard let self else { return }
+                let visible = state.map { Defaults[.islandDeviceStatusOfflineTimerEnabled] && IslandDeviceStatusRules.offlineTimerVisible(elapsed: $0.elapsed) } ?? false
+                if visible != self.offlineWingVisible {
+                    self.offlineWingVisible = visible
+                    self.refresh()
+                } else if visible, self.windowSettleTask == nil {
+                    self.refreshContents()
+                }
+            }
+            .store(in: &cancellables)
+        deviceStatus.$batteryLife
+            .receive(on: RunLoop.main)
+            .sink { [weak self] life in
+                guard let self else { return }
+                let present = life != nil && Defaults[.islandDeviceStatusBatteryLifeEnabled]
+                if present != self.batteryLifePresent {
+                    self.batteryLifePresent = present
                     self.refresh()
                 } else if self.windowSettleTask == nil {
                     self.refreshContents()
@@ -469,6 +513,14 @@ final class IslandWings: ObservableObject {
     private func refreshContents() {
         var left = leadingIcon.flatMap(residentContent)
         var right = trailingIcon.flatMap(residentContent)
+        // 输入法闪现：换了输入法时在两侧闪一下名字 / 语言，压过其它翅膀（通知仍可占一侧）
+        if let wings = inputSourceContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
         // 日程倒计时 / 会中免打扰：排在番茄钟之前、通知之后
         if let wings = scheduleContents() {
             left = wings.leading
@@ -505,6 +557,22 @@ final class IslandWings: ObservableObject {
         }
         // 天气（日落倒计时）：占两侧，排在实时活动之后、歌词 / 常驻图标之前
         if let wings = weatherContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
+        // 设备状态：断网计时（断了 4 秒以上）/ 电池续航（用电池到阈值或低电量模式）占两侧，
+        // 排在日落之后、前台应用联动 / 歌词 / 常驻图标之前
+        if let wings = offlineTimerContents() {
+            left = wings.leading
+            right = wings.trailing
+            overlayNotification(&left, &right)
+            publish(leading: left, trailing: right)
+            return
+        }
+        if let wings = batteryLifeContents() {
             left = wings.leading
             right = wings.trailing
             overlayNotification(&left, &right)
@@ -724,6 +792,71 @@ final class IslandWings: ObservableObject {
             reserveText: wing.reserveText
         )
         return (leading, trailing)
+    }
+
+    // MARK: 设备状态
+
+    /// 输入法闪现：左输入法名、右语言名，短暂闪一下（开关关着或没在闪时 nil）
+    private func inputSourceContents() -> (leading: IslandWingContent, trailing: IslandWingContent)? {
+        guard Defaults[.islandDeviceStatusInputSourceEnabled],
+              let flash = IslandDeviceStatusMonitor.shared.inputSourceFlash else { return nil }
+        let kind = IslandWingContent.Kind.inputSource
+        let tint = Color(red: 0.72, green: 0.80, blue: 1.0)
+        let leading = IslandWingContent(
+            kind: kind, symbolName: "keyboard", text: flash.name,
+            detail: "输入法 · \(flash.name)", tint: tint, reserveText: nil
+        )
+        let trailing = IslandWingContent(
+            kind: kind, symbolName: "globe", text: flash.language,
+            detail: "输入法语言 · \(flash.language)", tint: tint, reserveText: nil
+        )
+        return (leading, trailing)
+    }
+
+    /// 断网计时：断网 4 秒以上占两侧，左「断网」右已断时长（每秒换字）
+    private func offlineTimerContents() -> (leading: IslandWingContent, trailing: IslandWingContent)? {
+        guard let state = IslandDeviceStatusMonitor.shared.offlineWing else { return nil }
+        let elapsed = IslandDeviceStatusRules.offlineElapsedText(seconds: state.elapsed)
+        let kind = IslandWingContent.Kind.offlineTimer
+        let tint = Color(red: 1.0, green: 0.56, blue: 0.46)
+        let leading = IslandWingContent(
+            kind: kind, symbolName: "wifi.slash", text: "断网",
+            detail: "已断网 \(elapsed)", tint: tint, reserveText: "断网"
+        )
+        let trailing = IslandWingContent(
+            kind: kind, symbolName: "timer", text: elapsed,
+            detail: "已断网 \(elapsed)", tint: tint, reserveText: "00:00"
+        )
+        return (leading, trailing)
+    }
+
+    /// 电池续航：用电池且（电量不高于阈值 或 低电量模式）时占两侧，左「续航」右还能用多久
+    private func batteryLifeContents() -> (leading: IslandWingContent, trailing: IslandWingContent)? {
+        guard Defaults[.islandDeviceStatusBatteryLifeEnabled],
+              let life = IslandDeviceStatusMonitor.shared.batteryLife else { return nil }
+        let remaining = IslandWingFormat.remaining(minutes: max(life.minutes, 0))
+        let detail = "还能用 \(remaining) · 电量 \(life.level)%" + (life.lowPowerMode ? " · 低电量模式" : "")
+        let kind = IslandWingContent.Kind.batteryLife
+        let tint = Color(red: 0.45, green: 0.85, blue: 0.65)
+        let leading = IslandWingContent(
+            kind: kind, symbolName: batterySymbol(level: life.level), text: "续航",
+            detail: detail, tint: tint, reserveText: "续航"
+        )
+        let trailing = IslandWingContent(
+            kind: kind, symbolName: "clock", text: remaining,
+            detail: detail, tint: tint, reserveText: nil
+        )
+        return (leading, trailing)
+    }
+
+    private func batterySymbol(level: Int) -> String {
+        switch level {
+        case ...10: return "battery.0percent"
+        case ...25: return "battery.25percent"
+        case ...50: return "battery.50percent"
+        case ...75: return "battery.75percent"
+        default: return "battery.100percent"
+        }
     }
 
     // MARK: 翅膀通知

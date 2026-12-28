@@ -567,19 +567,27 @@ private struct ReminderDeviceStatusSection: View {
     @Default(.islandDeviceStatusThermalEnabled) private var thermalEnabled
     @Default(.islandDeviceStatusCPUEnabled) private var cpuEnabled
     @Default(.islandDeviceStatusCPUThreshold) private var cpuThreshold
+    @Default(.islandDeviceStatusOfflineTimerEnabled) private var offlineTimerEnabled
+    @Default(.islandDeviceStatusBatteryLifeEnabled) private var batteryLifeEnabled
+    @Default(.islandDeviceStatusBatteryLifeThreshold) private var batteryLifeThreshold
+    @Default(.islandDeviceStatusInputSourceEnabled) private var inputSourceEnabled
     @Default(.islandDeviceStatusPresentation) private var presentation
 
     private static let lowChoices = [10, 15, 20, 25, 30]
     private static let fullChoices = [80, 90, 95]
     private static let storageChoices = [5, 10, 20, 30]
     private static let cpuChoices = [70, 80, 90, 95]
+    private static let batteryLifeChoices = [10, 20, 30, 40, 50]
 
     var body: some View {
         IslandSection("设备状态", icon: "desktopcomputer", reset: IslandReset([
             .init(.islandDeviceStatusLowBatteryEnabled), .init(.islandDeviceStatusLowBatteryThreshold),
             .init(.islandDeviceStatusChargeFullEnabled), .init(.islandDeviceStatusChargeFullThreshold),
             .init(.islandDeviceStatusStorageEnabled), .init(.islandDeviceStatusStorageThresholdGB),
-            .init(.islandDeviceStatusNetworkEnabled), .init(.islandDeviceStatusThermalEnabled),
+            .init(.islandDeviceStatusNetworkEnabled), .init(.islandDeviceStatusOfflineTimerEnabled),
+            .init(.islandDeviceStatusBatteryLifeEnabled), .init(.islandDeviceStatusBatteryLifeThreshold),
+            .init(.islandDeviceStatusInputSourceEnabled),
+            .init(.islandDeviceStatusThermalEnabled),
             .init(.islandDeviceStatusCPUEnabled), .init(.islandDeviceStatusCPUThreshold),
             .init(.islandDeviceStatusPresentation),
         ])) {
@@ -642,6 +650,30 @@ private struct ReminderDeviceStatusSection: View {
                 IslandToggle(isOn: $networkEnabled, label: "网络断开与恢复")
             }
             IslandIconRow(
+                tile: IslandTile("timer", tint: .sky, size: 26, radius: 7),
+                title: "断网计时",
+                subtitle: "断网 4 秒以上在两侧计时，恢复时告诉你断了多久"
+            ) {
+                IslandToggle(isOn: $offlineTimerEnabled, label: "断网计时")
+            }
+            IslandIconRow(
+                tile: IslandTile("battery.75percent", tint: .green, size: 26, radius: 7),
+                title: "电池续航",
+                subtitle: "用电池且电量不高于阈值，或开着低电量模式时，在两侧显示还能用多久；插上电源后收起"
+            ) {
+                IslandToggle(isOn: $batteryLifeEnabled, label: "电池续航")
+            }
+            if batteryLifeEnabled {
+                IslandPopupRow(
+                    title: "电池续航阈值",
+                    info: "用电池且电量不高于这个值时在两侧显示还能用多久；开着低电量模式时不看电量也显示",
+                    selection: $batteryLifeThreshold,
+                    options: Self.withCurrent(Self.batteryLifeChoices, current: batteryLifeThreshold),
+                    titles: { "\($0)%" },
+                    width: 90
+                )
+            }
+            IslandIconRow(
                 tile: IslandTile("thermometer.sun.fill", tint: .tomato, size: 26, radius: 7),
                 title: "设备发热",
                 subtitle: "系统报告温度偏高或过高时提醒一次，恢复后重新计数"
@@ -665,6 +697,13 @@ private struct ReminderDeviceStatusSection: View {
                     width: 90
                 )
             }
+            IslandIconRow(
+                tile: IslandTile("keyboard", tint: .lavender, size: 26, radius: 7),
+                title: "输入法闪现",
+                subtitle: "换了输入法时在两侧闪一下输入法名；同一个输入法里的中英文切换系统不通知，不会闪"
+            ) {
+                IslandToggle(isOn: $inputSourceEnabled, label: "输入法闪现")
+            }
             IslandPopupRow(
                 title: "设备状态显示方式",
                 info: "下拉卡片：刘海弹开成卡片；刘海两侧：收起时贴在刘海两侧；文字胶囊：从岛下边缘掉出一句",
@@ -678,6 +717,9 @@ private struct ReminderDeviceStatusSection: View {
                     + "充满前阈值默认 80%，拔电或电量比阈值低 5% 以上才重新计数。"
                     + "存储空间看家目录所在卷的可用容量，同一天只提醒一次。"
                     + "网络断开与恢复用系统网络状态监测：断网时提醒一次，恢复时如果断了 5 秒以上会带上断网时长。"
+                    + "断网计时同样用系统网络状态监测，断了 4 秒以上才在刘海两侧出现计时，恢复时也会带上断网时长。"
+                    + "电池续航读系统的剩余续航时间（拿不到时收起），只在没插电时显示。"
+                    + "输入法闪现只读当前输入法的名称和语言（系统通知切了输入法才闪），不读按了哪些键。"
                     + "发热跟随系统热状态（偏高 / 过高两档）。"
                     + "CPU 占用过高每 30 秒差分采一次全系统 CPU 占用，连续两次到线才提醒；回落到比阈值低 10 个百分点以上才重新计数。"
             )
@@ -994,6 +1036,10 @@ extension IslandRealtimeSections {
         (title: "存储空间不足", keywords: ["设备状态", "存储", "磁盘", "空间", "硬盘", "disk", "storage"]),
         (title: "剩余空间阈值", keywords: ["设备状态", "存储", "磁盘", "空间", "阈值", "GB"]),
         (title: "网络断开与恢复", keywords: ["设备状态", "网络", "断网", "恢复", "wifi", "network"]),
+        (title: "断网计时", keywords: ["设备状态", "网络", "断网", "计时", "wifi", "offline"]),
+        (title: "电池续航", keywords: ["设备状态", "电池", "续航", "电量", "低电量模式", "battery"]),
+        (title: "电池续航阈值", keywords: ["设备状态", "电池", "续航", "阈值", "电量", "battery"]),
+        (title: "输入法闪现", keywords: ["设备状态", "输入法", "键盘", "切换", "input", "keyboard"]),
         (title: "设备发热", keywords: ["设备状态", "发热", "温度", "散热", "thermal"]),
         (title: "CPU 占用过高", keywords: ["设备状态", "CPU", "占用", "过高", "卡", "进程", "cpu"]),
         (title: "CPU 占用阈值", keywords: ["设备状态", "CPU", "占用", "阈值", "百分比"]),
