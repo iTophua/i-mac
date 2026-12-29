@@ -54,6 +54,7 @@ enum IslandBoardStyle {
 struct IslandHeaderIconLabel: View {
     let symbol: String
     var pointSize: CGFloat = 16
+    var weight: Font.Weight = .medium
     var isActive: Bool = false
     var shortcut: Int?
     var showsShortcut = false
@@ -67,7 +68,7 @@ struct IslandHeaderIconLabel: View {
     var body: some View {
         let showsCircle = isActive || isHovering
         Image(systemName: symbol)
-            .font(.system(size: pointSize, weight: .medium))
+            .font(.system(size: pointSize, weight: weight))
             .foregroundStyle(isActive ? activeTint : (isHovering ? .white : tint))
             .frame(width: IslandBoardStyle.headerIconSize, height: IslandBoardStyle.headerIconSize)
             .background {
@@ -108,6 +109,7 @@ struct IslandShortcutBadge: View {
 struct IslandHeaderIcon: View {
     let symbol: String
     var pointSize: CGFloat = 16
+    var weight: Font.Weight = .medium
     var isActive: Bool = false
     var tint: Color = IslandBoardStyle.iconTint
     var activeTint: Color = .white
@@ -118,7 +120,7 @@ struct IslandHeaderIcon: View {
 
     var body: some View {
         Button(action: action) {
-            IslandHeaderIconLabel(symbol: symbol, pointSize: pointSize, isActive: isActive,
+            IslandHeaderIconLabel(symbol: symbol, pointSize: pointSize, weight: weight, isActive: isActive,
                                   shortcut: shortcut, showsShortcut: showsShortcut,
                                   tint: tint, activeTint: activeTint)
         }

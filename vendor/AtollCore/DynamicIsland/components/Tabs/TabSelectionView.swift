@@ -114,7 +114,7 @@ struct TabSelectionView: View {
 
         // Usage tab only shown when LLM usage feature is enabled
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.llmUsage) {
-            tabsArray.append(TabModel(label: "AI 用量", icon: "chart.bar.doc.horizontal", view: .llmUsage))
+            tabsArray.append(TabModel(label: "AI 用量", icon: "chart.bar", view: .llmUsage))
         }
 
 
@@ -217,6 +217,8 @@ struct TabSelectionView: View {
                     // 切到别的页签后是没有底的纯文字。主页仍留在 tabs 里，滑动切换时还算它一位
                     IslandHeaderIcon(
                         symbol: tab.icon,
+                        pointSize: 14,
+                        weight: .regular,
                         isActive: isSelected,
                         tint: IslandBoardStyle.iconTint,
                         activeTint: activeAccent,

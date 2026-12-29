@@ -52,8 +52,8 @@ struct DynamicIslandHeader: View {
     /// 菜单是另一个窗口，指针一进去岛就报「移出」：开着期间拿它拦住自动收起（和右键菜单一样的做法）
     @State private var headerMenuToken = UUID()
 
-    /// 右边图标的字号：和页签、启动台统一 16pt（同一排图标一个大小；24pt 点击区不变）
-    private static let controlPointSize: CGFloat = 16
+    /// 右边图标的字号：和页签 / 启动台统一 14pt 常规（NookX 页眉的图标偏细偏小；24pt 点击区不变）
+    private static let controlPointSize: CGFloat = 14
     /// 右边图标之间的间距（上游的数：Apple 给这一档控件留的间隙）
     private static let controlSpacing: CGFloat = 8
 
@@ -165,7 +165,7 @@ struct DynamicIslandHeader: View {
             showHeaderMenu = true
         } label: {
             if hasHeaderMenuEntries {
-                IslandHeaderIconLabel(symbol: "ellipsis", pointSize: Self.controlPointSize,
+                IslandHeaderIconLabel(symbol: "ellipsis", pointSize: Self.controlPointSize, weight: .regular,
                                       isActive: showHeaderMenu)
             } else {
                 Color.clear.frame(width: 0, height: 0)
@@ -287,6 +287,7 @@ struct DynamicIslandHeader: View {
             IslandHeaderIcon(
                 symbol: board.isEditing ? "checkmark" : "slider.horizontal.3",
                 pointSize: Self.controlPointSize,
+                weight: .regular,
                 isActive: board.isEditing,
                 help: board.isEditing ? "完成编辑" : "编辑小组件"
             ) {
@@ -308,7 +309,7 @@ struct DynamicIslandHeader: View {
     @ViewBuilder
     private var settingsButton: some View {
         if Defaults[.settingsIconInNotch] {
-            IslandHeaderIcon(symbol: "gearshape", pointSize: Self.controlPointSize, help: "灵动岛设置") {
+            IslandHeaderIcon(symbol: "gearshape", pointSize: Self.controlPointSize, weight: .regular, help: "灵动岛设置") {
                 ModuleSettingsShortcut.open(moduleID: "notch")
             }
         }
@@ -485,7 +486,7 @@ private struct IslandHeaderLeading: View {
         HStack(spacing: gap) {
             IslandBrandBadge(isOnHome: coordinator.currentView == .home, showsShortcut: vm.showsShortcutBadges)
             // 启动台不是页签：点一下打开 iMac 自己的启动台面板（岛上不再做一个应用网格）
-            IslandHeaderIcon(symbol: "square.grid.2x2", help: "打开启动台") {
+            IslandHeaderIcon(symbol: "square.grid.2x2", pointSize: 14, weight: .regular, help: "打开启动台") {
                 LauncherModule.shared.show()
             }
             if showsTabs {
