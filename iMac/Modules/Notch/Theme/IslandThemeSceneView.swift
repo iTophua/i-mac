@@ -255,7 +255,7 @@ enum IslandThemeRenderer {
             endRadius: max(w, h) * 0.70
         ))
 
-        // 指针光晕（画在暗角之前，别把白字对比度拉低）
+        // 指针光晕（画在上下暗角遮罩之前；四角暗角在它前面，别把白字对比度拉低）
         if let pointer {
             let p = CGPoint(x: pointer.x * w, y: pointer.y * h)
             let radius = max(w, h) * 0.42
@@ -810,14 +810,14 @@ enum IslandThemeRenderer {
         for i in 0..<Int(28 + 30 * d) {
             let x = rand(i, 451) * ww
             let bandY = hh * (0.64 - 0.44 * (x / ww))
-            let y = bandY + (rand(i, 452) - 0.5) * hh * 0.20
+            let y = bandY + hh * 0.10 + (rand(i, 452) - 0.5) * hh * 0.18
             let twinkle = 0.5 + 0.5 * sin(t * (0.5 + rand(i, 453)) + Double(i) * 1.3)
             let r = 0.45 + rand(i, 454) * 0.75
             context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)),
                          with: .color(colors.glow.color.opacity((0.20 + 0.40 * twinkle) * (0.55 + 0.45 * d))))
         }
-        // 星野：慢慢绕着头顶转（副标题的「慢慢转」）
-        drawStars(&context, w: w, h: h * 0.9, count: Int(34 + 40 * d), colors: colors, t: t, d: d, rotation: t * 0.004)
+        // 星野：慢慢来回摆（幅度限制在 ±2.6°，避免宽矩形旋转后星星旋出天空）
+        drawStars(&context, w: w, h: h * 0.9, count: Int(34 + 40 * d), colors: colors, t: t, d: d, rotation: sin(t * 0.02) * 0.045)
         // 偶尔一颗流星：带一条渐隐的尾巴
         let cycle = t.truncatingRemainder(dividingBy: 7)
         if cycle < 0.9 {
@@ -1202,12 +1202,12 @@ enum IslandThemeRenderer {
             startPoint: CGPoint(x: 0, y: waterTop), endPoint: CGPoint(x: 0, y: waterTop + h * 0.10)
         ))
         // 荷叶：小的先画当远景，大的近处带滚动水珠
-        let leaves: [(x: CGFloat, y: CGFloat, rw: CGFloat, rh: CGFloat, phase: Double, near: Bool)] = (0..<5).map { i in
+        let leaves: [(x: CGFloat, y: CGFloat, rw: CGFloat, rh: CGFloat, phase: Double, near: Bool, seed: Int)] = (0..<5).map { i in
             let phase = rand(i, 151) * 6.28
             let x = w * CGFloat(0.10 + rand(i, 152) * 0.80) + CGFloat(sin(t * 0.3 + phase) * 4)
             let y = h * CGFloat(0.55 + rand(i, 153) * 0.30) + CGFloat(cos(t * 0.34 + phase) * 1.5)
             let rw = CGFloat(28 + rand(i, 154) * 28)
-            return (x, y, rw, rw * 0.42, phase, i >= 3)
+            return (x, y, rw, rw * 0.42, phase, i >= 3, i)
         }.sorted { $0.rw < $1.rw }
         for leaf in leaves {
             let alpha = (leaf.near ? 0.34 : 0.26) + 0.18 * d
@@ -1230,7 +1230,7 @@ enum IslandThemeRenderer {
                         alpha: 0.60 + 0.25 * d)
             if leaf.near {
                 let dew2 = CGPoint(
-                    x: leaf.x - CGFloat(0.18 + rand(Int(leaf.x * 10), 155) * 0.10) * leaf.rw,
+                    x: leaf.x - CGFloat(0.18 + rand(leaf.seed, 155) * 0.10) * leaf.rw,
                     y: leaf.y - leaf.rh * 0.22
                 )
                 drawDewdrop(&context, center: dew2, radius: leaf.rw * 0.048, colors: colors, alpha: 0.55 + 0.2 * d)
