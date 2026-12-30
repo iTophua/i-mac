@@ -231,15 +231,45 @@ class AudioTap: NSObject {
     /// serial queue: a start requested before a stop can never run after it.
     func startCapture() {
         audioQueue.async { [weak self] in
-            self?.installProcessListListener()
-            self?.startCaptureSync()
+            guard let self else { return }
+            self.installProcessListListener()
+            self.syncOutputActivityListeners()
+            self.reconcileCaptureWithOutput()
         }
     }
 
     /// The target process objects the last start attempt was built for. Only touched on
     /// `audioQueue`.
     private var attemptedProcessObjects = Set<AudioObjectID>()
+    /// 上一次建 tap 时选了哪几个进程对象（就是当时在出声的那几个）。Only touched on `audioQueue`.
+    private var activeCaptureObjects = Set<AudioObjectID>()
     private var processListListener: AudioObjectPropertyListenerBlock?
+    /// 目标播放器进程对象的「正在出声」监听：只有真有声音在放才建 tap。
+    /// process tap 的聚合设备会让系统把本进程当成音频输入一直在用（菜单栏亮麦 / 别的
+    /// app 的麦克风提示），所以没在放歌时不能留着。Only touched on `audioQueue`.
+    private var outputActivityListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
+
+    private static var processIsRunningOutputAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyIsRunningOutput,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    /// 这个进程对象此刻是不是在往输出设备送声音
+    private static func isProcessOutputRunning(_ object: AudioObjectID) -> Bool {
+        var address = processIsRunningOutputAddress
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
+        return status == noErr && value != 0
+    }
+
+    /// 自测入口（全局 tap / 指定 pid）不按「正在出声」过滤，保持原来无条件采集
+    private var bypassPlaybackGate: Bool {
+        Self.debugCaptureAll || Self.debugTapPID != nil
+    }
 
     private static var processObjectListAddress: AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(
@@ -260,18 +290,22 @@ class AudioTap: NSObject {
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self, self.processListListener != nil,
                   Self.captureWanted else { return }
-            let targets = Set(self.resolveTargetProcessObjects(verbose: false))
-            guard targets != self.attemptedProcessObjects else { return }
-            let difference = targets.symmetricDifference(self.attemptedProcessObjects)
-            var names: [String] = []
-            for object in difference {
-                let bundle = getBundleIdentifier(for: object) ?? "?"
-                let pidText = getPID(for: object).map { String($0) } ?? "?"
-                names.append("\(object)(\(bundle) pid \(pidText))")
-            }
-            print("🔄 [AudioTap] Target audio processes changed, rebuilding tap — 变化: \(names)")
-            DispatchQueue.main.async {
-                self.restartCapture()
+            self.audioQueue.async { [weak self] in
+                guard let self, self.processListListener != nil, Self.captureWanted else { return }
+                let before = Set(self.outputActivityListeners.keys)
+                self.syncOutputActivityListeners()
+                let targets = Set(self.outputActivityListeners.keys)
+                let difference = targets.symmetricDifference(before)
+                if !difference.isEmpty {
+                    var names: [String] = []
+                    for object in difference {
+                        let bundle = getBundleIdentifier(for: object) ?? "?"
+                        let pidText = getPID(for: object).map { String($0) } ?? "?"
+                        names.append("\(object)(\(bundle) pid \(pidText))")
+                    }
+                    print("🔄 [AudioTap] Target audio processes changed — 变化: \(names)")
+                }
+                self.reconcileCaptureWithOutput()
             }
         }
         let status = AudioObjectAddPropertyListenerBlock(
@@ -292,18 +326,79 @@ class AudioTap: NSObject {
         )
         self.processListListener = nil
     }
-    
-    private func startCaptureSync() {
+
+    /// 给当前的目标播放器进程对象挂上「正在出声」监听，摘掉已经不是目标的那些
+    private func syncOutputActivityListeners() {
+        let targets = Set(resolveTargetProcessObjects(verbose: false))
+        for object in outputActivityListeners.keys where !targets.contains(object) {
+            if let listener = outputActivityListeners.removeValue(forKey: object) {
+                var address = Self.processIsRunningOutputAddress
+                AudioObjectRemovePropertyListenerBlock(object, &address, audioQueue, listener)
+            }
+        }
+        for object in targets where outputActivityListeners[object] == nil {
+            var address = Self.processIsRunningOutputAddress
+            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.audioQueue.async { [weak self] in
+                    self?.reconcileCaptureWithOutput()
+                }
+            }
+            if AudioObjectAddPropertyListenerBlock(object, &address, audioQueue, listener) == noErr {
+                outputActivityListeners[object] = listener
+            }
+        }
+    }
+
+    private func removeOutputActivityListeners() {
+        for (object, listener) in outputActivityListeners {
+            var address = Self.processIsRunningOutputAddress
+            AudioObjectRemovePropertyListenerBlock(object, &address, audioQueue, listener)
+        }
+        outputActivityListeners.removeAll()
+    }
+
+    /// 按「此刻有没有目标播放器在出声」接上或拆掉采集：没在放歌就不建 tap——
+    /// process tap 的聚合设备会让系统把本进程算成一直在用音频输入（菜单栏亮麦）。
+    /// 挂着的输出监听会在有播放器开始出声时再叫回来。Only called on `audioQueue`.
+    private func reconcileCaptureWithOutput() {
+        guard Self.captureWanted else {
+            if captureIsRunning { stopCaptureSync() }
+            attemptedProcessObjects = []
+            activeCaptureObjects = []
+            return
+        }
+        let targets = resolveTargetProcessObjects(verbose: false)
+        let active = bypassPlaybackGate ? targets : targets.filter { Self.isProcessOutputRunning($0) }
+        let activeSet = Set(active)
+        if activeSet.isEmpty, !Self.debugCaptureAll {
+            attemptedProcessObjects = []
+            activeCaptureObjects = []
+            if captureIsRunning {
+                print("⏸️ [AudioTap] No target app is playing audio — releasing capture")
+                stopCaptureSync()
+            }
+            return
+        }
+        if captureIsRunning, activeSet == activeCaptureObjects { return }
+        if captureIsRunning {
+            print("🔄 [AudioTap] Playing targets changed — rebuilding tap")
+            stopCaptureSync()
+        }
+        startCaptureSync(targets: active)
+    }
+
+    private func startCaptureSync(targets: [AudioObjectID]) {
         guard !captureIsRunning else {
             print("⚠️ [AudioTap] Capture already running, skipping start")
             return
         }
 
-        let sortedTargetProcessObjects = resolveTargetProcessObjects(verbose: true)
-        attemptedProcessObjects = Set(sortedTargetProcessObjects)
+        let sortedTargetProcessObjects = targets
+        attemptedProcessObjects = Set(resolveTargetProcessObjects(verbose: false))
+        activeCaptureObjects = Set(sortedTargetProcessObjects)
 
         if sortedTargetProcessObjects.isEmpty, !Self.debugCaptureAll {
-            print("⚠️ [AudioTap] None of our target apps are running right now.")
+            print("⚠️ [AudioTap] None of our target apps is playing audio right now.")
             return
         }
 
@@ -593,7 +688,8 @@ class AudioTap: NSObject {
                     print("⏹️ [AudioTap] Capture switched off during restart, staying stopped")
                     return
                 }
-                self?.startCaptureSync()
+                // 按此刻有没有播放器在出声决定要不要重新建 tap（没在放歌就保持拆掉）
+                self?.reconcileCaptureWithOutput()
             }
         }
         pendingRestartWorkItem = workItem
@@ -608,7 +704,10 @@ class AudioTap: NSObject {
 
         audioQueue.sync { [weak self] in
             self?.removeProcessListListener()
+            self?.removeOutputActivityListeners()
             self?.stopCaptureSync()
+            self?.attemptedProcessObjects = []
+            self?.activeCaptureObjects = []
         }
     }
     
@@ -616,6 +715,7 @@ class AudioTap: NSObject {
         // Invalidate any start still waiting for the aggregate to come alive.
         captureGeneration &+= 1
         removeAliveListener()
+        activeCaptureObjects = []
 
         guard captureIsRunning else { return }
 

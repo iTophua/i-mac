@@ -1,14 +1,21 @@
+import Defaults
 import SwiftUI
 
 // MARK: - 岛预览
 
 /// 主页顶上的岛预览：一张壁纸卡，中间贴顶画着岛，左右两块深色的是翅膀的位置；
-/// 点左半边 / 右半边选要编辑哪一侧的常驻图标。卡片下面居中悬一颗「紧凑态 / 展开态」切换
+/// 点左半边 / 右半边选要编辑哪一侧的常驻图标。卡片下面居中悬一颗「紧凑态 / 展开态」切换。
+/// 岛的底色跟设置走：展开态主题开着画主题（同真实岛），否则 / 收起态画 `islandBackgroundStyle` 的材质
 struct IslandHeroPreview: View {
     @Binding var expanded: Bool
     var leadingName: String?
     var trailingName: String?
     @Binding var editingSide: IslandWingSide
+
+    @Default(.islandBackgroundStyle) private var backgroundStyle
+    @ObservedObject private var themeManager = IslandThemeManager.shared
+    /// 主题静帧的固定时刻（和主题卡预览同一个，不随帧抖）
+    private static let previewDate = Date(timeIntervalSinceReferenceDate: 1000)
 
     /// 预览里的岛横向放大 1.5 倍，纵向压到 0.92 倍（和 NookX 一样是又宽又扁的一道），看得清又像
     private static let scale: CGFloat = 1.5
@@ -53,8 +60,7 @@ struct IslandHeroPreview: View {
                     wingZone(side: .trailing, width: wingWidth, height: wingHeight)
                 }
                 .padding(.top, inset)
-                coreShape(pill: pill)
-                    .fill(.black)
+                IslandBackgroundSurface(shape: coreShape(pill: pill), style: backgroundStyle)
                     .frame(width: notch.width, height: notch.height)
                     .position(x: proxy.size.width / 2, y: inset + notch.height / 2)
                 Text("\(editingSide.title) · \(selectedName ?? "未选择")")
@@ -135,17 +141,37 @@ struct IslandHeroPreview: View {
                 .padding(.bottom, 16)
             }
             .frame(width: open.width, height: open.height, alignment: .top)
-            .background(Color.black)
-            .clipShape(
-                AnyShape(shouldUseDynamicIslandMode(for: nil)
-                    ? AnyShape(DynamicIslandPillShape(cornerRadius: 24))
-                    : AnyShape(NotchShape(topCornerRadius: cornerRadiusInsets.opened.top, bottomCornerRadius: expandedNotchBottomCornerRadius)))
-            )
+            .background {
+                ZStack {
+                    IslandBackgroundSurface(shape: openClipShape, style: backgroundStyle)
+                    if themeManager.isEnabled {
+                        IslandThemeSceneView(
+                            theme: themeManager.activeTheme,
+                            palette: themeManager.palette,
+                            timeOfDay: themeManager.timeOfDay,
+                            density: themeManager.density,
+                            pointer: nil,
+                            edgeDecorations: themeManager.edgeDecorations,
+                            time: Self.previewDate,
+                            animated: false,
+                            artStyle: themeManager.artStyle
+                        )
+                    }
+                }
+            }
+            .clipShape(openClipShape)
             .scaleEffect(scale, anchor: .top)
             .frame(width: proxy.size.width, alignment: .top)
             .padding(.top, 12)
             .position(x: proxy.size.width / 2, y: 12 + open.height * scale / 2)
         }
+    }
+
+    /// 展开态预览的岛形：和 ContentView 的 `currentNotchShape` 同一套圆角
+    private var openClipShape: AnyShape {
+        shouldUseDynamicIslandMode(for: nil)
+            ? AnyShape(DynamicIslandPillShape(cornerRadius: 24))
+            : AnyShape(NotchShape(topCornerRadius: cornerRadiusInsets.opened.top, bottomCornerRadius: expandedNotchBottomCornerRadius))
     }
 
     private func cardPlaceholder(width: CGFloat) -> some View {

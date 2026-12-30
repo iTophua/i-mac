@@ -388,7 +388,7 @@ private struct IslandAppearanceLiveAnimationSection: View {
 
     var body: some View {
         IslandSection("自定义音乐实时活动动画", icon: "waveform.path.ecg", reset: nil) {
-            IslandToggleRow(title: "使用音乐可视化器谱图", info: "这项还在做，现在固定开着", isOn: $useMusicVisualizer, enabled: false)
+            IslandToggleRow(title: "使用音乐可视化器谱图", info: "这项还在做，现在固定开着；只在有播放器真的在出声时才采集音频，没在放歌时不占麦克风", isOn: $useMusicVisualizer, enabled: false)
             if !useMusicVisualizer {
                 if customVisualizers.count > 0 {
                     IslandPopupRow<CustomVisualizer?>(

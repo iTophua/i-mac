@@ -50,7 +50,7 @@ struct IslandThemeSections: View {
             IslandIconRow(
                 tile: IslandTile("paintpalette.fill", tint: .purple, size: 26, radius: 7),
                 title: "灵动岛主题",
-                subtitle: "展开灵动岛时显示主题背景；收起时仍是纯黑"
+                subtitle: "展开灵动岛时显示主题背景；关掉后展开、收起都按主页里选的背景样式显示"
             ) {
                 IslandToggle(isOn: $enabled, label: "灵动岛主题")
             }
@@ -87,7 +87,7 @@ struct IslandThemeSections: View {
                 isOn: $edgeDecorations,
                 enabled: enabled
             )
-            Text("主题背景只在展开灵动岛时显示，收起时仍是纯黑；随时令按日期自动换（固定节日 > 农历节日 > 母亲节 / 感恩节 > 节气交节起 5 天 > 季节），手动选一个主题会关闭随时令；天光的「跟随时间」按这台 Mac 的钟点调光，关掉就固定用选中的晨 / 昼 / 暮 / 夜；画风套在所有主题上（电影 / 素夜 / 拓墨 / 点阵）；每日一色按一年里的第几天换色相；指针互动和边缘装饰可以单独关。主题全部是程序化画的，不加载图片。")
+            Text("主题背景只在展开灵动岛时显示，收起时显示主页里选的背景样式；选背景样式会关掉主题，手动选一个主题会重新打开；随时令按日期自动换（固定节日 > 农历节日 > 母亲节 / 感恩节 > 节气交节起 5 天 > 季节），手动选一个主题会关闭随时令；天光的「跟随时间」按这台 Mac 的钟点调光，关掉就固定用选中的晨 / 昼 / 暮 / 夜；画风套在所有主题上（电影 / 素夜 / 拓墨 / 点阵）；每日一色按一年里的第几天换色相；指针互动和边缘装饰可以单独关。主题全部是程序化画的，不加载图片。")
                 .font(IslandTheme.Typography.subtitle)
                 .foregroundStyle(IslandTheme.Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
