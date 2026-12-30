@@ -725,6 +725,13 @@ struct ContentView: View {
             )
     }
 
+    /// iMac：刘海屏上主题内容要避开的高度。物理刘海占着屏幕顶边这一条（左右两侧那两截），
+    /// 主题从这条下面淡入，那一条留岛体底色——选纯黑时就和刘海连成一体（外接屏 / 无刘海屏为 0）
+    private var themeNotchAvoidHeight: CGFloat {
+        guard !isIslandMode, let screen = currentScreen, screen.safeAreaInsets.top > 0 else { return 0 }
+        return screen.safeAreaInsets.top
+    }
+
     private var mainLayoutBase: some View {
         NotchLayout()
             .frame(alignment: .top)
@@ -733,9 +740,10 @@ struct ContentView: View {
             // wider than both the root view and its NSWindow, clipping both sides.
             .padding(.horizontal, isConnectivityHUDVisible ? 0 : notchHorizontalPadding)
             .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
-            // iMac：展开态主题背景（岛体主题）。挂在裁剪之前，跟着刘海形状一起裁；收起时透明，露出纯黑岛体
+            // iMac：展开态主题背景（岛体主题）。挂在裁剪之前，跟着刘海形状一起裁；收起时透明，露出岛体底色。
+            // 主题画在底色之上，刘海屏上避开刘海那一条（两侧留底色）
             .background {
-                IslandThemeBackdrop(isOpen: vm.notchState == .open)
+                IslandThemeBackdrop(isOpen: vm.notchState == .open, notchAvoidTop: themeNotchAvoidHeight)
             }
             // iMac：展开态散步吉祥物。挂在这一层（坐标 = 面板本身，含 12pt 内边距），
             // 跟着后面的 clipShape 一起裁，不会沿窗口宽度走出岛外

@@ -15,8 +15,6 @@ struct IslandQuickMenu: View {
     /// 计时器得自己盯着——不然计时正走着时再右键，「新建计时」里还是那一列时长（点了会把原计时顶掉）
     @StateObject private var timerState = TimerMenuStateModel()
     @Default(.islandBackgroundStyle) private var backgroundStyle
-    /// 选了外观材质就关掉主题：主题盖在展开态上，不关的话这里选了也看不见效果
-    @Default(.islandThemeEnabled) private var themeEnabled
 
     var body: some View {
         Button("灵动岛设置…") {
@@ -54,7 +52,6 @@ struct IslandQuickMenu: View {
             ForEach(IslandBackgroundStyle.allCases) { style in
                 Button {
                     backgroundStyle = style
-                    if themeEnabled { themeEnabled = false }
                 } label: {
                     if backgroundStyle == style {
                         Label(style.title, systemImage: "checkmark")

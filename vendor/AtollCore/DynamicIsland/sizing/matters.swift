@@ -202,11 +202,12 @@ func recommendedMinimumNotchWidth(forTabCount count: Int) -> CGFloat {
     // driving the width. What the leading position still needs is the 640pt of
     // content a header of up to four tabs leaves, plus the width the rail takes
     // out of it — a constant 682pt, under the 690 and 770 a header row asks for
-    // at five and six tabs.
-    if isLeadingTabRailActive() { return 640 + tabRailWidth }
-    if count >= 6 { return 770 }
-    if count >= 5 { return 690 }
-    return 640
+    // at five and six tabs. 每个数再加顶部接轨加宽的补偿（见 notchTopFlareWidthCompensation）
+    let flare = notchTopFlareWidthCompensation
+    if isLeadingTabRailActive() { return 640 + tabRailWidth + flare }
+    if count >= 6 { return 770 + flare }
+    if count >= 5 { return 690 + flare }
+    return 640 + flare
 }
 
 /// Returns the recommended minimum notch width for the current tab configuration.
@@ -267,10 +268,14 @@ func minimalisticOpenNotchSize(isDynamicIslandMode: Bool) -> CGSize {
 
     return size
 }
-let cornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 19, bottom: 24), closed: (top: 6, bottom: 14))
+/// 展开态顶角接轨（刘海形两侧往外撇的那段圆弧）：19→30，展开时和屏幕边框接合处两侧多撇出去一点，更自然（2026-12-30 用户反馈）
+let cornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 30, bottom: 24), closed: (top: 6, bottom: 14))
 let minimalisticCornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 35, bottom: 35), closed: cornerRadiusInsets.closed)
-/// iMac：展开态底边圆角（对标 NookX 实拍：底部两个角更圆润，约 36；顶部仍按物理刘海用 opened.top 19）
+/// 展开态底边圆角（对标 NookX 实拍：底部两个角更圆润，约 36）
 let expandedNotchBottomCornerRadius: CGFloat = 36
+/// 顶部接轨圆角从原来的 19 加到 30 后对刘海宽度的补偿：NotchShape 的顶角每加宽 1，同一刘海宽度的
+/// 可见面板就窄 2（两侧各 1）——推荐最小宽度加上这一截，可见面板和内容宽度才和原来一样
+let notchTopFlareWidthCompensation: CGFloat = (cornerRadiusInsets.opened.top - 19) * 2
 
 /// Height of the inline lyrics line shown under the artist name on the home tab.
 ///

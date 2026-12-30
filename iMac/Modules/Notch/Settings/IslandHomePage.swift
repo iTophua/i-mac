@@ -17,8 +17,6 @@ struct IslandHomePage: View {
     @Default(.islandResidentIconTrailing) private var trailingRaw
     @Default(.externalDisplayStyle) private var displayStyle
     @Default(.islandBackgroundStyle) private var backgroundStyle
-    /// 选背景样式时顺手关掉主题（主题开着时展开态被主题盖住，背景样式就看不到效果）
-    @Default(.islandThemeEnabled) private var themeEnabled
     @Default(.islandWidthSymmetricWings) private var symmetricWings
     @Default(.islandWidthSlack) private var widthSlack
     @Default(.islandDisplayBuiltInOnly) private var displayBuiltInOnly
@@ -146,7 +144,7 @@ struct IslandHomePage: View {
                     shapeCard(.dynamicIsland, "悬浮胶囊")
                 }
             }
-            IslandStackedRow(title: "背景样式", info: "岛体的底色：纯黑最稳；毛玻璃和液态玻璃透出后面的桌面；仿液态用高光与渐变近似液态玻璃的光泽。点选会关掉「灵动岛主题」，展开和收起都按这里的材质显示；想用主题请到「主题」页选") {
+            IslandStackedRow(title: "背景样式", info: "岛体的底色：纯黑最稳；毛玻璃和液态玻璃透出后面的桌面；仿液态用高光与渐变近似液态玻璃的光泽。主题内容画在这层底色之上；刘海屏上主题避开刘海两侧，选纯黑时岛顶和刘海连成一体") {
                 HStack(spacing: 6) {
                     ForEach(IslandBackgroundStyle.allCases) { style in
                         backgroundStyleCard(style)
@@ -168,7 +166,7 @@ struct IslandHomePage: View {
                 range: 0...60,
                 step: 1
             ) { "\(Int($0.rounded())) pt" }
-            IslandNavRow(tile: IslandTile("slider.horizontal.3", tint: .purple, size: 26, radius: 7), title: "更多外形设置", subtitle: "圆角、阴影、背景样式、尺寸与空闲动画") {
+            IslandNavRow(tile: IslandTile("slider.horizontal.3", tint: .purple, size: 26, radius: 7), title: "更多外形设置", subtitle: "圆角、阴影、尺寸、页签栏与空闲动画") {
                 router.go(to: .page(.theme))
             }
         }
@@ -179,8 +177,6 @@ struct IslandHomePage: View {
         let selected = backgroundStyle == style
         return Button {
             backgroundStyle = style
-            // 主题开着时展开态盖着背景样式，点这里的卡就是要看这个材质：顺手关掉主题
-            if themeEnabled { themeEnabled = false }
         } label: {
             ZStack(alignment: .bottom) {
                 ZStack {

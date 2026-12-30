@@ -2,10 +2,14 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 展开态主题背景：只在岛展开且主题开着时画；收起时透明（露出纯黑岛体）。
+/// 展开态主题背景：只在岛展开且主题开着时画；收起时透明（露出岛体底色）。
+/// 主题画在岛体底色之上；刘海屏上传入 `notchAvoidTop`（物理刘海那条的高度），主题避开刘海两侧
+/// （顶上那一条留底色，纯黑时和刘海连成一体），主题内容从下面淡入。
 /// 指针位置由 `IslandPointerTracker` 报上来（归一化 0…1，左上角原点），关掉「指针互动」时不传
 struct IslandThemeBackdrop: View {
     let isOpen: Bool
+    /// 刘海屏上主题要避开的高度（0 = 外接屏 / 无刘海屏，主题铺满整个岛面）
+    var notchAvoidTop: CGFloat = 0
     @ObservedObject private var manager = IslandThemeManager.shared
     @State private var pointer: CGPoint?
     @State private var lastPointerUpdate = Date.distantPast
@@ -30,6 +34,13 @@ struct IslandThemeBackdrop: View {
                             ? snowGround.profile(at: context.date.timeIntervalSinceReferenceDate)
                             : nil
                     )
+                    .mask {
+                        if notchAvoidTop > 0 {
+                            IslandThemeNotchAvoidMask(topHeight: notchAvoidTop)
+                        } else {
+                            Color.white
+                        }
+                    }
                 }
                 .allowsHitTesting(false)
                 .background(IslandPointerTracker { point in
@@ -61,6 +72,22 @@ struct IslandThemeBackdrop: View {
         .onChange(of: manager.activeTheme.id) { _, _ in snowGround.reset() }
         .onChange(of: isOpen) { _, open in
             if open { snowGround.reset() }
+        }
+    }
+}
+
+/// 刘海屏上主题内容的遮罩：顶上 `topHeight`（物理刘海那一条，左右两侧都在里面）整段透明——
+/// 露出岛体底色（纯黑时和刘海连成一体、主题不压到刘海两侧）；再用 `fadeHeight` 一小段淡入主题内容
+struct IslandThemeNotchAvoidMask: View {
+    let topHeight: CGFloat
+    var fadeHeight: CGFloat = 12
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: topHeight)
+            LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                .frame(height: fadeHeight)
+            Color.white
         }
     }
 }

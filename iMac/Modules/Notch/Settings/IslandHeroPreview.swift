@@ -1,3 +1,4 @@
+import AppKit
 import Defaults
 import SwiftUI
 
@@ -156,6 +157,13 @@ struct IslandHeroPreview: View {
                             animated: false,
                             artStyle: themeManager.artStyle
                         )
+                        .mask {
+                            if previewNotchAvoidTop > 0 {
+                                IslandThemeNotchAvoidMask(topHeight: previewNotchAvoidTop)
+                            } else {
+                                Color.white
+                            }
+                        }
                     }
                 }
             }
@@ -172,6 +180,14 @@ struct IslandHeroPreview: View {
         shouldUseDynamicIslandMode(for: nil)
             ? AnyShape(DynamicIslandPillShape(cornerRadius: 24))
             : AnyShape(NotchShape(topCornerRadius: cornerRadiusInsets.opened.top, bottomCornerRadius: expandedNotchBottomCornerRadius))
+    }
+
+    /// 预览按当前主屏的刘海走：刘海屏 / 刘海形态时主题顶上留出刘海那一条（同真实岛）；外接屏 / 悬浮胶囊为 0
+    private var previewNotchAvoidTop: CGFloat {
+        guard !shouldUseDynamicIslandMode(for: nil), let screen = NSScreen.main, screen.safeAreaInsets.top > 0 else {
+            return 0
+        }
+        return screen.safeAreaInsets.top
     }
 
     private func cardPlaceholder(width: CGFloat) -> some View {
