@@ -136,9 +136,9 @@ struct IslandWidgetBoard: View {
         cards.count == 1 && cards.first?.id == IslandWidgets.calendar.id
     }
 
-    /// 一排里吃掉剩余宽度的是哪张（编辑模式下谁都不撑，见 `requiredNotchWidth` 旁边）：先轮到播放器
-    /// 这种自己会抢的；再轮到正在显示放大态内容、而且内容能跟着变宽的（整行的完整日历）。
-    /// 紧凑的日历天气不抢宽度，卡片保持自己的尺寸，右边空着就空着——整排从面板左内边距起靠左排
+    /// 一排里吃掉剩余宽度的是哪张：先轮到 `fillsRemainingWidth` 的（现在没有），再轮到正在显示放大态
+    /// 内容、而且内容能跟着变宽的（流光声域的完整播放器、整行的完整日历）。紧凑的流光声域（216）和
+    /// 紧凑的日历天气都不抢宽度，卡片保持自己的尺寸，右边空着就空着——整排从面板左内边距起靠左排
     ///（对标 NookX 真机实拍），平时、放大态、编辑模式都一样
     @MainActor
     static var expandingCardID: String? {
@@ -174,8 +174,8 @@ struct IslandWidgetBoard: View {
     }
 
     /// 大圆环那一态面板要多宽：环居中、两侧各留一截黑，和放大后的播放器差不多宽（376）。
-    /// 放大后的播放器内容能跟着变宽，所以它按实际宽度算；大圆环是定大的，这里给个定数
-    private static let pomodoroBigRingWidth: CGFloat = IslandWidgets.music.width
+    /// 紧凑流光声域卡另按自己的 216 宽排，不走这个数
+    private static let pomodoroBigRingWidth: CGFloat = IslandWidgets.musicExpandedWidth
 
     /// 一排里最高的那张卡片的紧凑高度
     @MainActor

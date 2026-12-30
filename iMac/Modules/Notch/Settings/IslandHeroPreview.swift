@@ -139,7 +139,7 @@ struct IslandHeroPreview: View {
             .clipShape(
                 AnyShape(shouldUseDynamicIslandMode(for: nil)
                     ? AnyShape(DynamicIslandPillShape(cornerRadius: 24))
-                    : AnyShape(NotchShape(topCornerRadius: cornerRadiusInsets.opened.top, bottomCornerRadius: cornerRadiusInsets.opened.bottom)))
+                    : AnyShape(NotchShape(topCornerRadius: cornerRadiusInsets.opened.top, bottomCornerRadius: expandedNotchBottomCornerRadius)))
             )
             .scaleEffect(scale, anchor: .top)
             .frame(width: proxy.size.width, alignment: .top)

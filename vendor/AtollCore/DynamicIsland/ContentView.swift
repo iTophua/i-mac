@@ -401,12 +401,10 @@ struct ContentView: View {
     }
 
     private var currentNotchShape: NotchShape {
-        let topRadius = (vm.notchState == .open && Defaults[.cornerRadiusScaling])
-            ? activeCornerRadiusInsets.opened.top
-            : activeCornerRadiusInsets.closed.top
-        let bottomRadius = (vm.notchState == .open && Defaults[.cornerRadiusScaling])
-            ? activeCornerRadiusInsets.opened.bottom
-            : activeCornerRadiusInsets.closed.bottom
+        let scaledOpen = vm.notchState == .open && Defaults[.cornerRadiusScaling]
+        let topRadius = scaledOpen ? activeCornerRadiusInsets.opened.top : activeCornerRadiusInsets.closed.top
+        // iMac：展开态底边用更圆润的大圆角（36）；收起仍按 closed.bottom
+        let bottomRadius = scaledOpen ? expandedNotchBottomCornerRadius : activeCornerRadiusInsets.closed.bottom
         return NotchShape(topCornerRadius: topRadius, bottomCornerRadius: bottomRadius)
     }
 
@@ -717,10 +715,13 @@ struct ContentView: View {
             }
             .compositingGroup()
             .shadow(
-                color: isNotchShadowVisible ? .black.opacity(0.6) : .clear,
+                color: isNotchShadowVisible ? .black.opacity(vm.notchState == .open ? 0.42 : 0.6) : .clear,
                 // A clear shadow still rasterizes and blurs the silhouette on
                 // every frame; zero radius lets SwiftUI skip the blur pass.
-                radius: isNotchShadowVisible ? (Defaults[.cornerRadiusScaling] ? 10 : 5) : 0
+                // iMac：展开态阴影收轻一点（半径 8 / 浓度 0.42），和收窄的底部留白配起来不再像一条灰边
+                radius: isNotchShadowVisible
+                    ? (vm.notchState == .open ? 8 : (Defaults[.cornerRadiusScaling] ? 10 : 5))
+                    : 0
             )
     }
 
@@ -1020,12 +1021,14 @@ struct ContentView: View {
     }
 
     /// iMac：小锁这一颗圆在 `mainLayoutBase` 那一层里的位置（见那儿的 overlay）。
-    /// 离右缘：浮动岛形态的阴影留白 + 刘海形状的直边往里缩的一个顶部圆角（开着圆角缩放是 19）+ 2——
-    /// 也就是圆心落在面板可见的右边往里 14pt 处、圆的右缘留在面板里 2pt。
-    /// 离底缘：面板可见的底边就是这一层的底边（它含着底部那 12pt 黑的留白，阴影留白在外面），圆心要落在它上面，
-    /// 所以是「浮动岛形态的阴影留白 + 零高的屏多给的那点悬停余量 − 半个圆 12」——在刘海屏上是个负数，圆有一半挂在底下
+    /// 离右缘：展开态贴到面板右下角的大圆角弧上（`shadowInset + 8`，圆心离面板右边约 9pt，同 NookX）；
+    /// 离底缘：圆心落在面板底边往上约 5pt，圆的下半截探进面板下面的阴影带（`− 8`，窗口底还留 4pt 不裁影子）
     private var islandLockTrailingInset: CGFloat {
         let shadowInset = isIslandMode ? dynamicIslandShadowInset : 0
+        if vm.notchState == .open {
+            // 展开态：圆心贴到面板右下角的大圆角弧上（离右缘约 8pt，往右 / 往下各探出一点，同 NookX）
+            return shadowInset + 8
+        }
         // 和 `currentNotchShape` 同一个式子（那个形状的圆角是私有的，取不到）
         let shapeInset = isIslandMode ? 0
             : (vm.notchState == .open && Defaults[.cornerRadiusScaling]
@@ -1035,7 +1038,8 @@ struct ContentView: View {
     }
 
     private var islandLockBottomInset: CGFloat {
-        (isIslandMode ? dynamicIslandShadowInset : 0) + bodyHoverAreaPadding - 12
+        // 圆的下半截探到面板下面的阴影带里（阴影带 12，锁探出 8，底边还留 4pt 余量不裁影子）
+        (isIslandMode ? dynamicIslandShadowInset : 0) + bodyHoverAreaPadding - 8
     }
 
     /// 悬停和点击的判定形状：面板自己的形状，并上露在面板外面的小锁圆钮（小锁不显示时就是面板的形状）

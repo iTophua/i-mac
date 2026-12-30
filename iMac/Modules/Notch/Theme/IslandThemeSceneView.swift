@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// 展开态主题背景：只在岛展开且主题开着时画；收起时透明（露出纯黑岛体）。
@@ -8,6 +9,7 @@ struct IslandThemeBackdrop: View {
     @ObservedObject private var manager = IslandThemeManager.shared
     @State private var pointer: CGPoint?
     @State private var lastPointerUpdate = Date.distantPast
+    @StateObject private var snowGround = IslandSnowGroundState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -23,7 +25,10 @@ struct IslandThemeBackdrop: View {
                         edgeDecorations: manager.edgeDecorations,
                         time: context.date,
                         animated: !reduceMotion,
-                        artStyle: manager.artStyle
+                        artStyle: manager.artStyle,
+                        snowBank: manager.activeTheme.scene == .snow
+                            ? snowGround.profile(at: context.date.timeIntervalSinceReferenceDate)
+                            : nil
                     )
                 }
                 .allowsHitTesting(false)
@@ -38,6 +43,11 @@ struct IslandThemeBackdrop: View {
                             x: (point.x * 64).rounded() / 64,
                             y: (point.y * 64).rounded() / 64
                         )
+                        // 下雪天：指针在底边扫过把积雪拨开（右侧堆一点）
+                        if manager.activeTheme.scene == .snow {
+                            snowGround.sweep(x: Double(point.x), y: Double(point.y),
+                                             at: now.timeIntervalSinceReferenceDate)
+                        }
                     } else {
                         pointer = nil
                     }
@@ -48,6 +58,100 @@ struct IslandThemeBackdrop: View {
                     .allowsHitTesting(false)
             }
         }
+        .onChange(of: manager.activeTheme.id) { _, _ in snowGround.reset() }
+        .onChange(of: isOpen) { _, open in
+            if open { snowGround.reset() }
+        }
+    }
+}
+
+/// 下雪天的地面积雪模型：80 段雪堆高度（基准厚度的倍率）。指针在底边扫过就把附近的雪拨开、
+/// 往扫的方向前面堆一小座；停手后约 2.6 秒半衰期慢慢弹回基准形。预览卡不传状态，直接用 `baseProfile`
+final class IslandSnowGroundState: ObservableObject {
+    static let bucketCount = 80
+    /// 基准雪堆：三道错落的起伏 + 一点抖动（预览卡 / 岛上都从它开始）
+    static let baseProfile: [Double] = (0..<bucketCount).map { i in
+        let x = Double(i) / Double(bucketCount - 1)
+        let drift = 0.30 * sin(x * 10.5 + 0.6) + 0.14 * sin(x * 27.0 + 1.9) + 0.08 * sin(x * 51.0 + 0.2)
+        let jitter = (hash(i) - 0.5) * 0.10
+        return min(1.45, max(0.55, 1.0 + drift + jitter))
+    }
+
+    private static let relaxSeconds: Double = 2.6
+
+    private var heights: [Double] = baseProfile
+    private var lastTouch: Double = -.infinity
+    private var lastX: Double?
+
+    private static func hash(_ index: Int) -> Double {
+        let value = sin(Double(index) * 12.9898 + 4.1414) * 43758.5453
+        return value - floor(value)
+    }
+
+    func reset() {
+        heights = Self.baseProfile
+        lastTouch = -.infinity
+        lastX = nil
+    }
+
+    /// 此刻该画的雪堆：离上次扫过越久越接近基准形
+    func profile(at time: Double) -> [Double] {
+        let elapsed = time - lastTouch
+        guard elapsed > 0 else { return heights }
+        if elapsed >= 40 { return Self.baseProfile }
+        let decay = exp(-elapsed / Self.relaxSeconds)
+        return zip(heights, Self.baseProfile).map { current, base in
+            base + (current - base) * decay
+        }
+    }
+
+    /// 指针在画布里的归一化位置（x 0…1 左→右，y 0…1 上→下）。只在底边那一段（y > 0.68）扫得动雪
+    func sweep(x: Double, y: Double, at time: Double) {
+        let reach = min(1, max(0, (y - 0.68) / 0.26))
+        guard reach > 0.02 else { return }
+        var current = profile(at: time)
+        let count = current.count
+        let fx = min(max(x, 0), 1) * Double(count - 1)
+        let dx = lastX.map { x - $0 } ?? 0
+        let speed = min(1, abs(dx) * 14)
+        lastX = x
+        lastTouch = time
+        let radius = 5.4 + 2.6 * reach
+        var removed = 0.0
+        for i in 0..<count {
+            let d = abs(Double(i) - fx) / radius
+            if d < 1 {
+                let falloff = 1 - d * d
+                let take = current[i] * 0.55 * reach * falloff * (0.35 + 0.65 * speed)
+                current[i] -= take
+                removed += take
+            }
+        }
+        guard removed > 0.0001 else {
+            heights = current.map { min(1.8, max(0.06, $0)) }
+            return
+        }
+        // 拨开的雪往扫的方向前面堆一小座
+        let direction: Double = dx >= 0 ? 1 : -1
+        let target = fx + direction * radius * 0.85
+        let pileRadius = radius * 0.95
+        var weights = [Double](repeating: 0, count: count)
+        var weightSum = 0.0
+        for i in 0..<count {
+            let d = abs(Double(i) - target) / pileRadius
+            if d < 1 {
+                let w = 1 - d * d
+                weights[i] = w
+                weightSum += w
+            }
+        }
+        if weightSum > 0 {
+            let pile = removed * 0.80
+            for i in 0..<count where weights[i] > 0 {
+                current[i] += pile * weights[i] / weightSum
+            }
+        }
+        heights = current.map { min(1.8, max(0.06, $0)) }
     }
 }
 
@@ -115,6 +219,8 @@ struct IslandThemeSceneView: View {
     let time: Date
     let animated: Bool
     var artStyle: IslandThemeArtStyle = .cinematic
+    /// 下雪天的地面积雪（展开态由 `IslandSnowGroundState` 给；预览卡不传，画基准雪堆）
+    var snowBank: [Double]? = nil
 
     var body: some View {
         Canvas { context, size in
@@ -129,7 +235,8 @@ struct IslandThemeSceneView: View {
                 edgeDecorations: edgeDecorations,
                 time: time,
                 animated: animated,
-                artStyle: artStyle
+                artStyle: artStyle,
+                snowBank: snowBank
             )
         }
     }
@@ -149,7 +256,8 @@ enum IslandThemeRenderer {
         edgeDecorations: Bool,
         time: Date,
         animated: Bool,
-        artStyle: IslandThemeArtStyle = .cinematic
+        artStyle: IslandThemeArtStyle = .cinematic,
+        snowBank: [Double]? = nil
     ) {
         guard size.width > 1, size.height > 1 else { return }
         let colors = palette.adjusted(for: timeOfDay).styled(artStyle)
@@ -279,6 +387,11 @@ enum IslandThemeRenderer {
             startPoint: .zero,
             endPoint: CGPoint(x: 0, y: h)
         ))
+
+        // 下雪天的地面积雪：画在暗角之后才白得出来；指针在底边扫过会把雪堆拨开（基准形之外的偏差也是雪尘）
+        if theme.scene == .snow {
+            drawSnowBank(&context, w: w, h: h, colors: colors, t: t, d: d, profile: snowBank)
+        }
 
         // 拓墨的纸纹和朱红小印画在暗角之后，才压得住
         if artStyle == .ink {
@@ -2575,6 +2688,91 @@ enum IslandThemeRenderer {
                 color: colors.glow.color.opacity(alpha), lineWidth: 1.25,
                 haloOpacity: 0.11 + 0.09 * d
             )
+        }
+    }
+
+    /// 底边积雪：贴底起伏的一层雪堆；`profile` 是各段的厚度倍率（扫雪模型传入），不传用基准形。
+    /// 被扫开的段会露出低洼、拨到旁边的雪堆成小丘，低洼处腾起一点雪尘
+    private static func drawSnowBank(
+        _ context: inout GraphicsContext, w: CGFloat, h: CGFloat,
+        colors: IslandThemePalette, t: Double, d: Double, profile: [Double]?
+    ) {
+        let values = profile ?? IslandSnowGroundState.baseProfile
+        guard values.count >= 2 else { return }
+        let count = values.count
+        let baseThickness = max(4.4, h * 0.060) * CGFloat(0.78 + 0.22 * d)
+        func thickness(_ i: Int) -> CGFloat {
+            baseThickness * CGFloat(values[min(max(i, 0), count - 1)])
+        }
+        // 贴边的冷白柔光
+        let glowH = max(12, baseThickness * 2.6)
+        context.fill(Path(CGRect(x: 0, y: h - glowH, width: w, height: glowH)), with: .linearGradient(
+            Gradient(colors: [.clear, colors.glow.color.opacity(0.06 + 0.05 * d)]),
+            startPoint: CGPoint(x: 0, y: h - glowH), endPoint: CGPoint(x: 0, y: h)
+        ))
+        // 起伏的雪线
+        var top = Path()
+        top.move(to: CGPoint(x: 0, y: h - thickness(0)))
+        for i in 1..<count {
+            let x0 = w * CGFloat(i - 1) / CGFloat(count - 1)
+            let x1 = w * CGFloat(i) / CGFloat(count - 1)
+            let y0 = h - thickness(i - 1)
+            let y1 = h - thickness(i)
+            top.addQuadCurve(
+                to: CGPoint(x: x1, y: y1),
+                control: CGPoint(x: (x0 + x1) / 2, y: (y0 + y1) / 2 - 0.9)
+            )
+        }
+        var bank = top
+        bank.addLine(to: CGPoint(x: w, y: h))
+        bank.addLine(to: CGPoint(x: 0, y: h))
+        bank.closeSubpath()
+        context.fill(bank, with: .linearGradient(
+            Gradient(colors: [
+                colors.glow.color.opacity(0.95),
+                colors.glow.color.opacity(0.86),
+                colors.accent2.color.opacity(0.58),
+            ]),
+            startPoint: CGPoint(x: 0, y: h - baseThickness * 1.6),
+            endPoint: CGPoint(x: 0, y: h)
+        ))
+        // 雪脊亮边
+        context.stroke(top, with: .color(colors.glow.color.opacity(0.90)),
+                       style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
+        // 雪面细闪 + 找到被扫得最厉害的一段
+        var sweptIndex = 0
+        var maxSweep = 0.0
+        for i in 0..<count {
+            let base = IslandSnowGroundState.baseProfile[min(i, IslandSnowGroundState.baseProfile.count - 1)]
+            let diff = base - values[i]
+            if diff > maxSweep {
+                maxSweep = diff
+                sweptIndex = i
+            }
+            if i % 4 == 0 {
+                let x = w * CGFloat(i) / CGFloat(count - 1)
+                let y = h - thickness(i) + 1.3
+                let twinkle = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 1.6 + Double(i) * 1.3))
+                let r = CGFloat(0.65 + 0.55 * rand(i, 611))
+                context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)),
+                             with: .color(colors.glow.color.opacity((0.28 + 0.34 * twinkle) * (0.7 + 0.3 * d))))
+            }
+        }
+        // 刚被扫开的地方腾起一小团雪尘（偏差越大雪尘越明显）
+        if maxSweep > 0.05 {
+            let energy = min(1, maxSweep / 0.45)
+            let cx = w * CGFloat(sweptIndex) / CGFloat(count - 1)
+            let baseY = h - thickness(sweptIndex) + 1
+            for k in 0..<6 {
+                let phase = (t * (0.85 + rand(k, 601) * 0.7) + rand(k, 602)).truncatingRemainder(dividingBy: 1.0)
+                let dx = CGFloat((rand(k, 603) - 0.5) * 54 * energy + sin(t * 2.1 + Double(k)) * 8)
+                let dy = CGFloat(-phase * (12 + 12 * rand(k, 604)) * energy)
+                let r = CGFloat((0.55 + rand(k, 605) * 1.0) * (0.5 + 0.8 * energy))
+                context.fill(
+                    Path(ellipseIn: CGRect(x: cx + dx - r, y: baseY + dy - r, width: r * 2, height: r * 2)),
+                    with: .color(colors.glow.color.opacity((1 - phase) * 0.55 * energy))
+                )
+            }
         }
     }
 

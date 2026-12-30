@@ -45,16 +45,21 @@ enum IslandWidgets {
         Defaults[.enableLyrics] && Defaults[.showCalendar] && Defaults[.showCalendarBesideMusicPlayer]
     }
 
+    /// 放大后的完整播放器 / 番茄钟大圆环居中用的面板参考宽（不是紧凑流光声域卡的宽度）
+    static let musicExpandedWidth: CGFloat = 376
+
     /// 流光声域（音乐）：在播是 NookX 那种小卡（封面、歌名歌手、三个圆钮、进度条），没在播是
-    /// 「唤醒」提示加已装的播放器图标；吃掉一排里剩下的宽度。上游的主页本来就有播放器，所以它默认打开。
-    /// 宽度下限按「流光声域 + 日历天气」两张卡时刘海宽 694 定（376 + 10 + 240 + 内边距 68，对标 NookX 的 694）；
-    /// 两张卡时它把日历天气让开后剩下的都吃掉，实测 400
+    /// 「唤醒」提示加已装的播放器图标。上游的主页本来就有播放器，所以它默认打开。
+    /// 紧凑宽度 216 对 NookX 真机实拍（2026-12-29 复测：流光声域 216 / 日历天气 212 / 系统面板 157，
+    /// 三张卡时面板 700 左右）；之前按两张卡 694 反推成 376，比人家宽出一大截（用户反馈太宽）。
+    /// 紧凑卡平时不抢剩余宽度（右边空着就空着，整排靠左排，同 NookX）；只有放大成完整播放器、
+    /// 或板上只有它一张时才铺满整行（`prefersFullWidth`）
     @MainActor static let music = IslandWidgetDescriptor(
         id: "music",
         title: "流光声域",
         symbolName: "music.note",
-        width: 376,
-        fillsRemainingWidth: true,
+        width: 216,
+        prefersFullWidth: true,
         enabledByDefault: true,
         featureKey: nil,
         isAvailable: { isMusicWidgetShown },

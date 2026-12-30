@@ -238,7 +238,8 @@ let minimalisticTimerCountdownBlockHeight: CGFloat = minimalisticTimerCountdownT
 /// Height the month calendar needs to show every week row at a readable size.
 /// 6 rows at ~27pt plus the title row, weekday row and the notch's own chrome.
 let calendarFullMonthNotchHeight: CGFloat = 340
-let notchShadowPaddingStandard: CGFloat = 18
+/// iMac：展开态底边的透明阴影带从 18 收到 12（原 18 在浅色背景上像一条明显的透明边；锁钮还贴在里面）
+let notchShadowPaddingStandard: CGFloat = 12
 let notchShadowPaddingMinimalistic: CGFloat = 12
 
 @MainActor
@@ -268,6 +269,8 @@ func minimalisticOpenNotchSize(isDynamicIslandMode: Bool) -> CGSize {
 }
 let cornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 19, bottom: 24), closed: (top: 6, bottom: 14))
 let minimalisticCornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 35, bottom: 35), closed: cornerRadiusInsets.closed)
+/// iMac：展开态底边圆角（对标 NookX 实拍：底部两个角更圆润，约 36；顶部仍按物理刘海用 opened.top 19）
+let expandedNotchBottomCornerRadius: CGFloat = 36
 
 /// Height of the inline lyrics line shown under the artist name on the home tab.
 ///

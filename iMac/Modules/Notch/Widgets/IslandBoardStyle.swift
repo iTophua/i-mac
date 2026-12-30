@@ -200,7 +200,7 @@ struct IslandLockOverlay: View {
     @Default(.islandShowsLockButton) private var showsLockButton
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
 
-    nonisolated static let diameter: CGFloat = 24
+    nonisolated static let diameter: CGFloat = 26
 
     /// 此刻该不该显示。编辑模式下一定有（是那颗 ⌨）。小锁：锁着的时候一定有（不然没处解锁）；
     /// 没锁着时看设置里的「显示固定展开按钮」，极简界面下不出——那一套的自动收起本来就不算小锁的。
@@ -282,7 +282,7 @@ struct IslandLockOverlay: View {
     }
 }
 
-/// 右下角那颗 24pt 的圆钮本体（小锁 / ⌨ 共用）
+/// 右下角那颗 26pt 的圆钮本体（小锁 / ⌨ 共用）。半透明灰底（压在黑面板 / 壁纸上都像 NookX 的磨砂玻璃圆钮）
 private struct IslandCornerButton: View {
     let symbol: String
     let help: String
@@ -292,19 +292,19 @@ private struct IslandCornerButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: IslandLockOverlay.diameter, height: IslandLockOverlay.diameter)
                 .background(
                     Circle()
-                        .fill(isHovering ? IslandBoardStyle.chromeFillHover : IslandBoardStyle.chromeFill)
+                        .fill(Color(white: isHovering ? 0.55 : 0.44).opacity(isHovering ? 0.96 : 0.86))
                 )
                 .contentShape(Circle())
         }
         .buttonStyle(PlainButtonStyle())
-        // 露在面板外面的那一半落在壁纸上，描一圈暗边再压一道影子，浅色壁纸上也分得清
-        .overlay(Circle().stroke(Color.black.opacity(0.28), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
+        // 露在面板外面的一半落在壁纸上：描一圈很淡的亮边 + 压一道影子，浅色壁纸上也分得清
+        .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .help(help)
