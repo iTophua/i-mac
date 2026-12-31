@@ -289,7 +289,8 @@ struct DynamicIslandHeader: View {
                 pointSize: Self.controlPointSize,
                 weight: .regular,
                 isActive: board.isEditing,
-                help: board.isEditing ? "完成编辑" : "编辑小组件"
+                help: board.isEditing ? "完成编辑" : "编辑小组件",
+                showsChrome: true
             ) {
                 // 进 / 出编辑模式会让面板变宽加高：和窗口尺寸过渡共用同一个动画（`IslandPanelMotion`），
                 // 形状和窗口边缘一起变，收窄时内容不会被窗口先裁一截
@@ -309,7 +310,7 @@ struct DynamicIslandHeader: View {
     @ViewBuilder
     private var settingsButton: some View {
         if Defaults[.settingsIconInNotch] {
-            IslandHeaderIcon(symbol: "gearshape", pointSize: Self.controlPointSize, weight: .regular, help: "灵动岛设置") {
+            IslandHeaderIcon(symbol: "gearshape", pointSize: Self.controlPointSize, weight: .regular, help: "灵动岛设置", showsChrome: true) {
                 ModuleSettingsShortcut.open(moduleID: "notch")
             }
         }

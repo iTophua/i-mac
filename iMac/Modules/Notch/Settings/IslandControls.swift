@@ -235,7 +235,41 @@ struct IslandMenuPicker<Option: Hashable>: View {
 
 // MARK: - 开关
 
-/// 系统的拨动开关，染成强调蓝；`label` 是读给辅助功能听的名字（就是这一行的标题）
+/// 自绘的拨动开关，照 NookX 实拍的尺寸：轨道 34×22、白色圆钮 18、离边 2（系统的 .switch 是 54×24，在 44 高的行里显得大）。
+/// 辅助功能仍是 Toggle（AXToggle / 开关值），`label` 就是这一行的标题
+struct IslandSwitchStyle: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let trackSize = CGSize(width: 34, height: 22)
+    static let knob: CGFloat = 18
+    static let inset: CGFloat = 2
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isOn = configuration.isOn
+        Button {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            Capsule()
+                .fill(isOn ? IslandTheme.Palette.accent : IslandTheme.Palette.offTrack)
+                .overlay(alignment: .leading) {
+                    Circle()
+                        .fill(.white)
+                        .overlay(Circle().strokeBorder(IslandTheme.Palette.knobRim.opacity(isOn ? 1 : 0), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.16), radius: 1.5, y: 1)
+                        .frame(width: Self.knob, height: Self.knob)
+                        .padding(.leading, Self.inset)
+                        .offset(x: isOn ? Self.trackSize.width - Self.knob - Self.inset * 2 : 0)
+                }
+                .frame(width: Self.trackSize.width, height: Self.trackSize.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 行尾的拨动开关；`label` 是读给辅助功能听的名字（就是这一行的标题）
 struct IslandToggle: View {
     @Binding var isOn: Bool
     var label: String
@@ -248,8 +282,7 @@ struct IslandToggle: View {
     var body: some View {
         Toggle(label, isOn: $isOn)
             .labelsHidden()
-            .toggleStyle(.switch)
-            .tint(IslandTheme.Palette.accent)
+            .toggleStyle(IslandSwitchStyle())
     }
 }
 

@@ -62,18 +62,20 @@ struct IslandHeaderIconLabel: View {
     var tint: Color = IslandBoardStyle.iconTint
     /// 激活时的图标颜色
     var activeTint: Color = .white
+    /// 平时就垫一颗深色圆底（NookX 页眉右边的编辑 / 设置是这样）：不靠悬停或激活才出底
+    var showsChrome = false
 
     @State private var isHovering = false
 
     var body: some View {
-        let showsCircle = isActive || isHovering
+        let showsCircle = showsChrome || isActive || isHovering
         Image(systemName: symbol)
             .font(.system(size: pointSize, weight: weight))
-            .foregroundStyle(isActive ? activeTint : (isHovering ? .white : tint))
+            .foregroundStyle(isActive ? activeTint : (isHovering || showsChrome ? .white : tint))
             .frame(width: IslandBoardStyle.headerIconSize, height: IslandBoardStyle.headerIconSize)
             .background {
                 Circle()
-                    .fill(IslandBoardStyle.chromeFill)
+                    .fill(showsChrome && !isActive && !isHovering ? IslandBoardStyle.pillFill : IslandBoardStyle.chromeFill)
                     .opacity(showsCircle ? 1 : 0)
             }
             .overlay(alignment: .topTrailing) {
@@ -116,13 +118,14 @@ struct IslandHeaderIcon: View {
     var help: String = ""
     var shortcut: Int?
     var showsShortcut = false
+    var showsChrome = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             IslandHeaderIconLabel(symbol: symbol, pointSize: pointSize, weight: weight, isActive: isActive,
                                   shortcut: shortcut, showsShortcut: showsShortcut,
-                                  tint: tint, activeTint: activeTint)
+                                  tint: tint, activeTint: activeTint, showsChrome: showsChrome)
         }
         .buttonStyle(PlainButtonStyle())
         .help(help)
@@ -152,17 +155,13 @@ struct IslandBrandBadge: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 9)
                 .frame(height: Self.height)
+                // 一颗深色药丸（NookX 实拍的样子）：在主页上常驻，不在主页上只剩字；悬停亮一档
                 .background {
-                    if isHovering {
-                        Circle()
-                            .fill(IslandBoardStyle.chromeFillHover)
-                            .frame(width: Self.height, height: Self.height)
-                    } else if isOnHome {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(IslandBoardStyle.chromeFill)
-                    }
+                    Capsule()
+                        .fill(isHovering ? IslandBoardStyle.chromeFillHover : IslandBoardStyle.pillFill)
+                        .opacity(isOnHome || isHovering ? 1 : 0)
                 }
                 .contentShape(Rectangle())
                 .overlay(alignment: .topTrailing) {

@@ -80,7 +80,7 @@ struct IslandThemeBackdrop: View {
 /// 露出岛体底色（纯黑时和刘海连成一体、主题不压到刘海两侧）；再用 `fadeHeight` 一小段淡入主题内容
 struct IslandThemeNotchAvoidMask: View {
     let topHeight: CGFloat
-    var fadeHeight: CGFloat = 12
+    var fadeHeight: CGFloat = 18
 
     var body: some View {
         VStack(spacing: 0) {
