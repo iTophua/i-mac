@@ -751,6 +751,15 @@ struct ContentView: View {
                 IslandMascotStrollHost()
             }
             .clipShape(resolvedClipShape)
+            // iMac：量一下面板自己的框（裁剪形状所在的这一层），小锁按面板的右下角定位用
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onChange(of: geometry.frame(in: .global), initial: true) { _, frame in
+                            islandPanelFrame = frame
+                        }
+                }
+            }
             // Keep the anti-gap fill outside the clipped notch. The window sits
             // this far above screen.maxY, so placing the spacer after clipShape
             // leaves the notch's top corners anchored to the visible screen edge.
@@ -784,17 +793,17 @@ struct ContentView: View {
             }
             .accessibilityIdentifier("AtollNotch")
             .background {
-                #if DEBUG
-                // iMac 自测：量一下悬停判定形状所在的框（lockcheck 里验形状用）
+                // 量一下悬停判定形状所在的框：小锁的定位（面板框到这一层多出来的量）从这里扣；
+                // Debug 下 lockcheck 自测也读它
                 GeometryReader { geometry in
                     Color.clear
                         .onChange(of: geometry.frame(in: .global), initial: true) { _, frame in
+                            lockContainerFrame = frame
+                            #if DEBUG
                             IslandBoardState.shared.debugHitShapeFrames[currentScreenName] = frame
+                            #endif
                         }
                 }
-                #else
-                EmptyView()
-                #endif
             }
     }
 
@@ -1029,13 +1038,17 @@ struct ContentView: View {
     }
 
     /// iMac：小锁这一颗圆在 `mainLayoutBase` 那一层里的位置（见那儿的 overlay）。
-    /// 离右缘：展开态贴到面板右下角的大圆角弧上（`shadowInset + 8`，圆心离面板右边约 9pt，同 NookX）；
-    /// 离底缘：圆心落在面板底边往上约 5pt，圆的下半截探进面板下面的阴影带（`− 8`，窗口底还留 4pt 不裁影子）
+    /// 展开态按面板自己的右下角定位（`islandPanelFrame`，裁剪形状所在的那一层）：圆心落在底角弧 45° 点
+    /// 的正下方、圆的下半截探出面板底边 8pt——一半在面板里、一半探在外面，贴着弧（NookX 的样子）。
+    /// 横向离面板右缘 `radius × (1 − cos 45°)`（弧在那里开始收；刘海形 `expandedNotchBottomCornerRadius`、
+    /// 悬浮胶囊 `dynamicIslandPillCornerRadiusInsets.opened`）。挂着它的这一层（窗口留边、阴影带、胶囊的
+    /// 阴影圈）比面板多出来的量从量到的两个框里扣掉，所以刘海屏 / 外接屏、胶囊 / 刘海形都在同一处。
+    /// 以前按「阴影带 − 8」对着外层算，刘海屏整颗圆掉到面板外面、胶囊屏又整个在里面
     private var islandLockTrailingInset: CGFloat {
         let shadowInset = isIslandMode ? dynamicIslandShadowInset : 0
         if vm.notchState == .open {
-            // 展开态：圆心贴到面板右下角的大圆角弧上（离右缘约 8pt，往右 / 往下各探出一点，同 NookX）
-            return shadowInset + 8
+            let extra = lockFramesMeasured ? max(0, lockContainerFrame.maxX - islandPanelFrame.maxX) : shadowInset + notchHorizontalPadding + 12
+            return extra + islandLockCornerOffset + IslandLockOverlay.diameter / 2
         }
         // 和 `currentNotchShape` 同一个式子（那个形状的圆角是私有的，取不到）
         let shapeInset = isIslandMode ? 0
@@ -1046,9 +1059,29 @@ struct ContentView: View {
     }
 
     private var islandLockBottomInset: CGFloat {
-        // 圆的下半截探到面板下面的阴影带里（阴影带 12，锁探出 8，底边还留 4pt 余量不裁影子）
-        (isIslandMode ? dynamicIslandShadowInset : 0) + bodyHoverAreaPadding - 8
+        let shadowInset = isIslandMode ? dynamicIslandShadowInset : 0
+        guard vm.notchState == .open else {
+            return shadowInset + bodyHoverAreaPadding - 8
+        }
+        // 纵向：圆的下半截探到面板底边下面 8pt（刘海屏窗口底边离面板底边只有 10，再往下会被窗口裁掉）
+        let extra = lockFramesMeasured ? max(0, lockContainerFrame.maxY - islandPanelFrame.maxY) : 0
+        return extra - 8
     }
+
+    /// 展开态底角弧 45° 点离面板右缘的距离
+    private var islandLockCornerOffset: CGFloat {
+        let radius = isIslandMode ? dynamicIslandPillCornerRadiusInsets.opened : expandedNotchBottomCornerRadius
+        return radius * (1 - CGFloat(2.0.squareRoot()) / 2)
+    }
+
+    private var lockFramesMeasured: Bool {
+        islandPanelFrame != .zero && lockContainerFrame != .zero
+    }
+
+    /// 面板自己的框（全局坐标）；小锁定位用
+    @State private var islandPanelFrame: CGRect = .zero
+    /// 挂小锁那一层的框（全局坐标）；小锁定位 + Debug 下 lockcheck 用
+    @State private var lockContainerFrame: CGRect = .zero
 
     /// 悬停和点击的判定形状：面板自己的形状，并上露在面板外面的小锁圆钮（小锁不显示时就是面板的形状）
     private var islandHitShape: AnyShape {
