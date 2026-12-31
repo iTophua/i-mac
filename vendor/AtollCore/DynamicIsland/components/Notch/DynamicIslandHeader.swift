@@ -52,8 +52,8 @@ struct DynamicIslandHeader: View {
     /// 菜单是另一个窗口，指针一进去岛就报「移出」：开着期间拿它拦住自动收起（和右键菜单一样的做法）
     @State private var headerMenuToken = UUID()
 
-    /// 右边图标的字号：和页签 / 启动台统一 14pt 常规（NookX 页眉的图标偏细偏小；24pt 点击区不变）
-    private static let controlPointSize: CGFloat = 14
+    /// 右边图标的字号：和页签 / 启动台统一 15pt 中等粗、实心字形（NookX 实拍的样子；24pt 点击区不变）
+    private static let controlPointSize: CGFloat = 15
     /// 右边图标之间的间距（上游的数：Apple 给这一档控件留的间隙）
     private static let controlSpacing: CGFloat = 8
 
@@ -471,8 +471,8 @@ private struct IslandHeaderLeading: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
 
     /// 图标之间的间距，从宽到窄依次试：徽标和页签都得落在物理刘海左边，
-    /// 面板窄、页签多的时候先收紧间距
-    private static let gaps: [CGFloat] = [20, 16, 12, 8, 4]
+    /// 面板窄、页签多的时候先收紧间距。12 是 NookX 实拍的间距（徽标到图标 10、图标之间 11）
+    private static let gaps: [CGFloat] = [12, 10, 8, 6, 4]
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -487,7 +487,7 @@ private struct IslandHeaderLeading: View {
         HStack(spacing: gap) {
             IslandBrandBadge(isOnHome: coordinator.currentView == .home, showsShortcut: vm.showsShortcutBadges)
             // 启动台不是页签：点一下打开 iMac 自己的启动台面板（岛上不再做一个应用网格）
-            IslandHeaderIcon(symbol: "square.grid.2x2", pointSize: 14, weight: .regular, help: "打开启动台") {
+            IslandHeaderIcon(symbol: "square.grid.2x2.fill", pointSize: 15, weight: .medium, help: "打开启动台") {
                 LauncherModule.shared.show()
             }
             if showsTabs {

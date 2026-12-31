@@ -105,7 +105,7 @@ struct TabSelectionView: View {
         }
 
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.shelf) {
-            tabsArray.append(TabModel(label: "文件暂存", icon: "tray", view: .shelf))
+            tabsArray.append(TabModel(label: "文件暂存", icon: "folder.fill", view: .shelf))
         }
         
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.timer) {
@@ -114,7 +114,7 @@ struct TabSelectionView: View {
 
         // Usage tab only shown when LLM usage feature is enabled
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.llmUsage) {
-            tabsArray.append(TabModel(label: "AI 用量", icon: "chart.bar", view: .llmUsage))
+            tabsArray.append(TabModel(label: "AI 用量", icon: "chart.bar.fill", view: .llmUsage))
         }
 
 
@@ -125,7 +125,7 @@ struct TabSelectionView: View {
 
         // iMac：「声音与设备」页签（音量 / 输出设备 / 播放器），对标 NookX；label 只用在悬停提示上
         if DynamicIslandViewCoordinator.shared.availableStandardTabs.contains(.sound) {
-            tabsArray.append(TabModel(label: "声音与设备", icon: "speaker.wave.2", view: .sound))
+            tabsArray.append(TabModel(label: "声音与设备", icon: "speaker.wave.2.fill", view: .sound))
         }
         if Self.extensionTabsEnabled {
             for payload in Self.extensionTabPayloads {
@@ -212,13 +212,13 @@ struct TabSelectionView: View {
                         handleTabHover(inside, tab: tab)
                     }
                 } else if tab.view != .home {
-                    // iMac：页眉里的页签只画图标——16pt、平时 #B4B4B4、悬停出圆底、选中的常驻圆底并且变白。
+                    // iMac：页眉里的页签只画图标——15pt 中等粗、实心字形（NookX 实拍页眉图标是实心的）、平时 #B4B4B4、悬停出圆底、选中的常驻圆底并且变白。
                     // 主页不单独画小房子：页眉最左边那颗「iMac」徽标就是主页（NookX 的做法），在主页时它是圆角矩形底、
                     // 切到别的页签后是没有底的纯文字。主页仍留在 tabs 里，滑动切换时还算它一位
                     IslandHeaderIcon(
                         symbol: tab.icon,
-                        pointSize: 14,
-                        weight: .regular,
+                        pointSize: 15,
+                        weight: .medium,
                         isActive: isSelected,
                         tint: IslandBoardStyle.iconTint,
                         activeTint: activeAccent,
